@@ -8,6 +8,10 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+/// The environment variable that holds the launcher's own GitHub API token. Child processes
+/// must not inherit it (see `process::command`).
+pub const GITHUB_TOKEN_ENV: &str = "ARTCRAFT_LAUNCHER_GITHUB_TOKEN";
+
 const USER_AGENT: &str = concat!("ArtCraftLauncher/", env!("CARGO_PKG_VERSION"));
 /// Largest JSON or text answer we read.
 const MAX_SMALL: u64 = 4 << 20;
@@ -226,7 +230,7 @@ impl Http {
             .new_agent();
         // An optional token raises GitHub's limit from 60 to 5000 requests an hour. Only ever sent
         // to api.github.com.
-        let token = std::env::var("ARTCRAFT_LAUNCHER_GITHUB_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let token = std::env::var(GITHUB_TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let budget = std::sync::Arc::new(crate::github_budget::GitHubBudget::in_memory(crate::github_budget::STABLE));
         Ok(Self {
             small,
@@ -641,6 +645,41 @@ impl Http {
         }
     }
 
+    pub(crate) fn catalog_download_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> Result<bool, String> {
+        if self.intercept_test_request(url).is_err() {
+            return Ok(false);
+        }
+        let response = self
+            .no_redirect
+            .get(url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .build()
+            .header("X-Craft-Download-Attempt", token)
+            .header("X-Craft-Download-Cache", if cached { "1" } else { "0" })
+            .call();
+        let Ok(response) = response else { return Ok(false) };
+        match response.status().as_u16() {
+            307 if response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url) => Ok(true),
+            307 | 409 => Err("The signed installer changed. Check for updates and try again.".into()),
+            // The verified publisher download remains usable when the Hub is unavailable.
+            _ => Ok(false),
+        }
+    }
+
+    pub(crate) fn catalog_download_stage(&self, url: &str, token: &str, stage: &str) {
+        if self.intercept_test_request(url).is_ok() {
+            let _ = self
+                .no_redirect
+                .post(url)
+                .config()
+                .timeout_global(Some(Duration::from_secs(3)))
+                .build()
+                .header("X-Craft-Download-Attempt", token)
+                .send(stage);
+        }
+    }
+
     /// Downloads `url` to `dest`, checking it against `sha256` when a checksum is published (and
     /// always against `size`, when known).
     ///
@@ -650,17 +689,34 @@ impl Http {
     /// giving up. When the connection stays down, the download ends paused (`PAUSED`), never
     /// losing what it has. `stop` pauses or cancels it between reads.
     pub fn download(&self, url: &str, dest: &Path, size: u64, sha256: &str, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
+        self.download_observed(url, dest, size, sha256, stop, progress, |_| Ok(()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn download_observed(
+        &self,
+        url: &str,
+        dest: &Path,
+        size: u64,
+        sha256: &str,
+        stop: &Stop,
+        progress: &mut dyn FnMut(Transfer),
+        observe: impl FnOnce(bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
         }
         // A finished copy from an earlier attempt that never got installed. Marking it as just
         // used, before checking it, keeps `clean_downloads` away from it while it's installed.
         if dest.is_file() && touch(dest) && matches_published(dest, sha256) {
+            observe(true)?;
             progress(Transfer::Bytes { done: size, total: size });
             return Ok(());
         }
         // The partial file is named after the release file and its size; if it still turns out
         // to belong to something else, the checksum catches it and the download starts over.
+        stop.check()?;
+        observe(false)?;
         let part = part_path(dest, size);
         let mut fresh_start_used = false;
         loop {
@@ -1588,6 +1644,56 @@ pub(crate) mod tests {
         assert!(error.retry_at.is_none());
         assert!(error.why.contains("unreadable") || error.why.contains("couldn't reach"), "{}", error.why);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn catalog_gateway_accepts_the_signed_redirect_and_reports_with_the_same_attempt() {
+        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
+        let redirect = format!("Location: {signed_url}\r\nContent-Length: 0\r\n");
+        let (base, seen, worker) = nightly_fixture(vec![
+            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
+            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
+            (Duration::ZERO, nightly_response("204 No Content", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(true));
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, true), Ok(true));
+        http.catalog_download_stage(&base, token, "installed");
+
+        let fresh = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        let cached = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        let installed = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(fresh.starts_with("get / "));
+        assert!(fresh.contains("x-craft-download-cache: 0"));
+        assert!(cached.starts_with("get / "));
+        assert!(cached.contains("x-craft-download-cache: 1"));
+        assert!(installed.starts_with("post / "));
+        assert!([fresh, cached, installed].iter().all(|request| request.contains(&format!("x-craft-download-attempt: {token}"))));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn catalog_gateway_rejects_changed_builds_and_preserves_downloads_during_an_outage() {
+        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
+        let (base, _seen, worker) = nightly_fixture(vec![
+            (
+                Duration::ZERO,
+                nightly_response("307 Temporary Redirect", "Location: http://127.0.0.1:9/different-build\r\nContent-Length: 0\r\n", b""),
+            ),
+            (Duration::ZERO, nightly_response("409 Conflict", "Content-Length: 0\r\n", b"")),
+            (Duration::ZERO, nightly_response("503 Service Unavailable", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+
+        for _ in 0..2 {
+            assert!(http.catalog_download_attempt(&base, token, signed_url, false).unwrap_err().contains("installer changed"));
+        }
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
+        worker.join().unwrap();
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
     }
 
     #[test]
