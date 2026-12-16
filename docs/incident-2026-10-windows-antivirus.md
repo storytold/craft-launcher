@@ -1,8 +1,10 @@
 # Incident: antivirus flagged ArtCraft Launcher during Update all on Windows
 
-Status (2026-10-31): the Update all route is reverted on `main` (#1077) but not yet released. The
-same elevated PowerShell route is still used by all-users downgrades, and no test has confirmed
-that the revert stops the detection. See [Still open](#still-open).
+Status (2026-12-03): the Update all route is reverted (#1077) and released in v0.11.1. No install,
+update or downgrade on this branch starts PowerShell (#1082 and the signed helper), and the pinned
+craft-update no longer does either (craft-libs#465). One later, unrelated check still starts a
+hidden, non-elevated PowerShell: Nightly build signature checks. No test has confirmed that the
+revert stops the detection. See [Still open](#still-open).
 
 ## Summary
 
@@ -42,6 +44,7 @@ same elevated script code.
 | Oct 30 09:27 | #1045: Kaspersky reports a Trojan during Update all |
 | Oct 31 03:48 | v0.11.0 published, still with this route; later revoked |
 | Oct 31 05:31 | #1077 merged, reverting #974 |
+| Oct 31 06:25 | v0.11.1 released with #1077 |
 
 ## Evidence
 
@@ -80,25 +83,40 @@ the route.
 
 - #1077 reverts #974, so each all-users update runs `msiexec` directly again. This brings back one
   permission prompt per app.
-- v0.11.0 was revoked, and its release page points users to v0.10.0. v0.10.0 also contains this
-  route, so its users stay exposed until a release with #1077 ships.
+- v0.11.0 was revoked. v0.11.1 ships #1077, so Update all no longer starts PowerShell. Its
+  all-users downgrades still do, until the change below is released.
 - #1076, an alternative that also removed the downgrade route, was closed in favour of #1077.
 - #1082: `msi_context.rs` ran a hidden, non-elevated PowerShell lookup on MSI updates. It now
   reads Windows Installer's own registration keys for this account and the machine instead, so no
-  update starts PowerShell.
+  update through the launcher's own install code starts PowerShell.
+- All-users downgrades: replaced by a signed helper (`install/elevated.rs`): the launcher starts
+  `artcraft-launcher-helper.exe`, installed beside it, elevated, so the one prompt names ArtCraft
+  Launcher. The helper is a small separate program that imports no graphics code and limits every
+  DLL load to System32 before it does anything else, so a DLL planted in the launcher's per-user
+  folder is never loaded elevated. The job travels on the helper's command line, not in a file. The
+  helper checks each package's SHA-256 and Authenticode
+  publisher and requires a successful cached revocation check before any installed copy is
+  removed. Unknown status refuses with an explanation; a usable cached result still works offline.
+  It copies the packages into a new folder under `Program Files\ArtCraft`, where ordinary accounts can
+  read but not add, change or delete files, installs only into a folder the app is already
+  registered in for all users, and runs `msiexec` directly. No PowerShell, script or encoded
+  command remains in the downgrade path. Not yet released, and not yet run against behavioural
+  antivirus (see Confirmation).
 
 ## Still open
 
-- **All-users downgrades:** `downgrade_elevated` still uses the same elevated PowerShell script,
-  and the command strings are still in the binary. Anyone downgrading an all-users app could trigger
-  the same detection.
+- **Nightly signature check (#1643, not this incident's route):** before a Nightly build is
+  installed, `crates/native/src/nightly_signing.rs` runs System32 `powershell.exe -Command` with a
+  fixed, readable script to read the file's Authenticode signature. It is not elevated and nothing
+  is encoded, but the window is hidden (`CREATE_NO_WINDOW`), which is the pattern behavioural
+  antivirus flagged here. A native `WinVerifyTrust` check, like the signed helper's, would remove
+  it. Tracked separately, not in #1080.
 - **The one-prompt batch route returns, differently (#1083):** "Update all" again asks once for a
   batch of all-users apps, but by elevating the launcher's own signed exe with `ShellExecuteEx`
   (`runas` verb) — no PowerShell, nothing encoded, nothing hidden — and every package is still held
   and re-hashed before `msiexec` runs it with its own visible progress window
   (`crates/native/src/install/msi_session.rs`). It owes the same behavioural-antivirus confirmation
   test below before it ships in a release.
-- **Release:** no release includes #1077 yet.
 - **Confirmation:** test on a Windows VM with Kaspersky and behaviour detection on. Run Update all
   with two or more outdated all-users apps on an affected build, then on a build with #1077. The
   test only counts if the affected build reproduces the flag.

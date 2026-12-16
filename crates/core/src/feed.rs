@@ -263,6 +263,28 @@ impl Feed {
         }
     }
 
+    /// Whether this exact selected artifact is in a current release of the app from this feed.
+    /// A publisher's live or historical release can also be installed by the launcher, but only
+    /// a matching signed catalog asset can go through the Hub's managed download route.
+    pub fn contains_download(&self, app: &CraftApp, release: &Release, asset: &Asset, now: i64) -> bool {
+        let Some((entry, repo)) = self.fresh_entry(app, now) else {
+            return false;
+        };
+        [&entry.release, &entry.prerelease, &entry.nightly]
+            .into_iter()
+            .flatten()
+            .filter(|candidate| candidate.tag == release.tag)
+            .filter_map(|candidate| candidate.to_release(&repo, self.mirror.as_deref()))
+            .any(|listed| {
+                listed.assets.iter().any(|candidate| {
+                    candidate.name == asset.name
+                        && candidate.url == asset.url
+                        && candidate.sha256 == asset.sha256
+                        && (candidate.size == 0 || asset.size == 0 || candidate.size == asset.size)
+                })
+            })
+    }
+
     fn fresh_entry(&self, app: &CraftApp, now: i64) -> Option<(&FeedApp, String)> {
         let entry = self.apps.get(app.id)?;
         let fetched_at = entry.fetched_at?;

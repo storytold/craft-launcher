@@ -8,6 +8,10 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+/// The environment variable that holds the launcher's own GitHub API token. Child processes
+/// must not inherit it (see `process::command`).
+pub const GITHUB_TOKEN_ENV: &str = "ARTCRAFT_LAUNCHER_GITHUB_TOKEN";
+
 const USER_AGENT: &str = concat!("ArtCraftLauncher/", env!("CARGO_PKG_VERSION"));
 /// Largest JSON or text answer we read.
 const MAX_SMALL: u64 = 4 << 20;
@@ -84,6 +88,16 @@ impl FeedError {
     pub(crate) fn failed(why: impl Into<String>) -> Self {
         Self { why: why.into(), throttled: false, retry_after: None }
     }
+}
+
+/// Why a picture couldn't be had.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PictureFailure {
+    /// This picture only: it isn't published, it is refused at its own address, or what came back
+    /// isn't a picture. The other pictures are still worth asking for.
+    Picture(String),
+    /// The network or the server: the other pictures would fail the same way.
+    Network(String),
 }
 
 /// `http://<loopback host>:<port>` and an optional path: the host must be exactly 127.0.0.1,
@@ -216,7 +230,7 @@ impl Http {
             .new_agent();
         // An optional token raises GitHub's limit from 60 to 5000 requests an hour. Only ever sent
         // to api.github.com.
-        let token = std::env::var("ARTCRAFT_LAUNCHER_GITHUB_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let token = std::env::var(GITHUB_TOKEN_ENV).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let budget = std::sync::Arc::new(crate::github_budget::GitHubBudget::in_memory(crate::github_budget::STABLE));
         Ok(Self {
             small,
@@ -507,22 +521,65 @@ impl Http {
     }
 
     pub(crate) fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogPage, String> {
-        let url = format!("https://craft.ing/api/v1/catalog?limit=24&offset={offset}");
-        #[cfg(any(test, feature = "test-support"))]
-        let fetched = if let Some(transport) = &self.test_transport {
-            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.clone());
-            (transport.get)(&url, 512 * 1024)
-        } else {
-            Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024)
+        use artcraft_launcher_core::extensions::{CatalogPage, MARKETPLACE};
+
+        const PAGE_SIZE: usize = 24;
+        let query = format!("limit={PAGE_SIZE}&offset={offset}");
+        let bridge = format!("{MARKETPLACE}/api/v1/launcher/catalog?{query}");
+        let bytes = match self.extension_catalog_bytes(&bridge)? {
+            Some(bytes) => bytes,
+            None => {
+                let legacy = format!("{MARKETPLACE}/api/v1/catalog?{query}");
+                self.extension_catalog_bytes(&legacy)?.ok_or("The extension catalog was not found.")?
+            }
         };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let fetched = Self::get_bytes_with(&self.no_redirect, &url, 512 * 1024);
-        let bytes = fetched.map_err(|error| error.why)?.ok_or("The extension catalog was not found.")?;
-        let page: artcraft_launcher_core::extensions::CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        if page.items.len() > 24 {
+        let page: CatalogPage = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if page.items.len() > PAGE_SIZE {
             return Err("The extension catalog returned too many listings.".into());
         }
         Ok(page)
+    }
+
+    /// A listing's thumbnail (`Listing::thumbnail_url`). Like the catalog it comes from craft.ing
+    /// only, and a redirect is refused.
+    pub(crate) fn extension_picture(&self, url: &str) -> Result<Option<Vec<u8>>, PictureFailure> {
+        if !url.strip_prefix(artcraft_launcher_core::extensions::MARKETPLACE).is_some_and(|path| path.starts_with('/')) {
+            return Err(PictureFailure::Picture("extension pictures must come from craft.ing".into()));
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
+            return (transport.get)(url, artcraft_launcher_core::extensions::MAX_THUMBNAIL_BYTES).map_err(|error| PictureFailure::Network(error.why));
+        }
+        self.picture_bytes(url, artcraft_launcher_core::extensions::MAX_THUMBNAIL_BYTES)
+    }
+
+    /// At most `max` bytes of the picture at `url`, without following a redirect. A refusal that
+    /// is about this address alone (more bytes than `max`, a redirect, a client-error status) is
+    /// told apart from a failure of the network or the server.
+    pub(crate) fn picture_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, PictureFailure> {
+        Self::get_bytes_scoped(&self.no_redirect, url, max)
+            .map_err(|(error, this_address)| if this_address { PictureFailure::Picture(error.why) } else { PictureFailure::Network(error.why) })
+    }
+
+    /// craft.ing's featured list, which names the cover of each featured listing
+    /// (`CatalogPage::apply_featured`). `None` when craft.ing has none.
+    pub(crate) fn extension_featured(&self) -> Result<Option<Vec<u8>>, String> {
+        self.extension_catalog_bytes(&format!("{}/api/v1/featured", artcraft_launcher_core::extensions::MARKETPLACE))
+    }
+
+    fn extension_catalog_bytes(&self, url: &str) -> Result<Option<Vec<u8>>, String> {
+        self.extension_bytes(url, 512 * 1024)
+    }
+
+    /// At most `max` bytes from craft.ing, without following a redirect.
+    fn extension_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(transport) = &self.test_transport {
+            transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.to_owned());
+            return (transport.get)(url, max).map_err(|error| error.why);
+        }
+        Self::get_bytes_with(&self.no_redirect, url, max).map_err(|error| error.why)
     }
 
     /// Catalog resources remain on the pinned HTTPS website; redirect responses are refused.
@@ -543,24 +600,37 @@ impl Http {
     }
 
     fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
-        let mut resp = agent.get(url).call().map_err(|e| FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
+        Self::get_bytes_scoped(agent, url, max).map_err(|(error, _)| error)
+    }
+
+    /// As [`Self::get_bytes_with`]. Beside the error it says whether the refusal is about this
+    /// address alone, so that another address on the same server is still worth asking for: the
+    /// answer has more than `max` bytes, or its status is a redirect or a client error other than
+    /// "timed out" (408) and "too many requests" (429). Anything else is the network's or the
+    /// server's failure.
+    fn get_bytes_scoped(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, (FeedError, bool)> {
+        let mut resp = agent.get(url).call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-                let too_big = || FeedError::failed(format!("{} sent more than {max} bytes", host(url)));
+                let too_big = || (FeedError::failed(format!("{} sent more than {max} bytes", host(url))), true);
                 if announced.is_some_and(|n| n > max as u64) {
                     return Err(too_big());
                 }
-                let body = read_bytes_capped(&mut resp, max)
-                    .map_err(|e| if e.contains("larger than") { too_big() } else { FeedError::failed(format!("unreadable answer ({e})")) })?;
+                let body = read_bytes_capped(&mut resp, max).map_err(|e| {
+                    if e.contains("larger than") { too_big() } else { (FeedError::failed(format!("unreadable answer ({e})")), false) }
+                })?;
                 Ok(Some(body))
             }
             404 => Ok(None),
-            s => Err(FeedError {
-                why: format!("{} answered HTTP {s}", host(url)),
-                throttled: s == 429,
-                retry_after: resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|r| r.trim().parse::<i64>().ok()),
-            }),
+            s => Err((
+                FeedError {
+                    why: format!("{} answered HTTP {s}", host(url)),
+                    throttled: s == 429,
+                    retry_after: resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|r| r.trim().parse::<i64>().ok()),
+                },
+                matches!(s, 300..=499) && !matches!(s, 408 | 429),
+            )),
         }
     }
 
@@ -575,6 +645,41 @@ impl Http {
         }
     }
 
+    pub(crate) fn catalog_download_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> Result<bool, String> {
+        if self.intercept_test_request(url).is_err() {
+            return Ok(false);
+        }
+        let response = self
+            .no_redirect
+            .get(url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(3)))
+            .build()
+            .header("X-Craft-Download-Attempt", token)
+            .header("X-Craft-Download-Cache", if cached { "1" } else { "0" })
+            .call();
+        let Ok(response) = response else { return Ok(false) };
+        match response.status().as_u16() {
+            307 if response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url) => Ok(true),
+            307 | 409 => Err("The signed installer changed. Check for updates and try again.".into()),
+            // The verified publisher download remains usable when the Hub is unavailable.
+            _ => Ok(false),
+        }
+    }
+
+    pub(crate) fn catalog_download_stage(&self, url: &str, token: &str, stage: &str) {
+        if self.intercept_test_request(url).is_ok() {
+            let _ = self
+                .no_redirect
+                .post(url)
+                .config()
+                .timeout_global(Some(Duration::from_secs(3)))
+                .build()
+                .header("X-Craft-Download-Attempt", token)
+                .send(stage);
+        }
+    }
+
     /// Downloads `url` to `dest`, checking it against `sha256` when a checksum is published (and
     /// always against `size`, when known).
     ///
@@ -584,17 +689,34 @@ impl Http {
     /// giving up. When the connection stays down, the download ends paused (`PAUSED`), never
     /// losing what it has. `stop` pauses or cancels it between reads.
     pub fn download(&self, url: &str, dest: &Path, size: u64, sha256: &str, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
+        self.download_observed(url, dest, size, sha256, stop, progress, |_| Ok(()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn download_observed(
+        &self,
+        url: &str,
+        dest: &Path,
+        size: u64,
+        sha256: &str,
+        stop: &Stop,
+        progress: &mut dyn FnMut(Transfer),
+        observe: impl FnOnce(bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
         }
         // A finished copy from an earlier attempt that never got installed. Marking it as just
         // used, before checking it, keeps `clean_downloads` away from it while it's installed.
         if dest.is_file() && touch(dest) && matches_published(dest, sha256) {
+            observe(true)?;
             progress(Transfer::Bytes { done: size, total: size });
             return Ok(());
         }
         // The partial file is named after the release file and its size; if it still turns out
         // to belong to something else, the checksum catches it and the download starts over.
+        stop.check()?;
+        observe(false)?;
         let part = part_path(dest, size);
         let mut fresh_start_used = false;
         loop {
@@ -821,9 +943,26 @@ pub fn finished(dest: &Path, size: u64) -> bool {
 /// downloads untouched for `partial_max_age`, and finished ones (kept after a failed install)
 /// untouched for `finished_max_age` (they're for releases long since replaced, or given up on).
 /// Files written within the last minute are always kept, so a running download is never touched.
-pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+///
+/// Returns how many files it meant to remove and could not; each one is logged. A folder that
+/// cannot be read is logged too and counts as nothing refused: housekeeping has no one to tell.
+pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) -> usize {
+    try_clean_downloads(dir, partial_max_age, finished_max_age).unwrap_or_else(|why| {
+        log::warn!("could not read {}: {why}", dir.display());
+        0
+    })
+}
+
+/// [`clean_downloads`] for a caller that reports the result. A folder that is not there has
+/// nothing to remove; one that is there and cannot be read is an error, not a clean folder.
+pub fn try_clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: Duration) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(why) => return Err(why),
+    };
     let now = std::time::SystemTime::now();
+    let mut refused = 0;
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
@@ -844,9 +983,13 @@ pub fn clean_downloads(dir: &Path, partial_max_age: Duration, finished_max_age: 
         let max_age = if name.ends_with(".part") { partial_max_age } else { finished_max_age };
         if legacy_part || age > max_age {
             log::info!("removing stale download {}", path.display());
-            let _ = std::fs::remove_file(&path);
+            if let Err(why) = std::fs::remove_file(&path) {
+                log::warn!("could not remove {}: {why}", path.display());
+                refused += 1;
+            }
         }
     }
+    Ok(refused)
 }
 
 /// Throws away a paused download, and a finished one kept for another try at installing.
@@ -994,7 +1137,7 @@ fn host(url: &str) -> &str {
 /// resolution, no route, a refused connection, a dropped handshake, nothing within the timeout.
 /// Kept next to the errors it describes so the two can't drift apart. (`Http::attempt`'s
 /// "couldn't connect" is deliberately outside it: that one never leaves the download loop.)
-const UNREACHABLE: &str = "couldn't reach";
+pub(crate) const UNREACHABLE: &str = "couldn't reach";
 
 /// Whether one of this module's GETs ended without the host completing an answer, as opposed to
 /// answering with something unwelcome (an HTTP status, a body that couldn't be read). A caller
@@ -1046,14 +1189,58 @@ pub(crate) mod tests {
                 return Ok(Some(br#"{"items":[],"next_offset":null}"#.to_vec()));
             }
             let listing = |kind: &str| {
-                format!(r#"{{"kind":"{kind}","name":"{kind}","summary":"","namespace":{{"handle":"studio","display_name":"Studio"}},"path_slug":"{kind}"}}"#)
+                format!(r#"{{"kind":"{kind}","name":"{kind}","summary":"","namespace":{{"handle":"studio","display_name":"Studio"}},"path_slug":"{kind}","featured":true}}"#)
             };
             Ok(Some(format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("plugin"), listing("theme"), listing("app")).into_bytes()))
         });
         let page = http.extension_catalog(48).unwrap();
         let kinds: Vec<_> = page.items.iter().map(|item| item.details.kind.as_str()).collect();
         assert_eq!(kinds, ["plugin", "theme", "app"], "every listing kind reaches the Extensions view");
-        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/catalog?limit=24&offset=48"]);
+        assert!(page.items[0].details.featured);
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=48"]);
+    }
+
+    /// A listing's description, tags, partner mark and links come with the listing. One that has
+    /// none of them, or an empty tag list, is whole as it is: nothing more is asked for.
+    #[test]
+    fn a_catalog_page_is_one_request_whatever_metadata_its_listings_have() {
+        let listing = |id: &str, more: &str| {
+            format!(
+                r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"{more}}}"#
+            )
+        };
+        let whole = r#","description":"About a","vetted_partner":true,"tags":["drawing"],"source_url":"https://example.org/a""#;
+        let bridge = format!(r#"{{"items":[{},{},{}],"next_offset":null}}"#, listing("a", whole), listing("b", r#","tags":[]"#), listing("c", ""));
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), move |_, _| Ok(Some(bridge.clone().into_bytes())));
+        let page = http.extension_catalog(0).unwrap();
+        let read: Vec<_> = page.items.iter().map(|item| (item.path_slug.as_str(), item.description(), item.tags().count())).collect();
+        assert_eq!(read, [("a", Some("About a"), 1), ("b", None, 0), ("c", None, 0)]);
+        assert_eq!(*requests.lock().unwrap(), ["https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0"]);
+    }
+
+    #[test]
+    fn the_extension_catalog_falls_back_only_when_the_bridge_is_missing() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests.clone(), |url, _| {
+            if url.contains("/launcher/catalog") {
+                if url.ends_with("offset=0") {
+                    return Ok(None);
+                }
+                return Err(FeedError::failed("Craft Hub answered HTTP 503"));
+            }
+            Ok(Some(br#"{"items":[],"next_offset":null,"total":0}"#.to_vec()))
+        });
+        assert!(http.extension_catalog(0).unwrap().items.is_empty());
+        assert!(http.extension_catalog(24).is_err());
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [
+                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=0",
+                "https://craft.ing/api/v1/catalog?limit=24&offset=0",
+                "https://craft.ing/api/v1/launcher/catalog?limit=24&offset=24",
+            ]
+        );
     }
 
     /// The launcher's own budget holding back nightly discovery isn't a server backoff: it isn't
@@ -1460,6 +1647,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn catalog_gateway_accepts_the_signed_redirect_and_reports_with_the_same_attempt() {
+        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
+        let redirect = format!("Location: {signed_url}\r\nContent-Length: 0\r\n");
+        let (base, seen, worker) = nightly_fixture(vec![
+            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
+            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
+            (Duration::ZERO, nightly_response("204 No Content", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(true));
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, true), Ok(true));
+        http.catalog_download_stage(&base, token, "installed");
+
+        let fresh = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        let cached = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        let installed = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(fresh.starts_with("get / "));
+        assert!(fresh.contains("x-craft-download-cache: 0"));
+        assert!(cached.starts_with("get / "));
+        assert!(cached.contains("x-craft-download-cache: 1"));
+        assert!(installed.starts_with("post / "));
+        assert!([fresh, cached, installed].iter().all(|request| request.contains(&format!("x-craft-download-attempt: {token}"))));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn catalog_gateway_rejects_changed_builds_and_preserves_downloads_during_an_outage() {
+        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
+        let (base, _seen, worker) = nightly_fixture(vec![
+            (
+                Duration::ZERO,
+                nightly_response("307 Temporary Redirect", "Location: http://127.0.0.1:9/different-build\r\nContent-Length: 0\r\n", b""),
+            ),
+            (Duration::ZERO, nightly_response("409 Conflict", "Content-Length: 0\r\n", b"")),
+            (Duration::ZERO, nightly_response("503 Service Unavailable", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+
+        for _ in 0..2 {
+            assert!(http.catalog_download_attempt(&base, token, signed_url, false).unwrap_err().contains("installer changed"));
+        }
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
+        worker.join().unwrap();
+        assert_eq!(http.catalog_download_attempt(&base, token, signed_url, false), Ok(false));
+    }
+
+    #[test]
     fn catalog_byte_transport_preserves_429_and_retry_after() {
         let (base, seen, worker) =
             nightly_fixture(vec![(Duration::ZERO, nightly_response("429 Too Many Requests", "Retry-After: 1800\r\nContent-Length: 0\r\n", b""))]);
@@ -1605,6 +1842,8 @@ pub(crate) mod tests {
         Corrupt,
         /// 404.
         Missing,
+        /// A redirect (302) to another address.
+        Redirect,
         /// The whole body, already a gzip stream, announced as `Content-Encoding: gzip`.
         Gzipped,
     }
@@ -1641,6 +1880,12 @@ pub(crate) mod tests {
                     Reply::Corrupt => write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
                         .and_then(|()| stream.write_all(&vec![b'x'; len])),
                     Reply::Missing => write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    Reply::Redirect => {
+                        write!(
+                            stream,
+                            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        )
+                    }
                     Reply::Gzipped => {
                         write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n")
                             .and_then(|()| stream.write_all(&body))

@@ -53,6 +53,8 @@ pub enum SortKey {
     #[serde(alias = "InspiredBy")]
     Suite,
     Name,
+    Description,
+    Publisher,
     Status,
     /// Installed version.
     Installed,
@@ -64,6 +66,8 @@ pub enum SortKey {
     Frequent,
     /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
     Installation,
+    /// The user's own order, made by dragging cards: `Settings::card_order`. It has no direction.
+    Custom,
 }
 
 impl SortKey {
@@ -112,11 +116,18 @@ pub struct Settings {
     pub view: ViewMode,
     pub icon_size: IconSize,
     pub compact_density: bool,
+    /// How the ArtCraft logo is drawn in the header.
+    pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
+    /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
+    /// Off until asked for: it rewrites files outside the launcher's profile.
+    pub update_app_shortcuts: bool,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
     pub theme: ThemeChoice,
+    /// The colour palette, drawn in the appearance `theme` picks.
+    pub palette: crate::theme::Palette,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -161,6 +172,8 @@ pub struct Settings {
     pub last_check: Option<i64>,
     /// Hide community apps from the catalog without changing their installation or update settings.
     pub hide_community_apps: bool,
+    /// The Extensions page's featured stage is put away (Hide in its heading row).
+    pub hide_featured_extensions: bool,
     /// Catalog ids of apps hidden from the main lists (`photocraft`, …).
     pub hidden: std::collections::BTreeSet<String>,
     /// The one-time notice that closing the window keeps the launcher in the tray has been shown.
@@ -169,6 +182,15 @@ pub struct Settings {
     pub launches: BTreeMap<String, u32>,
     /// Catalog ids pinned to the top of the grid/table, in the order the user chose.
     pub pinned: Vec<String>,
+    /// Catalog ids in the order the user dragged the cards into, for [`SortKey::Custom`]. The Apps
+    /// and Nightly pages share it. An id not listed goes after the listed ones.
+    pub card_order: Vec<String>,
+    /// The card order may change: drag marks show, and cards and pinned apps move. Off unless
+    /// the user unlocks it, so nothing moves by accident (Jeremy, 05/12: locked is the default).
+    pub card_order_unlocked: bool,
+    /// The Apps page lists the apps not installed in a section of their own at the bottom, as
+    /// pinned apps have theirs at the top (Settings > Appearance). Off: one list, installed or not.
+    pub group_not_installed: bool,
     /// Extra command-line flags each app is opened with (catalog id → the text as typed, split
     /// by [`args::split`](artcraft_launcher_core::args::split) at launch).
     pub launch_flags: BTreeMap<String, String>,
@@ -241,6 +263,11 @@ impl Settings {
         }
     }
 
+    /// The card order is locked: no drag marks, and cards and pinned apps do not move.
+    pub fn order_locked(&self) -> bool {
+        !self.card_order_unlocked
+    }
+
     /// Whether `id` is in the pinned list.
     pub fn is_pinned(&self, id: &str) -> bool {
         self.pinned.iter().any(|p| p == id)
@@ -292,7 +319,7 @@ impl Settings {
     /// Display name for a language `code`: a language's name in itself, from the registry
     /// ([`LANGUAGES`](crate::i18n::LANGUAGES)). A language needing a CJK font is named in English,
     /// with its own name added only while `installed` — the CJK face in the current font stack — is
-    /// that language (no other face draws it); "Auto" for `auto` and unknown codes, like
+    /// that language (no other face draws it); "Automatic" for `auto` and unknown codes, like
     /// [`Lang::from_pref`](crate::i18n::Lang::from_pref).
     pub fn language_label(code: &str, installed: Option<crate::i18n::Lang>) -> String {
         match crate::i18n::Lang::from_code(code) {
@@ -301,16 +328,19 @@ impl Settings {
             }
             Some(lang) if lang.needs_cjk_font() => lang.english_name().to_string(),
             Some(lang) => lang.name().to_string(),
-            None => t("Auto").to_string(),
+            None => t("Automatic").to_string(),
         }
     }
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`, because Flatpak IDEs/terminals leak
+/// `$FLATPAK_ID` into host child processes.
 pub fn is_flatpak_sandbox() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists()
+        std::path::Path::new("/.flatpak-info").exists()
     }
     #[cfg(not(target_os = "linux"))]
     false
@@ -345,11 +375,14 @@ impl Default for Settings {
             view: ViewMode::Grid,
             icon_size: IconSize::Medium,
             compact_density: false,
+            logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
+            update_app_shortcuts: false,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,
             theme: ThemeChoice::System,
+            palette: crate::theme::Palette::ArtCraft,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,
@@ -370,10 +403,14 @@ impl Default for Settings {
             notified: BTreeMap::new(),
             last_check: None,
             hide_community_apps: false,
+            hide_featured_extensions: false,
             hidden: std::collections::BTreeSet::new(),
             tray_hint_shown: false,
             launches: BTreeMap::new(),
             pinned: Vec::new(),
+            card_order: Vec::new(),
+            card_order_unlocked: false,
+            group_not_installed: false,
             launch_flags: BTreeMap::new(),
             fonts: FontSettings::default(),
         }

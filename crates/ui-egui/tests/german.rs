@@ -168,7 +168,7 @@ fn german_switches_persists_and_keeps_install_actions() {
     h.get_by_value("Deutsch");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
     h.run_steps(3);
-    h.get_by_label("Benachrichtigen, wenn es für eine installierte App ein Update gibt");
+    h.get_by_label("Nach Updates suchen");
     snapshot(&mut h, "settings-de-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
     assert_eq!(settings.language, "de");
