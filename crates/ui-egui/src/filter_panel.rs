@@ -97,6 +97,16 @@ pub(crate) fn search(ui: &mut Ui, caption: &str, text: &mut String) -> egui::Res
 /// A captioned dropdown over `choices` (key, shown name); `any` is the entry that clears it.
 /// The field takes the accent border while a choice is set.
 pub(crate) fn choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>) {
+    choice_row(ui, caption, any, value, choices, false);
+}
+
+/// A font filter with a fresh search each time its list opens.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn searchable_choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>) {
+    choice_row(ui, caption, any, value, choices, true);
+}
+
+fn choice_row(ui: &mut Ui, caption: &str, any: &str, value: &mut String, choices: impl IntoIterator<Item = (String, String)>, searchable: bool) {
     let t = Tokens::get(ui.ctx());
     let heading = label(ui, caption);
     ui.add_space(4.0);
@@ -128,15 +138,38 @@ pub(crate) fn choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, 
                         egui::Stroke::new(1.4, t.muted),
                     ));
                 });
-            widgets::filter_dropdown(ui, combo, |ui| {
-                let mut response = ui.selectable_value(value, String::new(), any);
-                for (key, name) in choices {
-                    response |= ui.selectable_value(value, key, name);
+            let mut accepted = false;
+            let combo = if searchable { combo.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside) } else { combo };
+            let shown = widgets::filter_dropdown(ui, combo, |ui| {
+                if !searchable {
+                    return choice_list(ui, any, value, choices);
                 }
-                response
-            })
-            .response
-            .labelled_by(heading.id)
+                let mut matches = choices;
+                let (field, needle) = choice_search(ui, caption);
+                if !needle.is_empty() {
+                    matches.retain(|(key, name)| name.to_lowercase().contains(&needle) || key.to_lowercase().contains(&needle));
+                    if let Some((key, _)) = matches.first() {
+                        if field.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                            value.clone_from(key);
+                            accepted = true;
+                            ui.close();
+                        }
+                    } else {
+                        let empty = ui.label(crate::i18n::fmt(tl!("Results: {count}"), &[("count", "0")]));
+                        ui.ctx().accesskit_node_builder(empty.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                    }
+                }
+                // Keep the search field in view while scrolling long language lists.
+                let mut list = egui::ScrollArea::vertical().max_height(210.0);
+                if field.gained_focus() || field.changed() {
+                    list = list.vertical_scroll_offset(0.0);
+                }
+                list.show(ui, |ui| choice_list(ui, any, value, matches)).inner
+            });
+            if accepted {
+                shown.response.request_focus();
+            }
+            shown.response.labelled_by(heading.id)
         })
         .inner;
     let border = if response.has_focus() {
@@ -150,6 +183,29 @@ pub(crate) fn choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, 
         field_background,
         egui::epaint::RectShape::new(response.rect, 0.0, t.table_header, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside),
     );
+}
+
+/// Keep the query only while this popup is visible, independent of the main font search.
+fn choice_search(ui: &mut Ui, caption: &str) -> (egui::Response, String) {
+    let id = ui.scope_id().with("choice-search");
+    let opening = ui.ctx().read_response(id).is_none();
+    let mut query = if opening { String::new() } else { ui.data_mut(|data| data.remove_temp::<String>(id)).unwrap_or_default() };
+    let edit = egui::TextEdit::singleline(&mut query).id(id).hint_text(format!("🔍  {caption}")).desired_width(ui.available_width()).return_key(None);
+    let field = ui.add(edit).accessible_name(caption);
+    if opening {
+        field.request_focus();
+    }
+    let needle = query.trim().to_lowercase();
+    ui.data_mut(|data| data.insert_temp(id, query));
+    (field, needle)
+}
+
+fn choice_list(ui: &mut Ui, any: &str, value: &mut String, choices: Vec<(String, String)>) -> egui::Response {
+    let mut response = ui.selectable_value(value, String::new(), any);
+    for (key, name) in choices {
+        response |= ui.selectable_value(value, key, name);
+    }
+    response
 }
 
 /// A row that is one switch: its `title`, a `help` line under it, and the shared square switch

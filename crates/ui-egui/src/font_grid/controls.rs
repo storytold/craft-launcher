@@ -110,13 +110,13 @@ impl FontGrid {
             .map(|script| (script.id.clone(), script.name.clone()))
             .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.clone(), family.script.clone())))
             .collect();
-        filter_panel::choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
+        filter_panel::searchable_choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
         ui.add_space(10.0);
         let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone()));
-        filter_panel::choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
+        filter_panel::searchable_choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
         ui.add_space(10.0);
         let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
-        filter_panel::choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
+        filter_panel::searchable_choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
     }
 
     pub(super) fn filter_panel(&mut self, ui: &mut Ui, settings: &FontSettings) {
