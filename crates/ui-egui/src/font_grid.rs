@@ -201,15 +201,20 @@ impl FontGrid {
         self.installed_generation = Some(generation);
         let faces = crate::perf::span("fonts.faces", || catalog.faces());
         let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
-        let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
+        let names: BTreeSet<_> = installed.iter().map(|f| f.name.to_lowercase()).collect();
         let mut known = BTreeSet::new();
         self.families.retain(|f| self.index.as_ref().is_some_and(|index| index.family(&f.family).is_some()));
         for f in &mut self.families {
-            f.installed = names.contains(f.family.as_str());
-            known.insert(f.family.clone());
+            // Resolve catalogue labels through the same aliases used to load their faces.
+            let installed_name = catalog.family(&f.family);
+            f.installed = installed_name.as_deref().is_some_and(|name| names.contains(&name.to_lowercase()));
+            if f.installed {
+                known.extend(installed_name.map(|name| name.to_lowercase()));
+            }
+            known.insert(f.family.to_lowercase());
         }
         for f in installed {
-            if known.insert(f.name.clone()) {
+            if known.insert(f.name.to_lowercase()) {
                 self.families.push(LibraryFamily {
                     family: f.name,
                     source_id: String::new(),
