@@ -1049,9 +1049,8 @@ fn download_with_tracking(
         },
         |cached| {
             if let Some(attempt) = tracking.as_deref_mut() {
-                attempt.start(job.http, &asset.url, cached)?;
+                attempt.start(job.http, &asset.url, cached);
             }
-            Ok(())
         },
     );
     if let Some(attempt) = tracking {

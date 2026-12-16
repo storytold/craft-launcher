@@ -2971,7 +2971,6 @@ fn sweep(
     http: Option<&Http>,
 ) -> Vec<Source> {
     let sources = Mutex::new(Vec::new());
-    let signed = mirror.is_none().then(|| load_signed_feed(paths)).flatten();
     std::thread::scope(|scope| {
         for _ in 0..WORKERS {
             scope.spawn(|| {
@@ -2989,17 +2988,7 @@ fn sweep(
                     let (latest, from, used) = match mirror {
                         Some(_) => mirror_chosen(app, feed, now, track),
                         None if *track != VersionTrack::Stable => track_answer(app, track, feed, source.as_ref(), shared, force, now),
-                        None => {
-                            let stable = signed
-                                .as_ref()
-                                .filter(|_| !options.prereleases)
-                                .and_then(|feed| crate::catalog_downloads::stable_release(feed, app, now));
-                            if let Some(release) = stable {
-                                (Some(LatestRelease::Found(release)), Origin::ArtCraftApi, Some(Source::Feed))
-                            } else {
-                                latest_for(app, feed, fallback, source.as_ref(), shared, options.prereleases, force, now)
-                            }
-                        }
+                        None => latest_for(app, feed, fallback, source.as_ref(), shared, options.prereleases, force, now),
                     };
                     let latest = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                         latest.map(|answer| match (answer, http, platform) {
@@ -3343,7 +3332,7 @@ impl SignedFeedCache {
     }
 }
 
-/// Reverify the saved catalog before selecting or enrolling a managed download.
+/// Reverify the saved catalog before enrolling a managed download.
 pub(crate) fn load_signed_feed(paths: &Paths) -> Option<Feed> {
     let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
     serde_json::from_str::<SignedFeedCache>(&body).ok()?.parse()
@@ -5329,6 +5318,50 @@ prerelease = true
         shared.reusing_forced.store(true, Ordering::SeqCst);
         let (latest, _, _) = latest_for(photo, Some(&feed()), LOADED, &Saved, &shared, false, false, NOW);
         assert!(matches!(latest, Some(LatestRelease::Found(ref r)) if r.tag == "v0.7.0"), "{latest:?}");
+    }
+
+    /// A whole check, not only `latest_for`, looks past the signed catalog saved on disk when the
+    /// user pressed Refresh and GitHub names something newer (#91).
+    #[test]
+    fn a_forced_sweep_looks_past_the_saved_signed_catalog() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML};
+        struct Ahead(AtomicUsize);
+        impl ReleaseSource for Ahead {
+            fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let found = Release { tag: "v9999.0.0".into(), version: version::parse("9999.0.0"), ..Release::default() };
+                Answer { latest: LatestRelease::Found(found), source: Source::GitHubApi }
+            }
+            fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+            fn newest_tag(&self, _repo: &str) -> Option<String> {
+                Some("v9999.0.0".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG) };
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&saved).unwrap()).unwrap();
+        let feed = load_signed_feed(&paths).unwrap();
+        let now = feed.last_fetched.unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert!(matches!(feed.answer(app, now), FeedAnswer::Fresh(Some(_))), "the saved catalog vouches for a release");
+
+        let asked = |force| {
+            let github = Arc::new(Ahead(AtomicUsize::new(0)));
+            let source: Arc<dyn ReleaseSource> = github.clone();
+            let options = BackendOptions::default();
+            sweep(&Mutex::new(vec![app]), &None, Some(&feed), LOADED, &source, &Arc::new(shared()), &paths, (None, &options), force, now, None);
+            github.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(asked(false), 0, "an automatic check takes the fresh catalog's answer");
+        assert!(asked(true) > 0, "Refresh asks GitHub for the newer release");
     }
 
     /// Refresh looks past a feed that is behind GitHub (#91).
