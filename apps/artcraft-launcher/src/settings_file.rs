@@ -117,6 +117,19 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_logo_style_keeps_the_other_saved_settings() {
+        let dir = Scratch::new("settings-future-logo");
+        let settings = Settings { notify: false, language: "fr".into(), ..Settings::default() };
+        save(&dir.file(), "settings", &settings).unwrap();
+        let mut file = RonFile::read(&dir.file());
+        let value = file.0.get_mut("settings").unwrap();
+        assert!(value.contains("AccentA"));
+        *value = value.replace("AccentA", "FutureLogoStyle");
+        file.write(&dir.file()).unwrap();
+        assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
+    }
+
+    #[test]
     fn saving_keeps_what_eframe_stored() {
         let dir = Scratch::new("settings-keeps-window");
         assert!(std::fs::create_dir_all(&dir.0).is_ok());

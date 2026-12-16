@@ -277,7 +277,7 @@ loopcraft	Pattern-based music workstation	以樂段編排的音樂工作站
 figcraft	Interface design and prototyping	介面設計與原型製作
 	Show in Files	在檔案管理員中顯示
 	Loading ArtCraft Launcher…	正在載入 ArtCraft Launcher…
-	Download cancelled	已取消下載
+	Download canceled	已取消下載
 	Automatically	自動
 	Checked {ago} · using {sources}	上次檢查：{ago} · 使用 {sources}
 	{a} and {b}	{a} 與 {b}
@@ -305,10 +305,10 @@ figcraft	Interface design and prototyping	介面設計與原型製作
 	Cancel update	取消更新
 	Stop waiting; the update can be started again later	停止等待；稍後可以再次開始更新
 	Download again	重新下載
-	Install cancelled	已取消安裝
-	Install cancelled. The download is kept for the next try.	已取消安裝。下載的檔案會保留供下次嘗試使用。
-	Update cancelled	已取消更新
-	Uninstall cancelled	已取消解除安裝
+	Install canceled	已取消安裝
+	Install canceled. The download is kept for the next try.	已取消安裝。下載的檔案會保留供下次嘗試使用。
+	Update canceled	已取消更新
+	Uninstall canceled	已取消解除安裝
 	Retry install	重試安裝
 	Retry update	重試更新
 	Retry update to {version}	重試更新至 {version}
@@ -587,7 +587,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Discover	探索
 	View	檢視
 	All fonts	所有字型
-	Favourites	收藏
+	Favorites	收藏
 	Filters	篩選
 	Search fonts	搜尋字型
 	Preview	預覽
@@ -598,6 +598,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Publisher	發行者
 	Actions	動作
 	Search apps, fonts, extensions	搜尋應用程式、字型與擴充功能
+	Loading…	正在載入…
+	Results: {count}	結果：{count}
 	About this app	關於此應用程式
 	Installation	安裝
 	Top rated	評分最高
@@ -621,7 +623,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	{count} downloads · {size}	下載 {count} 次 · {size}
 	All categories	所有類別
 	Close matches for “{query}”	與「{query}」相近的結果
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移動   Enter 開啟   Esc 關閉
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -633,6 +634,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
@@ -722,6 +731,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -919,3 +932,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy

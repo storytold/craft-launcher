@@ -113,6 +113,23 @@ fn ico_for(app: &CraftApp, png: &Path) -> Result<PathBuf, String> {
     Ok(ico)
 }
 
+/// A fingerprinted copy of `png` beside it for Linux `.desktop` entries, written if absent.
+///
+/// Mirrors [`ico_for`] so replacing one custom icon with another produces a new `Icon=` path
+/// (forcing desktop shells to reload the icon instead of showing a cached image) and Reset never
+/// blanks a shortcut the launcher intentionally left alone.
+fn png_for(app: &CraftApp, png: &Path) -> Result<PathBuf, String> {
+    let bytes = std::fs::read(png).map_err(|e| e.to_string())?;
+    let copy = png.with_file_name(format!("{}-{}.png", app.id, fingerprint(&bytes)));
+    if !copy.exists() {
+        let parent = copy.parent().ok_or("Launcher profile is unavailable")?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(temporary.as_file_mut(), &bytes).map_err(|e| e.to_string())?;
+        temporary.persist(&copy).map_err(|e| e.to_string())?;
+    }
+    Ok(copy)
+}
+
 /// Shows `app`'s custom icon on the person's own shortcuts to it (`on`), or puts them back.
 /// `location` is where the app is installed, if it is. With no custom icon, `on` puts them back.
 pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Result<ShortcutIcon, String> {
@@ -121,8 +138,8 @@ pub fn sync_shortcut(app: &CraftApp, location: Option<&Path>, on: bool) -> Resul
     let backups = folder.join("shortcut-backups");
     let outcome = match location.filter(|_| on && png.is_file()) {
         Some(location) => {
-            // Windows reads `.ico`; a Linux menu entry takes the PNG itself.
-            let icon = if cfg!(windows) { ico_for(app, &png)? } else { png.clone() };
+            // Windows reads `.ico`; a Linux menu entry takes a fingerprinted PNG copy.
+            let icon = if cfg!(windows) { ico_for(app, &png)? } else { png_for(app, &png)? };
             shortcut_icons::apply(app, location, &icon, &backups)?
         }
         None => {
@@ -180,5 +197,17 @@ mod tests {
         let picture = image::open(&ico).unwrap();
         assert!(picture.width() <= 256 && picture.height() <= 256, "an .ico picture is 256 pixels at most");
         assert_eq!(ico_for(CraftApp::by_id("photocraft").unwrap(), &png).unwrap(), ico, "the same picture keeps its file");
+    }
+
+    #[test]
+    fn a_new_picture_keeps_the_png_of_the_one_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let (app, png) = (CraftApp::by_id("photocraft").unwrap(), folder.path().join("photocraft.png"));
+        DynamicImage::new_rgba8(32, 32).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
+        let first = png_for(app, &png).unwrap();
+        DynamicImage::new_rgba8(48, 48).write_to(&mut File::create(&png).unwrap(), ImageFormat::Png).unwrap();
+        let second = png_for(app, &png).unwrap();
+        assert_ne!(first, second, "a new picture must produce a new file path for Linux .desktop Icon=");
+        assert!(first.is_file() && second.is_file(), "a shortcut left alone may still name the first");
     }
 }

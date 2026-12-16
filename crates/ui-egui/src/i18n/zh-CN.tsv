@@ -277,7 +277,7 @@ figcraft	Interface design and prototyping	界面设计与原型制作
 
 	Show in Files	在文件管理器中显示
 	Loading ArtCraft Launcher…	正在加载 ArtCraft Launcher…
-	Download cancelled	下载已取消
+	Download canceled	下载已取消
 	Automatically	自动
 	Checked {ago} · using {sources}	上次检查：{ago} · 来源：{sources}
 	{a} and {b}	{a} 和 {b}
@@ -305,10 +305,10 @@ figcraft	Interface design and prototyping	界面设计与原型制作
 	Cancel update	取消更新
 	Stop waiting; the update can be started again later	停止等待；稍后可重新开始更新
 	Download again	重新下载
-	Install cancelled	安装已取消
-	Install cancelled. The download is kept for the next try.	安装已取消。已下载的文件会保留，供下次使用。
-	Update cancelled	更新已取消
-	Uninstall cancelled	卸载已取消
+	Install canceled	安装已取消
+	Install canceled. The download is kept for the next try.	安装已取消。已下载的文件会保留，供下次使用。
+	Update canceled	更新已取消
+	Uninstall canceled	卸载已取消
 	Retry install	重试安装
 	Retry update	重试更新
 	Retry update to {version}	重试更新至 {version}
@@ -595,7 +595,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Discover	发现
 	View	视图
 	All fonts	全部字体
-	Favourites	收藏
+	Favorites	收藏
 	Filters	筛选
 	Search fonts	搜索字体
 	Preview	预览
@@ -606,6 +606,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Publisher	发布者
 	Actions	操作
 	Search apps, fonts, extensions	搜索应用、字体和扩展
+	Loading…	正在加载…
+	Results: {count}	结果：{count}
 	About this app	关于此应用
 	Installation	安装
 	Top rated	评分最高
@@ -629,7 +631,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	{count} downloads · {size}	{count} 次下载 · {size}
 	All categories	所有类别
 	Close matches for “{query}”	与“{query}”相近的结果
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 移动   Enter 打开   Esc 关闭
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -641,6 +642,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Launcher color palette.	Launcher color palette.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
@@ -730,6 +739,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -927,3 +940,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy
