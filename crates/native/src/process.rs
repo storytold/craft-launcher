@@ -1097,14 +1097,41 @@ pub fn is_running(path: &Path) -> bool {
     } else {
         let Some(p) = path.to_str() else { return false };
         let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches. It never matches itself, and the pattern
-        // doesn't match the command line that carries it (flatpak-spawn's).
-        if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
-        } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
+        // pgrep exits 0 when something matches and prints the matches' ids. It never matches
+        // itself, and the pattern doesn't match the command line that carries it (flatpak-spawn's).
+        let Some(pids) = capture_host("pgrep", &["-f", "--", &pattern]) else { return false };
+        // pgrep can't tell the app from its headless `--cli` process, so read their arguments.
+        let Some(listing) = capture_host("ps", &["-A", "-o", "pid=", "-o", "command="]) else { return true };
+        match app_command_line(&pids, &listing) {
+            Some(line) => {
+                log::info!("{p} is running: {line}");
+                true
+            }
+            None => false,
         }
     }
+}
+
+/// Runs a process tool, on the host when the launcher is in the Flatpak sandbox.
+fn capture_host(program: &str, args: &[&str]) -> Option<String> {
+    if in_sandbox() {
+        let mut host = vec!["--host", program];
+        host.extend_from_slice(args);
+        capture("flatpak-spawn", &host, Duration::from_secs(5))
+    } else {
+        capture(program, args, Duration::from_secs(5))
+    }
+}
+
+/// The command line, in a `ps -A -o pid= -o command=` listing, of the first process in `pids`
+/// (pgrep's output) that is the app itself. The app's binary run with `--cli` is the headless
+/// CLI/MCP server that AI agents keep alive for days, not the app, so it doesn't count.
+fn app_command_line<'a>(pids: &str, listing: &'a str) -> Option<&'a str> {
+    let pids: Vec<&str> = pids.split_whitespace().collect();
+    listing.lines().filter_map(|line| line.trim_start().split_once(char::is_whitespace)).find_map(|(pid, command)| {
+        let command = command.trim_start();
+        (pids.contains(&pid) && !command.split_whitespace().any(|arg| arg == "--cli")).then_some(command)
+    })
 }
 
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
@@ -1237,6 +1264,25 @@ mod tests {
             let _spawner = RunningProbe::start(&pgrep_pattern(&path));
             assert!(!is_running(Path::new(&path)), "{path}");
         }
+    }
+
+    /// The headless `--cli mcp` server an AI agent keeps alive inside the bundle isn't the app.
+    #[test]
+    fn a_headless_cli_process_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-cli-{}", std::process::id());
+        let path = format!("{root}/SolidCraft.app/Contents/MacOS/SolidCraft");
+        let _headless = RunningProbe::start(&format!("{path} --cli mcp"));
+        assert!(!is_running(Path::new(&path)), "{path}");
+        let _app = RunningProbe::start(&path);
+        assert!(is_running(Path::new(&path)), "{path}");
+    }
+
+    #[test]
+    fn app_command_line_skips_headless_cli_processes() {
+        let app = "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft";
+        let listing = format!("    1 /sbin/launchd\n  412 {app} --cli mcp\n  413 {app} --cli mcp\n 9001 {app}\n");
+        assert_eq!(app_command_line("412\n413\n9001\n", &listing), Some(app));
+        assert_eq!(app_command_line("412\n413\n", &listing), None);
     }
 }
 
