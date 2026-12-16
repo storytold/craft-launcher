@@ -17,7 +17,7 @@ use crate::paths::Paths;
 #[test]
 fn signed_catalog_native_install_and_reporting() {
     let scratch = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(scratch.path()).unwrap();
+    let root = if cfg!(windows) { scratch.path().to_path_buf() } else { std::fs::canonicalize(scratch.path()).unwrap() };
     let paths = Paths::under(&root);
     let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
     let fetch = |url: &str| {
@@ -123,7 +123,21 @@ fn signed_catalog_native_install_and_reporting() {
         place: None,
         put_back: None,
     };
-    let result = install::install_at_with_tracking(app, &release, asset, kind, None, None, &mut job, None, Some(&mut attempt)).unwrap();
+    let result = install::install_at_with_tracking(app, &release, asset, kind, None, None, &mut job, None, Some(&mut attempt))
+        .unwrap_or_else(|error| {
+            if cfg!(windows) {
+                let log = paths.downloads().join(&asset.name).with_extension("log");
+                if let Ok(install_log) = std::fs::read_to_string(log) {
+                    let lines: Vec<_> = install_log.lines().collect();
+                    for (index, _) in lines.iter().enumerate().filter(|(_, line)| line.contains("Return value 3")).take(4) {
+                        for line in &lines[index.saturating_sub(18)..=index] {
+                            eprintln!("{line}");
+                        }
+                    }
+                }
+            }
+            panic!("{error}");
+        });
     if let Some(record) = result {
         assert!(record.path.exists() && record.path.starts_with(&root), "{:?}", record.path);
     } else {
