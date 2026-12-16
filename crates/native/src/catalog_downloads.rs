@@ -152,3 +152,6 @@ sha256 = "{sha}""#,
         assert_ne!(first.token, Attempt::new(app, &release, &asset, &path).unwrap().token);
     }
 }
+
+#[cfg(test)]
+mod release_checks;

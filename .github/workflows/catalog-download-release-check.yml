@@ -1,0 +1,24 @@
+name: Catalog download native release check
+
+on:
+  push:
+    branches: [codex/catalog-install-release-check]
+
+permissions:
+  contents: read
+
+jobs:
+  native-install:
+    name: Catalog install and tracking on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the signed catalog installer and tracking journey
+        run: cargo test --locked -p artcraft-launcher-native --lib catalog_downloads::release_checks::signed_catalog_native_install_and_reporting -- --exact --nocapture
