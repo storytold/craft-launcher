@@ -249,14 +249,33 @@ pub fn title_bar_drag(ui: &mut Ui) {
     };
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let held_move = false;
-    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move) && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
-        ui.ctx().data_mut(|d| d.insert_temp(sent, true));
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        let_the_button_go(ui.ctx());
+    if resp.drag_started_by(egui::PointerButton::Primary) || held_move {
+        start_window_move(ui);
     }
     if resp.double_clicked() {
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+}
+
+/// The logo is also the Apps button. Keep clicks (including keyboard activation) separate
+/// from window moves, and leave the system title bar in charge when it is present.
+pub(crate) fn brand_home(ui: &mut Ui, cell: Rect, draggable: bool) -> Response {
+    let sense = if draggable { Sense::click_and_drag() } else { Sense::click() };
+    let home = ui.interact(cell, ui.scope_id().with("brand-home"), sense);
+    if draggable && home.drag_started_by(egui::PointerButton::Primary) {
+        start_window_move(ui);
+    }
+    home
+}
+
+fn start_window_move(ui: &Ui) {
+    // The title bar's held-press fallback and the logo can see the same gesture.
+    let sent = egui::Id::unique("window-move-sent");
+    if !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
+        ui.ctx().data_mut(|d| d.insert_temp(sent, true));
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        let_the_button_go(ui.ctx());
     }
 }
 
@@ -1315,6 +1334,42 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logo_click_opens_apps_but_only_a_custom_header_drag_moves_the_window() {
+        let origin = egui::pos2(40.0, 20.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: origin,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for draggable in [true, false] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, None);
+            let frame = |events: Vec<egui::Event>| {
+                let mut clicked = false;
+                let input = egui::RawInput { events, ..Default::default() };
+                let out = ctx.run_ui(input, |ui| {
+                    let cell = Rect::from_min_size(egui::Pos2::ZERO, vec2(160.0, 48.0));
+                    clicked = brand_home(ui, cell, draggable).clicked();
+                });
+                let moves = out
+                    .viewport_output
+                    .values()
+                    .flat_map(|viewport| viewport.commands.iter())
+                    .filter(|command| matches!(command, egui::ViewportCommand::StartDrag))
+                    .count();
+                out.drop_without_applying_deltas();
+                (clicked, moves)
+            };
+            frame(vec![egui::Event::PointerMoved(origin)]);
+            assert_eq!(frame(vec![press(true)]), (false, 0));
+            assert_eq!(frame(vec![press(false)]), (true, 0));
+            assert_eq!(frame(vec![press(true)]), (false, 0));
+            assert_eq!(frame(vec![egui::Event::PointerMoved(egui::pos2(90.0, 20.0))]), (false, usize::from(draggable)));
+        }
+    }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
     /// both drags below are left unreleased on purpose: each must still start its own move.
