@@ -1338,12 +1338,9 @@ mod tests {
     #[test]
     fn logo_click_opens_apps_but_only_a_custom_header_drag_moves_the_window() {
         let origin = egui::pos2(40.0, 20.0);
-        let press = |pressed| egui::Event::PointerButton {
-            pos: origin,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let destination = egui::pos2(90.0, 20.0);
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         for draggable in [true, false] {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx, None);
@@ -1364,10 +1361,11 @@ mod tests {
                 (clicked, moves)
             };
             frame(vec![egui::Event::PointerMoved(origin)]);
-            assert_eq!(frame(vec![press(true)]), (false, 0));
-            assert_eq!(frame(vec![press(false)]), (true, 0));
-            assert_eq!(frame(vec![press(true)]), (false, 0));
-            assert_eq!(frame(vec![egui::Event::PointerMoved(egui::pos2(90.0, 20.0))]), (false, usize::from(draggable)));
+            assert_eq!(frame(vec![button(origin, true)]), (false, 0));
+            assert_eq!(frame(vec![button(origin, false)]), (true, 0));
+            assert_eq!(frame(vec![button(origin, true)]), (false, 0));
+            assert_eq!(frame(vec![egui::Event::PointerMoved(destination)]), (false, usize::from(draggable)));
+            assert_eq!(frame(vec![button(destination, false)]), (false, 0));
         }
     }
 
