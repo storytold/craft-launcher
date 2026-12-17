@@ -247,14 +247,19 @@ pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Flushes the names in `dir` to the disk. The rename that replaces a file does not wait for the
-/// disk on Windows, and flushing the file before it does not cover its new name. A folder opens
-/// for that only with the right to write and the flag for folders. Any error counts: a disk that
-/// cannot do this has not said that the name lasts.
+/// disk on Windows, and flushing the file before it does not cover its new name. Any error counts:
+/// a disk that cannot do this has not said that the name lasts.
+///
+/// The folder is opened with the right to add a folder to it and no more, which is enough for
+/// Windows to flush it. Do not ask for the whole right to write: a person who may add folders to
+/// the root of the system disk, but no files, is refused that, and the flush would always fail.
 #[cfg(windows)]
 pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
+    // Without it Windows opens no folder at all.
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    std::fs::File::options().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
+    std::fs::File::options().access_mode(FILE_ADD_SUBDIRECTORY).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest
@@ -330,6 +335,16 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         assert!(flush_folder(&root.path().join("missing")).is_err());
+    }
+
+    /// Windows lets a person add folders to the root of the system disk, but no files. An app moved
+    /// there would always keep its old copy if the flush asked for the right to write files. An
+    /// administrator has both rights, so run as one this passes either way.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_takes_only_new_folders_is_flushed() {
+        let root = PathBuf::from(format!("{}\\", std::env::var("SystemDrive").unwrap()));
+        flush_folder(&root).unwrap();
     }
 
     #[cfg(any(windows, unix))]

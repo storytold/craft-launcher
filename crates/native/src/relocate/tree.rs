@@ -52,6 +52,9 @@ fn listing(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, u64), String> {
     Ok((folders, files, bytes))
 }
 
+/// Flushes the names in a folder to the disk: [`crate::paths::flush_folder`], but for a test.
+pub(super) type Flush<'a> = dyn FnMut(&Path) -> std::io::Result<()> + 'a;
+
 /// What a move has written so far, so that exactly that can be taken away again.
 #[derive(Default)]
 struct Written {
@@ -60,6 +63,18 @@ struct Written {
 }
 
 impl Written {
+    /// Flushes the names in every folder this move made, and in `parent`, which names the first of
+    /// them. The flush of each file does not promise its name. Says whether the disk confirmed all.
+    fn folders_last(&self, parent: &Path, flush: &mut Flush<'_>) -> bool {
+        // What is inside before the folder that names it.
+        self.folders
+            .iter()
+            .rev()
+            .map(PathBuf::as_path)
+            .chain(std::iter::once(parent))
+            .all(|folder| flush(folder).inspect_err(|e| log::warn!("couldn't flush {} ({e})", folder.display())).is_ok())
+    }
+
     fn undo(&self) {
         for file in &self.files {
             removable(file);
@@ -162,6 +177,8 @@ fn carry_attributes(from: &Path, to: &Path) {
 /// copy that is known not to run, and whose folder then has nothing open or loaded in it
 /// ([`super::old_copy::retire`]), is removed; any other stays whole, under its own names. So does
 /// one whose new record is not sure to last: after a power cut the old record may name it again.
+/// And so does one whose new copy has a folder the disk did not confirm ([`Written::folders_last`]):
+/// after a power cut the old copy may be the only whole one.
 pub(crate) fn move_portable(
     app: &CraftApp,
     record: &Record,
@@ -169,6 +186,19 @@ pub(crate) fn move_portable(
     stop: &Stop,
     running: &mut dyn FnMut() -> Option<bool>,
     commit: &mut super::Commit<'_>,
+) -> Result<Moved, String> {
+    move_portable_with(app, record, new_parent, stop, running, commit, &mut crate::paths::flush_folder)
+}
+
+/// [`move_portable`], with the folder flush given, so a test can make the disk refuse it.
+pub(super) fn move_portable_with(
+    app: &CraftApp,
+    record: &Record,
+    new_parent: &Path,
+    stop: &Stop,
+    running: &mut dyn FnMut() -> Option<bool>,
+    commit: &mut super::Commit<'_>,
+    flush: &mut Flush<'_>,
 ) -> Result<Moved, String> {
     use crate::portable::{recorded_files, resolve_missing, same_windows_path, validate_directory};
     let (root, _) = recorded_files(app, record)?;
@@ -200,8 +230,12 @@ pub(crate) fn move_portable(
     // From the switch on no record names the old folder, and it may be left whole with a notice
     // to remove it: no other move may land inside it then. `commit` marks it (`super::keep`) in
     // the write that switches the record.
+    let mut copy_lasts = false;
     let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
         .and_then(program_came)
+        // Before the record names the copy. A refusal is no error: some disks flush no folder, and
+        // an app can be moved there too, with its old copy kept.
+        .map(|()| copy_lasts = written.folders_last(to.parent().unwrap_or(new_parent), flush))
         .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
         .and_then(|()| commit(&moved));
     let saved = match switched {
@@ -213,6 +247,7 @@ pub(crate) fn move_portable(
     };
     let mut old_at = None;
     let old_copy = match running() {
+        Some(false) if !copy_lasts => OldCopy::CopyUnsure,
         Some(false) if saved == Saved::MayRevert => OldCopy::RecordUnsure,
         // "Not running" is true of one moment only, so the folder itself is asked next.
         Some(false) => {

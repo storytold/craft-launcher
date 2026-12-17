@@ -2616,6 +2616,11 @@ fn run_move(
             "{} was moved to {place}. Something in the old folder was in use or could not be checked, so the old copy was left there whole. Quit it if it is open, then {recover}.",
             app.name
         )
+    } else if moved.old_copy == crate::relocate::OldCopy::CopyUnsure {
+        format!(
+            "{} was moved to {place}. The disk didn't confirm that the new copy is saved for good, so the old copy was left in the old folder whole. Check that the app opens from the new folder. Quit the old copy if it is open, then {recover}.",
+            app.name
+        )
     } else if moved.old_copy == crate::relocate::OldCopy::RecordUnsure {
         format!(
             "{} was moved to {place}. The disk didn't confirm that the launcher's record of the move is saved for good, so the old copy was left in the old folder whole. Quit it if it is open, then {recover}.",

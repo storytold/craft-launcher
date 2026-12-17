@@ -3,11 +3,15 @@
 //! Invariants (do not "simplify" these away):
 //! - Copy first, switch the launcher's record, then remove the originals. A move that stops at
 //!   any point leaves one complete copy that the record names, so the app still opens.
-//! - The new copy is flushed to the disk before the record names it. An old copy that is running
-//!   once the record has switched stays whole: its files are never removed or renamed under it.
-//!   The old folder is retired as one unit: it takes another name first, so nothing starts it
-//!   from then on, and its files are removed only when none of them is open or loaded by a
-//!   program. A copy that starts during the cleanup finds either its whole folder or none.
+//! - The new copy is flushed to the disk before the record names it: its files, the folders a
+//!   portable move made for them, and the folder that names the new one. The record can be on
+//!   another disk, so its own flush says nothing about these. When the disk does not confirm the
+//!   folders, the move still counts and the old copy stays whole.
+//! - An old copy that is running once the record has switched stays whole: its files are never
+//!   removed or renamed under it. The old folder is retired as one unit: it takes another name
+//!   first, so nothing starts it from then on, and its files are removed only when none of them
+//!   is open or loaded by a program. A copy that starts during the cleanup finds either its whole
+//!   folder or none.
 //! - A folder inside another portable app's own folder is refused: that app's next move would
 //!   carry this one off. That holds for a folder a running move is still making too, and for the
 //!   folder it is moving the app out of, until it has settled what stays there ([`reserve`]).
@@ -148,6 +152,9 @@ pub enum OldCopy {
     /// A file in its folder was open or loaded by a program after the record had switched, or
     /// its program was not the one copied, so none of it was removed.
     InUse,
+    /// The disk did not confirm the folders of the new copy, so a power cut may take files out of
+    /// it, and none of the old copy was removed.
+    CopyUnsure,
     /// The new record is in place but not sure to outlast a power cut, after which the old record
     /// may name this copy again, so none of it was removed.
     RecordUnsure,

@@ -187,6 +187,7 @@ fn an_appimage_moves_with_its_menu_entry_and_a_failed_switch_puts_both_back() {
 #[cfg(windows)]
 mod portable {
     use super::super::old_copy::*;
+    use super::super::tree::move_portable_with;
     use super::super::*;
     use crate::paths::Saved;
 
@@ -549,6 +550,35 @@ mod portable {
         assert_eq!(moved.old_copy, OldCopy::RecordUnsure);
         assert_eq!(whole(&old_root), before, "after a power cut the old record may name it again");
         assert!(moved.record.path.is_file());
+    }
+
+    #[test]
+    fn an_old_copy_stays_whole_when_the_disk_does_not_confirm_the_new_ones_folders() {
+        // Each folder in turn: the one that names the new copy, the new copy's own, and one deep in it.
+        for refused in ["", "photocraft", "photocraft/data/deep"] {
+            let (f, app) = fixture();
+            let old_root = f.paths.apps().join("photocraft");
+            let before = whole(&old_root);
+            let refused = std::fs::canonicalize(&f.picked).unwrap().join(refused);
+            let (asked, switched) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+            let mut flush = |folder: &Path| {
+                assert!(!switched.get(), "the folders are flushed before the record names them");
+                if std::fs::canonicalize(folder)? == std::fs::canonicalize(&refused)? {
+                    asked.set(true);
+                    return Err(std::io::Error::other("the disk refused"));
+                }
+                crate::paths::flush_folder(folder)
+            };
+            let mut commit = |_: &Record| {
+                switched.set(true);
+                Ok(Saved::Lasting)
+            };
+            let moved = move_portable_with(app, &f.record, &f.picked, &Stop::default(), &mut || Some(false), &mut commit, &mut flush).unwrap();
+            assert!(asked.get(), "{} was never flushed", refused.display());
+            assert_eq!(moved.old_copy, OldCopy::CopyUnsure);
+            assert_eq!(whole(&old_root), before, "after a power cut this may be the only whole copy");
+            assert_eq!(std::fs::read(&moved.record.path).unwrap(), b"program");
+        }
     }
 
     #[test]
