@@ -1096,3 +1096,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Looking for developer builds…	Пошук збірок для розробників…
 	No developer builds are available right now.	Зараз немає доступних збірок для розробників.
 	Legacy	Застаріле
+
+# Font browser filters
+	Continuous weight and optical axes	Неперервна вага та оптичні осі
+	Size	Розмір
+	Variable	Варіативний
+	Variable fonts only	Лише варіативні шрифти
+	{size} pt	{size} пт
