@@ -372,6 +372,7 @@ fn apply_tokens(ctx: &egui::Context, choice: ThemeChoice, palette: Palette, dark
     });
     let density = crate::density::Density::get(ctx);
     ctx.all_styles_mut(|style| {
+        style.right_to_left = crate::i18n::current().rtl();
         // The gaps, button padding and control height come from the density.
         crate::density::style_spacing(style, &density);
         // Between a checkbox (or radio button) and its label.

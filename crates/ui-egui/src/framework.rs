@@ -91,7 +91,12 @@ impl Framework {
         }
         let zoom = *self.zoom.get_or_insert_with(|| ctx.zoom_factor());
         let mode = if ctx.theme() == egui::Theme::Dark { Mode::Dark } else { Mode::Light };
-        let mut root = self.root(mode).scale(Scale::new(zoom));
+        let dir = if crate::i18n::lang_from_tag(lang_code).is_some_and(crate::i18n::Lang::rtl) {
+            craft_ui::runtime::env::Direction::Rtl
+        } else {
+            craft_ui::runtime::env::Direction::Ltr
+        };
+        let mut root = self.root(mode).scale(Scale::new(zoom)).direction(dir);
         if reduce_motion {
             root.motion = craft_theme::MotionChoice::Reduced;
         }
