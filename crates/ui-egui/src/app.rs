@@ -335,7 +335,10 @@ pub struct LauncherUi {
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
-    applied_theme: Option<(theme::ThemeChoice, theme::Palette)>,
+    /// The Mode and the suite look's revision last applied.
+    applied_theme: Option<(theme::ThemeChoice, u64)>,
+    /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
+    pub(crate) suite: crate::theme_suite::SuiteTheme,
     /// The OS asks for fewer animations: what the host last said, and the context's time to ask
     /// it again at.
     pub(crate) reduce_motion: bool,
@@ -446,7 +449,8 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
-        theme::set_palette(ctx, settings.palette);
+        let suite = crate::theme_suite::SuiteTheme::memory(crate::theme_suite::Wanted::of(&settings));
+        theme::set_palette(ctx, suite.look().palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
@@ -511,6 +515,7 @@ impl LauncherUi {
             pictures: std::collections::HashMap::new(),
             started: false,
             applied_theme: None,
+            suite,
             reduce_motion: false,
             motion_recheck: 0.0,
             applied_motion: None,
@@ -624,6 +629,14 @@ impl LauncherUi {
             _ => return Err(format!("Unknown preview route {route}")),
         }
         Ok(())
+    }
+
+    /// Follows the suite theme this machine shares with the other Craft apps (ThemeCraft's "Use in
+    /// All Apps"), in place of the in-memory suite the launcher starts with. `wake` asks for a frame
+    /// when the suite changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_suite(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.suite.open(wake);
     }
 
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation
@@ -1369,6 +1382,8 @@ impl LauncherUi {
             self.cjk_font = Some(lang);
             self.fonts_ready = false;
         }
+        // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
+        self.suite.refresh(crate::theme_suite::Wanted::of(&self.settings));
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();
@@ -1381,9 +1396,11 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        let look = (self.settings.theme, self.settings.palette);
+        let look = (self.settings.theme, self.suite.revision());
         if self.applied_theme != Some(look) {
-            theme::apply_palette(&ctx, look.0, look.1);
+            theme::apply_look(&ctx, look.0, self.suite.look());
+            #[cfg(not(target_arch = "wasm32"))]
+            self.framework.set_look(self.suite.look());
             self.applied_theme = Some(look);
         }
         crate::density::apply(ui, self.settings.compact_density);
@@ -2379,13 +2396,13 @@ mod tests {
         // The first pass stops at the font gate, before it applies a theme.
         frame(&mut launcher, &ctx, 0.0);
         frame(&mut launcher, &ctx, 0.1);
-        let applied = |launcher: &LauncherUi| launcher.applied_theme.map(|(_, palette)| palette);
-        assert!(applied(&launcher) == Some(theme::Palette::ArtCraft), "the first theme was never applied");
+        let first = launcher.applied_theme;
+        assert!(first.is_some(), "the first theme was never applied");
         launcher.fonts.seed_context_state_for_test(&ctx);
         assert!(launcher.fonts.has_preview_registrations_for_test());
-        launcher.settings.palette = theme::Palette::Legacy;
+        launcher.settings.theme_source = crate::theme_suite::ThemeSource::Legacy;
         frame(&mut launcher, &ctx, 0.2);
-        assert!(applied(&launcher) == Some(theme::Palette::Legacy), "the Theme change was never applied");
+        assert!(launcher.applied_theme != first, "the Theme change was never applied");
         assert!(launcher.fonts.has_preview_registrations_for_test(), "a Theme change dropped the font previews");
     }
 

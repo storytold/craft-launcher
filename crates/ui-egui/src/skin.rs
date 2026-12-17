@@ -1,5 +1,5 @@
-//! The shape of type and controls. It is the same in every theme: Settings > Appearance > Theme
-//! changes only the colours.
+//! The shape of type and controls. It is the same in every theme: a theme (Settings > Appearance >
+//! Theme, or the suite theme chosen in ThemeCraft) changes only the colours.
 //!
 //! The launcher draws sentence-case Figtree buttons on raised control surfaces. Widgets read the
 //! [`Skin`] from their [`Tokens`] (`t.skin()`), so type and button style stay in one place. Sizes
