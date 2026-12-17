@@ -126,8 +126,8 @@ pub struct Settings {
     pub sort: SortKey,
     pub sort_descending: bool,
     pub theme: ThemeChoice,
-    /// The colour palette, drawn in the appearance `theme` picks.
-    pub palette: crate::theme::Palette,
+    /// Where the colours come from: the suite theme (ThemeCraft), or one of the launcher's own.
+    pub theme_source: crate::theme_suite::ThemeSource,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -382,7 +382,7 @@ impl Default for Settings {
             sort: SortKey::Suite,
             sort_descending: false,
             theme: ThemeChoice::System,
-            palette: crate::theme::Palette::ArtCraft,
+            theme_source: crate::theme_suite::ThemeSource::Suite,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,

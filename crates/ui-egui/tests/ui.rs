@@ -7705,11 +7705,11 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance offers the built-in palettes (ArtCraft, Legacy) without the flag, and hides the
-    // ThemeCraft "Open Extensions" button.
+    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag, and hides
+    // the ThemeCraft "Open Extensions" button.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the built-in palettes need no flag");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the Theme picker needs no flag");
     assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
 }
 
@@ -8771,7 +8771,7 @@ fn appearance_controls_never_cover_their_rows_text() {
     open_settings_category(&mut h, "Appearance");
     // The help under each row's name, the widest part of the row's text, page by page.
     let pages: [(&str, &[&str]); 2] = [
-        ("Theme", &["Follow the system or choose a mode.", "Launcher color palette."]),
+        ("Theme", &["Follow the system or choose a mode.", "Match suite follows the theme chosen in ThemeCraft."]),
         (
             "Layout",
             &[

@@ -13,7 +13,8 @@ use crate::brand::LogoStyle;
 use crate::settings::IconSize;
 use crate::settings_dialog::{context_card, setting_row};
 use crate::settings_general::{card_scroll, fill_height, row_divider, rows_card, switch_row};
-use crate::theme::{Palette, ThemeChoice, Tokens};
+use crate::theme::{ThemeChoice, Tokens};
+use crate::theme_suite::ThemeSource;
 use crate::widgets::{self, Cell, Kind};
 
 /// The height of one app icon row.
@@ -128,11 +129,11 @@ impl LauncherUi {
             setting_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
                 widgets::cells_filled(ui, &mut theme_choice, &modes, &[crate::settings_dialog::choice(ui, THIRD); 3]);
             });
-            setting_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, label| {
-                let palette = &mut self.settings.palette;
-                crate::settings_dialog::picker(ui, "appearance-theme", palette.label(), PICKER_W, label, |ui| {
-                    for choice in Palette::ALL {
-                        ui.selectable_value(palette, choice, choice.label());
+            setting_row(ui, tl!("Theme"), tl!("Match suite follows the theme chosen in ThemeCraft."), |ui, label| {
+                let source = &mut self.settings.theme_source;
+                crate::settings_dialog::picker(ui, "appearance-theme", source.label(), PICKER_W, label, |ui| {
+                    for choice in ThemeSource::ALL {
+                        ui.selectable_value(source, choice, choice.label());
                     }
                 });
             });
@@ -415,7 +416,11 @@ impl LauncherUi {
         });
         context_card(ui, "ThemeCraft", 0.0, |ui| {
             let t = Tokens::get(ui.ctx());
-            ui.label(self.settings.palette.label());
+            // The theme shown in this mode (not `t.dark`: a light-only theme shows its light colours
+            // in the dark mode). Its name is the author's, not translated.
+            let [light, dark] = &self.suite.look().themes;
+            let shown = if ui.ctx().theme() == egui::Theme::Dark { dark } else { light };
+            ui.label(shown.as_ref().map_or_else(|| self.settings.theme_source.label().to_owned(), |theme| theme.name.clone()));
             ui.horizontal(|ui| {
                 for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {
                     let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());

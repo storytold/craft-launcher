@@ -129,6 +129,20 @@ mod tests {
         assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
     }
 
+    /// A Theme choice a newer launcher saved reads as Match suite, with every other setting kept.
+    #[test]
+    fn an_unknown_theme_source_keeps_the_other_saved_settings() {
+        let dir = Scratch::new("settings-future-theme");
+        let settings = Settings { notify: false, language: "fr".into(), ..Settings::default() };
+        save(&dir.file(), "settings", &settings).unwrap();
+        let mut file = RonFile::read(&dir.file());
+        let value = file.0.get_mut("settings").unwrap();
+        assert!(value.contains("theme_source:Suite"), "{value}");
+        *value = value.replace("theme_source:Suite", "theme_source:FutureSource");
+        file.write(&dir.file()).unwrap();
+        assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
+    }
+
     #[test]
     fn saving_keeps_what_eframe_stored() {
         let dir = Scratch::new("settings-keeps-window");
