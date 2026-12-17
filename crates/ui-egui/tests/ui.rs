@@ -1915,6 +1915,19 @@ fn wide_table_keeps_update_open_and_menu_in_the_row() {
     assert_eq!(launches_and_installs(&sent, "photocraft"), (1, 0));
 }
 
+#[test]
+/// An app not installed shows its latest release under the table's Version heading (#2039).
+fn wide_table_shows_the_latest_version_of_an_app_not_installed() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(8);
+    let column = h.get_by_label("Version").rect().left()..h.get_all_by_label("Actions").next().unwrap().rect().left();
+    let row = h.get_by_label("VectorCraft details").rect();
+    let version = h.get_all_by_label("0.7.0").map(|n| n.rect()).find(|r| row.y_range().contains(r.center().y));
+    let version = version.expect("VectorCraft's row shows its latest version");
+    assert!(column.contains(&version.center().x), "under Version: {version:?} {column:?}");
+}
+
 fn unavailable_community_apps(view: ViewMode) -> Harness<'static, Option<LauncherUi>> {
     let mut ev = events();
     for id in ["mailcraft", "notecraft"] {
@@ -3296,8 +3309,11 @@ fn every_table_column_sorts_both_ways() {
     h.get_by_label("Version").click();
     h.run_steps(4);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..4], ["wordcraft", "lightcraft", "photocraft", "effectcraft"]);
-    h.get_by_label("0.4.0");
-    h.get_by_label("0.3.0");
+    // Apps not installed show their latest release too, so find the installed version in its own row.
+    for (app, version) in [("LightCraft", "0.4.0"), ("WordCraft", "0.3.0")] {
+        let row = h.get_by_label(&format!("{app} details")).rect();
+        assert!(h.get_all_by_label(version).any(|n| row.y_range().contains(n.rect().center().y)), "{app} shows {version}");
+    }
     h.get_by_label("0.4.1 → 0.5.0");
     h.get_by_label("0.5.0 → 0.6.0");
     h.state_mut().as_mut().unwrap().settings.pin_app("vectorcraft");
