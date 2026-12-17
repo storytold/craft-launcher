@@ -333,6 +333,7 @@ filter	Installed	დაინსტალირებული
 @msg	Couldn't open {name}: {e}	{name} ვერ გაიხსნა: {e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher-ის ფანჯარა ვერ გაეშვა {backend}-ზე: {e}
 @msg	Download cancelled	ჩამოტვირთვა გაუქმდა
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	ჩამოტვირთვა შეჩერდა, რადგან კავშირი გამუდმებით წყდება. დააჭირეთ „გაგრძელებას“, რომ ჩამოტვირთვა იქიდან გაგრძელდეს, სადაც შეჩერდა.
 @msg	{name} updated to {version}	{name} განახლდა ვერსიამდე {version}
 @msg	{name} installed: {version}	{name} დაინსტალირდა: {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} განახლდა ვერსიამდე {version} (ეს გამოშვება საკონტროლო ჯამს არ აქვეყნებს, ამიტომ მხოლოდ ზომა შემოწმდა)

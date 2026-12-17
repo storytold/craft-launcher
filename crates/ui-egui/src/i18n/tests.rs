@@ -718,6 +718,16 @@ fn complete_catalogs_translate_package_formats() {
     }
 }
 
+/// The backend ends a download the connection keeps dropping with an English message that is
+/// translated only where it is shown, so the scan for UI literals never sees it (#577).
+#[test]
+fn complete_catalogs_translate_the_connection_pause() {
+    let english = artcraft_launcher_core::protocol::PAUSED_BY_CONNECTION;
+    for lang in Lang::all().filter(|l| l.complete_menus()) {
+        assert_ne!(message(lang, english), english, "{} shows the connection pause in English", lang.code());
+    }
+}
+
 /// The Settings picker lists English first, then every other language by its own name with accents
 /// folded (Bosanski under B, Čeština under C), Latin names before Cyrillic and Cyrillic before CJK.
 #[test]

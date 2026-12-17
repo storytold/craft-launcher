@@ -278,6 +278,7 @@ filter	Installed	Instalirano
 @plural	{n} day ago|{n} days ago	prije {n} dan|prije {n} dana|prije {n} dana
 @msg	Couldn't open {name}: {e}	Nije moguće otvoriti {name}: {e}
 @msg	Download cancelled	Preuzimanje otkazano
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	Preuzimanje je pauzirano jer se veza stalno prekida. Pritisnite „Nastavi“ da nastavite tamo gdje je stalo.
 @msg	{name} updated to {version}	{name} je ažuriran na {version}
 @msg	{name} installed: {version}	{name} je instaliran: {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} je ažuriran na {version} (ovo izdanje ne objavljuje kontrolni zbir, pa je provjerena samo veličina)
