@@ -2103,6 +2103,10 @@ fn run_nightly_install(
             Err("The selected Developer Build changed or is no longer current. Refresh before installing.".to_owned())
         }
     };
+    let mut tracking = local_mirror()
+        .is_none()
+        .then(|| crate::catalog_downloads::Attempt::for_signed_release(paths, app, verified.release(), &artifact.asset))
+        .flatten();
     let result = install::install_nightly_at(
         (&verified, &artifact),
         (existing.as_ref(), previous.as_ref()),
@@ -2110,6 +2114,7 @@ fn run_nightly_install(
         Some(&mut commit_record),
         &lease,
         &still_selected,
+        tracking.as_mut(),
     );
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
@@ -2117,6 +2122,9 @@ fn run_nightly_install(
     let record = result?;
     if record.is_none() || !committed {
         return Err("The nightly transaction did not commit its private record.".into());
+    }
+    if let Some(attempt) = tracking {
+        attempt.installed(job.http);
     }
     Ok(installed_text(app, existing.is_some(), verified.release()))
 }
@@ -2369,20 +2377,24 @@ fn run_install(
         place,
         put_back: None,
     };
+    let mut tracking =
+        local_mirror().is_none().then(|| crate::catalog_downloads::Attempt::for_signed_release(paths, app, &release, &asset)).flatten();
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
-        Ok(new_record) => new_record,
-        Err(e) => {
-            // A failed Windows Installer downgrade that put `previous` back reports which
-            // registration that package is in now; only then is a release recorded for it.
-            if let Some(put_back) = job.put_back.take()
-                && let Some(previous) = previous.as_ref()
-            {
-                remember_put_back(app, shared, paths, previous, &put_back);
+    let new_record =
+        match install::install_at_with_tracking(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record), tracking.as_mut())
+        {
+            Ok(new_record) => new_record,
+            Err(e) => {
+                // A failed Windows Installer downgrade that put `previous` back reports which
+                // registration that package is in now; only then is a release recorded for it.
+                if let Some(put_back) = job.put_back.take()
+                    && let Some(previous) = previous.as_ref()
+                {
+                    remember_put_back(app, shared, paths, previous, &put_back);
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
-    };
+        };
     // Windows Installer keeps only the numbers of the version: remember which release this was.
     let released =
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
@@ -2405,6 +2417,9 @@ fn run_install(
         {
             log::warn!("couldn't save the install record: {e}");
         }
+    }
+    if let Some(attempt) = tracking {
+        attempt.installed(http);
     }
     Ok(installed_text(app, existing.is_some(), &release))
 }
@@ -3311,6 +3326,18 @@ struct SignedFeedCache {
     signature: String,
 }
 
+impl SignedFeedCache {
+    fn parse(&self) -> Option<Feed> {
+        Feed::parse_signed_catalog(self.catalog.as_bytes(), self.signature.as_bytes()).ok()
+    }
+}
+
+/// Reverify the saved catalog before enrolling a managed download.
+pub(crate) fn load_signed_feed(paths: &Paths) -> Option<Feed> {
+    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
+    serde_json::from_str::<SignedFeedCache>(&body).ok()?.parse()
+}
+
 /// Fetch and verify both parts of a signed feed using the caller's catalog transport.
 fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
     let sig_url = format!("{url}.sig");
@@ -3570,7 +3597,7 @@ fn mirror_chosen(app: &CraftApp, feed: Option<&Feed>, now: i64, track: &VersionT
 fn load_feed(paths: &Paths) -> Option<Feed> {
     let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
     if let Ok(signed) = serde_json::from_str::<SignedFeedCache>(&body) {
-        return Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok();
+        return signed.parse();
     }
     Feed::parse(&body)
 }
@@ -5291,6 +5318,50 @@ prerelease = true
         shared.reusing_forced.store(true, Ordering::SeqCst);
         let (latest, _, _) = latest_for(photo, Some(&feed()), LOADED, &Saved, &shared, false, false, NOW);
         assert!(matches!(latest, Some(LatestRelease::Found(ref r)) if r.tag == "v0.7.0"), "{latest:?}");
+    }
+
+    /// A whole check, not only `latest_for`, looks past the signed catalog saved on disk when the
+    /// user pressed Refresh and GitHub names something newer (#91).
+    #[test]
+    fn a_forced_sweep_looks_past_the_saved_signed_catalog() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML};
+        struct Ahead(AtomicUsize);
+        impl ReleaseSource for Ahead {
+            fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let found = Release { tag: "v9999.0.0".into(), version: version::parse("9999.0.0"), ..Release::default() };
+                Answer { latest: LatestRelease::Found(found), source: Source::GitHubApi }
+            }
+            fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+            fn newest_tag(&self, _repo: &str) -> Option<String> {
+                Some("v9999.0.0".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG) };
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&saved).unwrap()).unwrap();
+        let feed = load_signed_feed(&paths).unwrap();
+        let now = feed.last_fetched.unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert!(matches!(feed.answer(app, now), FeedAnswer::Fresh(Some(_))), "the saved catalog vouches for a release");
+
+        let asked = |force| {
+            let github = Arc::new(Ahead(AtomicUsize::new(0)));
+            let source: Arc<dyn ReleaseSource> = github.clone();
+            let options = BackendOptions::default();
+            sweep(&Mutex::new(vec![app]), &None, Some(&feed), LOADED, &source, &Arc::new(shared()), &paths, (None, &options), force, now, None);
+            github.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(asked(false), 0, "an automatic check takes the fresh catalog's answer");
+        assert!(asked(true) > 0, "Refresh asks GitHub for the newer release");
     }
 
     /// Refresh looks past a feed that is behind GitHub (#91).

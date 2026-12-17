@@ -150,10 +150,10 @@
 	Cancel update	ביטול עדכון
 	Stop waiting; the update can be started again later	הפסקת המתנה; ניתן להתחיל את העדכון שוב מאוחר יותר
 	Download again	הורדה מחדש
-	Install cancelled	ההתקנה בוטלה
-	Install cancelled. The download is kept for the next try.	ההתקנה בוטלה. ההורדה נשמרת לניסיון הבא.
-	Update cancelled	העדכון בוטל
-	Uninstall cancelled	הסרת ההתקנה בוטלה
+	Install canceled	ההתקנה בוטלה
+	Install canceled. The download is kept for the next try.	ההתקנה בוטלה. ההורדה נשמרת לניסיון הבא.
+	Update canceled	העדכון בוטל
+	Uninstall canceled	הסרת ההתקנה בוטלה
 	Retry install	ניסיון התקנה חוזר
 	Retry update	ניסיון עדכון חוזר
 	Retry update to {version}	ניסיון עדכון חוזר לגרסה {version}
@@ -211,7 +211,7 @@ month	Dec	דצמ׳
 	Join the ArtCraft community on Discord	הצטרפות לקהילת ArtCraft ב-Discord
 	ArtCraft on {name}	ArtCraft ב-{name}
 	Couldn't open {name}: {e}	לא ניתן לפתוח את {name}: {e}
-	Download cancelled	ההורדה בוטלה
+	Download canceled	ההורדה בוטלה
 	Available to install	זמין להתקנה
 	Available	זמין
 	Installed · up to date	מותקן · מעודכן
@@ -564,7 +564,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך וי�
 	Icon size	גודל סמל
 	Installation	התקנה
 	Large	גדול
-	Launcher color palette.	ערכת הצבעים של המשגר.
 	Logo	לוגו
 	The ArtCraft logo in the header.	הלוגו של ArtCraft בסרגל העליון.
 	Wordmark	לוגו מילולי
@@ -599,7 +598,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	סטודיו לחיתוך וי�
 	View announcement	הצגת הודעה
 	What's Changed	מה השתנה
 	{count} downloads · {size}	{count} הורדות · {size}
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ מעבר   Enter פתיחה   Esc סגירה
 loopcraft	Pattern-based music workstation	תחנת עבודה מוזיקלית מבוססת תבניות
 notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי קנבס
 	AI connections	חיבורי AI
@@ -627,7 +625,7 @@ notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי ק
 	Next	הבא
 	Discover	גילוי
 	All fonts	כל הגופנים
-	Favourites	מועדפים
+	Favorites	מועדפים
 	Filters	מסננים
 	Search fonts	חיפוש גופנים
 	Make every pixel yours	התאמה אישית של כל פיקסל
@@ -910,3 +908,12 @@ notecraft	Notes, notebooks and canvas pages	הערות, מחברות ודפי ק
 	Themes	ערכות נושא
 	Show	הצגה
 	Hide	הסתרה
+	Loading…	טעינה…
+	Results: {count}	תוצאות: {count}
+	Match suite follows the theme chosen in ThemeCraft.	התאמה לחבילה עוקבת אחר ערכת הנושא שנבחרה ב-ThemeCraft.
+	Group apps not installed	קיבוץ יישומים שאינם מותקנים
+	Lists apps you have not installed in their own section at the bottom of Apps.	הצגת יישומים שאינם מותקנים במקטע נפרד בתחתית דף היישומים.
+	Layout	פריסה
+	App icons	סמלי יישומים
+	Legacy	עיצוב קודם
+	Match suite	התאמה לחבילה

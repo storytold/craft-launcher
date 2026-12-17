@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-native",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-core"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-helper"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "artcraft-launcher-native",
  "log",
@@ -360,14 +360,14 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-mcp"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "craft-ai-mcp",
 ]
 
 [[package]]
 name = "artcraft-launcher-native"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "artcraft-launcher-core",
  "craft-ai-agents",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-ui-egui"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-native",
@@ -407,6 +407,7 @@ dependencies = [
  "craft-host",
  "craft-i18n",
  "craft-theme",
+ "craft-theme-store",
  "craft-ui",
  "craft-window",
  "egui",
@@ -426,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-web"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-ui-egui",
@@ -1531,6 +1532,18 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+]
+
+[[package]]
+name = "craft-theme-store"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=d0ea46b9fdd364de1115451629550eed2e03afcd#d0ea46b9fdd364de1115451629550eed2e03afcd"
+dependencies = [
+ "craft-atomic",
+ "craft-theme",
+ "dirs 7.0.0",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -7946,7 +7959,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.20.7"
+version = "0.21.1"
 dependencies = [
  "image",
  "jiff",
