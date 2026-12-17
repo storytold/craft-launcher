@@ -966,3 +966,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Show	Показати
 	Hide	Сховати
 	Legacy	Застаріле
+
+# Font browser filters
+	Continuous weight and optical axes	Неперервна вага та оптичні осі
+	Size	Розмір
+	Variable	Варіативний
+	Variable fonts only	Лише варіативні шрифти
+	{size} pt	{size} пт
