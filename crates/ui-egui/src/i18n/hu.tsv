@@ -165,10 +165,10 @@
 	Cancel update	Frissítés megszakítása
 	Stop waiting; the update can be started again later	Megszakítja a várakozást. A frissítést később újra elindíthatod.
 	Download again	Újbóli letöltés
-	Install cancelled	Telepítés megszakítva
-	Install cancelled. The download is kept for the next try.	Telepítés megszakítva. A letöltött fájl megmarad a következő próbálkozáshoz.
-	Update cancelled	Frissítés megszakítva
-	Uninstall cancelled	Eltávolítás megszakítva
+	Install canceled	Telepítés megszakítva
+	Install canceled. The download is kept for the next try.	Telepítés megszakítva. A letöltött fájl megmarad a következő próbálkozáshoz.
+	Update canceled	Frissítés megszakítva
+	Uninstall canceled	Eltávolítás megszakítva
 	Retry install	Telepítés újrapróbálása
 	Retry update	Frissítés újrapróbálása
 	Retry update to {version}	Frissítés újrapróbálása: {version}
@@ -234,7 +234,7 @@ month	Dec	dec.
 	Join the ArtCraft community on Discord	Csatlakozz az ArtCraft közösségéhez a Discordon
 	ArtCraft on {name}	ArtCraft – {name}
 	Couldn't open {name}: {e}	{name} nem nyitható meg: {e}
-	Download cancelled	Letöltés megszakítva
+	Download canceled	Letöltés megszakítva
 	Available to install	Telepíthető
 	Available	Elérhető
 	Installed · up to date	Telepítve · naprakész
@@ -628,7 +628,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Discover	Felfedezés
 	View	Nézet
 	All fonts	Összes betűtípus
-	Favourites	Kedvencek
+	Favorites	Kedvencek
 	Filters	Szűrők
 	Search fonts	Betűtípusok keresése
 	Preview	Előnézet
@@ -639,6 +639,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Publisher	Kiadó
 	Actions	Műveletek
 	Search apps, fonts, extensions	Alkalmazások, betűtípusok és bővítmények keresése
+	Loading…	Betöltés…
+	Results: {count}	Találatok: {count}
 	About this app	Az alkalmazásról
 	Installation	Telepítés
 	Top rated	Legjobbra értékelt
@@ -662,7 +664,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	{count} downloads · {size}	{count} letöltés · {size}
 	All categories	Minden kategória
 	Close matches for “{query}”	Hasonló találatok erre: „{query}”
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mozgás   Enter Megnyitás   Esc Bezárás
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -771,6 +772,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -968,3 +973,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy

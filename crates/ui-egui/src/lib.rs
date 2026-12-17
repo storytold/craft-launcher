@@ -59,6 +59,7 @@ mod notes;
 mod notes_inline;
 mod page_parts;
 pub mod perf;
+mod search_scope;
 pub mod settings;
 mod settings_advanced;
 mod settings_agents;
@@ -70,11 +71,16 @@ mod settings_extensions;
 #[cfg(not(target_arch = "wasm32"))]
 mod settings_fonts;
 mod settings_general;
+mod settings_nav;
 mod settings_storage;
 mod settings_updates;
 mod sheet;
+pub mod skin;
 mod table;
 pub mod theme;
+mod theme_faces;
+mod theme_fonts;
+mod theme_legacy;
 mod toggle;
 #[cfg(not(target_arch = "wasm32"))]
 mod ui_fonts;

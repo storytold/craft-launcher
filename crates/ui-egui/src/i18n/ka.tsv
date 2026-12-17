@@ -161,10 +161,10 @@
 	Cancel update	განახლების გაუქმება
 	Stop waiting; the update can be started again later	ლოდინის შეწყვეტა; განახლების დაწყება მოგვიანებითაც შეიძლება
 	Download again	ხელახლა ჩამოტვირთვა
-	Install cancelled	ინსტალაცია გაუქმდა
-	Install cancelled. The download is kept for the next try.	ინსტალაცია გაუქმდა. ჩამოტვირთული ფაილი შემდეგი ცდისთვის შენახულია.
-	Update cancelled	განახლება გაუქმდა
-	Uninstall cancelled	დეინსტალაცია გაუქმდა
+	Install canceled	ინსტალაცია გაუქმდა
+	Install canceled. The download is kept for the next try.	ინსტალაცია გაუქმდა. ჩამოტვირთული ფაილი შემდეგი ცდისთვის შენახულია.
+	Update canceled	განახლება გაუქმდა
+	Uninstall canceled	დეინსტალაცია გაუქმდა
 	Retry install	ინსტალაციის ხელახლა ცდა
 	Retry update	განახლების ხელახლა ცდა
 	Retry update to {version}	განახლების ხელახლა ცდა: {version}
@@ -238,7 +238,7 @@ month	Dec	დეკ
 	Join the ArtCraft community on Discord	შემოუერთდით ArtCraft-ის საზოგადოებას Discord-ზე
 	ArtCraft on {name}	ArtCraft {name}-ზე
 	Couldn't open {name}: {e}	{name} ვერ გაიხსნა: {e}
-	Download cancelled	ჩამოტვირთვა გაუქმდა
+	Download canceled	ჩამოტვირთვა გაუქმდა
 	Available to install	ხელმისაწვდომია
 	Available	ხელმისაწვდომია
 	Installed · up to date	დაინსტალირებულია · უახლესი ვერსია
@@ -627,7 +627,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Discover	აღმოჩენა
 	View	ხედი
 	All fonts	ყველა შრიფტი
-	Favourites	რჩეულები
+	Favorites	რჩეულები
 	Filters	ფილტრები
 	Search fonts	შრიფტების ძიება
 	Preview	წინასწარი ხედი
@@ -638,6 +638,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Publisher	გამომცემელი
 	Actions	მოქმედებები
 	Search apps, fonts, extensions	აპების, შრიფტებისა და გაფართოებების ძიება
+	Loading…	იტვირთება…
+	Results: {count}	შედეგები: {count}
 	About this app	ამ აპის შესახებ
 	Installation	ინსტალაცია
 	Top rated	მაღალი შეფასებით
@@ -661,7 +663,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	{count} downloads · {size}	{count} ჩამოტვირთვა · {size}
 	All categories	ყველა კატეგორია
 	Close matches for “{query}”	„{query}“ — მსგავსი შედეგები
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ გადატანა   Enter გახსნა   Esc დახურვა
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -770,6 +771,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -967,3 +972,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy

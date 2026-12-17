@@ -88,8 +88,9 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 }
 
 impl FontsTab {
-    pub fn search(&mut self, query: &str) -> Vec<(String, String)> {
-        self.grid.search(&self.catalog, &self.installer, query)
+    /// The `limit` best matches for `query` as (family, category).
+    pub fn search(&mut self, query: &str, limit: usize) -> Vec<(String, String)> {
+        self.grid.search(&self.catalog, &self.installer, query, limit)
     }
 
     /// The process's font catalog and the user's font store.
@@ -333,6 +334,16 @@ impl FontsTab {
         self.watch_catalog(ctx);
         self.consent = Some((true, 42.0));
         self.grid.seed_context_state_for_test();
+    }
+
+    /// The launcher installed a new font stack: preview faces register again.
+    pub(crate) fn fonts_replaced(&mut self) {
+        self.grid.fonts_replaced();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_preview_registrations_for_test(&self) -> bool {
+        self.grid.has_registrations_for_test()
     }
 
     #[cfg(test)]

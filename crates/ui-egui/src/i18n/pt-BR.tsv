@@ -153,10 +153,10 @@
 	Cancel update	Cancelar atualização
 	Stop waiting; the update can be started again later	Parar de aguardar; a atualização pode ser iniciada novamente depois
 	Download again	Baixar novamente
-	Install cancelled	Instalação cancelada
-	Install cancelled. The download is kept for the next try.	Instalação cancelada. O download foi mantido para a próxima tentativa.
-	Update cancelled	Atualização cancelada
-	Uninstall cancelled	Desinstalação cancelada
+	Install canceled	Instalação cancelada
+	Install canceled. The download is kept for the next try.	Instalação cancelada. O download foi mantido para a próxima tentativa.
+	Update canceled	Atualização cancelada
+	Uninstall canceled	Desinstalação cancelada
 	Retry install	Tentar instalar novamente
 	Retry update	Tentar atualizar novamente
 	Retry update to {version}	Tentar atualizar novamente para {version}
@@ -222,7 +222,7 @@ month	Dec	dez.
 	Join the ArtCraft community on Discord	Entre na comunidade ArtCraft no Discord
 	ArtCraft on {name}	ArtCraft no {name}
 	Couldn't open {name}: {e}	Não foi possível abrir {name}: {e}
-	Download cancelled	Download cancelado
+	Download canceled	Download cancelado
 	Available to install	Disponível para instalar
 	Available	Disponível
 	Installed · up to date	Instalado · atualizado
@@ -615,7 +615,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Discover	Descobrir
 	View	Visualização
 	All fonts	Todas as fontes
-	Favourites	Favoritas
+	Favorites	Favoritas
 	Filters	Filtros
 	Search fonts	Pesquisar fontes
 	Preview	Prévia
@@ -626,6 +626,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Publisher	Publicador
 	Actions	Ações
 	Search apps, fonts, extensions	Pesquisar aplicativos, fontes e extensões
+	Loading…	Carregando…
+	Results: {count}	Resultados: {count}
 	About this app	Sobre este aplicativo
 	Installation	Instalação
 	Top rated	Mais bem avaliadas
@@ -649,7 +651,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	{count} downloads · {size}	{count} downloads · {size}
 	All categories	Todas as categorias
 	Close matches for “{query}”	Resultados próximos a “{query}”
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Navegar   Enter Abrir   Esc Fechar
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -758,6 +759,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -955,3 +960,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy

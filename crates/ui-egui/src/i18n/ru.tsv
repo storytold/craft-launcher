@@ -163,10 +163,10 @@
 	Cancel update	Отменить обновление
 	Stop waiting; the update can be started again later	Не ждать; обновление можно будет запустить позже
 	Download again	Скачать заново
-	Install cancelled	Установка отменена
-	Install cancelled. The download is kept for the next try.	Установка отменена. Скачанный файл сохранён для следующей попытки.
-	Update cancelled	Обновление отменено
-	Uninstall cancelled	Удаление отменено
+	Install canceled	Установка отменена
+	Install canceled. The download is kept for the next try.	Установка отменена. Скачанный файл сохранён для следующей попытки.
+	Update canceled	Обновление отменено
+	Uninstall canceled	Удаление отменено
 	Retry install	Повторить установку
 	Retry update	Повторить обновление
 	Retry update to {version}	Повторить обновление до {version}
@@ -232,7 +232,7 @@ month	Dec	дек.
 	Join the ArtCraft community on Discord	Присоединиться к сообществу ArtCraft в Discord
 	ArtCraft on {name}	ArtCraft в {name}
 	Couldn't open {name}: {e}	Не удалось открыть {name}: {e}
-	Download cancelled	Скачивание отменено
+	Download canceled	Скачивание отменено
 	Available to install	Доступно для установки
 	Available	Доступно
 	Installed · up to date	Установлено · актуально
@@ -623,7 +623,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Discover	Обзор
 	View	Вид
 	All fonts	Все шрифты
-	Favourites	Избранное
+	Favorites	Избранное
 	Filters	Фильтры
 	Search fonts	Поиск шрифтов
 	Preview	Образец
@@ -634,6 +634,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Publisher	Издатель
 	Actions	Действия
 	Search apps, fonts, extensions	Поиск приложений, шрифтов и расширений
+	Loading…	Загрузка…
+	Results: {count}	Результаты: {count}
 	About this app	О приложении
 	Installation	Установка
 	Top rated	С высоким рейтингом
@@ -657,7 +659,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	{count} downloads · {size}	Загрузок: {count} · {size}
 	All categories	Все категории
 	Close matches for “{query}”	Похожие результаты для «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Выбор   Enter Открыть   Esc Закрыть
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -766,6 +767,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -963,3 +968,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy
