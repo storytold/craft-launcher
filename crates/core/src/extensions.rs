@@ -14,9 +14,15 @@ pub struct CatalogPage {
     pub items: Vec<Listing>,
     pub next_offset: Option<u32>,
     pub total: Option<usize>,
+    /// The featured listings that are not in `items`, as the featured list describes them
+    /// ([`CatalogPage::apply_featured`]). The launcher loads only the start of the catalog, and a
+    /// featured project can stand anywhere in it. They are kept apart so that `items` stays what
+    /// the catalog sent: its count and its offsets are what paging goes by.
+    #[serde(default)]
+    pub apart: Vec<Listing>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Listing {
     #[serde(flatten)]
     pub details: ListingDetails,
@@ -28,7 +34,7 @@ pub struct Listing {
     pub compatibility: Vec<Compatibility>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ListingDetails {
     pub kind: String,
@@ -82,7 +88,7 @@ pub struct ListingDetails {
 }
 
 /// One picture of a project's gallery on craft.ing.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Screenshot {
     pub url: Option<String>,
@@ -114,27 +120,56 @@ struct FeaturedItem {
     project: FeaturedProject,
 }
 
+/// The project an entry features. craft.ing describes it as its catalog would; an entry that does
+/// not read as a listing still names one, so it never costs the rest of the list.
 #[derive(Deserialize)]
-struct FeaturedProject {
-    public_id: String,
+#[serde(untagged)]
+enum FeaturedProject {
+    Listing(Box<Listing>),
+    Named { public_id: String },
+}
+
+impl FeaturedProject {
+    fn public_id(&self) -> Option<&str> {
+        match self {
+            Self::Listing(listing) => listing.details.public_id.as_deref(),
+            Self::Named { public_id } => Some(public_id),
+        }
+    }
 }
 
 impl CatalogPage {
     /// Marks the listings craft.ing features and gives each the cover its featured list names,
     /// when that is one the launcher may fetch; otherwise the listing keeps the cover it has.
-    /// Applying the list again changes nothing more, so it can be applied each time listings are
-    /// added.
+    /// A featured project that is not in `items` goes in `apart`, and leaves it once `items` has
+    /// it. Applying the list again changes nothing more, so it can be applied each time listings
+    /// are added.
     pub fn apply_featured(&mut self, featured: &Featured) {
+        self.apart.clear();
         for entry in &featured.items {
-            if let Some(listing) =
-                self.items.iter_mut().find(|listing| listing.details.public_id.as_deref() == Some(entry.project.public_id.as_str()))
+            let Some(id) = entry.project.public_id() else { continue };
+            let named = |listing: &Listing| listing.details.public_id.as_deref() == Some(id);
+            let listing = if let Some(held) = self.items.iter_mut().find(|listing| named(listing)) {
+                held
+            } else if let FeaturedProject::Listing(listing) = &entry.project
+                && !self.apart.iter().any(named)
             {
-                listing.details.featured = true;
-                if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named, true).is_some()) {
-                    listing.details.cover_url.clone_from(&entry.thumbnail_url);
-                }
+                self.apart.push(listing.as_ref().clone());
+                let Some(added) = self.apart.last_mut() else { continue };
+                added
+            } else {
+                continue;
+            };
+            listing.details.featured = true;
+            if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named, true).is_some()) {
+                listing.details.cover_url.clone_from(&entry.thumbnail_url);
             }
         }
+    }
+
+    /// Every listing held: the catalog's own, then the featured ones it has not reached.
+    pub fn listings(&self) -> impl Iterator<Item = &Listing> {
+        self.items.iter().chain(&self.apart)
     }
 }
 
@@ -158,13 +193,13 @@ pub fn thumbnail_ok(bytes: &[u8]) -> bool {
         && picture_size(bytes).is_some_and(|(width, height)| (1..=MAX_THUMBNAIL_SIDE).contains(&width) && (1..=MAX_THUMBNAIL_SIDE).contains(&height))
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Publisher {
     pub handle: String,
     pub display_name: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Compatibility {
     pub host: String,
 }
@@ -292,6 +327,37 @@ mod tests {
         }
         page.items[0].details.icon_url = Some("/api/v1/project-images/image_1".into());
         assert_eq!(page.items[0].thumbnail_url(), None, "only a cover may be a project image");
+    }
+
+    #[test]
+    fn a_featured_project_the_catalog_has_not_reached_is_held_apart_until_it_has() {
+        let listing = |id: &str| {
+            format!(r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"}}"#)
+        };
+        let page = |ids: &[&str]| -> CatalogPage {
+            let items: Vec<String> = ids.iter().map(|id| listing(id)).collect();
+            serde_json::from_str(&format!(r#"{{"items":[{}],"next_offset":1,"total":9}}"#, items.join(","))).unwrap()
+        };
+        let ids = |listings: &[Listing]| -> Vec<String> { listings.iter().map(|listing| listing.path_slug.clone()).collect() };
+        // "far" is featured twice, and "bare" has too little to show as a listing.
+        let far = format!(r#"{{"thumbnail_url":"/far.png","project":{}}}"#, listing("far"));
+        let featured =
+            Featured::parse(format!(r#"{{"items":[{far},{{"thumbnail_url":null,"project":{{"public_id":"bare"}}}},{far}]}}"#).as_bytes()).unwrap();
+        let mut held = page(&["near"]);
+        held.apply_featured(&featured);
+        held.apply_featured(&featured);
+        assert_eq!(
+            (ids(&held.items), ids(&held.apart)),
+            (vec!["near".to_owned()], vec!["far".to_owned()]),
+            "the catalog's own listings are untouched"
+        );
+        assert!(held.apart[0].details.featured && held.apart[0].cover_url().is_some());
+        // What the launcher saves is read back with it.
+        let mut saved: CatalogPage = serde_json::from_str(&serde_json::to_string(&held).unwrap()).unwrap();
+        assert_eq!(ids(&saved.apart), ["far"]);
+        saved.items.append(&mut page(&["far"]).items);
+        saved.apply_featured(&featured);
+        assert!(saved.apart.is_empty() && saved.items[1].details.featured, "once the catalog has it, it is held once");
     }
 
     #[test]

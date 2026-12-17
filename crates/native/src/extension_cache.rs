@@ -137,7 +137,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("launcher-extensions.json");
         let populated: CatalogPage = serde_json::from_str(PAGE).unwrap();
-        let empty = CatalogPage { items: Vec::new(), next_offset: None, total: Some(0) };
+        let empty = CatalogPage { items: Vec::new(), next_offset: None, total: Some(0), apart: Vec::new() };
         let saves = Saves::new();
         assert!(saves.submit(file.clone(), encode(&populated).unwrap()));
         assert!(!saves.submit(file.clone(), encode(&empty).unwrap()), "a second save does not start a second writer");

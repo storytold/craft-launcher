@@ -13,7 +13,7 @@
 //! a rail's View all sets a filter, and a card or a chart row opens the listing's details.
 use std::collections::{BTreeMap, BTreeSet};
 
-use artcraft_launcher_core::extensions::Listing;
+use artcraft_launcher_core::extensions::{CatalogPage, Listing};
 use egui::Ui;
 
 use super::thumbs::Thumbs;
@@ -47,9 +47,9 @@ fn top_rated<'a>(listings: impl Iterator<Item = &'a Listing>) -> Vec<&'a Listing
 }
 
 /// The listings for the featured stage, of `kind` when one is chosen: the ones craft.ing
-/// features, or without any the top rated one.
-pub(super) fn featured<'a>(items: &'a [Listing], kind: &str) -> Vec<&'a Listing> {
-    let of_kind = || items.iter().filter(|item| kind.is_empty() || kind.eq_ignore_ascii_case(&item.details.kind));
+/// features, wherever they stand in its catalog, or without any the top rated one.
+pub(super) fn featured<'a>(page: &'a CatalogPage, kind: &str) -> Vec<&'a Listing> {
+    let of_kind = || page.listings().filter(|item| kind.is_empty() || kind.eq_ignore_ascii_case(&item.details.kind));
     let mut stage: Vec<&Listing> = of_kind().filter(|item| item.details.featured).collect();
     if stage.is_empty() {
         stage.extend(top_rated(of_kind()).first());
