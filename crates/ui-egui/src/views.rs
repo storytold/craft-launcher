@@ -1752,8 +1752,7 @@ impl LauncherUi {
                                 };
                                 let status = entry.status(self.platform, self.caps.manage_apps);
                                 let action = self.primary_action(&entry, &status);
-                                let (card_size, size_tip) =
-                                    if status.is_installed() { (None, None) } else { self.card_size_and_tip(&entry, &action) };
+                                let (_, size_tip) = if status.is_installed() { (None, None) } else { self.card_size_and_tip(&entry, &action) };
                                 let regular = entry.job.is_none()
                                     && entry.paused.is_none()
                                     && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
@@ -1811,14 +1810,8 @@ impl LauncherUi {
                                             ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
                                         });
                                     }
-                                    row.col(|ui| {
-                                        // An app not installed shows its download size here.
-                                        if status.is_installed() {
-                                            self.table_version_cell(ui, &entry, &status, &t);
-                                        } else if let Some((size, tip)) = card_size {
-                                            ui.small(size).on_hover_text(tip);
-                                        }
-                                    });
+                                    // An app not installed shows its latest version; Install shows the download size on hover.
+                                    row.col(|ui| self.table_version_cell(ui, &entry, &status, &t));
                                     row.col(|ui| {
                                         ui.spacing_mut().item_spacing.x = 8.0;
                                         if regular {
