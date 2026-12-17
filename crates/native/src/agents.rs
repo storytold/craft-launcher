@@ -15,7 +15,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState};
 use serde_json::{Map, Value, json};
 
-use artcraft_launcher_core::CraftApp;
+#[cfg(target_os = "linux")]
+use artcraft_launcher_core::InstallSource;
+use artcraft_launcher_core::{CraftApp, Installed};
 
 /// The key our entry has in a client's `mcpServers`.
 pub use artcraft_launcher_core::mcp_config::SERVER_KEY;
@@ -34,6 +36,11 @@ pub fn mcp_dir() -> Option<PathBuf> {
 /// Whether agents are on: the app list exists in `dir`.
 pub fn enabled(dir: &Path) -> bool {
     craft_ai_agents::switched_on_in(dir)
+}
+
+/// Whether agents are on now: the feature flag allows them and the app list exists.
+pub fn agents_on() -> bool {
+    flag_on() && mcp_dir().is_some_and(|dir| enabled(&dir))
 }
 
 /// Write (or refresh) the app list in `dir`.
@@ -223,15 +230,27 @@ pub fn unregister(config: &Path, gateway: &Path) -> Result<(), String> {
 
 /// Every installed Craft app with a usable MCP command, in suite order.
 /// The backend supplies detection so tests can substitute their own installed copies.
-pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_core::Installed>) -> Vec<AppEntry> {
+///
+/// `extract` allows unpacking a launcher AppImage's CLI, which runs the image and can take up to
+/// a minute. Without it the app is still listed, with a CLI already unpacked from the same image or
+/// the path one will be unpacked to, so a caller that only shows the state while agents are off
+/// never runs an image.
+pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<Installed>, extract: bool) -> Vec<AppEntry> {
+    // Only AppImages are unpacked.
+    #[cfg(not(target_os = "linux"))]
+    let _ = extract;
     #[cfg(target_os = "linux")]
     let previous = mcp_dir().map(|dir| found_before(&dir)).unwrap_or_default();
+    // An AppImage keeps its CLI inside the image. Extract it once into the launcher's cache: the
+    // gateway starts on the host and needs a real executable path it can spawn.
+    #[cfg(target_os = "linux")]
+    let cli_cache = appimage_cli_cache();
     artcraft_launcher_core::SUITE
         .iter()
         .filter_map(|app| {
             let installed = detect(app)?;
             #[cfg(target_os = "linux")]
-            if installed.source == artcraft_launcher_core::InstallSource::Flatpak {
+            if installed.source == InstallSource::Flatpak {
                 // The MCP gateway starts on the host and needs an absolute host path.
                 if crate::process::in_sandbox() {
                     return None;
@@ -241,6 +260,15 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
+            #[cfg(target_os = "linux")]
+            if is_appimage_install(&installed) {
+                let cache = cli_cache.as_deref()?;
+                return if extract {
+                    appimage_entry(app, &installed, cache, extract_appimage_cli)
+                } else {
+                    appimage_entry(app, &installed, cache, listed_appimage_cli)
+                };
+            }
             native_entry(app, &installed.location)
         })
         .collect()
@@ -249,6 +277,136 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
 fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
     let command = cli_path_for(location, app).filter(|path| path.is_absolute())?;
     Some(AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
+}
+
+/// Where the CLIs unpacked from AppImages are kept, one folder per app.
+#[cfg(target_os = "linux")]
+fn appimage_cli_cache() -> Option<PathBuf> {
+    crate::paths::Paths::new().ok().map(|paths| paths.cache.join("mcp-cli"))
+}
+
+/// Removes the CLI unpacked from `app`'s AppImage once the launcher has removed the image: nothing
+/// should still be able to run a removed app through it. A missing folder is fine.
+#[cfg(target_os = "linux")]
+pub fn forget_appimage_cli(app: &CraftApp) {
+    let Some(slot) = appimage_cli_cache().map(|cache| cache.join(app.id)) else {
+        return;
+    };
+    if let Err(error) = std::fs::remove_dir_all(&slot)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("couldn't remove the CLI unpacked for {} at {} ({error})", app.id, slot.display());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn is_appimage_install(installed: &Installed) -> bool {
+    installed.source == InstallSource::AppImage
+        || (installed.source == InstallSource::Launcher
+            && Path::new(&installed.location).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("appimage")))
+}
+
+/// An AppImage has no CLI beside it: the CLI lives at `usr/bin/<stem>-cli` inside the image.
+/// `extract` supplies that path, so the registry names a binary the host can spawn, and tests can
+/// stand in for the AppImage runtime.
+#[cfg(target_os = "linux")]
+fn appimage_entry(
+    app: &CraftApp,
+    installed: &Installed,
+    cache: &Path,
+    extract: impl FnOnce(&CraftApp, &Path, &Path) -> Option<PathBuf>,
+) -> Option<AppEntry> {
+    // External AppImages need an explicit trust decision before they can be run.
+    if installed.source != InstallSource::Launcher {
+        return None;
+    }
+    // The gateway runs on the host; a sandbox can neither see the image nor the extracted CLI.
+    if crate::process::in_sandbox() {
+        return None;
+    }
+    // Keep one CLI per app. `extract_appimage_cli` refreshes it when the image stamp changes.
+    // Including the version here would leave a full old CLI behind after every update.
+    let slot = cache.join(app.id);
+    let command = extract(app, Path::new(&installed.location), &slot)?;
+    command.is_absolute().then(|| AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
+}
+
+/// Unpack the CLI from the image into `slot` once, and reuse it while the image is unchanged.
+#[cfg(target_os = "linux")]
+fn extract_appimage_cli(app: &CraftApp, image: &Path, slot: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    let stamp = image_stamp(image)?;
+    let marker = slot.join("source.txt");
+    if let Some(cached) = cached_cli(app, slot, &stamp) {
+        return Some(cached);
+    }
+
+    let temp = tempfile::tempdir().ok()?;
+    for stem in app.stems() {
+        let mut info = crate::process::command(image);
+        info.current_dir(temp.path()).arg("--appimage-extract").arg(format!("usr/bin/{stem}-cli"));
+        let program = image.to_str()?;
+        let unpacked = temp.path().join("squashfs-root/usr/bin").join(format!("{stem}-cli"));
+        if crate::process::run_command(info, program, Duration::from_secs(60)).is_err() || !runnable(&unpacked) {
+            continue;
+        }
+        let destination = slot.join(format!("{stem}-cli"));
+        let bytes = std::fs::read(&unpacked).ok()?;
+        std::fs::create_dir_all(slot).ok()?;
+        let mut staged = tempfile::NamedTempFile::new_in(slot).ok()?;
+        std::io::Write::write_all(&mut staged, &bytes).ok()?;
+        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o755)).ok()?;
+        staged.persist(&destination).ok()?;
+        if let Err(error) = crate::paths::write_atomic(&marker, format!("{stamp}\n{stem}").as_bytes()) {
+            log::warn!("couldn't cache AppImage source marker {} ({error})", marker.display());
+        }
+        return Some(destination);
+    }
+    log::warn!("no CLI inside {} for {}", image.display(), app.id);
+    None
+}
+
+/// The CLI listed while agents are off: the one already unpacked from this image, else where it
+/// will be unpacked once they are on. Only the app's name is shown then and no app list is written,
+/// so the app stays in App access without running its image.
+#[cfg(target_os = "linux")]
+fn listed_appimage_cli(app: &CraftApp, image: &Path, slot: &Path) -> Option<PathBuf> {
+    Some(cached_appimage_cli(app, image, slot).unwrap_or_else(|| slot.join(format!("{}-cli", app.id))))
+}
+
+/// The CLI already unpacked from `image` into `slot`, while the image is unchanged. Never runs
+/// the image.
+#[cfg(target_os = "linux")]
+fn cached_appimage_cli(app: &CraftApp, image: &Path, slot: &Path) -> Option<PathBuf> {
+    cached_cli(app, slot, &image_stamp(image)?)
+}
+
+/// The CLI in `slot`, if its marker records `stamp` and one of the app's stems.
+#[cfg(target_os = "linux")]
+fn cached_cli(app: &CraftApp, slot: &Path, stamp: &str) -> Option<PathBuf> {
+    let saved = std::fs::read_to_string(slot.join("source.txt")).ok()?;
+    let (saved_stamp, stem) = saved.trim().split_once('\n')?;
+    if saved_stamp != stamp || !app.stems().any(|candidate| candidate == stem) {
+        return None;
+    }
+    let cached = slot.join(format!("{stem}-cli"));
+    runnable(&cached).then_some(cached)
+}
+
+/// A change to the image (path, size or modification time) invalidates the extracted CLI.
+#[cfg(target_os = "linux")]
+fn image_stamp(image: &Path) -> Option<String> {
+    let meta = std::fs::metadata(image).ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}|{}|{}", image.display(), modified.as_nanos(), meta.len()))
+}
+
+#[cfg(target_os = "linux")]
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(target_os = "linux")]
@@ -441,7 +599,12 @@ fn lock() -> MutexGuard<'static, ()> {
 /// What Settings shows. While agents are on, the app list and the gateway copy are refreshed
 /// first, so an app installed (or a gateway updated) since then is used too; a failed refresh
 /// keeps the previous ones.
-pub fn state(services: &[AppEntry]) -> McpAgents {
+///
+/// `unpacked` says `services` was found with every AppImage CLI unpacked ([`installed_apps`]).
+/// Without it the list is only shown, never written: it can name a CLI that is not there yet.
+/// That happens when agents are turned on elsewhere (an app or the gateway) after the caller
+/// checked; the next refresh writes the list.
+pub fn state(services: &[AppEntry], unpacked: bool) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
     let (on, access) = {
@@ -451,7 +614,9 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
         if on && let Some(d) = &dir {
-            let _ = write_allowed(d, &access, services);
+            if unpacked {
+                let _ = write_allowed(d, &access, services);
+            }
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
             }
