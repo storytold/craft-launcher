@@ -76,6 +76,12 @@ licensed like those apps. Refresh them from the source path, never redraw them.
 | `assets/nightly-icons/craft-anything.png` | Craft Anything Pre-Release icon (same artwork on a darker background) | ArtCraft Team | Derived from Craft Anything's icon sources at the pinned commit in [`assets/nightly-icons/SOURCES.json`](assets/nightly-icons/SOURCES.json); only the background colour changes | **Not open source; not MIT or Apache-2.0.** Same terms as Craft Anything's icon above ([`docs/brand/LICENSE-brand.txt`](docs/brand/LICENSE-brand.txt)) |
 | `assets/nightly-icons/artcraft-launcher.png` | ArtCraft Launcher Pre-Release icon: the unchanged blue "A" mark on a navy backplate | ArtCraft Team | Derived from `assets/app-icon/artcraft-launcher.svg` at the pinned commit in [`assets/nightly-icons/SOURCES.json`](assets/nightly-icons/SOURCES.json) | **Not open source; not MIT or Apache-2.0.** ArtCraft trademark, [`docs/brand/LICENSE-brand.txt`](docs/brand/LICENSE-brand.txt) |
 
+## Generated font-name test fixture
+
+| Path | Title | Author | Source | License |
+|---|---|---|---|---|
+| `crates/ui-egui/src/font_grid/tests.rs` (`family_name_fixture`) | Metadata-only SFNT names for installation-status regressions | @derechopiano | Generated entirely in the test from family-name strings and an empty outline table; no font outlines or third-party font bytes copied | MIT OR Apache-2.0 |
+
 ## Documentation and README
 
 | Path | Title | Author | Source | License |
