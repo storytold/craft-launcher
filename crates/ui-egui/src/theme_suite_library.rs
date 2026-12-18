@@ -438,10 +438,12 @@ impl SuiteTheme {
         let Some(pending) = self.library.pending.clone() else { return };
         let request = pending.request();
         let snapshot = Arc::clone(self.client.snapshot());
+        // Pushed out of the snapshot by newer results before this refresh: the change may have
+        // been made all the same.
+        let lost = snapshot.result(request).is_none();
         let answer = match snapshot.result(request) {
             Some(Ok(output)) => Ok(output),
             Some(Err(error)) => Err(error.to_string()),
-            // Pushed out of the snapshot by newer results before this refresh.
             None if snapshot.results.first().is_some_and(|(first, _)| *first > request) => Err(t("The suite folder did not answer. Try again.")),
             None => return,
         };
@@ -481,6 +483,10 @@ impl SuiteTheme {
                 Ok(LibraryDone::Exported(id))
             }
             (Pending::Add(_) | Pending::Export(..), Ok(_)) => Err(t("The suite folder did not answer. Try again.")),
+            // The answer was lost, not the file: adding it again could make a second copy.
+            (Pending::Add(_), Err(_)) if lost => {
+                Err(t("The suite folder did not answer. The theme may be in your themes already: look before adding the file again."))
+            }
             (Pending::Rename(..), Err(error)) => Err(failed("The theme was not renamed: {error}", error)),
             (Pending::Delete(..), Err(error)) => Err(failed("The theme was not deleted: {error}", error)),
             (Pending::Add(_), Err(error)) => Err(failed("The theme was not added: {error}", error)),

@@ -9303,6 +9303,7 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     let at = top(&h, &tile);
     assert!(at > top(&h, "Your themes") && at < top(&h, "Installed themes"), "a theme made here is one of Your themes");
 
+    h.get_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.");
     press(&mut h, &format!("Export · {name}"));
     let bytes = {
         let files = files.borrow();
@@ -9316,6 +9317,11 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     press(&mut h, &format!("Delete · {name}"));
     press(&mut h, &format!("Delete · {name}"));
     assert!(h.query_by_label(&tile).is_none(), "the theme was deleted");
+    // The keyboard was on the deleted theme's row: Customize of the row now shown has it.
+    let customize = h.get_all_by_label_contains("Customize · ").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    assert!(customize.accesskit_node().is_focused(), "the keyboard is not lost with the row");
+    // What an exported file leaves behind was in view under the row, and is gone with Export.
+    assert!(h.query_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.").is_none());
     assert!(h.state().as_ref().unwrap().settings.installed_themes.is_empty());
 
     // Its file added back: a theme under Installed, chosen, and listed as installed.

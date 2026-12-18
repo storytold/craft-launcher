@@ -65,6 +65,9 @@ impl LauncherUi {
             }
             self.stop_showing_theme(&id);
         }
+        // A theme added from a file and since deleted in another app is no longer installed.
+        let suite = &self.suite;
+        self.settings.installed_themes.retain(|id| !ThemeId::parse_user(id).is_ok_and(|id| suite.has_gone(&id)));
     }
 
     fn stop_showing_theme(&mut self, id: &ThemeId) {
@@ -101,13 +104,21 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let pick = self.theme_pick();
         let own = pick.own.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
-        let Some(theme) = own.and_then(|id| self.suite.own_themes().into_iter().find(|theme| theme.id == id)) else {
-            self.built_in_actions(ui, &t);
-            return;
-        };
-        if !self.suite.library_busy() {
+        let themes = self.suite.own_themes();
+        // A delete sent from this row marks its theme as leaving. Once the delete has taken the
+        // theme, the keyboard that was on its row goes to Customize of the row shown in its
+        // place. While the theme is still in the library, the mark goes without moving the
+        // keyboard when the delete was refused (nothing is on its way), or when the person chose
+        // another theme meanwhile: the keyboard stays where they put it.
+        let leaving = ui.data(|d| d.get_temp::<String>(leaving_id()));
+        let taken = leaving.as_deref().is_some_and(|id| !themes.iter().any(|theme| theme.id.as_str() == id));
+        if leaving.is_some() && (taken || leaving != pick.own || !self.suite.library_busy()) {
             ui.data_mut(|d| d.remove::<String>(leaving_id()));
         }
+        let Some(theme) = own.and_then(|id| themes.into_iter().find(|theme| theme.id == id)) else {
+            self.built_in_actions(ui, &t, taken);
+            return;
+        };
         // A rename or confirm left open on another theme closes.
         let mut open = ui.data(|d| d.get_temp::<Open>(open_id())).filter(|open| open_target(open) == theme.id.as_str());
         let busy = self.suite.library_busy() || self.suite.is_saving();
@@ -135,10 +146,15 @@ impl LauncherUi {
             }
             None => d.remove::<Open>(open_id()),
         });
+        if files {
+            // In view beside Export, not only on hover: what the file leaves behind.
+            crate::settings_dialog::note(ui, tl!("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher."));
+        }
     }
 
-    /// A built-in theme's row: its name, what Customize does with it, and Customize.
-    fn built_in_actions(&mut self, ui: &mut Ui, t: &Tokens) {
+    /// A built-in theme's row: its name, what Customize does with it, and Customize. `focus`: a
+    /// delete took the theme whose row had the keyboard, so Customize has it now.
+    fn built_in_actions(&mut self, ui: &mut Ui, t: &Tokens, focus: bool) {
         let name = self.theme_name_shown();
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_scaled(ui, ROW_H)), egui::Sense::hover());
         let mut line =
@@ -153,7 +169,7 @@ impl LauncherUi {
             // Named for the theme: the side menu has a Customize of its own.
             let label = format!("{} · {name}", tl!("Customize"));
             let customize = widgets::labelled_button(ui, tl!("Customize"), &label, Kind::Secondary, BUTTON_W);
-            if ui.data_mut(|d| d.remove_temp::<String>(leaving_id())).is_some() {
+            if focus {
                 customize.request_focus();
             }
             if customize.clicked() {
@@ -291,7 +307,8 @@ impl LauncherUi {
             if files {
                 let label = format!("{} · {}", tl!("Export"), theme.name);
                 let export = ui.add_enabled_ui(!busy, |ui| widgets::labelled_button(ui, tl!("Export"), &label, Kind::Secondary, BUTTON_W)).inner;
-                if export.on_hover_text(tl!("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.")).clicked() {
+                // What the file leaves behind is in the note under the row.
+                if export.clicked() {
                     done = Some(Done::Export);
                 }
             }
