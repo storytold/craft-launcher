@@ -312,7 +312,9 @@ impl Corners {
             Self::Rounded => (None, None),
         };
         let out = set_shape(theme, ShapeValue::Radius(radius))?;
-        set_shape(&out, ShapeValue::RadiusOffset(offset))
+        let out = set_shape(&out, ShapeValue::RadiusOffset(offset))?;
+        // A button radius of its own would keep buttons round under Square.
+        set_shape(&out, ShapeValue::ButtonRadius(None))
     }
 }
 
@@ -341,14 +343,17 @@ fn uniform_radius(set: &RadiusSet) -> Option<f32> {
 }
 
 /// Where the roundness slider stands for `theme`: the radius it set, or the control radius the
-/// theme's preset draws. `None` for square corners, which have no slider.
+/// theme's preset draws. `None` for square corners, which have no slider. Always a whole step
+/// inside [`ROUNDNESS`], so drawing the slider never moves a radius set elsewhere (in ThemeCraft)
+/// and starts a draft nobody asked for.
 pub fn roundness(theme: &ThemeDef) -> Option<f32> {
+    let on_slider = |radius: f32| radius.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round();
     let shape = drawn_shape(theme);
     if let Some(radius) = shape.and_then(|shape| shape.radius) {
-        return uniform_radius(&radius).or_else(|| (radius != square()).then_some(radius.control));
+        return uniform_radius(&radius).or_else(|| (radius != square()).then_some(radius.control)).map(on_slider);
     }
     let drawn = craft_theme::resolve(theme, standard(Mode::Dark), launcher().as_ref()).tokens.shape.radius.control;
-    Some(drawn.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()))
+    Some(on_slider(drawn))
 }
 
 /// `theme` with every element at one `radius` (clamped to [`ROUNDNESS`]), presets and the button

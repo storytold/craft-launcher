@@ -4,7 +4,8 @@
 //!
 //! Invariants: nothing is written before a rename's Save or a delete's second Delete. Opening a
 //! rename or a confirm moves the keyboard into it, and closing it moves the keyboard back to the
-//! button that opened it, so the keyboard never loses its place.
+//! button that opened it; when a delete takes the row away, the keyboard moves to the next row, or
+//! the one before the last. A row grows to hold every line of its delete question.
 
 use craft_theme::ThemeId;
 use egui::{RichText, Ui, vec2};
@@ -21,6 +22,8 @@ use crate::widgets::{self, Kind};
 const ROW_H: f32 = 56.0;
 /// The row buttons' widths.
 const BUTTON_W: f32 = 84.0;
+/// The space above and below a delete question that makes its row grow.
+const ASK_PAD: f32 = 8.0;
 
 /// What one row is doing, kept between frames: renaming (with the name typed so far) or asking
 /// whether to delete.
@@ -32,6 +35,26 @@ enum Open {
 
 fn open_id() -> egui::Id {
     egui::Id::unique("theme-library-open")
+}
+
+/// A delete on its way: the theme, and the row the keyboard moves to once that theme's row is gone.
+#[derive(Clone, Debug)]
+struct Leaving {
+    id: String,
+    next: Option<String>,
+}
+
+fn leaving_id() -> egui::Id {
+    egui::Id::unique("theme-library-leaving")
+}
+
+/// The row the keyboard moves to when `id`'s row goes: the one after it, or the one before the last.
+// shortcut: deleting the only theme leaves no row to move to, and the keyboard starts again from
+// the top of the page; give the empty list a control to land on if that proves a nuisance.
+fn row_after(themes: &[OwnTheme], id: &ThemeId) -> Option<String> {
+    let at = themes.iter().position(|theme| theme.id == *id)?;
+    let next = themes.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| themes.get(before)));
+    next.map(|theme| theme.id.as_str().to_owned())
 }
 
 impl LauncherUi {
@@ -59,6 +82,17 @@ impl LauncherUi {
             open = None;
         }
         let busy = self.suite.library_busy() || self.suite.is_saving();
+        // A deleted row took the keyboard's place with it: the next row has it from here. A
+        // refused delete left the row, and the keyboard on it.
+        if let Some(leaving) = ui.data(|d| d.get_temp::<Leaving>(leaving_id())) {
+            let gone = !themes.iter().any(|theme| theme.id.as_str() == leaving.id);
+            if gone && let Some(next) = &leaving.next {
+                give_focus(ui, next, Target::Rename);
+            }
+            if gone || !self.suite.library_busy() {
+                ui.data_mut(|d| d.remove::<Leaving>(leaving_id()));
+            }
+        }
         let mut action = None;
         rows_card(ui, |ui| {
             if themes.is_empty() {
@@ -76,7 +110,14 @@ impl LauncherUi {
             // A refusal shows in the notice line under the rows.
             let _shown_below = match done {
                 Done::Rename(name) => self.suite.rename(&id, &name),
-                Done::Delete => self.suite.delete(&id),
+                Done::Delete => {
+                    let sent = self.suite.delete(&id);
+                    if sent.is_ok() {
+                        let leaving = Leaving { id: id.as_str().to_owned(), next: row_after(&themes, &id) };
+                        ui.data_mut(|d| d.insert_temp(leaving_id(), leaving));
+                    }
+                    sent
+                }
             };
         }
         // Announced as it changes: the keyboard is on the row, not on this line.
@@ -103,10 +144,18 @@ impl LauncherUi {
     /// One theme: its name and where it shows, and Rename and Delete, or the rename field or the
     /// delete confirm when one is open. Returns what the person chose to do.
     fn library_row(&self, ui: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, t: &Tokens) -> Option<(ThemeId, Done)> {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_scaled(ui, ROW_H)), egui::Sense::hover());
+        let id = theme.id.as_str();
+        let room = (ui.available_width() - 2.0 * BUTTON_W - 24.0).max(80.0);
+        // An open delete question wraps in the room beside its buttons, and the row grows to hold
+        // every line, so a long name at a large text size never runs into the next row.
+        let ask = matches!(open.as_ref(), Some(Open::Delete { id: asked }) if asked == id).then(|| {
+            let text = crate::i18n::fmt(tl!("Delete {name} from every Craft app? This cannot be undone."), &[("name", &theme.name)]);
+            egui::WidgetText::from(RichText::new(text).color(t.ink)).into_galley(ui, Some(egui::TextWrapMode::Wrap), room, egui::TextStyle::Body)
+        });
+        let height = ask.as_ref().map_or(0.0, |ask| ask.size().y + 2.0 * ASK_PAD).max(row_scaled(ui, ROW_H));
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
         let mut line =
             ui.new_child(egui::UiBuilder::new().id_salt(theme.id.as_str()).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let id = theme.id.as_str();
         let mut done = None;
         match open.clone().filter(|o| open_target(o) == id) {
             Some(Open::Rename { mut name, .. }) => {
@@ -134,10 +183,10 @@ impl LauncherUi {
                 };
             }
             Some(Open::Delete { .. }) => {
-                let ask = crate::i18n::fmt(tl!("Delete {name} from every Craft app? This cannot be undone."), &[("name", &theme.name)]);
                 let mut close = line.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                let room = vec2((rect.width() - 2.0 * BUTTON_W - 24.0).max(80.0), rect.height());
-                line.allocate_ui(room, |ui| ui.add(egui::Label::new(RichText::new(ask).color(t.ink)).wrap()));
+                if let Some(ask) = ask {
+                    line.allocate_ui(vec2(room, rect.height()), |ui| ui.add(egui::Label::new(ask)));
+                }
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cancel = widgets::button(ui, tl!("Cancel"), Kind::Secondary, BUTTON_W);
                     take_focus(ui, id, Target::Cancel, &cancel);
