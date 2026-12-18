@@ -191,30 +191,21 @@ impl SuiteTheme {
     }
 
     /// The theme of a Use in all apps choice the suite has not answered yet, for the settings to
-    /// keep: a launcher that quits before the answer takes it up again with [`Self::resume`].
+    /// keep: a launcher that quits before the answer asks [`Self::took`] at its next start.
     pub fn handoff(&self) -> Option<&ThemeId> {
-        self.selecting.as_ref().map(|saved| &saved.id).or(self.resuming.as_ref())
+        self.selecting.as_ref().map(|saved| &saved.id)
     }
 
-    /// Takes up a Use in all apps choice of theme `id` that an earlier run sent and quit before
-    /// hearing the answer to. The suite's selection is that answer.
-    pub fn resume(&mut self, id: ThemeId) {
-        self.resuming = Some(id);
-    }
-
-    /// Settles a choice taken up from an earlier run, once the suite's selection is read. When it
-    /// shows the theme in both modes the suite took the choice, and the settings follow it as for
-    /// a save that just finished. Otherwise the choice was refused, or another app has chosen
-    /// since, and the settings stay as they are.
-    pub(super) fn settle_resume(&mut self) {
+    /// Whether the suite shows theme `id` in both modes: the answer to a Use in all apps choice
+    /// that an earlier run sent and quit before hearing. False when the choice was refused, or
+    /// another app has chosen since. `None` when the suite's selection could not be read, so
+    /// nothing is known: an unread selection is no one's choice and answers nothing.
+    pub fn took(&self, id: &ThemeId) -> Option<bool> {
         if !self.client.selection_read() {
-            return;
+            return None;
         }
-        let Some(id) = self.resuming.take() else { return };
         let chosen = &self.client.accepted().suite;
-        if chosen.theme_light.as_ref() == Some(&id) && chosen.theme_dark.as_ref() == Some(&id) {
-            self.unapplied = Some(Saved { id, scope: Scope::AllApps });
-        }
+        Some(chosen.theme_light.as_ref() == Some(id) && chosen.theme_dark.as_ref() == Some(id))
     }
 
     /// The stamp of the file an import wrote as `id`: what the next save of the draft replaces.

@@ -633,13 +633,19 @@ impl LauncherUi {
 
     /// Follows the suite theme this machine shares with the other Craft apps (ThemeCraft's "Use in
     /// All Apps"), in place of the in-memory suite the launcher starts with. `wake` asks for a frame
-    /// when the suite changes. A Use in all apps choice the last run quit before hearing the answer
-    /// to is taken up again here.
+    /// when the suite changes.
+    ///
+    /// A Use in all apps choice the last run quit before hearing the answer to is settled here,
+    /// from the selection the folder was opened with: the launcher follows the suite when the suite
+    /// shows that theme. It is settled once, before the first frame, so it cannot land on a theme
+    /// picked later. A selection that could not be read answers nothing, and the choice is dropped:
+    /// Match suite in the Theme picker makes it again.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_suite(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         self.suite.open(wake);
-        if let Some(id) = self.settings.suite_handoff.as_deref().and_then(|id| craft_theme::ThemeId::parse_user(id).ok()) {
-            self.suite.resume(id);
+        let unanswered = self.settings.suite_handoff.take().and_then(|id| craft_theme::ThemeId::parse_user(&id).ok());
+        if unanswered.is_some_and(|id| self.suite.took(&id) == Some(true)) {
+            self.settings.theme_source = crate::theme_suite::ThemeSource::Suite;
         }
     }
 

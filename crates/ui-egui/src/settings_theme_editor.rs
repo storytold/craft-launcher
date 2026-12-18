@@ -144,8 +144,8 @@ impl LauncherUi {
     /// The settings follow a finished save: Use in launcher shows the theme here only, Use in all
     /// apps follows the suite, which now shows it. They follow a finished delete too
     /// ([`Self::apply_deleted_theme`]). A Use in all apps choice the suite has not answered yet is
-    /// kept in the settings, so a launcher that quits before the answer takes it up at its next
-    /// start ([`Self::open_suite`]) and does not stay on the theme it had before.
+    /// kept in the settings until it is answered, so a launcher that quits before the answer takes
+    /// it up at its next start ([`Self::open_suite`]) and does not stay on the theme it had before.
     pub(crate) fn apply_saved_theme(&mut self) {
         self.apply_deleted_theme();
         if let Some(Saved { id, scope }) = self.suite.take_saved() {

@@ -288,9 +288,6 @@ pub struct SuiteTheme {
     /// A Use in all apps save whose theme is in the library and whose theme choice is on its way
     /// to the suite: the save is done when that is answered.
     selecting: Option<Saved>,
-    /// A Use in all apps choice an earlier run sent and quit before hearing the answer to
-    /// ([`Self::resume`]): settled from the suite's selection once that is read.
-    resuming: Option<ThemeId>,
     /// The last save's outcome, for the editor's notice.
     notice: Option<Result<Saved, String>>,
     /// A finished save the settings have not taken yet ([`Self::take_saved`]).
@@ -312,7 +309,6 @@ impl SuiteTheme {
             held: None,
             saving: None,
             selecting: None,
-            resuming: None,
             notice: None,
             unapplied: None,
             library: library::LibraryState::default(),
@@ -349,7 +345,6 @@ impl SuiteTheme {
             self.client.sync();
         }
         self.settle_selection();
-        self.settle_resume();
         self.settle_library();
         self.client.set_app_theme(wanted.own_theme().cloned().map(ThemePair::same));
         // While a Use in all apps choice is on its way the draft stays, loaded or not: a refusal
@@ -427,9 +422,9 @@ impl SuiteTheme {
     }
 
     /// True from [`Self::save`] until its answer arrives, and for Use in all apps until the suite
-    /// has answered the theme choice too, a choice taken up from an earlier run included.
+    /// has answered the theme choice too.
     pub fn is_saving(&self) -> bool {
-        self.saving.is_some() || self.selecting.is_some() || self.resuming.is_some()
+        self.saving.is_some() || self.selecting.is_some()
     }
 
     /// The last save's outcome: where the theme went, or why it was not saved.
