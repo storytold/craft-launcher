@@ -1,5 +1,5 @@
 //! Release notes: GitHub's generated Markdown, shown readably without a Markdown engine.
-//! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules);
+//! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules, tables);
 //! `notes_inline.rs` reads the marks inside a line (bold, code, links).
 
 use std::borrow::Cow;
@@ -14,6 +14,10 @@ pub(crate) enum Line<'a> {
     Heading(&'a str),
     /// A bullet: its text, and the pull request link GitHub appends (`… in https://…/pull/12`).
     Bullet(&'a str, Option<&'a str>),
+    /// A markdown table row: cells are the pipe-separated fields, with the header row first.
+    /// The separator row (`|---|---|`) is not a separate variant; it's identified by all cells
+    /// being `---` (or empty after trim) and skipped when rendering.
+    Table(Vec<&'a str>),
     Text(&'a str),
     /// A `> quoted` line, without its mark.
     Quote(&'a str),
@@ -24,6 +28,14 @@ pub(crate) enum Line<'a> {
     Blank,
 }
 
+/// Classifies a single Markdown line into a `Line` variant.
+///
+/// Handles headings (`#`), bullets (`*`/`-` with optional PR link), table rows (`|…|`),
+/// quotes (`>`), fenced code blocks, rules (`---`), and plain text. Interior empty
+/// table cells are preserved so column positions stay correct: `| A | | C |` yields
+/// `["A", "", "C"]`. Separator rows (`|---|`, `|:---|---:|`) are returned as
+/// `Line::Table` with dash-only cells; they are recognized by [`is_separator`] and
+/// skipped during rendering.
 pub(crate) fn classify(line: &str) -> Line<'_> {
     let l = line.trim();
     if l.is_empty() {
@@ -37,6 +49,15 @@ pub(crate) fn classify(line: &str) -> Line<'_> {
     }
     if let Some(h) = l.strip_prefix('#') {
         return Line::Heading(h.trim_start_matches('#').trim());
+    }
+    // Table row: starts and ends with '|', has at least two pipes (header or data).
+    if l.starts_with('|') && l.ends_with('|') && l.matches('|').count() >= 3 {
+        // Split by '|', drop first and last (empty fields from boundary pipes), trim each cell.
+        // Interior empty cells are preserved so column positions stay correct: "| A | | C |"
+        // must yield ["A", "", "C"], not ["A", "C"].
+        let parts: Vec<&str> = l.split('|').collect();
+        let cells: Vec<&str> = if parts.len() > 2 { parts[1..parts.len() - 1].iter().map(|c| c.trim()).collect() } else { Vec::new() };
+        return Line::Table(cells);
     }
     if let Some(b) = l.strip_prefix("* ").or_else(|| l.strip_prefix("- ")) {
         if let Some((text, url)) = b.rsplit_once(" in https://")
@@ -61,7 +82,7 @@ pub(crate) fn show_in_details(ui: &mut Ui, notes: &str) {
 }
 
 /// The notes at `scale` times their usual size (the notes dialog's own zoom).
-pub(crate) fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
+pub fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
     ui.scope(|ui| {
         for font in ui.style_mut().text_styles.values_mut() {
             font.size *= scale;
@@ -81,20 +102,21 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     let rows = rows(notes);
     let (changelog, mut lines): (Vec<Line<'_>>, Vec<Line<'_>>) =
         blocks(&rows).into_iter().filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
-    if has_section_heading && matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed")) {
+    if has_section_heading
+        && matches!(
+            lines.first(),
+            Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed") || title.eq_ignore_ascii_case("Whats Changed")
+        )
+    {
         lines.remove(0);
     }
-    let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
     let (head, rest) = lines.split_at(fold_at(&lines).unwrap_or(lines.len()));
-    for line in head {
-        draw(ui, line, &t, scale);
-    }
+    draw_lines(ui, head, &t, scale);
     if !rest.is_empty() {
-        let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &bullets.saturating_sub(SHOWN).to_string())]);
+        let hidden = rest.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
+        let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &hidden.to_string())]);
         egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).show(ui, |ui| {
-            for line in rest {
-                draw(ui, line, &t, scale);
-            }
+            draw_lines(ui, rest, &t, scale);
         });
     }
     for line in &changelog {
@@ -226,18 +248,80 @@ fn code_span_end(body: &str, ticks: usize) -> Option<usize> {
 }
 
 /// Where a long list folds: just before its (SHOWN + 1)th change. A short list is shown whole.
+/// Only bullets that appear after a "What's Changed" or "Whats Changed" heading are counted.
+/// A short list has SHOWN + 1 or fewer relevant bullets; a long list folds at the (SHOWN + 1)th.
 fn fold_at(lines: &[Line<'_>]) -> Option<usize> {
-    let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
+    // Find the index of the first "What's Changed" or "Whats Changed" heading (case-insensitive, any # level).
+    let whats_changed_idx = lines
+        .iter()
+        .position(|l| matches!(l, Line::Heading(h) if h.eq_ignore_ascii_case("What's Changed") || h.eq_ignore_ascii_case("Whats Changed")));
+    let start = whats_changed_idx.map_or(0, |i| i + 1);
+    let bullets = lines[start..].iter().filter(|l| matches!(l, Line::Bullet(..))).count();
     if bullets <= SHOWN + 1 {
         return None;
     }
-    lines.iter().enumerate().filter(|(_, l)| matches!(l, Line::Bullet(..))).nth(SHOWN).map(|(i, _)| i)
+    lines[start..].iter().enumerate().filter(|(_, l)| matches!(l, Line::Bullet(..))).nth(SHOWN).map(|(i, _)| start + i)
 }
 
 /// The address on a "**Full Changelog**: …" line, when it is a safe web link.
 fn full_changelog<'a>(line: &Line<'a>) -> Option<&'a str> {
     let Line::Text(text) = line else { return None };
     text.strip_prefix("**Full Changelog**: ").map(str::trim).filter(|url| artcraft_launcher_core::release::safe_web_link(url))
+}
+
+/// Draws `lines` in order, grouping every run of consecutive `Line::Table` rows so each
+/// run renders as one shared `Grid`. Each group gets its own grid ID, so separate tables
+/// do not share egui state (column widths, striping).
+fn draw_lines(ui: &mut Ui, lines: &[Line<'_>], t: &Tokens, scale: f32) {
+    let mut i = 0;
+    let mut group = 0;
+    while i < lines.len() {
+        if matches!(lines[i], Line::Table(_)) {
+            let mut end = i;
+            while end < lines.len() && matches!(lines[end], Line::Table(_)) {
+                end += 1;
+            }
+            draw_table(ui, &lines[i..end], t, scale, group);
+            group += 1;
+            i = end;
+        } else {
+            draw(ui, &lines[i], t, scale);
+            i += 1;
+        }
+    }
+}
+
+/// One table: every row in `rows` shares a single `Grid`, so `striped(true)` alternates across
+/// rows and the columns of one row line up with the ones of the next. A separator row
+/// (`|---|---|`) is not a row at all.
+fn draw_table(ui: &mut Ui, rows: &[Line<'_>], t: &Tokens, scale: f32, group: usize) {
+    if rows.iter().all(|line| matches!(line, Line::Table(cells) if is_separator(cells))) {
+        return;
+    }
+    ui.add_space(4.0);
+    egui::Grid::new(ui.scope_id().with(("notes-table", group))).striped(true).spacing([8.0 * scale, 2.0 * scale]).show(ui, |ui| {
+        for line in rows {
+            let Line::Table(cells) = line else { continue };
+            if is_separator(cells) {
+                continue;
+            }
+            for (i, cell) in cells.iter().enumerate() {
+                // Render cell content with inline markup via notes_inline
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let color = if i == 0 { t.ink } else { t.muted };
+                    crate::notes_inline::show(ui, cell, color, 12.0 * scale, t);
+                });
+            }
+            ui.end_row();
+        }
+    });
+}
+
+/// A separator row of a table: every cell is dashes, or empty, with the optional alignment
+/// colons a `:---` or `---:` column writes (like `| :--- | ---: |`).
+fn is_separator(cells: &[&str]) -> bool {
+    cells.iter().all(|c| c.trim_matches(|ch| ch == '-' || ch == ':').is_empty())
 }
 
 fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
@@ -262,6 +346,10 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
                     ui.hyperlink_to(RichText::new(short).size(12.0 * scale), url);
                 }
             });
+        }
+        Line::Table(_) => {
+            // Never reached from `draw_lines`: consecutive `Line::Table` rows are grouped and drawn
+            // together by `draw_table`, one shared `Grid`. Kept only to stay exhaustive.
         }
         Line::Text(text) => {
             ui.horizontal_wrapped(|ui| {
@@ -305,6 +393,10 @@ mod tests {
         assert_eq!(classify("- plain bullet"), Line::Bullet("plain bullet", None));
         assert_eq!(classify("   "), Line::Blank);
         assert_eq!(classify("hello"), Line::Text("hello"));
+        // Table rows
+        assert_eq!(classify("| Tool | Score |"), Line::Table(vec!["Tool", "Score"]));
+        assert_eq!(classify("|---|---|"), Line::Table(vec!["---", "---"]));
+        assert_eq!(classify("| a | 1 |"), Line::Table(vec!["a", "1"]));
     }
 
     #[test]
@@ -372,5 +464,85 @@ mod tests {
         let few: Vec<Line> = (0..7).map(|_| Line::Bullet("change", None)).collect();
         assert_eq!(fold_at(&few), None);
         assert_eq!(fold_at(&[]), None);
+    }
+
+    #[test]
+    fn fold_at_only_counts_bullets_after_whats_changed() {
+        // Bullets before "What's Changed" don't count toward SHOWN.
+        // SHOWN = 6, short list threshold = SHOWN + 1 = 7 bullets.
+        // 7 bullets after heading = short list, no fold.
+        let notes: Vec<Line> = vec![
+            Line::Bullet("pre-change 1", None),
+            Line::Bullet("pre-change 2", None),
+            Line::Bullet("pre-change 3", None),
+            Line::Bullet("pre-change 4", None),
+            Line::Bullet("pre-change 5", None),
+            Line::Heading("What's Changed"),
+            Line::Bullet("change 1", None),
+            Line::Bullet("change 2", None),
+            Line::Bullet("change 3", None),
+            Line::Bullet("change 4", None),
+            Line::Bullet("change 5", None),
+            Line::Bullet("change 6", None),
+            Line::Bullet("change 7", None),
+        ];
+        // 7 bullets after heading = short list (≤ SHOWN+1), no fold
+        assert_eq!(fold_at(&notes), None);
+        // 8 bullets after heading = long list, fold at 7th (index 13 = 5 pre + 1 heading + 7)
+        let long: Vec<Line> = vec![
+            Line::Bullet("pre-change 1", None),
+            Line::Bullet("pre-change 2", None),
+            Line::Bullet("pre-change 3", None),
+            Line::Bullet("pre-change 4", None),
+            Line::Bullet("pre-change 5", None),
+            Line::Heading("What's Changed"),
+            Line::Bullet("change 1", None),
+            Line::Bullet("change 2", None),
+            Line::Bullet("change 3", None),
+            Line::Bullet("change 4", None),
+            Line::Bullet("change 5", None),
+            Line::Bullet("change 6", None),
+            Line::Bullet("change 7", None),
+            Line::Bullet("change 8", None),
+        ];
+        assert_eq!(fold_at(&long), Some(12));
+        // Only 6 bullets after heading = no fold
+        let few: Vec<Line> = vec![
+            Line::Heading("What's Changed"),
+            Line::Bullet("c1", None),
+            Line::Bullet("c2", None),
+            Line::Bullet("c3", None),
+            Line::Bullet("c4", None),
+            Line::Bullet("c5", None),
+            Line::Bullet("c6", None),
+        ];
+        assert_eq!(fold_at(&few), None);
+        // No heading = counts from start (old behavior)
+        let no_heading: Vec<Line> = (0..8).map(|_| Line::Bullet("c", None)).collect();
+        // 8 bullets, no heading: nth(6) gives 7th bullet at index 6
+        assert_eq!(fold_at(&no_heading), Some(6));
+    }
+
+    #[test]
+    fn recognizes_whats_changed_without_apostrophe() {
+        let many: Vec<Line> = std::iter::once(Line::Heading("Whats Changed")).chain((0..10).map(|_| Line::Bullet("change", None))).collect();
+        assert_eq!(fold_at(&many), Some(7));
+        let few: Vec<Line> = std::iter::once(Line::Heading("WHATS CHANGED")).chain((0..7).map(|_| Line::Bullet("change", None))).collect();
+        assert_eq!(fold_at(&few), None);
+    }
+
+    #[test]
+    fn table_parsing_preserves_empty_cells_and_skips_alignment_separators() {
+        // Interior empty cells are kept so column positions stay correct.
+        assert_eq!(classify("| A | | C |"), Line::Table(vec!["A", "", "C"]));
+        assert_eq!(classify("|---|---|---|"), Line::Table(vec!["---", "---", "---"]));
+        assert_eq!(classify("| a | 1 |"), Line::Table(vec!["a", "1"]));
+        // A separator row with alignment colons is still classified as a table row, and
+        // `is_separator` (the helper `draw_table` uses to skip it) recognizes the colons.
+        assert_eq!(classify("| :--- | ---: |"), Line::Table(vec![":---", "---:"]));
+        assert!(is_separator(&[":---", "---:"]));
+        assert!(is_separator(&["---", "---"]));
+        assert!(is_separator(&["", ""]));
+        assert!(!is_separator(&["A", "1"]));
     }
 }
