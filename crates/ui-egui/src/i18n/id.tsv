@@ -1,0 +1,898 @@
+# Indonesian (id) catalog for ArtCraft Launcher.
+# Format: context<TAB>source<TAB>translation
+# Empty context = plain UI string (tl!, t).
+# @id = command-id keyed (tr_id).
+# @plural = plural forms: Indonesian uses one form for every count (like Japanese).
+# @msg = status/error message template (message, msg).
+# Other context = disambiguation for tr_ctx.
+#
+# Clean-room: written from the meaning of ArtCraft Launcher's English labels in neutral Indonesian,
+# using terms Indonesian users of creative software know.
+#
+# Coverage: the whole interface — every menu string and tl! literal (complete_menus = true).
+# Left in English on purpose: product name "ArtCraft Launcher" (and its "Launcher" tag), suite
+# name "Craft App Suite",
+# app names (PhotoCraft, LightCraft, FilmCraft, DesignCraft, VectorCraft, PdfCraft, EffectCraft,
+# WordCraft, DeckCraft, GridCraft, CADCraft, SoundCraft, FigCraft), "GitHub", "Discord".
+# Shortcut keys keep their key-cap names (Shift, Alt, Ctrl, Cmd, Esc).
+# Trailing "…" (U+2026) must be preserved. Placeholders must appear in translation.
+
+	Launcher	Launcher
+	Craft App Suite	Craft App Suite
+	by {name}	oleh {name}
+	Open Source Tools for Creatives, Makers, and Builders	Alat sumber terbuka untuk kreator, pembuat, dan pengembang
+	Settings	Pengaturan
+	Check for updates	Periksa pembaruan
+	Grid	Kisi
+	Table	Tabel
+	Show apps as cards	Tampilkan aplikasi sebagai kartu
+	Show apps as a table	Tampilkan aplikasi sebagai tabel
+	All	Semua
+	Updates	Pembaruan
+	Not installed	Belum diinstal
+	Search apps	Cari aplikasi
+	Sort	Urutkan
+	Suite order	Urutan suite
+	Name	Nama
+	Inspired by	Terinspirasi dari
+	Status	Status
+	Installed version	Versi terpasang
+	Latest version	Versi terbaru
+	Newest release	Rilis terbaru
+	Discord	Discord
+	GitHub	GitHub
+	Website	Situs web
+	Classic apps	Aplikasi klasik
+	New apps	Aplikasi baru
+	NEW	BARU
+	Install	Instal
+	Update to {v}	Perbarui ke {v}
+	Open	Buka
+	Open {version}	Buka {version}
+	Open {installed} without updating. {latest} stays available.	Buka {installed} tanpa memperbarui. {latest} tetap tersedia.
+	{latest} is out, but ArtCraft Launcher can't install it over this copy.	{latest} sudah rilis, tetapi ArtCraft Launcher tidak dapat memasangnya di atas salinan ini.
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher tidak dapat memasang versi {version} di atas salinan ini.
+	Download for {os}	Unduh untuk {os}
+	Download	Unduh
+	Coming soon	Segera hadir
+	Checking…	Memeriksa…
+	Not available	Tidak tersedia
+	Offline	Offline
+	Downloading {done} of {total}	Mengunduh {done} dari {total}
+	Downloading…	Mengunduh…
+	Reconnecting…	Menghubungkan ulang…
+	Verifying…	Memverifikasi…
+	Installing, then restarting…	Menginstal, lalu memulai ulang…
+	Installing…	Menginstal…
+	Removing…	Menghapus…
+	Pause download	Jeda unduhan
+	Cancel download	Batalkan unduhan
+	Resume download	Lanjutkan unduhan
+	Discard download	Buang unduhan
+	Release notes	Catatan rilis
+	Show in Finder	Tampilkan di Finder
+	Show in Explorer	Tampilkan di Explorer
+	Show in Files	Tampilkan di Berkas
+	Reinstall	Instal ulang
+	Add desktop shortcut	Tambah pintasan desktop
+	Uninstall…	Uninstal…
+	Launch options…	Opsi peluncuran…
+	{name} launch options	Opsi peluncuran {name}
+	Flags added each time the app is opened	Flag yang ditambahkan setiap kali aplikasi dibuka
+	Separate flags with spaces. Quote a value that has spaces in it.	Pisahkan flag dengan spasi. Kutip nilai yang berisi spasi.
+	A quote isn't closed.	Tanda kutip tidak ditutup.
+	{name} wasn't opened: a quote in its launch options isn't closed.	{name} tidak dibuka: tanda kutip di opsi peluncurannya tidak ditutup.
+	Save	Simpan
+	All releases	Semua rilis
+	ArtCraft Launcher {version} is available.	ArtCraft Launcher {version} tersedia.
+	Dismiss	Tutup
+	Update and restart	Perbarui dan mulai ulang
+	A new version is available. Would you like to relaunch with the updated version?	Versi baru tersedia. Mulai ulang dengan versi yang diperbarui?
+	A new version is available. Download it to replace this version?	Versi baru tersedia. Unduh untuk mengganti versi ini?
+	Later	Nanti
+	What's new	Yang baru
+	No notes were published with this release.	Tidak ada catatan yang diterbitkan dengan rilis ini.
+	Released {date}	Dirilis {date}
+	Open on GitHub	Buka di GitHub
+	Close	Tutup
+	ArtCraft Launcher {version}	ArtCraft Launcher {version}
+	Only when I ask	Hanya saat saya meminta
+	Automatically download and install updates	Unduh dan instal pembaruan secara otomatis
+	Ask for permission once when updating all apps	Minta izin sekali saat memperbarui semua aplikasi
+	Notify me when an installed app has an update	Beri tahu saya saat aplikasi terpasang punya pembaruan
+	Include pre-releases (betas and release candidates)	Sertakan pra-rilis (beta dan kandidat rilis)
+	Installing on Linux	Instalasi di Linux
+	Installing on Windows	Instalasi di Windows
+	Install new apps as	Instal aplikasi baru sebagai
+	System package (recommended)	Paket sistem (disarankan)
+	Updates always use the format an app was installed with.	Pembaruan selalu memakai format saat aplikasi diinstal.
+	Running in the background	Berjalan di latar belakang
+	Keep running in the tray when the window is closed	Tetap berjalan di baki saat jendela ditutup
+	Hide ArtCraft Launcher from the Dock while in the background	Sembunyikan ArtCraft Launcher dari Dock saat di latar belakang
+	ArtCraft Launcher is still running	ArtCraft Launcher masih berjalan
+	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	Ada di baki: buka atau keluar lewat ikon baki, atau matikan ini di pengaturan.
+	Show the window on the current desktop	Tampilkan jendela di desktop saat ini
+	Start ArtCraft Launcher when I log in	Jalankan ArtCraft Launcher saat saya masuk
+	Community	Komunitas
+	Questions, ideas and news from the ArtCraft team	Pertanyaan, ide, dan berita dari tim ArtCraft
+	Appearance	Tampilan
+	Quit ArtCraft Launcher	Keluar dari ArtCraft Launcher
+	Done	Selesai
+	Uninstall {name}?	Uninstal {name}?
+	The app will be moved to the Trash. Your documents and settings stay.	Aplikasi akan dipindahkan ke Tong Sampah. Dokumen dan pengaturan Anda tetap ada.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows akan menghapusnya seperti program terpasang lainnya. Dokumen dan pengaturan Anda tetap ada.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	Manajer paket sistem akan menghapusnya, dan mungkin meminta kata sandi. Dokumen dan pengaturan Anda tetap ada.
+	The app will be removed. Your documents and settings stay.	Aplikasi akan dihapus. Dokumen dan pengaturan Anda tetap ada.
+	Uninstall	Uninstal
+	Cancel	Batal
+	Checked {ago}	Diperiksa {ago}
+	just now	baru saja
+	yesterday	kemarin
+	{month} {day}, {year}	{day} {month} {year}
+	Automatically	Otomatis
+	Every Craft app	Setiap aplikasi Craft
+	Apps on this computer	Aplikasi di komputer ini
+	Installed apps with a newer version	Aplikasi terpasang dengan versi lebih baru
+	Apps you can install	Aplikasi yang bisa diinstal
+	Pin to top	Sematkan ke atas
+	Unpin	Lepas sematan
+	Pinned	Disematkan
+	Pin {name} to top	Sematkan {name} ke atas
+	Unpin {name}	Lepas sematan {name}
+	Reorder {name}	Urutkan ulang {name}
+	Move up	Pindah ke atas
+	Move down	Pindah ke bawah
+	Hide App	Sembunyikan aplikasi
+	Unhide App	Tampilkan aplikasi
+	Hidden Apps	Aplikasi tersembunyi
+	Apps you hid	Aplikasi yang Anda sembunyikan
+	Checked {ago} · using {sources}	Diperiksa {ago} · memakai {sources}
+	{a} and {b}	{a} dan {b}
+	Join the Discord	Gabung Discord
+	Learn more	Pelajari lebih lanjut
+	Minimize	Ciutkan
+	Maximize	Perbesar
+	Restore	Pulihkan
+	New	Baru
+	OK	OK
+	Open link	Buka tautan
+	Update	Perbarui
+	{name} icon	Ikon {name}
+	Loading ArtCraft Launcher…	Memuat ArtCraft Launcher…
+	Cancel update	Batalkan pembaruan
+	Stop waiting; the update can be started again later	Berhenti menunggu; pembaruan bisa dimulai lagi nanti
+	Download again	Unduh lagi
+	Install cancelled	Instalasi dibatalkan
+	Install cancelled. The download is kept for the next try.	Instalasi dibatalkan. Unduhan disimpan untuk percobaan berikutnya.
+	Update cancelled	Pembaruan dibatalkan
+	Uninstall cancelled	Uninstal dibatalkan
+	Retry install	Coba instal lagi
+	Retry update	Coba pembaruan lagi
+	Retry update to {version}	Coba perbarui lagi ke {version}
+	The download is still here. It's checked again, then installed.	Unduhan masih ada. Dicek lagi, lalu diinstal.
+	Waiting for another app…	Menunggu aplikasi lain…
+	Waiting for another download…	Menunggu unduhan lain…
+	Simultaneous downloads	Unduhan simultan
+	No limit	Tanpa batas
+	Downloads running together share your connection, so each one is slower.	Unduhan yang berjalan bersamaan berbagi koneksi Anda, jadi masing-masing lebih lambat.
+	Waiting for other installs…	Menunggu instalasi lain…
+	Installer (.msi)	Penginstal (.msi)
+	Portable (.zip)	Portable (.zip)
+	Disk image (.dmg)	Image disk (.dmg)
+	Debian package (.deb)	Paket Debian (.deb)
+	RPM package (.rpm)	Paket RPM (.rpm)
+	Arch package (.pkg.tar.zst)	Paket Arch (.pkg.tar.zst)
+	Flatpak bundle	Bundle Flatpak
+	Tarball (.tar.gz)	Tarball (.tar.gz)
+artcraft	AI image and video creation	Kreasi gambar dan video AI
+photocraft	Image editing	Edit gambar
+vectorcraft	Vector illustration	Ilustrasi vektor
+filmcraft	Video editing, color and sound	Edit video, warna, dan suara
+lightcraft	Photo library and raw development	Perpustakaan foto dan pengembangan RAW
+pdfcraft	Reading, organizing and protecting PDFs	Membaca, mengatur, dan melindungi PDF
+effectcraft	Motion graphics and visual effects	Motion graphics dan efek visual
+designcraft	Page layout and publishing	Tata letak halaman dan penerbitan
+wordcraft	Writing and document design	Menulis dan desain dokumen
+deckcraft	Presentations and slide shows	Presentasi dan slideshow
+gridcraft	Spreadsheets and data	Spreadsheet dan data
+craft-anything	Find out how any software works, then craft your own	Pelajari cara kerja perangkat lunak apa pun, lalu buat milik Anda sendiri
+solidcraft	Parametric 3D CAD	CAD 3D parametrik
+mailcraft	Mail, calendar and contacts	Email, kalender, dan kontak
+notecraft	Notes, notebooks and canvas pages	Catatan, notebook, dan halaman kanvas
+cadcraft	Computer-aided design and drafting	Desain dan drafting berbantuan komputer
+soundcraft	Recording, editing and mixing audio	Merekam, mengedit, dan mix audio
+loopcraft	Pattern-based music workstation	Workstation musik berbasis pola
+figcraft	Interface design and prototyping	Desain antarmuka dan prototipe
+month	Jan	Jan
+month	Feb	Feb
+month	Mar	Mar
+month	Apr	Apr
+month	May	Mei
+month	Jun	Jun
+month	Jul	Jul
+month	Aug	Agu
+month	Sep	Sep
+month	Oct	Okt
+month	Nov	Nov
+month	Dec	Des
+	Not checked yet	Belum diperiksa
+	Next GitHub check at {time}	Pemeriksaan GitHub berikutnya pada {time}
+	Next check at {time}	Pemeriksaan berikutnya pada {time}
+	Installing for {platform}	Menginstal untuk {platform}
+	Downloads for {platform}	Unduhan untuk {platform}
+	No downloads for this system	Tidak ada unduhan untuk sistem ini
+	Join the ArtCraft community on Discord	Gabung komunitas ArtCraft di Discord
+	ArtCraft on {name}	ArtCraft di {name}
+	Couldn't open {name}: {e}	Tidak dapat membuka {name}: {e}
+	Download cancelled	Unduhan dibatalkan
+	Available to install	Tersedia untuk diinstal
+	Available	Tersedia
+	Installed · up to date	Terpasang · terbaru
+	Update available	Pembaruan tersedia
+	Installed	Terpasang
+	installed	terpasang
+	Not available here	Tidak tersedia di sini
+	Updating…	Memperbarui…
+	Update paused	Pembaruan dijeda
+	Download paused	Unduhan dijeda
+	{version} installed → {latest} released	{version} terpasang → {latest} dirilis
+	Version {version}	Versi {version}
+	{installed} installed · latest {latest}	{installed} terpasang · terbaru {latest}
+	Installed · latest {latest}	Terpasang · terbaru {latest}
+	Version {version} installed	Versi {version} terpasang
+	Version {latest}	Versi {latest}
+	No release published yet	Belum ada rilis yang diterbitkan
+	ArtCraft Launcher	ArtCraft Launcher
+	App	Aplikasi
+	Latest	Terbaru
+	Released	Dirilis
+	Auto	Otomatis
+	Language	Bahasa
+	Ascending	Naik
+	Descending	Turun
+	Click to reverse the order	Klik untuk membalik urutan
+	Click to sort by this column	Klik untuk mengurutkan kolom ini
+	Like {name}	Seperti {name}
+	{done} of {total}	{done} dari {total}
+	Downloading	Mengunduh
+	Verifying checksum…	Memverifikasi checksum…
+	Resume	Lanjutkan
+	{done} of {total} downloaded	{done} dari {total} terunduh
+	{done} downloaded	{done} terunduh
+	Checking for updates…	Memeriksa pembaruan…
+	Downloads the new version, replaces this one and opens it again	Mengunduh versi baru, mengganti yang ini, dan membukanya lagi
+	Couldn't check for updates: {f}	Tidak dapat memeriksa pembaruan: {f}
+	GitHub repository	Repositori GitHub
+	ArtCraft	ArtCraft
+	Update 1 app	Perbarui 1 aplikasi
+	Update all ({count})	Perbarui semua ({count})
+	⊞  Grid	⊞  Kisi
+	☰  Table	☰  Tabel
+	🔍  Search apps	🔍  Cari aplikasi
+	{name} {version}	{name} {version}
+	Match system	Ikuti sistem
+	Dark	Gelap
+	Light	Terang
+	Full changelog	Catatan perubahan lengkap
+	link	tautan
+	No apps match	Tidak ada aplikasi yang cocok
+	Open ArtCraft Launcher to update.	Buka ArtCraft Launcher untuk memperbarui.
+	{name} {v} is available	{name} {v} tersedia
+	{count} updates are available	{count} pembaruan tersedia
+	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Catatan ini tidak diambil (batas permintaan GitHub tercapai). Ada di halaman rilis.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Jika aktif, membuka launcher dari bilah menu membawa jendelanya ke desktop Anda saat ini. Jika nonaktif, macOS beralih ke desktop tempat jendela berada.
+	Couldn't change the login item: {e}	Tidak dapat mengubah item login: {e}
+column	App	Aplikasi
+column	Installed	Terpasang
+column	Latest	Terbaru
+column	Released	Dirilis
+filter	Installed	Terpasang
+	{name} details	Detail {name}
+@plural	{n} app|{n} apps	{n} aplikasi
+@plural	{count} download|{count} downloads	{count} unduhan
+@plural	{n} min ago|{n} min ago	{n} mnt lalu
+@plural	{n} h ago|{n} h ago	{n} jam lalu
+@plural	{n} day ago|{n} days ago	{n} hari lalu
+@msg	Couldn't open {name}: {e}	Tidak dapat membuka {name}: {e}
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher tidak dapat membuka jendelanya di {backend}: {e}
+@msg	Download cancelled	Unduhan dibatalkan
+@msg	{name} updated to {version}	{name} diperbarui ke {version}
+@msg	{name} installed: {version}	{name} diinstal: {version}
+@msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} diperbarui ke {version} (rilis ini tidak memublikasikan checksum, jadi hanya ukurannya yang diperiksa)
+@msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} diinstal: {version} (rilis ini tidak memublikasikan checksum, jadi hanya ukurannya yang diperiksa)
+@msg	{name} was removed	{name} telah dihapus
+@msg	{name} is running. Quit it, then try again.	{name} sedang berjalan. Tutup dulu, lalu coba lagi.
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} diinstal dari repositori {repo} atau AUR ({pkg}). Perbarui dengan {cmd} atau sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} diinstal dari repositori {repo} atau AUR ({pkg}). Perbarui dengan helper AUR Anda (misalnya: yay -S {pkg}) atau sudo pacman -Syu
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} diinstal dari AUR ({pkg}). Perbarui dengan {cmd}
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} diinstal dari AUR ({pkg}). Perbarui dengan helper AUR Anda (misalnya: yay -S {pkg})
+@id	app.install	Instal
+@id	app.update	Perbarui ke {v}
+@id	app.open	Buka
+@id	app.download	Unduh untuk {os}
+@id	app.reveal	Tampilkan di Finder
+@id	app.reinstall	Instal ulang
+@id	app.uninstall	Uninstal…
+@id	app.notes	Catatan rilis
+@id	app.website	Situs web
+@id	app.github	Repositori GitHub
+@id	app.releases	Semua versi
+@id	launcher.update	Perbarui dan mulai ulang
+@id	launcher.download	Unduh
+@id	launcher.notes	Yang baru
+@id	launcher.dismiss	Tutup
+@id	settings.open	Pengaturan
+@id	settings.quit	Keluar
+@id	view.grid	Kisi
+@id	view.table	Tabel
+@id	filter.all	Semua
+@id	filter.installed	Terpasang
+@id	filter.updates	Pembaruan
+@id	filter.notinstalled	Belum diinstal
+@id	sort.suite	Urutan suite
+@id	sort.name	Nama
+@id	sort.inspired	Terinspirasi dari
+@id	sort.status	Status
+@id	sort.installed	Versi terpasang
+@id	sort.latest	Versi terbaru
+@id	sort.released	Rilis terbaru
+@id	help.discord	Discord
+@id	help.github	GitHub
+@id	help.website	Situs web
+@id	update.check	Periksa pembaruan
+@id	update.check_auto	Periksa otomatis
+@id	update.notify	Beri tahu pembaruan
+@id	update.prereleases	Sertakan pra-rilis
+@id	linux.preferred_kind	Format paket Linux
+@id	tray.close_to_tray	Ciutkan ke baki
+@id	tray.show_on_current_desktop	Tampilkan di desktop saat ini
+@id	tray.login_item	Jalankan saat masuk
+@id	appearance.theme	Tema
+	Show ArtCraft Launcher	Tampilkan ArtCraft Launcher
+	Check for Updates	Periksa Pembaruan
+	Visit getartcraft.com	Kunjungi getartcraft.com
+	ArtCraft on GitHub	ArtCraft di GitHub
+	Join the ArtCraft Discord	Gabung Discord ArtCraft
+	App details	Detail aplikasi
+	More actions for {name}	Tindakan lainnya untuk {name}
+	Close (Esc)	Tutup (Esc)
+	Features	Fitur
+	Latest release	Rilis terbaru
+	What's Changed	Yang berubah
+	Version	Versi
+	Platforms	Platform
+	Releases	Rilis
+	Enlarge picture	Perbesar gambar
+	Click to enlarge	Klik untuk memperbesar
+	Previous picture (←)	Gambar sebelumnya (←)
+	Next picture (→)	Gambar berikutnya (→)
+	Loading pictures…	Memuat gambar…
+	Pictures couldn't be loaded. Reopen this page to try again.	Gambar tidak dapat dimuat. Buka lagi halaman ini untuk mencoba ulang.
+@plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · {n} pembaruan tersedia
+	Download size: {size}	Ukuran unduhan: {size}
+	Install folder	Folder instalasi
+	Default install folder	Folder instalasi default
+	System default	Default sistem
+	Browse…	Jelajahi…
+	Use default	Gunakan default
+	New installs use this folder. Updates stay in their current location.	Instalasi baru memakai folder ini. Pembaruan tetap di lokasi saat ini.
+	Custom folders use AppImage on Linux.	Folder kustom memakai AppImage di Linux.
+	On Linux, custom folders use AppImage format.	Di Linux, folder kustom memakai format AppImage.
+	The system manages install locations here.	Sistem mengelola lokasi instalasi di sini.
+@msg	couldn't use install folder {path}: {reason}	tidak dapat memakai folder instalasi {path}: {reason}
+@msg	this release has no AppImage for a custom install folder	rilis ini tidak punya AppImage untuk folder instalasi kustom
+@msg	custom install folders aren't supported on this system	folder instalasi kustom tidak didukung di sistem ini
+@msg	{path} already exists and wasn't installed by ArtCraft Launcher	{path} sudah ada dan tidak diinstal oleh ArtCraft Launcher
+@msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	tidak dapat memindahkan {path} ke Tong Sampah ({reason}). Hapus saja di Finder.
+@msg	Desktop shortcut created for {name}	Pintasan desktop untuk {name} dibuat
+@msg	Couldn't create the desktop shortcut: {e}	Tidak dapat membuat pintasan desktop: {e}
+@msg	A desktop shortcut named {name} already exists	Pintasan desktop bernama {name} sudah ada
+	Apps are placed inside this folder.	Aplikasi ditempatkan di dalam folder ini.
+	Replace what's there?	Ganti yang sudah ada?
+	{path} already exists. Installing {name} will overwrite it.	{path} sudah ada. Menginstal {name} akan menimpanya.
+	Replace	Ganti
+	Recently updated	Baru diperbarui
+	Name (A–Z)	Nama (A–Z)
+	Name (Z–A)	Nama (Z–A)
+	Frequently used	Sering digunakan
+	Next app	Aplikasi berikutnya
+	Previous app	Aplikasi sebelumnya
+	Show {n} more changes	Tampilkan {n} perubahan lagi
+	Last updated: {date}	Terakhir diperbarui: {date}
+column	Version	Versi
+column	Author	Penulis
+	Choose version	Pilih versi
+	latest {version}	terbaru {version}
+	{version} (latest release)	{version} (rilis terbaru)
+	Launcher version	Versi launcher
+	Nightly	Nightly
+	Nightly (none published yet)	Nightly (belum ada yang diterbitkan)
+	Install version {version}	Instal versi {version}
+	Download selected version	Unduh versi yang dipilih
+	Older launcher versions require a manual reinstall.	Versi launcher lama memerlukan instalasi ulang manual.
+	Your files may not open in older versions.	Berkas Anda mungkin tidak terbuka di versi lama.
+	Enable automatic installs in Settings to follow new nightly builds.	Aktifkan instalasi otomatis di Pengaturan untuk mengikuti build nightly baru.
+texturecraft	3D texture painting	Pengecatan tekstur 3D
+texturecraft	Paint materials on 3D models and export textures.	Cat material pada model 3D dan ekspor tekstur.
+texturecraft	Materials	Material
+texturecraft	Mesh maps	Peta mesh
+texturecraft	Bake mesh maps and use smart materials.	Bake peta mesh dan gunakan smart material.
+texturecraft	Paint textures on 3D models.	Cat tekstur pada model 3D.
+	Hide community apps	Sembunyikan aplikasi komunitas
+materialcraft	Procedural material design	Desain material prosedural
+materialcraft	Build materials with node graphs.	Bangun material dengan node graph.
+materialcraft	Create tileable PBR materials and export texture maps.	Buat material PBR yang dapat di-tile dan ekspor peta tekstur.
+materialcraft	Node graphs	Node graph
+materialcraft	Combine noises, patterns and filters.	Gabungkan noise, pola, dan filter.
+materialcraft	Live previews	Pratinjau langsung
+materialcraft	Preview materials in 2D and on 3D models.	Pratinjau material dalam 2D dan pada model 3D.
+	Advanced	Lanjutan
+	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Migrasi paket Flatpak ke ArtCraft OCI (eksperimental)
+	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	Saat pembaruan, alihkan aplikasi first-party bila paket yang cocok tersedia. Jika tidak, tetap gunakan bundle.
+	The OCI repository is a preview with GPG verification disabled.	Repositori OCI adalah pratinjau dengan verifikasi GPG dinonaktifkan.
+anicraft	2D vector animation	Animasi vektor 2D
+anicraft	Vector animation on a timeline you know.	Animasi vektor pada timeline yang Anda kenal.
+anicraft	Open-source 2D vector animation, built in pure Rust.	Animasi vektor 2D open-source, dibangun dengan pure Rust.
+anicraft	Familiar by design	Akrab dari desainnya
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	Stage, tools, timeline, layers, keyframes, Properties, dan Library di tempat yang diharapkan animator, dengan onion skinning untuk in-betweening.
+anicraft	Tweens that ease	Tween dengan easing
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	Tween klasik dengan delapan preset easing dan kurva ease kustom, plus shape tween yang mengubah satu kontur vektor menjadi yang lain.
+	Version pinned to {version}. Click to unlock.	Versi disematkan ke {version}. Klik untuk membuka kunci.
+	Unlock version?	Buka kunci versi?
+	{app} is pinned to {version}. Follow the latest release instead?	{app} disematkan ke {version}. Ikuti rilis terbaru saja?
+	Unlock	Buka kunci
+	AI agents	Agen AI
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	Saat aktif, aplikasi AI yang menggunakan MCP, seperti Claude, Cursor, atau LM Studio, dapat bekerja dengan setiap aplikasi Craft terpasang melalui satu entri. Saat nonaktif, tidak ada agen yang dapat menjangkaunya, dan entri yang ditambahkan di sini dihapus.
+	Quick install	Pemasangan cepat
+	Adds the Craft apps to that client. Restart the client afterwards.	Menambahkan aplikasi Craft ke klien itu. Mulai ulang klien setelahnya.
+	Other clients	Klien lain
+	Copy the configuration and paste it into the client's MCP settings.	Salin konfigurasi dan tempel ke pengaturan MCP klien.
+	Copy JSON	Salin JSON
+	Copy for VS Code	Salin untuk VS Code
+	Copy for Codex (TOML)	Salin untuk Codex (TOML)
+	Configuration copied.	Konfigurasi disalin.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} memuat server MCP-nya hanya saat mulai, jadi aplikasi Craft muncul setelah mulai ulang. Mulai ulang menutup {client}, termasuk balasan yang masih ditulis.
+	Restart {client}	Mulai ulang {client}
+	Restarting {client}…	Memulai ulang {client}…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Gateway Craft (craft-ai-mcp) tidak terpasang di samping launcher.
+	Let AI agents use Craft apps	Izinkan agen AI menggunakan aplikasi Craft
+	Apps agents can reach: {count}	Aplikasi yang dapat dijangkau agen: {count}
+	Added	Ditambahkan
+	Remove	Hapus
+	Add	Tambah
+	Fonts	Font
+	Allow font downloads	Izinkan unduhan font
+	Couldn't change the font download setting: {e}	Tidak dapat mengubah pengaturan unduhan font: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	Font diunduh dari sumbernya hanya saat Anda memasang satu. Pratinjau font memiliki pengaturan sendiri di bawah. Setiap aplikasi Craft berbagi pengaturan ini.
+	Sources	Sumber
+	Apps	Aplikasi
+	Fonts for every Craft app	Font untuk setiap aplikasi Craft
+	Show font previews	Tampilkan pratinjau font
+	Font preview server	Server pratinjau font
+	Couldn't use this server: {e}	Tidak dapat menggunakan server ini: {e}
+	Couldn't change the font previews setting: {e}	Tidak dapat mengubah pengaturan pratinjau font: {e}
+	Set by {name} in the environment.	Ditetapkan oleh {name} di lingkungan.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	Font yang belum dipasang menampilkan pratinjau dari server ini, dan pemasangan mencobanya terlebih dahulu. Kosong menggunakan server default.
+	Enable developer builds	Aktifkan build pengembang
+	Enable developer builds?	Aktifkan build pengembang?
+	Install developer build	Pasang build pengembang
+	New builds as the apps evolve. Stable copies stay separate.	Build baru seiring perkembangan aplikasi. Salinan stabil tetap terpisah.
+	No developer build is available yet.	Belum ada build pengembang yang tersedia.
+	Only this developer build will be removed. Stable copies and user data are kept.	Hanya build pengembang ini yang akan dihapus. Salinan stabil dan data pengguna tetap disimpan.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Hanya build terverifikasi dan terisolasi yang dapat dipasang. Menonaktifkan ini tidak pernah menghapus salinan terpasang atau datanya.
+	Open stable	Buka stabil
+	Developer Builds	Build Pengembang
+	Developer Build	Build Pengembang
+	Developer builds are off. Installed copies and their data are kept.	Build pengembang nonaktif. Salinan terpasang dan datanya tetap disimpan.
+	Developer build installation is unavailable on this platform.	Pemasangan build pengembang tidak tersedia di platform ini.
+	Show installed copy	Tampilkan salinan terpasang
+	Stable	Stabil
+	These are developer builds. They will have issues and may lose work.	Ini adalah build pengembang. Akan ada masalah dan dapat kehilangan pekerjaan.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	Mereka dipasang terpisah dengan pengaturan terpisah. Simpan cadangan: file yang disimpan build yang lebih baru mungkin tidak terbuka di versi stabil.
+	Try nightly builds	Coba build nightly
+	Turn off developer builds	Nonaktifkan build pengembang
+	Uninstall developer build	Copot build pengembang
+	Uninstall developer build?	Copot build pengembang?
+	Uninstall developer build…	Mencopot build pengembang…
+	Developer builds are off.	Build pengembang nonaktif.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Salinan terpasang dan datanya tetap disimpan. Untuk menemukan build baru, aktifkan build pengembang di Pengaturan.
+	Installed developer build	Build pengembang terpasang
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Build nightly menggunakan instalasi dan pengaturan terpisah. Pembaruan stabil tidak berubah.
+	Could not check for developer builds.	Tidak dapat memeriksa build pengembang.
+	No developer builds are available yet.	Belum ada build pengembang yang tersedia.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Saluran pengembang diperbarui otomatis setiap malam dengan kode terbaru. Dapat memiliki bug, masalah performa dan stabilitas, serta pekerjaan yang belum selesai. Gunakan saluran stabil untuk pekerjaan penting.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
+	It may have bugs, performance and stability issues, and unfinished work.	Dapat memiliki bug, masalah performa dan stabilitas, serta pekerjaan yang belum selesai.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Build pengembang memungkinkan Anda mencoba pekerjaan baru lebih awal, tetapi akan ada bug dan dapat kehilangan pekerjaan yang belum disimpan.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Mereka dipasang di samping aplikasi stabil Anda dengan pengaturan dan data sendiri, tanpa mengubah setup stabil. Selalu cadangkan file penting sebelum membukanya di build pengembang, karena simpanan yang lebih baru mungkin tidak terbuka di versi stabil.
+	You can turn this off at any time without deleting your installed developer builds or their data.	Anda dapat menonaktifkan ini kapan saja tanpa menghapus build pengembang terpasang atau datanya.
+	{month}/{day}/{year}	{day}/{month}/{year}
+	Nightly builds	Build nightly
+	Discover nightly builds (Developer Builds page)	Temukan build nightly (halaman Build Pengembang)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Instalasi, pengaturan, dan data terpisah. Menonaktifkan ini tetap menyimpan salinan terpasang dan datanya.
+	Developer builds aren't available on this platform yet.	Build pengembang belum tersedia di platform ini.
+	Betas and release candidates can replace your stable installation.	Beta dan kandidat rilis dapat mengganti instalasi stabil Anda.
+	Previous verified result is stale. Check again before installing.	Hasil verifikasi sebelumnya sudah usang. Periksa lagi sebelum memasang.
+	Last verified: {ago}	Terakhir diverifikasi: {ago}
+	Last attempt: {ago}	Percobaan terakhir: {ago}
+	Retry available in {minutes} min	Coba lagi tersedia dalam {minutes} mnt
+	Announcements	Pengumuman
+	No announcements	Tidak ada pengumuman
+@plural	Announcements, {n} unread|Announcements, {n} unread	Pengumuman, {n} belum dibaca
+	Go back to {version}?	Kembali ke {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} tidak dipublikasikan, jadi jika kembali ke {chosen} gagal, launcher memasang ulang {fallback}. Itu kemungkinan besar versi yang Anda miliki.
+	Go back	Kembali
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} tidak lagi dipublikasikan, jadi tidak dapat dikembalikan jika kembali gagal.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Kembali ke versi lama {app} belum tersedia untuk jenis instalasi ini.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verifikasi Build Pengembang ini menunggu batas waktu coba lagi dari server. Menyegarkan katalog tidak melewati masa tunggu itu.
+	Available · {date}	Tersedia · {date}
+	Available: {version}	Tersedia: {version}
+	Build details	Detail build
+	Build info is outdated.	Info build sudah usang.
+	Check for updates.	Periksa pembaruan.
+	Couldn’t check {app} for updates: {reason}	Tidak dapat memeriksa pembaruan {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Tidak dapat menyelesaikan pemasangan build pengembang {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Tidak dapat menyelesaikan pencopotan build pengembang {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	Tidak dapat membuka build pengembang {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	Tidak dapat menampilkan build pengembang {app}: {reason}
+	Couldn’t verify the latest build.	Tidak dapat memverifikasi build terbaru.
+	Installed · {date}	Terpasang · {date}
+	Installed: {version}	Terpasang: {version}
+	Last seen	Terakhir terlihat
+	Last seen · {date}	Terakhir terlihat · {date}
+	Last seen: {version}	Terakhir terlihat: {version}
+	No verified build information.	Tidak ada informasi build terverifikasi.
+	Not checked yet.	Belum diperiksa.
+	This build can’t be installed.	Build ini tidak dapat dipasang.
+	Update available · {date}	Pembaruan tersedia · {date}
+	Wait for the next check.	Tunggu pemeriksaan berikutnya.
+	{app} developer build: {reason}	Build pengembang {app}: {reason}
+	Check for updates to install.	Periksa pembaruan untuk memasang.
+	Show in folder	Tampilkan di folder
+	Check details	Periksa detail
+	Couldn’t check for developer builds.	Tidak dapat memeriksa build pengembang.
+	Developer builds need attention.	Build pengembang perlu perhatian.
+	No developer builds available · checked {ago}	Tidak ada build pengembang · diperiksa {ago}
+	Some apps couldn’t be checked.	Beberapa aplikasi tidak dapat diperiksa.
+	Some apps still need to be checked.	Beberapa aplikasi masih perlu diperiksa.
+	Try checking again.	Coba periksa lagi.
+	Nightly only	Hanya nightly
+	Available in Developer Builds	Tersedia di Build Pengembang
+stencilcraft	Vinyl, stencil and laser cut studio	Studio vinyl, stencil, dan laser cut
+	Icon size	Ukuran ikon
+	Small	Kecil
+	Medium	Sedang
+	Large	Besar
+	All apps	Semua aplikasi
+	Extensions	Ekstensi
+	Filter extensions	Filter ekstensi
+	No matching extensions	Tidak ada ekstensi yang cocok
+	Retry	Coba lagi
+	Connection lost	Koneksi terputus
+	Installed for the Craft apps only: the copy into the system font folder was refused	Hanya terpasang untuk aplikasi Craft: penyalinan ke folder font sistem ditolak
+	The font is no longer installed, so it was not shared	Font tidak lagi terpasang, jadi tidak dibagikan
+	Previous	Sebelumnya
+	Next	Berikutnya
+	General	Umum
+	Storage	Penyimpanan
+	Overview	Ringkasan
+	Gallery	Galeri
+	Manage	Kelola
+	Discover	Jelajahi
+	View	Tampilan
+	All fonts	Semua font
+	Favourites	Favorit
+	Filters	Filter
+	Search fonts	Cari font
+	Preview	Pratinjau
+	Make every pixel yours	Jadikan setiap piksel milikmu
+	Variable fonts	Font variabel
+	No fonts found	Tidak ada font ditemukan
+	Description	Deskripsi
+	Publisher	Penerbit
+	Actions	Tindakan
+	Search apps, fonts, extensions	Cari aplikasi, font, ekstensi
+	About this app	Tentang aplikasi ini
+	Installation	Instalasi
+	Top rated	Peringkat teratas
+	Browse by Craft app	Jelajahi menurut aplikasi Craft
+	New on craft.ing	Baru di craft.ing
+	Theme	Tema
+	Density	Kepadatan
+	Compact	Ringkas
+	Comfortable	Nyaman
+	Text size	Ukuran teks
+	Unread	Belum dibaca
+	Mark all read	Tandai semua dibaca
+	View announcement	Lihat pengumuman
+	Add a community app	Tambah aplikasi komunitas
+	Browse community projects on craft.ing.	Jelajahi proyek komunitas di craft.ing.
+	Open Extensions	Buka Ekstensi
+	Custom app icons	Ikon aplikasi kustom
+	Change icon	Ubah ikon
+	Set icon	Atur ikon
+	Reset icon	Reset ikon
+	{count} downloads · {size}	{count} unduhan · {size}
+	All categories	Semua kategori
+	Close matches for “{query}”	Hasil mirip untuk “{query}”
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Pindah   Enter Buka   Esc Tutup
+	Works with	Bekerja dengan
+	Mode	Mode
+	Themes and presets	Tema dan preset
+	Show less	Tampilkan lebih sedikit
+	View all	Lihat semua
+	Update all	Perbarui semua
+	Sort available: {order}	Urutan tersedia: {order}
+	No stable release	Belum ada rilis stabil
+	Featured	Unggulan
+	Follow the system or choose a mode.	Ikuti sistem atau pilih mode.
+	Launcher color palette.	Palet warna launcher.
+	Comfortable gives controls more room.	Nyaman memberi kontrol lebih banyak ruang.
+	Scales interface text.	Menskalakan teks antarmuka.
+	Sets the app icon size on catalog cards.	Mengatur ukuran ikon aplikasi pada kartu katalog.
+	{count} styles	{count} gaya
+	View details	Lihat detail
+	Catalog source	Sumber katalog
+	App access	Akses aplikasi
+	Reset filters	Reset filter
+	Script	Skrip
+	Any script	Skrip apa pun
+	Any language	Bahasa apa pun
+	Source	Sumber
+	All sources	Semua sumber
+	Catalog order	Urutan katalog
+	Styles	Gaya
+	Category	Kategori
+	All types	Semua jenis
+	{count} extensions	{count} ekstensi
+	By {name}	Oleh {name}
+	Current Version	Versi saat ini
+	Available Version	Versi tersedia
+	Search apps, fonts	Cari aplikasi, font
+	AI connections	Koneksi AI
+	AI provider connections are not configurable in this build yet.	Koneksi penyedia AI belum dapat dikonfigurasi di build ini.
+	Release	Rilis
+	App size	Ukuran aplikasi
+	Beta	Beta
+	Support	Dukungan
+	Source code	Kode sumber
+	App website	Situs aplikasi
+	Release history	Riwayat rilis
+	What's new in {version}	Yang baru di {version}
+	Released {date} · {channel}	Dirilis {date} · {channel}
+	Installing {version} keeps it pinned.	Menginstal {version} tetap menyematkannya.
+	Files saved by a newer version may not open in an older one.	File yang disimpan versi lebih baru mungkin tidak terbuka di versi lama.
+	Pause	Jeda
+	Downloading {name} {version}	Mengunduh {name} {version}
+	Nightly settings	Pengaturan Nightly
+	Build {id}	Build {id}
+	Custom	Kustom
+	Lock card order	Kunci urutan kartu
+	Unlock card order	Buka kunci urutan kartu
+	Back to top	Kembali ke atas
+	Installed with	Diinstal dengan
+	Pinned to {version}	Disematkan ke {version}
+	Location	Lokasi
+	Copy path	Salin jalur
+	Launch options	Opsi peluncuran
+	Keep running in the tray	Tetap berjalan di baki
+	When you close the window. Open or quit it from the tray icon.	Saat Anda menutup jendela. Buka atau keluar lewat ikon baki.
+	Open on the current desktop	Buka di desktop saat ini
+	Shows the window on the desktop you are using.	Menampilkan jendela di desktop yang Anda gunakan.
+	Opens ArtCraft Launcher when you sign in.	Membuka ArtCraft Launcher saat Anda masuk.
+	Start with Windows	Mulai dengan Windows
+	Start at login	Mulai saat login
+	Only show apps made by the Craft team.	Hanya tampilkan aplikasi dari tim Craft.
+	Open Discord	Buka Discord
+	The launcher follows your system language unless you pick one.	Launcher mengikuti bahasa sistem kecuali Anda memilih sendiri.
+	Automatic	Otomatis
+	Runtime & folders	Runtime & folder
+	Tray status	Status baki
+	Active	Aktif
+	On	Aktif
+	Off	Nonaktif
+	Install scope	Cakupan instalasi
+	Per user	Per pengguna
+	All users	Semua pengguna
+	Program folder	Folder program
+	Config & logs	Konfigurasi & log
+	Open config	Buka konfigurasi
+	Open logs	Buka log
+	Couldn't open the folder: {e}	Tidak dapat membuka folder: {e}
+	How often the launcher looks for new versions.	Seberapa sering launcher mencari versi baru.
+	Install updates automatically	Instal pembaruan secara otomatis
+	Downloads and installs app updates in the background.	Mengunduh dan menginstal pembaruan aplikasi di latar belakang.
+	Notify me when an update is ready	Beri tahu saya saat pembaruan siap
+	Shows a notification when an installed app has an update.	Menampilkan notifikasi saat aplikasi terpasang punya pembaruan.
+	Ask for permission once	Minta izin sekali
+	One prompt covers every app when you update them all.	Satu permintaan mencakup semua aplikasi saat Anda memperbarui semuanya.
+	Release channel	Saluran rilis
+	Beta gets features early and can replace your stable installation. Each app can override this.	Beta mendapat fitur lebih awal dan dapat mengganti instalasi stabil. Setiap aplikasi dapat menimpa ini.
+	Default channel	Saluran default
+	Check now	Periksa sekarang
+	Stay on the newest version, or keep one you choose.	Tetap di versi terbaru, atau simpan versi yang Anda pilih.
+	Version {version} is available	Versi {version} tersedia
+	Up to date · checked {ago}	Terbaru · diperiksa {ago}
+	Full release notes	Catatan rilis lengkap
+	Scales text only. Controls and icons stay the same size.	Hanya menskalakan teks. Kontrol dan ikon tetap ukurannya.
+	Sets app icon size on cards in Apps and Nightly.	Mengatur ukuran ikon aplikasi pada kartu di Aplikasi dan Nightly.
+	ArtCraft apps only · Community apps keep their own icons	Hanya aplikasi ArtCraft · Aplikasi komunitas mempertahankan ikonnya sendiri
+	Custom icon	Ikon kustom
+	Default icon	Ikon default
+	Change	Ubah
+	Reset	Reset
+	Live preview	Pratinjau langsung
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Kepadatan, Ukuran teks, dan Ukuran ikon mengubah pratinjau ini saat Anda memilihnya. Ukuran teks hanya menskalakan teks; Ukuran ikon menskalakan ikon aplikasi.
+	Update app shortcuts	Perbarui pintasan aplikasi
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Juga perbarui ikon pintasan desktop dan menu Start saat Anda mengatur ikon aplikasi kustom
+	Also update the app's menu icon when you set a custom app icon	Juga perbarui ikon menu aplikasi saat Anda mengatur ikon aplikasi kustom
+	Shortcut updated	Pintasan diperbarui
+	Shortcut is shared by all users	Pintasan dibagikan semua pengguna
+	No shortcut to update	Tidak ada pintasan untuk diperbarui
+	Shortcut not updated	Pintasan tidak diperbarui
+	Measuring…	Mengukur…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} unduhan yang dijeda dan belum selesai. Dihapus setelah 30 hari.
+	Downloads cache	Cache unduhan
+	Clear cache	Bersihkan cache
+	Finish or cancel downloads before clearing the cache	Selesaikan atau batalkan unduhan sebelum membersihkan cache
+	Couldn't clear the cache: {e}	Tidak dapat membersihkan cache: {e}
+	Storage locations	Lokasi penyimpanan
+	Installed apps	Aplikasi terpasang
+	Installer cache	Cache penginstal
+	Downloads cache cleared	Cache unduhan dibersihkan
+	Space used by apps	Ruang yang dipakai aplikasi
+	{size} in total	{size} total
+	{count} installed	{count} terpasang
+	Disk & folders	Disk & folder
+	Disk	Disk
+	Drive {name}	Drive {name}
+	{size} free	{size} kosong
+	{used} used of {total}	{used} terpakai dari {total}
+	Open apps	Buka aplikasi
+	Open cache	Buka cache
+	Couldn't move the downloads: {e}	Tidak dapat memindahkan unduhan: {e}
+	Moving downloads…	Memindahkan unduhan…
+	Change moves the downloads there, into a folder of the launcher's own.	Ubah memindahkan unduhan ke sana, ke folder milik launcher.
+	Moving…	Memindahkan…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Diinstal untuk semua pengguna. Memindahkannya memerlukan helper bertanda tangan launcher, yang belum tersedia.
+	The system's installer keeps this copy, so the launcher can't move it.	Penginstal sistem menyimpan salinan ini, jadi launcher tidak dapat memindahkannya.
+	Wait until this app's current job has finished.	Tunggu hingga pekerjaan aplikasi ini selesai.
+	Move {name}	Pindahkan {name}
+	Move	Pindahkan
+	Open {name}	Buka {name}
+	Agent apps	Aplikasi agen
+	MCP config preview	Pratinjau konfigurasi MCP
+	Snippet copied by Copy JSON	Cuplikan disalin lewat Salin JSON
+	No supported AI app was found on this computer.	Tidak ada aplikasi AI yang didukung di komputer ini.
+	The configuration shows here while the Craft gateway is installed.	Konfigurasi ditampilkan di sini saat gateway Craft terpasang.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Font diunduh dari sumbernya hanya saat Anda memasang satu. Setiap aplikasi Craft berbagi pengaturan ini.
+	Fonts you haven't installed show a preview from the font server.	Font yang belum dipasang menampilkan pratinjau dari server font.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Nonaktif: memasang juga menyalin font ke folder font sistem, untuk semua aplikasi. Font yang sudah terpasang mempertahankan pengaturannya.
+	Keep fonts in Craft apps only	Simpan font hanya di aplikasi Craft
+	Couldn't change where new fonts go: {e}	Tidak dapat mengubah lokasi font baru: {e}
+	Empty uses the default server. Installs try it first.	Kosong memakai server default. Instalasi mencobanya dulu.
+	Default	Default
+	Shared fonts	Font bersama
+	This computer has no shared font folder.	Komputer ini tidak punya folder font bersama.
+	Shared folder	Folder bersama
+	Every Craft app reads its fonts from this folder.	Setiap aplikasi Craft membaca fontnya dari folder ini.
+	Open fonts folder	Buka folder font
+	Font sources	Sumber font
+	Built-in index	Indeks bawaan
+	Remove {source}	Hapus {source}
+	Not curated	Tidak dikurasi
+	Changed since added	Berubah sejak ditambahkan
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	Indeks di alamat ini bukan yang pertama diunduh darinya. Periksa sumber sebelum memasang darinya.
+	Add a source	Tambah sumber
+	Index address	Alamat indeks
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Sumber yang Anda tambahkan tidak ditinjau: hanya tambahkan indeks yang Anda percayai. Setiap font tetap diperiksa terhadap indeksnya sebelum dipakai.
+	Downloading the sources…	Mengunduh sumber…
+	Update sources	Perbarui sumber
+	Allow downloads to update	Izinkan unduhan untuk memperbarui
+	Added. It downloads once downloads are allowed.	Ditambahkan. Diunduh setelah unduhan diizinkan.
+	The source couldn't be added: {error}	Sumber tidak dapat ditambahkan: {error}
+	The source couldn't be removed: {error}	Sumber tidak dapat dihapus: {error}
+	{families} across {sources}	{families} di {sources}
+	Update extensions automatically	Perbarui ekstensi secara otomatis
+	Coming later. The launcher does not install or update extensions yet.	Hadir nanti. Launcher belum memasang atau memperbarui ekstensi.
+	Extra plugin folder	Folder plugin tambahan
+	Coming later. The launcher does not load plugins from a folder yet.	Hadir nanti. Launcher belum memuat plugin dari folder.
+	Safety	Keamanan
+	Extensions from other makers	Ekstensi dari pembuat lain
+	Coming later, once review and signing are in place.	Hadir nanti, setelah peninjauan dan penandatanganan siap.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	Launcher menampilkan ekstensi dari craft.ing. Belum memasang atau melacaknya.
+	Network	Jaringan
+	Proxy	Proksi
+	System	Sistem
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Memakai variabel lingkungan proksi, lalu proksi sistem. Konfigurasi otomatis tidak didukung.
+	Reset the launcher	Reset launcher
+	Reset…	Reset…
+	This cannot be undone.	Ini tidak dapat dibatalkan.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Mengembalikan setiap pengaturan ke default dan membersihkan cache unduhan. Aplikasi terpasang dan file Anda tetap ada.
+	Settings were reset.	Pengaturan telah direset.
+	Settings were reset. The download cache was not cleared: {e}	Pengaturan telah direset. Cache unduhan tidak dibersihkan: {e}
+	Diagnostics	Diagnostik
+	Platform	Platform
+	Unknown	Tidak diketahui
+	Before you reset, copy the settings file from the config folder.	Sebelum mereset, salin file pengaturan dari folder konfigurasi.
+	Copy diagnostics	Salin diagnostik
+	Diagnostics copied.	Diagnostik disalin.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Hadir nanti. Launcher menampilkan koneksi yang disimpan untuk aplikasi Craft. Belum dapat menambah, mengubah, atau mengujinya.
+	On this computer	Di komputer ini
+	Online	Online
+	Key saved	Kunci disimpan
+	Manage {name}	Kelola {name}
+	No AI connection is saved yet.	Belum ada koneksi AI yang disimpan.
+	Add connection	Tambah koneksi
+	Which app uses which	Aplikasi mana memakai yang mana
+	No app has chosen a connection of its own.	Tidak ada aplikasi yang memilih koneksinya sendiri.
+	Apps without a choice of their own use the default connection.	Aplikasi tanpa pilihan sendiri memakai koneksi default.
+	Credentials & routing	Kredensial & perutean
+	Saved keys	Kunci tersimpan
+	Local connections	Koneksi lokal
+	Feature flag	Feature flag
+	Flag key	Kunci flag
+	Hidden (off)	Tersembunyi (nonaktif)
+	This page shows only while the flag is on.	Halaman ini hanya tampil saat flag aktif.
+	Test all connections	Uji semua koneksi
+	All {count} installed apps. An app you install later is included.	Semua {count} aplikasi terpasang. Aplikasi yang Anda pasang nanti ikut disertakan.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} dari {total} aplikasi terpasang. Aplikasi baru tetap nonaktif sampai Anda mengaktifkannya.
+	Apps agents can use	Aplikasi yang dapat dipakai agen
+	Change app access	Ubah akses aplikasi
+	Changing this comes later.	Mengubah ini hadir nanti.
+	Choose which Craft apps AI agents can use.	Pilih aplikasi Craft mana yang dapat dipakai agen AI.
+	All installed apps	Semua aplikasi terpasang
+	Includes apps you install later.	Termasuk aplikasi yang Anda pasang nanti.
+	Only apps I choose	Hanya aplikasi yang saya pilih
+	New apps stay off until you turn them on.	Aplikasi baru tetap nonaktif sampai Anda mengaktifkannya.
+	Search installed apps	Cari aplikasi terpasang
+	No installed Craft app works with agents yet.	Belum ada aplikasi Craft terpasang yang bekerja dengan agen.
+	No app matches the search.	Tidak ada aplikasi yang cocok dengan pencarian.
+	{count} of {total} apps	{count} dari {total} aplikasi
+	MCP connections	Koneksi MCP
+	Allow MCP connections to Craft apps	Izinkan koneksi MCP ke aplikasi Craft
+	MCP clients	Klien MCP
+	Apps MCP clients can use	Aplikasi yang dapat dipakai klien MCP
+	Choose which Craft apps MCP clients can use.	Pilih aplikasi Craft mana yang dapat dipakai klien MCP.
+	No installed Craft app works with MCP yet.	Belum ada aplikasi Craft terpasang yang bekerja dengan MCP.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	Saat aktif, aplikasi AI yang memakai MCP, seperti Claude, Cursor, atau LM Studio, dapat bekerja dengan setiap aplikasi Craft terpasang lewat satu entri. Saat nonaktif, tidak ada klien MCP yang menjangkaunya, dan entri di sini dihapus.
+	Nightly builds are on	Build Nightly aktif
+	Nightly builds are off	Build Nightly nonaktif
+	Experimental apps with separate installations, settings and data.	Aplikasi eksperimental dengan instalasi, pengaturan, dan data terpisah.
+	Turning this off keeps installed Nightly copies and their data.	Menonaktifkan ini tetap menyimpan salinan Nightly terpasang dan datanya.
+	Turn off Nightly builds	Nonaktifkan build Nightly
+	Enable Nightly builds…	Aktifkan build Nightly…
+	Nightly apps don't take MCP connections yet.	Aplikasi Nightly belum menerima koneksi MCP.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Aktifkan build Nightly dulu. Tetap nonaktif secara default meski build Nightly diaktifkan.
+	Allow MCP connections for Nightly apps	Izinkan koneksi MCP untuk aplikasi Nightly
+	Uses the Windows setting unless you set one.	Memakai pengaturan Windows kecuali Anda mengatur sendiri.
+	Clears settings and caches. Installed apps and your files stay.	Membersihkan pengaturan dan cache. Aplikasi terpasang dan file Anda tetap ada.
+	Diagnostics & backup	Diagnostik & cadangan
+	UI engine	Mesin UI
+	Config file	File konfigurasi
+	Before resetting	Sebelum mereset
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Ekspor salinan app.ron atau ambil diagnostik sebelum mereset status launcher.
+	Export settings…	Ekspor pengaturan…
+	Settings exported.	Pengaturan diekspor.
+	Couldn't export the settings: {e}	Tidak dapat mengekspor pengaturan: {e}
+	Enable Nightly builds?	Aktifkan build Nightly?
+	Experimental builds may crash or lose unsaved work.	Build eksperimental dapat macet atau kehilangan pekerjaan yang belum disimpan.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Setiap Nightly dipasang di samping aplikasi Stabilnya, dengan pengaturan dan data terpisah.
+	Back up important files. Files saved in Nightly may not open in Stable.	Cadangkan file penting. File yang disimpan di Nightly mungkin tidak terbuka di Stabil.
+	Enabling discovery does not install any apps.	Mengaktifkan penemuan tidak memasang aplikasi apa pun.
+	Enable Nightly builds	Aktifkan build Nightly
+	API & Local Models	API & Model Lokal
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	Perubahan berlaku saat aplikasi AI berikutnya terhubung. Yang sedang berjalan tetap memakai aplikasi saat dimulainya.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows menghapus aplikasi ini, lalu memasangnya lagi di folder yang Anda pilih. Itu membutuhkan koneksi.
+	Works with app	Bekerja dengan aplikasi
+	Publisher (craft.ing)	Penerbit (craft.ing)
+	Official	Resmi
+	{count} matching on craft.ing	{count} yang cocok di craft.ing
+	List	Daftar
+	Font	Font
+	Styles & source	Gaya & sumber
+	Clear all	Hapus semua
+	{matched} of {total} fonts	{matched} dari {total} font
+	Shared AI models	Model AI bersama
+	Model files the Craft apps share. Change the folder in an app's AI settings.	File model yang dibagikan aplikasi Craft. Ubah foldernya di pengaturan AI aplikasi.
+	Open models	Buka model
