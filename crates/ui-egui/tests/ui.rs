@@ -9424,6 +9424,7 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     let at = top(&h, &tile);
     assert!(at > top(&h, "Your themes") && at < top(&h, "Installed themes"), "a theme made here is one of Your themes");
 
+    h.get_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.");
     press(&mut h, &format!("Export · {name}"));
     let bytes = {
         let files = files.borrow();
@@ -9437,6 +9438,11 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     press(&mut h, &format!("Delete · {name}"));
     press(&mut h, &format!("Delete · {name}"));
     assert!(h.query_by_label(&tile).is_none(), "the theme was deleted");
+    // The keyboard was on the deleted theme's row: Customize of the row now shown has it.
+    let customize = h.get_all_by_label_contains("Customize · ").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    assert!(customize.accesskit_node().is_focused(), "the keyboard is not lost with the row");
+    // What an exported file leaves behind was in view under the row, and is gone with Export.
+    assert!(h.query_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.").is_none());
     assert!(h.state().as_ref().unwrap().settings.installed_themes.is_empty());
 
     // Its file added back: a theme under Installed, chosen, and listed as installed.
@@ -9507,6 +9513,28 @@ fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
     names.dedup();
     assert_eq!(names.len(), 1, "one theme of the person's own: {names:?}");
     names.remove(0)
+}
+
+/// A launcher whose theme library is in memory, as the web build's is, loses a saved theme on a
+/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists
+/// them. The save bar says so beside a draft, and a save there does not send the person to
+/// ThemeCraft, which never lists the theme.
+#[test]
+fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
+    let not_kept = "Themes saved here are not kept. They last until the launcher is closed or reloaded.";
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label(not_kept).is_some());
+    assert!(h.query_by_label("Themes you save from the editor. Every Craft app lists them.").is_none());
+
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.query_by_label(not_kept).is_some(), "the save bar says it beside the draft");
+    click_button(&mut h, "Save as new");
+    assert!(h.query_by_label(not_kept).is_some(), "and beside the save's outcome");
+    assert!(h.query_by_label("Saved to your themes and shown in the launcher.").is_some());
+    assert!(h.query_by_label_contains("ThemeCraft").is_none(), "no other app has the theme");
 }
 
 /// The save bar's buttons on the Customize page, in the order drawn. None of them is there while

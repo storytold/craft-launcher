@@ -46,17 +46,30 @@ fn read_limited(source: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     source.take(THEME_FILE_MAX as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() > THEME_FILE_MAX {
-        return Err("that file is too large to be a theme".into());
+        return Err(artcraft_launcher_ui_egui::i18n::t("That file is too large to be a theme.").to_owned());
     }
     Ok(bytes)
 }
 
+/// The most characters of a theme's name a file name takes: well inside what a file system
+/// allows for a name, whatever the letters.
+const NAME_MAX: usize = 60;
+
 /// A file name for theme `name`: its letters, digits, spaces, hyphens and underscores, so a name
-/// cannot carry a path or a character a file system refuses.
+/// cannot carry a path or a character a file system refuses. A long name is cut, and a name
+/// Windows keeps for a device (CON, NUL, COM1) is not used alone. The person can change the name
+/// in the dialog: this is the one offered.
 fn file_name(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).collect();
+    let kept: String = name.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(NAME_MAX).collect();
     let kept = kept.trim();
-    format!("{}.json", if kept.is_empty() { "theme" } else { kept })
+    let upper = kept.to_uppercase();
+    let numbered = |port: &str| upper.strip_prefix(port).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
+    let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT");
+    match kept {
+        "" => "theme.json".to_owned(),
+        _ if device => format!("theme {kept}.json"),
+        _ => format!("{kept}.json"),
+    }
 }
 
 #[cfg(test)]
@@ -73,6 +86,19 @@ mod tests {
             assert!(file.ends_with(".json") && file.len() > ".json".len(), "{name:?} gave {file:?}");
         }
         assert_eq!(file_name("Moss green 2"), "Moss green 2.json");
+    }
+
+    #[test]
+    fn a_device_name_or_a_long_name_is_not_offered_as_the_file_name() {
+        for name in ["CON", "nul", "Com1", "LPT9", " aux "] {
+            let file = file_name(name);
+            let stem = file.strip_suffix(".json").unwrap();
+            assert!(stem.len() > name.trim().len() && stem.ends_with(name.trim()), "{name:?} gave {file:?}");
+        }
+        assert_eq!(file_name("Console"), "Console.json");
+        assert_eq!(file_name("COM10"), "COM10.json");
+        let long = "é".repeat(400);
+        assert!(file_name(&long).len() < 255, "a file system takes a name of 255 bytes");
     }
 
     #[test]

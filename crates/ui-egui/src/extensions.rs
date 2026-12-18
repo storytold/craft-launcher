@@ -187,7 +187,7 @@ impl Extensions {
         let Some(Ok(page)) = &self.page else {
             return;
         };
-        let picks = market::featured(&page.items, &self.kind);
+        let picks = market::featured(page, &self.kind);
         if picks.is_empty() {
             return;
         }
@@ -287,7 +287,7 @@ impl Extensions {
             }
             return;
         };
-        self.thumbs.sync(ui.ctx(), backend, &page.items);
+        self.thumbs.sync(ui.ctx(), backend, page.listings());
         if self.publisher.is_some() || [&self.host, &self.category, &self.kind, &self.filter].iter().any(|s| !s.is_empty()) {
             let mut clear_all = false;
             ui.horizontal_wrapped(|ui| {
@@ -406,7 +406,7 @@ impl Extensions {
         }
         // A later page failed: the listings above stay, and Retry asks for that page again.
         let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());
-        Self::detail_dialog(ui, &page.items, &self.thumbs, &mut self.detail);
+        Self::detail_dialog(ui, page, &self.thumbs, &mut self.detail);
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
             if !self.earlier.is_empty() && widgets::button(ui, tl!("Previous"), widgets::Kind::Secondary, 0.0).clicked() {

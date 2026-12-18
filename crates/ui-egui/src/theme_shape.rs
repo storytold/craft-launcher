@@ -59,7 +59,7 @@ impl Shape {
         };
         let bevel = match shape.edge {
             Edge::Flat => None,
-            Edge::Bevel { light, dark, width } => Some(Bevel { light: color(light), dark: color(dark), width }),
+            Edge::Bevel { light, dark, width, .. } => Some(Bevel { light: color(light), dark: color(dark), width }),
         };
         Self { sm: r.sm, control: r.control, button: r.button, surface: r.surface, panel: r.panel, window: r.window, pill: r.pill, bevel }
     }
@@ -116,7 +116,9 @@ fn bevel_paths(rect: Rect, radius: f32, width: f32) -> (Vec<Pos2>, Vec<Pos2>) {
 }
 
 /// The house mark for a chosen cell: a 2-point `color` bar along `rect`'s bottom, kept to the flat
-/// of that edge, so it never pokes out past rounded corners. `corner` is how the cell is rounded.
+/// of that edge, so it never pokes out past rounded corners. A cell too round to have a flat gets a
+/// short bar raised inside its curve, so colour is never the only sign. `corner` is how the cell is
+/// rounded.
 pub fn paint_underline(painter: &Painter, rect: Rect, corner: CornerRadius, color: Color32) {
     if let Some(bar) = underline(rect, corner) {
         painter.rect_filled(bar, 0.0, color);
@@ -124,11 +126,23 @@ pub fn paint_underline(painter: &Painter, rect: Rect, corner: CornerRadius, colo
 }
 
 /// Where [`paint_underline`] paints: the bottom 2 points of `rect`, in from each end by that end's
-/// bottom corner (at least the 1-point outline). `None` when the corners leave no flat to mark.
+/// bottom corner (at least the 1-point outline). When the corners leave less flat than a bar a
+/// third of the cell wide, that bar instead, in the middle and raised until both its ends are
+/// inside the curve and its outline. `None` only for a cell too small to hold either.
 fn underline(rect: Rect, corner: CornerRadius) -> Option<Rect> {
     let (left, right) = (f32::from(corner.sw).max(1.0), f32::from(corner.se).max(1.0));
-    let bar = Rect::from_x_y_ranges(rect.left() + left..=rect.right() - right, rect.bottom() - 2.0..=rect.bottom());
-    (bar.width() > 0.0).then_some(bar)
+    let flat = Rect::from_x_y_ranges(rect.left() + left..=rect.right() - right, rect.bottom() - 2.0..=rect.bottom());
+    let radius = left.max(right);
+    // The curve inside the 1-point outline, and half the raised bar's width.
+    let inner = (radius - 1.0).max(0.0);
+    let half = (rect.width().min(rect.height()) / 6.0).min(inner);
+    if flat.width() >= 2.0 * half {
+        return (flat.width() > 0.0).then_some(flat);
+    }
+    let lift = radius - (inner * inner - half * half).sqrt();
+    let x = rect.center().x;
+    let bar = Rect::from_x_y_ranges(x - half..=x + half, rect.bottom() - lift - 2.0..=rect.bottom() - lift);
+    (bar.width() > 0.0 && bar.top() > rect.top()).then_some(bar)
 }
 
 /// The corner radius of one cell in a joined row of cells: only the row's own outer corners round.
@@ -179,7 +193,18 @@ mod tests {
         assert!(bar.left() >= rect.left() + 18.0 && bar.right() < rect.right() && bar.bottom() <= rect.bottom(), "{bar:?}");
         let Some(square) = underline(rect, CornerRadius::ZERO) else { panic!("no bar") };
         assert!(square.width() > bar.width(), "a square cell's bar runs nearly edge to edge");
-        assert!(underline(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(36.0, 36.0)), CornerRadius::same(18)).is_none(), "a round cell has no flat");
+    }
+
+    /// A cell rounded into a circle has no flat, and is still marked: a bar inside the curve and
+    /// its outline, so the chosen cell differs by more than its colour.
+    #[test]
+    fn a_round_cell_is_still_marked() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(36.0, 36.0));
+        let Some(bar) = underline(rect, CornerRadius::same(18)) else { panic!("a round cell has no mark") };
+        assert!(bar.width() > bar.height(), "{bar:?} does not read as a bar");
+        for end in [bar.left_bottom(), bar.right_bottom(), bar.left_top(), bar.right_top()] {
+            assert!(end.distance(rect.center()) <= 17.01, "{end:?} is on or past the outline");
+        }
     }
 
     /// In a joined row only the outer corners round: the seams between cells stay straight.
