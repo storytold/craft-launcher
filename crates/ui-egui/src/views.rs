@@ -288,7 +288,7 @@ impl LauncherUi {
                 Rect::from_center_size(logo_center, logo)
             };
             crate::brand::paint(ui, logo_style, compact_brand, logo_rect, &t);
-            let home = ui.interact(cell, ui.scope_id().with("brand-home"), Sense::click());
+            let home = widgets::brand_home(ui, cell, bar != TitleBar::Native);
             home.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!("ArtCraft")));
             if home.has_focus() {
                 widgets::paint_focus_ring(ui, logo_rect.expand(4.0), &t);
