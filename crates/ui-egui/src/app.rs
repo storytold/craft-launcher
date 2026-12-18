@@ -973,6 +973,11 @@ impl LauncherUi {
         for error in self.nightly.logic(&self.settings) {
             self.toast(error, true);
         }
+        // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
+        // here, so it does with no window too: a window closed to the tray before the answer
+        // would otherwise leave the settings on the theme from before.
+        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        self.apply_saved_theme();
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
         if !self.started {
@@ -2141,6 +2146,21 @@ mod tests {
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.
+    /// The suite's answer to Use in all apps reaches the settings with no window drawn, so a
+    /// window closed to the tray before the answer does not leave the theme from before.
+    #[test]
+    fn a_use_in_all_apps_answer_is_taken_with_no_window() {
+        use crate::theme_suite::{Scope, ThemeSource};
+        let (mut launcher, _, ctx) = launcher();
+        launcher.settings.theme_source = ThemeSource::Legacy;
+        let Some(own) = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+        launcher.suite.set_draft(crate::theme_draft::copy_named(own, "Moss"));
+        assert_eq!(launcher.suite.save(Scope::AllApps), Ok(()));
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(launcher.settings.theme_source, ThemeSource::Suite);
+        assert_eq!(launcher.settings.suite_handoff, None, "nothing is left for the next start");
+    }
+
     fn frame(launcher: &mut LauncherUi, ctx: &egui::Context, time: f64) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),

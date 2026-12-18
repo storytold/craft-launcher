@@ -1029,7 +1029,14 @@ impl Launcher {
         }
         self.waker = Some(waker.clone());
         let suite_wake = waker.clone();
+        let before = self.ui.settings.clone();
         self.ui.open_suite(move || suite_wake.wake());
+        // Opening the suite folder settles a Use in all apps choice the last run left unanswered.
+        // That is saved now: a start in the tray takes the settings as they are for what is
+        // saved, and would quit without ever writing it.
+        if self.ui.settings != before {
+            self.save_settings();
+        }
         let (wake, on_quit) = (waker.clone(), waker.clone());
         match tray::Tray::new(move || wake.wake(), move || on_quit.quit_from_tray()) {
             Ok(t) => self.tray = Some(t),
