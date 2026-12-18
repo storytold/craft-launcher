@@ -1900,6 +1900,86 @@ fn an_update_can_open_the_installed_copy_without_updating() {
 }
 
 #[test]
+fn update_badge_and_caps_fit_the_existing_card_and_keep_accessible_names() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(720.0, 822.0));
+    h.run_steps(8);
+    let card = h.get_by_label("EffectCraft details").rect();
+    let menu = h.get_by_label("More actions for EffectCraft").rect();
+    let update = h.get_by_label("Update to 0.6.0").rect();
+    assert!(painted_text_in(&h, update, "Update to 0.6.0"));
+    assert!(!painted_text_in(&h, card, "UPDATE AVAILABLE"));
+
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Classic;
+    h.run_steps(6);
+    assert_eq!(h.get_by_label("EffectCraft details").rect(), card);
+    assert_eq!(h.get_by_label("Update to 0.6.0").rect(), update);
+    assert_eq!(h.get_by_label("More actions for EffectCraft").rect(), menu);
+    assert!(painted_text_in(&h, update, "UPDATE TO 0.6.0"));
+    assert!(painted_text_in(&h, h.get_by_label("Update all (2)").rect(), "UPDATE ALL"));
+    assert!(painted_text_in(&h, h.get_by_label("Apps").rect(), "APPS"));
+    let badge = h.query_all_by_label("Update available").map(|n| n.rect()).find(|r| card.contains_rect(*r)).unwrap();
+    assert!(painted_text_in(&h, badge, "UPDATE AVAILABLE"));
+    let name = h.get_by_role_and_label(egui::accesskit::Role::Label, "EffectCraft").rect();
+    assert!(name.right() < badge.left() && badge.right() < menu.left() && badge.bottom() < update.top());
+    assert!(!painted_text_in(&h, h.get_by_label("LightCraft details").rect(), "UPDATE AVAILABLE"));
+    h.check_accessibility();
+
+    h.set_size(egui::vec2(380.0, 822.0));
+    h.run_steps(8);
+    let narrow = h.get_by_label("EffectCraft details").rect();
+    assert!(!painted_text_in(&h, narrow, "UPDATE AVAILABLE"));
+    assert!(narrow.contains_rect(h.get_by_label("Update to 0.6.0").rect()));
+}
+
+/// Update should stand out even before hover. The card, list and toolbar use different call sites.
+#[test]
+fn updates_stand_out_beside_open() {
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for view in [ViewMode::Grid, ViewMode::Table] {
+            let (mut h, _) = harness(view, theme, true);
+            h.run_steps(8);
+            for source in ThemeSource::ALL {
+                h.state_mut().as_mut().unwrap().settings.theme_source = source;
+                h.run_steps(4);
+                let fill = |label: &str| {
+                    let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+                    h.output()
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r) if r.rect == rect && r.fill.is_opaque() => Some(r.fill),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("no fill for {label}"))
+                };
+                let open = fill(KEEP_PHOTOCRAFT);
+                let tokens = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+                if source != ThemeSource::Classic {
+                    assert_eq!(fill("Update all (2)"), tokens.control);
+                    let (action, update) =
+                        if view == ViewMode::Grid { (tokens.surface, tokens.control) } else { (tokens.table_action, tokens.table_update) };
+                    assert_eq!(open, action);
+                    assert_eq!(fill("Update to 0.5.0"), update);
+                    continue;
+                }
+                let page = tokens.bg;
+                assert_eq!(open, page, "{source:?} {theme:?} {view:?}: Open shares the page colour");
+                if view == ViewMode::Grid {
+                    assert_eq!(fill("PhotoCraft details"), page, "{source:?} {theme:?}: cards share the page colour");
+                }
+                for label in ["Update to 0.5.0", "Update all (2)"] {
+                    let ratio = contrast(fill(label), open);
+                    assert!(ratio >= 3.0, "{source:?} {theme:?} {view:?}: {label} against Open is {ratio:.2}:1");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn wide_table_keeps_update_open_and_menu_in_the_row() {
     let (mut h, sent) = harness(ViewMode::Table, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1440.0, 900.0));
@@ -2083,7 +2163,52 @@ fn the_wide_update_all_button_is_named_by_its_visible_label() {
     assert!(!sent.borrow().is_empty(), "the button starts the update");
 }
 
-/// The tooltip on the note beside a copy behind a release it can't take.
+#[test]
+fn installed_versions_share_their_apps_colour_in_cards_and_rows() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for (view, version) in [(ViewMode::Grid, "Current Version · 0.4.1"), (ViewMode::Table, "0.4.1 → 0.5.0")] {
+            let (mut h, _) = harness(view, theme, true);
+            h.run_steps(8);
+            for source in artcraft_launcher_ui_egui::theme_suite::ThemeSource::ALL {
+                h.state_mut().as_mut().unwrap().settings.theme_source = source;
+                h.run_steps(4);
+                let colour = |label: &str, part: &str| {
+                    h.output()
+                        .shapes
+                        .iter()
+                        .find_map(|s| {
+                            let egui::Shape::Text(text) = &s.shape else { return None };
+                            let job = &text.galley.job;
+                            if job.text != label {
+                                return None;
+                            }
+                            let format = job.format_at_byte(label.find(part)?.into());
+                            Some(text.override_text_color.unwrap_or(format.color))
+                        })
+                        .unwrap_or_else(|| panic!("missing {part} in {label}"))
+                };
+                assert_eq!(colour(version, "0.4.1"), colour("PhotoCraft", "Craft"), "{view:?} {theme:?}");
+                assert_ne!(colour(version, "0.4.1"), colour("PhotoCraft", "Photo"));
+            }
+        }
+    }
+}
+
+/// The release date belongs to the offered version, even when an older version is installed.
+#[test]
+fn versions_expose_the_date_of_the_offered_release() {
+    for (view, label) in [(ViewMode::Grid, "Current Version · 0.4.1"), (ViewMode::Table, "0.4.1 → 0.5.0")] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.run_steps(8);
+        let version = h.get_by_label(label);
+        let facts = version.accesskit_node().description().expect("accessible release details");
+        assert!(facts.starts_with("0.4.1 installed → 0.5.0 released · Oct ") && facts.ends_with(", 2026"), "{facts}");
+        version.hover();
+        h.run_steps(4);
+        h.get_by_label(&facts);
+    }
+}
+
 const OUT_OF_REACH_TIP: &str = "0.5.0 is out, but ArtCraft Launcher can't install it over this copy.";
 
 #[test]
@@ -6054,7 +6179,9 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
+    assert_eq!(sort.accesskit_node().description().as_deref(), Some("Sort · Installed → Not installed"));
+    sort.click();
     h.run_steps(3);
     for label in ["Name (A–Z)", "Name (Z–A)", "Recently updated", "Frequently used", "Not installed", "Installed"] {
         h.get_by_label(label);
@@ -7705,12 +7832,40 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag, and hides
+    // Appearance offers the Theme picker without the flag and hides
     // the ThemeCraft "Open Extensions" button.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the Theme picker needs no flag");
     assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
+}
+
+#[test]
+fn appearance_theme_picker_switches_classic_on_and_off_live() {
+    use artcraft_launcher_ui_egui::theme::{Palette, Tokens};
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Appearance");
+    let original = Tokens::get(&h.ctx);
+    assert_eq!(h.state().as_ref().unwrap().settings.theme_source, ThemeSource::Suite);
+    for (source, palette) in [
+        (ThemeSource::Classic, Palette::Classic),
+        (ThemeSource::Legacy, Palette::Legacy),
+        (ThemeSource::Classic, Palette::Classic),
+        (ThemeSource::Suite, Palette::ArtCraft),
+    ] {
+        h.get_by_role_and_label(Role::ComboBox, "Theme").click();
+        h.run_steps(4);
+        h.get_by_label(source.label()).click();
+        h.run_steps(6);
+        assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source);
+        assert_eq!(Tokens::get(&h.ctx).palette, palette);
+        h.check_accessibility();
+    }
+    assert_eq!(Tokens::get(&h.ctx), original);
 }
 
 #[test]

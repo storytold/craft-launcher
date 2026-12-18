@@ -385,7 +385,8 @@ impl LauncherUi {
                         ui.vertical(|ui| {
                             widgets::wordmark(ui, app, 16.0);
                             if let Some(version) = version {
-                                ui.label(RichText::new(version).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+                                let ink = if t.is_classic() { t.app_ink(app) } else { t.muted };
+                                ui.label(RichText::new(version).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
                             }
                         });
                     });

@@ -1,8 +1,6 @@
-//! Launcher colours and square controls. The colours come from the suite theme
-//! ([`crate::theme_suite`], built by [`crate::theme_map`]); the launcher's own two palettes are the
-//! tables here and in [`crate::theme_legacy`], which its theme files reproduce. A theme changes only
-//! colours: type and control shape ([`crate::skin`]) and fonts ([`crate::theme_faces`]) are the
-//! same in every theme.
+//! Launcher palettes and controls. The suite theme supplies colours via [`crate::theme_map`].
+//! ArtCraft Classic also opts into the original lettering and update emphasis. All themes share
+//! the same layout measurements.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
@@ -33,8 +31,7 @@ impl ThemeChoice {
     }
 }
 
-/// One of the launcher's own palettes: its colours, when its theme shows. Type and button style
-/// ([`Skin`]) are the same in every palette.
+/// A built-in launcher theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Palette {
     /// The launcher design system palette.
@@ -42,15 +39,18 @@ pub enum Palette {
     ArtCraft,
     /// The colours before the design system, matching getartcraft.com ([`crate::theme_legacy`]).
     Legacy,
+    /// The original colours and lettering on the current layout.
+    Classic,
 }
 
 impl Palette {
-    pub const ALL: [Self; 2] = [Self::ArtCraft, Self::Legacy];
+    pub const ALL: [Self; 3] = [Self::ArtCraft, Self::Legacy, Self::Classic];
 
-    /// The name in the Theme picker. "ArtCraft" is the brand and is not translated.
+    /// The Theme picker keeps branded theme names in their original form.
     pub fn label(self) -> &'static str {
         match self {
             Self::ArtCraft => "ArtCraft",
+            Self::Classic => "ArtCraft Classic",
             Self::Legacy => crate::i18n::t("Legacy"),
         }
     }
@@ -229,11 +229,41 @@ impl Tokens {
         }
     }
 
+    /// Use the original paper, ink and hairlines for resting surfaces. The current
+    /// controls keep their distinct hover, press, selection and overlay colours.
+    const fn classic(dark: bool) -> Self {
+        Self {
+            palette: Palette::Classic,
+            table_update: appearance_color(dark, 0x1a2433, 0xe9f1ff),
+            table_update_border: appearance_color(dark, 0x6f8fbd, 0x5476a8),
+            action_menu: appearance_color(dark, 0x202124, 0xfcfbf8),
+            popover: appearance_color(dark, 0x1c1d20, 0xfcfbf8),
+            hover: appearance_color(dark, 0x292a2c, 0xe4e3df),
+            hover_border: appearance_color(dark, 0x90918f, 0x60605e),
+            pressed: appearance_color(dark, 0x101113, 0xdddcd7),
+            selected: appearance_color(dark, 0x2a2b2d, 0xe4e3df),
+            segment_selected: appearance_color(dark, 0x2a2b2d, 0xe4e3df),
+            border_popover: appearance_color(dark, 0x545558, 0xbdbcb7),
+            table_row_hover: appearance_color(dark, 0x202124, 0xefefeb),
+            menu_item_hover: appearance_color(dark, 0x292a2c, 0xe4e3df),
+            surface_button_hover: appearance_color(dark, 0x202124, 0xefefeb),
+            toggle_track_off: appearance_color(dark, 0x333436, 0xcecdcb),
+            card_hover_border: appearance_color(dark, 0x797a7b, 0x777772),
+            transfer_paused: appearance_color(dark, 0x91918f, 0x61615f),
+            transfer_interrupted: appearance_color(dark, 0xf58f99, 0xb42335),
+            danger_hover: appearance_color(dark, 0x2a181c, 0xfdf2f3),
+            danger_border: appearance_color(dark, 0x6b2e37, 0xe5b4bc),
+            bad: appearance_color(dark, 0xf58f99, 0xb42335),
+            ..crate::theme_legacy::tokens(dark)
+        }
+    }
+
     /// The tokens of `palette` in the dark or light appearance.
     pub const fn of(palette: Palette, dark: bool) -> Self {
         match palette {
             Palette::ArtCraft => Self::for_appearance(dark),
             Palette::Legacy => crate::theme_legacy::tokens(dark),
+            Palette::Classic => Self::classic(dark),
         }
     }
 
@@ -247,7 +277,11 @@ impl Tokens {
         }
     }
 
-    /// How type and controls are shaped: the same in every palette ([`Skin`]).
+    pub(crate) fn is_classic(&self) -> bool {
+        self.palette == Palette::Classic
+    }
+
+    /// All themes measure controls in the same proportional face.
     pub const fn skin(&self) -> Skin {
         Skin::LAUNCHER
     }

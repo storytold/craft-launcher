@@ -43,9 +43,10 @@ pub fn caps(ui: &Ui, text: &str, size: f32, family: egui::FontFamily, spacing: f
     ui.painter().layout_job(egui::text::LayoutJob::single_section(upper(text), format))
 }
 
-/// A `.hud-label`: 11 px Geist Mono, upper case, widely spaced.
+/// A `.hud-label`: 11 px, upper case, widely spaced.
 pub fn hud_galley(ui: &Ui, text: &str, color: Color32) -> Arc<Galley> {
-    caps(ui, text, theme::HUD_SIZE, theme::mono(), Tokens::get(ui.ctx()).skin().hud_spacing, color)
+    let t = Tokens::get(ui.ctx());
+    caps(ui, text, theme::HUD_SIZE, t.hud_family(), t.skin().hud_spacing, color)
 }
 
 /// Paints `galley` at the left of `rect`, centred vertically.
@@ -59,7 +60,7 @@ fn paint_centred(ui: &Ui, rect: Rect, galley: Arc<Galley>, color: Color32) {
     ui.painter().galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, color);
 }
 
-/// A mono label.
+/// A HUD label.
 pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let galley = hud_galley(ui, text, color);
     let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::hover());
@@ -68,7 +69,7 @@ pub fn hud(ui: &mut Ui, text: &str, color: Color32) -> Response {
     resp
 }
 
-/// A mono label cut to one line with "…" where it is wider than `max_width`; the full text shows
+/// A HUD label cut to one line with "…" where it is wider than `max_width`; the full text shows
 /// on hover and is what screen readers read.
 pub fn hud_elided(ui: &mut Ui, text: &str, color: Color32, max_width: f32) -> Response {
     hud_elided_spans(ui, &[(text, color)], max_width)
@@ -77,10 +78,11 @@ pub fn hud_elided(ui: &mut Ui, text: &str, color: Color32, max_width: f32) -> Re
 /// [`hud_elided`] with each piece of the text in its own colour.
 pub fn hud_elided_spans(ui: &mut Ui, spans: &[(&str, Color32)], max_width: f32) -> Response {
     let mut job = egui::text::LayoutJob::default();
-    let spacing = Tokens::get(ui.ctx()).skin().hud_spacing;
+    let t = Tokens::get(ui.ctx());
+    let spacing = t.skin().hud_spacing;
     for (text, color) in spans {
         let format = egui::TextFormat {
-            font_id: egui::FontId::new(theme::HUD_SIZE, theme::mono()),
+            font_id: egui::FontId::new(theme::HUD_SIZE, t.hud_family()),
             color: *color,
             extra_letter_spacing: spacing,
             ..Default::default()
@@ -111,9 +113,10 @@ pub fn eyebrow(ui: &mut Ui, index: &str, label: &str) {
     });
 }
 
-/// A solid chip with a bold mono label: an app's number tab (the site's `AppTab`).
+/// A solid chip with a bold label: an app's number tab (the site's `AppTab`).
 pub fn tag(ui: &mut Ui, text: &str, fill: Color32, ink: Color32) -> Response {
-    let galley = caps(ui, text, theme::HUD_SIZE, theme::mono_bold(), Tokens::get(ui.ctx()).skin().hud_spacing, ink);
+    let t = Tokens::get(ui.ctx());
+    let galley = caps(ui, text, theme::HUD_SIZE, t.tag_family(), t.skin().hud_spacing, ink);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     paint_centred(ui, rect, galley, ink);
@@ -489,13 +492,13 @@ pub(crate) const BADGE_H: f32 = 20.0;
 
 /// How wide [`badge`] draws `text`, for a row that must leave it room.
 pub fn badge_width(ui: &Ui, text: &str) -> f32 {
-    caps(ui, text, 10.0, theme::mono(), 1.0, Color32::PLACEHOLDER).size().x + BADGE_PAD_X
+    caps(ui, text, 10.0, Tokens::get(ui.ctx()).hud_family(), 1.0, Color32::PLACEHOLDER).size().x + BADGE_PAD_X
 }
 
-/// A small square status badge: 10 px mono on the sunken surface, in `color`.
+/// A small square status badge: 10 px type on the sunken surface, in `color`.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
-    let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
+    let galley = caps(ui, text, 10.0, t.hud_family(), 1.0, color);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, BADGE_H), Sense::hover());
     ui.painter().rect(rect, CornerRadius::ZERO, t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
@@ -508,11 +511,14 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub enum Kind {
     TableAction,
     TableUpdate,
+    /// Updates use their usual primary, table or toolbar surface outside Classic.
+    UpdateAll,
+    Update,
     /// Explicit opt-in action.
     Consent,
     /// Raised control surface.
     Primary,
-    /// A toolbar control joined to icon boxes (Update all beside refresh): the raised surface
+    /// A toolbar control joined to icon boxes: the raised surface
     /// with the hairline those boxes have, not the strong border (Jeremy, 05/12).
     Toolbar,
     /// Card surface with a neutral border.
@@ -521,12 +527,27 @@ pub enum Kind {
     Danger,
 }
 
-/// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
-/// [`theme::Skin`] sets its type: sentence-case Figtree, in every theme.
+/// The proportional label sets the width and wrapping breakpoints of every control.
 pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
     let t = Tokens::get(ui.ctx());
     let skin = t.skin();
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(skin.button_size, skin.button_family()), t.ink)
+}
+
+/// Apply the original face only after sizing. Long translations first lose tracking,
+/// then fall back to the measured label. The accessible name always keeps its case.
+fn action_label(ui: &Ui, t: &Tokens, measured: Arc<Galley>, room: egui::Vec2, bold: bool) -> Arc<Galley> {
+    if !t.is_classic() {
+        return measured;
+    }
+    let family = if bold { theme::mono_bold() } else { theme::mono() };
+    for spacing in [crate::skin::BUTTON_SPACING, 0.0] {
+        let label = caps(ui, measured.text(), theme::HUD_SIZE, family.clone(), spacing, Color32::PLACEHOLDER);
+        if label.size().x + 12.0 <= room.x && label.size().y + 4.0 <= room.y {
+            return label;
+        }
+    }
+    measured
 }
 
 /// A button's width around its label: 16 px of padding each side, at least `minimum`.
@@ -539,7 +560,7 @@ pub fn button_width(ui: &Ui, text: &str, minimum: f32) -> f32 {
     button_width_of(&button_label(ui, text), minimum)
 }
 
-/// A square button with a mono upper-case label, at least `width` wide.
+/// A square-cornered button, at least `width` wide.
 pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
     labelled_button(ui, text, text, kind, width)
 }
@@ -560,7 +581,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     let pressed = enabled && resp.is_pointer_button_down_on();
     let (fill, border, color) = button_look(&t, kind, hovered, pressed);
     ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    paint_centred(ui, rect, galley, color);
+    paint_centred(ui, rect, action_label(ui, &t, galley, rect.size(), true), color);
     paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
@@ -569,6 +590,16 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
 /// The look of a button of `kind`: fill, edge, text.
 fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
     match kind {
+        // Keep Update distinct from Open, even under the pointer. Tint the inverse surface
+        // with the theme's softer update colour for feedback without changing the label.
+        Kind::Update | Kind::TableUpdate | Kind::UpdateAll if t.is_classic() => {
+            let (amount, edge) = match (pressed, hovered) {
+                (true, _) => (0.20, t.accent),
+                (_, true) => (0.10, t.table_update_border),
+                _ => (0.0, t.invert_bg),
+            };
+            (t.invert_bg.lerp_to_gamma(t.table_update, amount), edge, t.invert_fg)
+        }
         Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
@@ -576,8 +607,8 @@ fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
         Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
-        Kind::Primary => (t.control, t.line_strong, t.ink),
-        Kind::Toolbar => (t.control, t.line, t.ink),
+        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.ink),
+        Kind::Toolbar | Kind::UpdateAll => (t.control, t.line, t.ink),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
     }
 }
@@ -799,10 +830,15 @@ fn paint_cell<T: PartialEq + Copy>(
         button_label(ui, cell.label)
     };
     let count = cell.count.map(|(n, highlight)| {
-        let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
+        let c = match on {
+            true if t.is_classic() => t.invert_fg,
+            true => t.muted,
+            false => highlight.filter(|_| n > 0).unwrap_or(t.faint),
+        };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let count_width = count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let content = label.size().x + count_width;
     let size = if let Some(minimum) = minimum {
         vec2((content + 24.0).max(minimum.x), minimum.y)
     } else {
@@ -815,8 +851,10 @@ fn paint_cell<T: PartialEq + Copy>(
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
+        (true, _) if t.is_classic() => (t.invert_bg, t.invert_fg),
         (true, _) => (t.segment_selected, t.ink_strong),
         (false, true) => (t.hover, t.ink_strong),
+        (false, false) if t.is_classic() => (t.bg, t.muted),
         (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
@@ -824,7 +862,8 @@ fn paint_cell<T: PartialEq + Copy>(
         ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
     }
     paint_focus(ui, &resp, t);
-    let group_width = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let label = action_label(ui, t, label, rect.size() - vec2(count_width, 0.0), on);
+    let group_width = label.size().x + count_width;
     let text_rect = Rect::from_center_size(rect.center(), vec2(group_width, rect.height()));
     let label_w = label.size().x;
     paint_left(ui, text_rect, label, ink);
@@ -1296,10 +1335,17 @@ pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, siz
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
+    let family = if t.is_classic() {
+        theme::display()
+    } else if size >= 17.0 {
+        theme::bold()
+    } else {
+        theme::semibold()
+    };
     let format = |color| egui::TextFormat {
-        font_id: egui::FontId::new(size, if size >= 17.0 { theme::bold() } else { theme::semibold() }),
+        font_id: egui::FontId::new(size, family.clone()),
         color,
-        extra_letter_spacing: 0.0,
+        extra_letter_spacing: if t.is_classic() { -0.03 * size } else { 0.0 },
         ..Default::default()
     };
     job.append(prefix, 0.0, format(t.ink_strong));
@@ -1307,14 +1353,31 @@ pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, siz
     job
 }
 
-/// A heading in the display face, tracked in like the site's (`tracking-[-0.02em]`).
+/// Keep headings in the body family so text zoom never switches their font metrics.
 pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text).size(size).family(if size <= 16.0 { theme::semibold() } else { theme::display() }).color(color)
+    RichText::new(text).size(size).family(if size <= 16.0 { theme::semibold() } else { theme::bold() }).color(color)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classic_update_remains_legible_while_interacting_across_palettes() {
+        let own = theme::Palette::ALL.into_iter().flat_map(|p| [Tokens::of(p, true), Tokens::of(p, false)]);
+        for t in own.chain(crate::theme_suite::tests::every_suite_look()) {
+            // Exercise the Classic treatment against the suite's full range of colours.
+            let t = Tokens { palette: theme::Palette::Classic, ..t };
+            for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
+                let (fill, _, ink) = button_look(&t, Kind::Update, hovered, pressed);
+                let contrast = |other: Color32| craft_theme::contrast_ratio(fill.into(), other.into());
+                assert!(contrast(ink) >= 4.5, "update text {ink:?} on {fill:?}");
+                for surface in [t.bg, t.surface, t.table_action, t.table_row_hover] {
+                    assert!(contrast(surface) >= 3.0, "update {fill:?} on {surface:?}");
+                }
+            }
+        }
+    }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
     /// both drags below are left unreleased on purpose: each must still start its own move.

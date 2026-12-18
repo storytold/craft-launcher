@@ -27,14 +27,17 @@ pub const APP_ID: &str = "artcraft-launcher";
 
 const ARTCRAFT_FILE: &[u8] = include_bytes!("../themes/artcraft-launcher.artcraft.json");
 const LEGACY_FILE: &[u8] = include_bytes!("../themes/artcraft-launcher.legacy.json");
+const CLASSIC_FILE: &[u8] = include_bytes!("../themes/artcraft-launcher.classic.json");
 
-/// Where the launcher takes its colours from. Settings > Appearance > Theme.
+/// Where the launcher takes its theme from. Settings > Appearance > Theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeSource {
     /// The launcher's own ArtCraft theme, whatever the suite shows.
     ArtCraft,
     /// The launcher's colours before the design system ([`crate::theme_legacy`]).
     Legacy,
+    /// Original lettering and update emphasis on the current layout.
+    Classic,
     /// The suite theme chosen in ThemeCraft or any Craft app. Default, including for a source a
     /// newer launcher saved, so an unknown one does not cost the other settings.
     #[default]
@@ -43,15 +46,19 @@ pub enum ThemeSource {
 }
 
 impl ThemeSource {
-    pub const ALL: [Self; 3] = [Self::Suite, Self::ArtCraft, Self::Legacy];
+    pub const ALL: [Self; 4] = [Self::Suite, Self::ArtCraft, Self::Legacy, Self::Classic];
 
-    /// The name in the Theme picker. "ArtCraft" is the brand and is not translated.
-    pub fn label(self) -> &'static str {
+    fn pinned(self) -> Option<Palette> {
         match self {
-            Self::Suite => crate::i18n::t("Match suite"),
-            Self::ArtCraft => "ArtCraft",
-            Self::Legacy => crate::i18n::t("Legacy"),
+            Self::Suite => None,
+            Self::ArtCraft => Some(Palette::ArtCraft),
+            Self::Legacy => Some(Palette::Legacy),
+            Self::Classic => Some(Palette::Classic),
         }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.pinned().map_or_else(|| crate::i18n::t("Match suite"), Palette::label)
     }
 }
 
@@ -59,14 +66,15 @@ fn parse(file: &[u8]) -> Option<ThemeDef> {
     format::parse(file).map(|parsed| parsed.theme).map_err(|error| log::error!("a built-in launcher theme does not parse: {error}")).ok()
 }
 
-static OWN: LazyLock<[Option<ThemeDef>; 2]> = LazyLock::new(|| [parse(ARTCRAFT_FILE), parse(LEGACY_FILE)]);
+static OWN: LazyLock<[Option<ThemeDef>; 3]> = LazyLock::new(|| [parse(ARTCRAFT_FILE), parse(LEGACY_FILE), parse(CLASSIC_FILE)]);
 
 /// The launcher's own theme drawn in `palette`'s colours, as ThemeCraft reads it.
 pub fn own_theme(palette: Palette) -> Option<&'static ThemeDef> {
-    let [artcraft, legacy] = &*OWN;
+    let [artcraft, legacy, classic] = &*OWN;
     match palette {
         Palette::ArtCraft => artcraft.as_ref(),
         Palette::Legacy => legacy.as_ref(),
+        Palette::Classic => classic.as_ref(),
     }
 }
 
@@ -75,6 +83,7 @@ pub fn own_theme_file(palette: Palette) -> &'static [u8] {
     match palette {
         Palette::ArtCraft => ARTCRAFT_FILE,
         Palette::Legacy => LEGACY_FILE,
+        Palette::Classic => CLASSIC_FILE,
     }
 }
 
@@ -82,15 +91,12 @@ fn own_id(palette: Palette) -> ThemeId {
     own_theme(palette).map_or_else(ThemeId::suite_default, |theme| theme.id.clone())
 }
 
-/// Which of the launcher's palettes `id` draws as: its own two themes, and the suite default.
+/// The launcher's own palettes and the suite default.
 fn own_palette(id: &ThemeId) -> Option<Palette> {
-    if *id == own_id(Palette::Legacy) {
-        Some(Palette::Legacy)
-    } else if *id == own_id(Palette::ArtCraft) || *id == ThemeId::suite_default() {
-        Some(Palette::ArtCraft)
-    } else {
-        None
+    if *id == ThemeId::suite_default() {
+        return Some(Palette::ArtCraft);
     }
+    Palette::ALL.into_iter().find(|p| own_theme(*p).is_some_and(|theme| theme.id == *id))
 }
 
 fn app_id() -> Option<AppId> {
@@ -130,9 +136,7 @@ fn find(id: &ThemeId, suite: &dyn Fn(&ThemeId) -> Option<ThemeDef>) -> Option<Th
 pub struct Look {
     pub dark: Tokens,
     pub light: Tokens,
-    /// The palette that fills the launcher colours the suite has no token for: Legacy when both
-    /// modes show the Legacy theme, else ArtCraft. Type and button style are the same in every
-    /// theme ([`crate::skin`]).
+    /// The built-in palette shared by both modes. Mixed and custom themes use ArtCraft.
     pub palette: Palette,
     /// The themes shown in the light and the dark mode, for the craft-ui pages.
     pub themes: [Option<Arc<ThemeDef>>; 2],
@@ -188,10 +192,8 @@ pub fn resolve(wanted: Wanted, chosen: &SuiteChoice, suite: &dyn Fn(&ThemeId) ->
     let mut selection = chosen.with_defaults(&defaults);
     selection.size = size(wanted.compact);
     selection.text_size = text_size(wanted.text_percent);
-    match wanted.source {
-        ThemeSource::Suite => {}
-        ThemeSource::ArtCraft => selection.theme = ThemePair::same(own_id(Palette::ArtCraft)),
-        ThemeSource::Legacy => selection.theme = ThemePair::same(own_id(Palette::Legacy)),
+    if let Some(palette) = wanted.source.pinned() {
+        selection.theme = ThemePair::same(own_id(palette));
     }
     let app = app_id();
     let mut lookup = |id: &ThemeId| find(id, suite);
@@ -200,7 +202,7 @@ pub fn resolve(wanted: Wanted, chosen: &SuiteChoice, suite: &dyn Fn(&ThemeId) ->
         resolve_selection(&selection, SystemAppearance::default(), mode, &defaults, app.as_ref(), &mut lookup)
     });
     let skin = match shown.each_ref().map(|s| own_palette(&s.theme)) {
-        [Some(Palette::Legacy), Some(Palette::Legacy)] => Palette::Legacy,
+        [Some(light), Some(dark)] if light == dark => light,
         _ => Palette::ArtCraft,
     };
     let [light, dark] = shown.each_ref().map(|s| {

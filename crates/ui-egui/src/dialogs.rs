@@ -191,7 +191,7 @@ impl LauncherUi {
             widgets::hud_link(ui, tl!("What's new"), &r.html_url);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.caps.self_update {
-                    if widgets::button(ui, tl!("Update and restart"), Kind::Primary, 0.0)
+                    if widgets::button(ui, tl!("Update and restart"), Kind::Update, 0.0)
                         .on_hover_text(tl!("Downloads the new version, replaces this one and opens it again"))
                         .clicked()
                     {

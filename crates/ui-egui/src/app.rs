@@ -2389,8 +2389,7 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
-    /// A Theme changes only colours: it keeps the font stack, so the Fonts page's preview faces
-    /// stay registered instead of loading again.
+    /// Switching themes keeps the font stack, so the Fonts page's preview faces stay registered.
     fn a_theme_change_keeps_the_font_previews() {
         let (mut launcher, _sent, ctx) = launcher();
         // The first pass stops at the font gate, before it applies a theme.

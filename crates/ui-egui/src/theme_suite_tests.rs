@@ -19,10 +19,12 @@ fn chosen(id: &str) -> SuiteChoice {
     SuiteChoice { theme_light: id.clone(), theme_dark: id, ..SuiteChoice::default() }
 }
 
-/// The launcher's two theme files resolve to its palettes exactly, in both modes and densities.
+/// The launcher's theme files resolve to its palettes exactly, in both modes and densities.
 #[test]
 fn own_theme_files_draw_the_launcher_palettes() {
-    for (source, palette) in [(ThemeSource::ArtCraft, Palette::ArtCraft), (ThemeSource::Legacy, Palette::Legacy)] {
+    for (source, palette) in
+        [(ThemeSource::ArtCraft, Palette::ArtCraft), (ThemeSource::Legacy, Palette::Legacy), (ThemeSource::Classic, Palette::Classic)]
+    {
         for compact in [false, true] {
             let look = resolve(Wanted { compact, ..wanted(source) }, &SuiteChoice::default(), &builtin);
             assert_eq!(look.dark, Tokens::of(palette, true), "{palette:?} dark");

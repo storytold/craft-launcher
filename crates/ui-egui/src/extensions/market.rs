@@ -164,12 +164,12 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
                 ui.style_mut().interaction.selectable_labels = false;
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.add_space(INSET);
-                ui.label(egui::RichText::new(format!("{:02}", index + 1)).family(crate::theme::mono()).color(t.muted));
+                ui.label(egui::RichText::new(format!("{:02}", index + 1)).family(t.hud_family()).color(t.muted));
                 thumbs.tile(ui, item, 28.0, t);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(INSET);
                     if let Some(rating) = item.details.rating_average {
-                        ui.label(egui::RichText::new(format!("{rating:.1}")).family(crate::theme::mono()).color(t.ink_strong));
+                        ui.label(egui::RichText::new(format!("{rating:.1}")).family(t.hud_family()).color(t.ink_strong));
                         parts::star(ui, t);
                     }
                     ui.label(egui::RichText::new(parts::kind_name(&item.details.kind)).color(t.muted));
@@ -205,7 +205,7 @@ pub(super) fn heading(ui: &mut Ui, t: &Tokens, title: &str, count: usize, link: 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(egui::RichText::new(title).size(15.0).strong().color(t.ink_strong));
-        ui.label(egui::RichText::new(count.to_string()).family(crate::theme::mono()).color(t.muted));
+        ui.label(egui::RichText::new(count.to_string()).family(t.hud_family()).color(t.muted));
         if let Some(link) = link {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 pressed = ui.link(link).accessible_name(format!("{link} · {title}")).clicked();
