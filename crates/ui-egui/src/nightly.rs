@@ -1277,7 +1277,8 @@ impl LauncherUi {
         let tokens = &Tokens::get(ui.ctx());
         let rect = ui.max_rect();
         ui.allocate_rect(rect, egui::Sense::hover());
-        let geometry = CardGeometry::new(rect, icon_size, true);
+        let own_h = crate::card_parts::card_own_height(ui, self.settings.icon_size);
+        let geometry = CardGeometry::shaped(rect, icon_size, true, own_h);
         // The same surface as an Apps card: its edge lights on hover.
         let lit = crate::card_parts::hover(ui, rect, ("nightly-card-hover", entry.app.id));
         crate::card_parts::surface(ui, rect, lit, false);
@@ -1290,7 +1291,7 @@ impl LauncherUi {
             ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout))
         };
         let mut icon = part(ui, "icon", style.icon(geometry.icon, lit), Layout::top_down(Align::Min));
-        crate::icons::nightly_icon(&mut icon, entry.app.id, entry.app.name, icon_size);
+        crate::icons::nightly_icon(&mut icon, entry.app.id, entry.app.name, geometry.icon.width());
 
         let installed = footer.installed;
         let mut identity = part(ui, "identity", geometry.info, Layout::top_down(Align::Min));
@@ -1311,8 +1312,7 @@ impl LauncherUi {
         });
         // As on an Apps card: the same lines of description, and the publisher's line at one place
         // on every card, so every card has the same height and spacing (`card_row_height`).
-        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size, rect.height());
-        crate::card_parts::description(&mut identity, entry.app, tokens.muted, rows);
+        crate::card_parts::description(&mut identity, entry.app, tokens.muted, geometry.blurb_rows());
         let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
         let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
         meta.spacing_mut().interact_size.y = 0.0;

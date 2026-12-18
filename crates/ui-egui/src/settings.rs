@@ -119,11 +119,9 @@ pub struct Settings {
     /// The gaps between buttons, cells and blocks, in percent of the density's own
     /// (`density::SPACING`). The launcher's own: suite themes carry no spacing yet.
     pub spacing_pct: u16,
-    /// How tall the cards of the Apps and Nightly grids are, in percent of their own height
-    /// (`card_style::HEIGHT`).
-    pub card_height_pct: u16,
-    /// The shape the cards are locked to (`card_style::RATIOS`), which then decides their height.
-    pub card_ratio: Option<crate::card_style::CardRatio>,
+    /// The shape of the cards of the Apps and Nightly grids (`card_style::SHAPE`): 0 their own
+    /// shape, 50 square, 100 their own shape turned on its side.
+    pub card_shape_pct: u16,
     /// The gap between those cards, in percent of the grid's own gap (`card_style::GAP`). At 0
     /// the cards share their edges.
     pub card_gap_pct: u16,
@@ -392,8 +390,7 @@ impl Default for Settings {
             icon_size: IconSize::Medium,
             compact_density: false,
             spacing_pct: 100,
-            card_height_pct: 100,
-            card_ratio: None,
+            card_shape_pct: 0,
             card_gap_pct: 100,
             card_colour_hover: false,
             logo: crate::brand::LogoStyle::AccentA,

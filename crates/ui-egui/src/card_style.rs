@@ -1,75 +1,39 @@
-//! Card options (Settings > Appearance > Layout): how tall the cards of the Apps and Nightly
-//! grids are, how far apart they sit, and whether a card takes its app's colour under the pointer.
+//! Card options (Settings > Appearance > Layout): the shape of the cards of the Apps and Nightly
+//! grids, how far apart they sit, and whether a card takes its app's colour under the pointer.
 //! Together they bring back the card grid the launcher had before the design system: tall cards
 //! that share their edges and light up in the app's colour.
 //!
-//! Card height is a percentage of the card's own height, or one of the fixed shapes in [`RATIOS`]
-//! (1:1, 5:4, 4:5 ...). The slider snaps to the shapes it passes ([`stops`], [`snap`]). A card
-//! locked to a shape takes its height from its width, so it keeps that shape at every window size.
+//! Card height is one slider with three fixed points: 0 is the card's own shape, 50 is a square,
+//! and 100 is the card's own shape turned on its side (as tall for its width as it was wide for
+//! its height). Anything between is the person's choice. The height comes from the card's width,
+//! so a square stays a square at every window size.
 //!
 //! As with `density.rs`, the setting is applied in one place: [`set`] stores the [`CardStyle`] on
 //! the egui context each frame, and the two grids read it with [`CardStyle::get`]. Other card
-//! grids (Fonts, Extensions) keep their own size and gap.
+//! grids (Fonts, Extensions) keep their own size and gap. `card_parts::CardGeometry` lays a
+//! taller card's parts out so they use the room.
 //!
 //! Invariants: a context that was never given a style draws the cards as before
-//! ([`CardStyle::DEFAULT`]); a card is never shorter than its own height, whatever its shape, so
-//! its text and buttons always fit; a gap of 0 % overlaps neighbours by the hairline's width, so
-//! two cards share one line instead of drawing two; the hover colour is paint only, so it never
-//! moves or resizes anything a click can land on.
+//! ([`CardStyle::DEFAULT`]); a card is never shorter than its own height, so its text and buttons
+//! always fit; a gap of 0 % overlaps neighbours by the hairline's width, so two cards share one
+//! line instead of drawing two; the hover colour is paint only, so it never moves or resizes
+//! anything a click can land on.
 
 use egui::{Color32, Context, Rect, Ui, vec2};
-use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
 use crate::theme::Tokens;
 
-/// The Card height setting's range, in percent of the card's own height.
-pub const HEIGHT: std::ops::RangeInclusive<u16> = 100..=400;
+/// The Card height setting's range: 0 the card's own shape, [`SQUARE`] a square, 100 the card's
+/// own shape turned on its side.
+pub const SHAPE: std::ops::RangeInclusive<u16> = 0..=100;
+/// Where on [`SHAPE`] the cards are square.
+pub const SQUARE: u16 = 50;
 /// The Card gap setting's range, in percent of the grid's own gap. 0 joins the cards.
 pub const GAP: std::ops::RangeInclusive<u16> = 0..=200;
 
-/// A card's shape as width to height.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CardRatio {
-    pub w: u8,
-    pub h: u8,
-}
-
-/// The shapes Card height snaps to, widest first.
-pub const RATIOS: [CardRatio; 7] = [
-    CardRatio { w: 2, h: 1 },
-    CardRatio { w: 16, h: 9 },
-    CardRatio { w: 3, h: 2 },
-    CardRatio { w: 4, h: 3 },
-    CardRatio { w: 5, h: 4 },
-    CardRatio::SQUARE,
-    CardRatio { w: 4, h: 5 },
-];
-
-impl CardRatio {
-    pub const SQUARE: Self = Self { w: 1, h: 1 };
-
-    /// "5:4": numerals, the same in every language.
-    pub fn label(self) -> String {
-        format!("{}:{}", self.w, self.h)
-    }
-
-    /// The height of a card `width` wide in this shape.
-    pub fn height(self, width: f32) -> f32 {
-        (width * f32::from(self.h) / f32::from(self.w.max(1))).round()
-    }
-}
-
-/// How near a shape the slider has to come, in percent points, to take it.
-const SNAP: u16 = 6;
 /// The width of a card's edge, which joined cards share.
 const HAIRLINE: f32 = 1.0;
-/// The room one more line of a card's description takes, and the gap before the second text
-/// (`card_parts::description`).
-const BLURB_LINE_H: f32 = 18.0;
-const BLURB_GAP: f32 = 8.0;
-/// The most lines of description a tall card shows.
-const BLURB_ROWS_MAX: usize = 6;
 /// The hover rule along a card's top edge, and how far the icon rises.
 const RULE_H: f32 = 2.0;
 const ICON_LIFT: f32 = 4.0;
@@ -78,21 +42,18 @@ const WASH: f32 = 0.06;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CardStyle {
-    pub height_pct: u16,
-    /// The shape the cards are locked to. It decides the height in place of `height_pct`.
-    pub ratio: Option<CardRatio>,
+    pub shape_pct: u16,
     pub gap_pct: u16,
     pub colour_hover: bool,
 }
 
 impl CardStyle {
-    pub const DEFAULT: Self = Self { height_pct: 100, ratio: None, gap_pct: 100, colour_hover: false };
+    pub const DEFAULT: Self = Self { shape_pct: 0, gap_pct: 100, colour_hover: false };
 
-    /// The style `settings` asks for, each value inside its range and the shape one of [`RATIOS`].
+    /// The style `settings` asks for, each value inside its range.
     pub fn of(settings: &Settings) -> Self {
         Self {
-            height_pct: settings.card_height_pct.clamp(*HEIGHT.start(), *HEIGHT.end()),
-            ratio: settings.card_ratio.filter(|ratio| RATIOS.contains(ratio)),
+            shape_pct: settings.card_shape_pct.min(*SHAPE.end()),
             gap_pct: settings.card_gap_pct.clamp(*GAP.start(), *GAP.end()),
             colour_hover: settings.card_colour_hover,
         }
@@ -103,32 +64,28 @@ impl CardStyle {
         ctx.data(|data| data.get_temp(id())).unwrap_or(Self::DEFAULT)
     }
 
-    /// The height of a card `width` wide, where `base` is its own height (at 100 %): the locked
-    /// shape's height for that width, or the percentage of `base`. Never less than `base`.
+    /// The height of a card `width` wide, where `base` is its own height: `base` at 0, `width` at
+    /// [`SQUARE`], and at 100 the height that makes it as tall for its width as it was wide for
+    /// its height. Even steps between. Never less than `base`.
     pub fn height(&self, base: f32, width: f32) -> f32 {
-        let height = match self.ratio {
-            Some(ratio) => ratio.height(width),
-            None => (base * f32::from(self.height_pct) / 100.0).round(),
+        if base <= 0.0 {
+            return base;
+        }
+        // A card already taller than wide has no square above its own height.
+        let square = width.max(base);
+        let turned = square * square / base;
+        let (from, to, part) = if self.shape_pct <= SQUARE {
+            (base, square, f32::from(self.shape_pct) / f32::from(SQUARE))
+        } else {
+            (square, turned, f32::from(self.shape_pct.min(*SHAPE.end()) - SQUARE) / f32::from(*SHAPE.end() - SQUARE))
         };
-        height.max(base)
+        egui::lerp(from..=to, part).round()
     }
 
     /// The gap between two cards, where `base` is the grid's own gap. At 0 % it is negative:
     /// neighbours overlap by their edge and share it.
     pub fn gap(&self, base: f32) -> f32 {
         if self.gap_pct == 0 { -HAIRLINE } else { (base * f32::from(self.gap_pct) / 100.0).round().max(1.0) }
-    }
-
-    /// How many lines of description a card `height` tall shows, where `base` is its own height:
-    /// one, and one more for each line the extra height holds after the gap before the second text.
-    pub fn blurb_rows(base: f32, height: f32) -> usize {
-        let extra = (height - base - BLURB_GAP).max(0.0);
-        (1 + (extra / BLURB_LINE_H) as usize).min(BLURB_ROWS_MAX)
-    }
-
-    /// The room the lines after the first take in a card (`blurb_rows` of them in all).
-    pub fn blurb_extra(rows: usize) -> f32 {
-        if rows > 1 { BLURB_GAP + (rows - 1) as f32 * BLURB_LINE_H } else { 0.0 }
     }
 
     /// Whether a card under the pointer shows an app that is not installed in its colours.
@@ -163,28 +120,6 @@ impl CardStyle {
     }
 }
 
-/// Where each shape sits on the Card height slider for a card `width` wide whose own height is
-/// `base`: the percentage that gives the shape's height. Only the shapes inside [`HEIGHT`] that
-/// make the card taller than its own height: the others cannot be reached at this width.
-pub fn stops(base: f32, width: f32) -> Vec<(CardRatio, u16)> {
-    if base <= 0.0 {
-        return Vec::new();
-    }
-    RATIOS
-        .iter()
-        .filter_map(|&ratio| {
-            let pct = (ratio.height(width) / base * 100.0).round();
-            (pct > f32::from(*HEIGHT.start()) && pct <= f32::from(*HEIGHT.end())).then_some((ratio, pct as u16))
-        })
-        .collect()
-}
-
-/// The shape the slider takes at `pct`: the nearest of `stops` within reach, with its place on
-/// the slider. `skip` leaves one shape out, so a key press can step off the shape it is on.
-pub fn snap(pct: u16, stops: &[(CardRatio, u16)], skip: Option<CardRatio>) -> Option<(CardRatio, u16)> {
-    stops.iter().copied().filter(|(ratio, at)| Some(*ratio) != skip && at.abs_diff(pct) <= SNAP).min_by_key(|(_, at)| at.abs_diff(pct))
-}
-
 fn id() -> egui::Id {
     egui::Id::unique("launcher-card-style")
 }
@@ -200,49 +135,58 @@ pub fn set(ctx: &Context, style: CardStyle) {
 mod tests {
     use super::*;
 
-    fn style(height_pct: u16, gap_pct: u16) -> CardStyle {
-        CardStyle { height_pct, gap_pct, ..CardStyle::DEFAULT }
+    fn shape(shape_pct: u16) -> CardStyle {
+        CardStyle { shape_pct, ..CardStyle::DEFAULT }
+    }
+
+    fn gap(gap_pct: u16) -> CardStyle {
+        CardStyle { gap_pct, ..CardStyle::DEFAULT }
     }
 
     #[test]
     fn the_default_style_changes_nothing() {
         let default = CardStyle::of(&Settings::default());
         assert_eq!(default, CardStyle::DEFAULT);
-        assert_eq!((default.height(168.0, 440.0), default.gap(20.0), CardStyle::blurb_rows(168.0, 168.0)), (168.0, 20.0, 1));
+        assert_eq!((default.height(168.0, 440.0), default.gap(20.0)), (168.0, 20.0));
     }
 
     #[test]
     fn a_gap_of_zero_joins_cards_on_one_edge_and_any_other_gap_keeps_them_apart() {
-        assert!(style(100, 0).gap(20.0) < 0.0, "neighbours overlap by their edge");
+        assert!(gap(0).gap(20.0) < 0.0, "neighbours overlap by their edge");
         for pct in 1..=*GAP.end() {
-            assert!(style(100, pct).gap(20.0) >= 1.0, "{pct}% leaves a gap");
+            assert!(gap(pct).gap(20.0) >= 1.0, "{pct}% leaves a gap");
         }
-        assert!(style(100, 200).gap(20.0) > style(100, 100).gap(20.0));
+        assert!(gap(200).gap(20.0) > gap(100).gap(20.0));
     }
 
     #[test]
-    fn a_taller_card_shows_more_of_the_description_up_to_a_limit() {
-        let mut last = 1;
-        for pct in HEIGHT.step_by(10) {
-            let height = style(pct, 100).height(160.0, 440.0);
-            let rows = CardStyle::blurb_rows(160.0, height);
-            assert!(rows >= last && rows <= BLURB_ROWS_MAX);
-            // The lines added fit in the height added.
-            assert!(CardStyle::blurb_extra(rows) <= height - 160.0);
-            last = rows;
+    fn the_slider_has_the_cards_own_shape_a_square_and_the_shape_turned_on_its_side() {
+        for (base, width) in [(168.0_f32, 440.0_f32), (196.0, 670.0), (160.0, 362.0)] {
+            assert_eq!(shape(0).height(base, width), base);
+            assert_eq!(shape(SQUARE).height(base, width), width, "square at {width}");
+            // Turned on its side: height to width is what width to height was.
+            let turned = shape(100).height(base, width);
+            assert!((turned / width - width / base).abs() < 0.01, "{turned} for {width} by {base}");
         }
-        assert!(last > 1);
+    }
+
+    #[test]
+    fn every_step_of_the_slider_makes_the_card_taller() {
+        let heights: Vec<f32> = SHAPE.map(|pct| shape(pct).height(168.0, 440.0)).collect();
+        assert!(heights.windows(2).all(|pair| pair[1] > pair[0]), "{heights:?}");
+    }
+
+    #[test]
+    fn a_card_already_taller_than_wide_never_gets_shorter() {
+        for pct in SHAPE {
+            assert!(shape(pct).height(300.0, 200.0) >= 300.0);
+        }
     }
 
     #[test]
     fn saved_values_outside_the_ranges_are_brought_inside() {
-        let odd = CardRatio { w: 0, h: 7 };
-        let settings = Settings { card_height_pct: 9000, card_gap_pct: 9000, card_ratio: Some(odd), ..Default::default() };
-        let style = CardStyle::of(&settings);
-        assert!(HEIGHT.contains(&style.height_pct) && GAP.contains(&style.gap_pct));
-        assert_eq!(style.ratio, None, "a shape that is not offered is not used");
-        let low = CardStyle::of(&Settings { card_height_pct: 0, ..Default::default() });
-        assert_eq!(low.height_pct, *HEIGHT.start());
+        let style = CardStyle::of(&Settings { card_shape_pct: 9000, card_gap_pct: 9000, ..Default::default() });
+        assert!(SHAPE.contains(&style.shape_pct) && GAP.contains(&style.gap_pct));
     }
 
     #[test]
@@ -252,43 +196,5 @@ mod tests {
         let lit = CardStyle { colour_hover: true, ..CardStyle::DEFAULT };
         assert!(lit.icon(icon, 1.0).top() < icon.top());
         assert_eq!(lit.icon(icon, 0.0), icon);
-    }
-
-    #[test]
-    fn a_locked_shape_follows_the_width_and_never_goes_under_the_cards_own_height() {
-        let square = CardStyle { ratio: Some(CardRatio::SQUARE), ..CardStyle::DEFAULT };
-        for width in [362.0, 440.0, 670.0] {
-            assert_eq!(square.height(168.0, width), width, "square at {width}");
-        }
-        // A shape too wide for the card's content keeps the content's height.
-        let wide = CardStyle { ratio: Some(CardRatio { w: 2, h: 1 }), ..CardStyle::DEFAULT };
-        assert_eq!(wide.height(196.0, 362.0), 196.0);
-        let tall = CardStyle { ratio: Some(CardRatio { w: 4, h: 5 }), ..CardStyle::DEFAULT };
-        assert!(tall.height(168.0, 440.0) > square.height(168.0, 440.0));
-    }
-
-    #[test]
-    fn the_slider_takes_a_shape_it_comes_near_and_a_key_press_steps_off_it() {
-        let stops = stops(168.0, 440.0);
-        let &(ratio, at) = stops.iter().find(|(ratio, _)| *ratio == CardRatio::SQUARE).expect("square is in reach at this width");
-        // The stop is where the percentage gives the shape's own height.
-        let by_pct = style(at, 100).height(168.0, 440.0);
-        assert!((by_pct - ratio.height(440.0)).abs() <= 1.0, "{by_pct}");
-        assert_eq!(snap(at + SNAP, &stops, None), Some((ratio, at)));
-        assert_eq!(snap(at - SNAP, &stops, None), Some((ratio, at)));
-        assert_ne!(snap(at + SNAP + 1, &stops, None).map(|(ratio, _)| ratio), Some(CardRatio::SQUARE));
-        // From the shape, a step that lands inside its reach still leaves it.
-        assert_eq!(snap(at - 2, &stops, Some(ratio)), None);
-        // Every stop is inside the slider, in the order of the shapes, widest (shortest) first.
-        assert!(stops.iter().all(|(_, at)| HEIGHT.contains(at)));
-        assert!(stops.windows(2).all(|pair| pair[0].1 < pair[1].1));
-    }
-
-    #[test]
-    fn a_wider_card_reaches_fewer_tall_shapes() {
-        // 4:5 of a 670 wide card is past the end of the slider; of a 362 wide one it is not.
-        let tall = CardRatio { w: 4, h: 5 };
-        assert!(stops(196.0, 362.0).iter().any(|(ratio, _)| *ratio == tall));
-        assert!(!stops(196.0, 670.0).iter().any(|(ratio, _)| *ratio == tall));
     }
 }

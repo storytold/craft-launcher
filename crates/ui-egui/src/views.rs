@@ -1394,7 +1394,8 @@ impl LauncherUi {
         let Some(entry) = self.entry(id).cloned() else { return };
         let app = entry.app;
         // Shared with the Nightly page's cards, so the two pages' cards keep one layout.
-        let geometry = crate::card_parts::CardGeometry::new(rect, icon_size, true);
+        let own_h = crate::card_parts::card_own_height(ui, self.settings.icon_size);
+        let geometry = crate::card_parts::CardGeometry::shaped(rect, icon_size, true, own_h);
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
@@ -1439,7 +1440,7 @@ impl LauncherUi {
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
         let icon_rect = style.icon(geometry.icon, lit);
         if let Some(icon) = crate::icons::app_image(ui.ctx(), id, in_colour) {
-            icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
+            icon.corner_radius((icon_rect.width() * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
@@ -1452,8 +1453,7 @@ impl LauncherUi {
         widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
         // The same lines of description and the publisher's line at one place on every card,
         // installed or not, so every card has the same height and spacing (`card_row_height`).
-        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size, rect.height());
-        crate::card_parts::description(&mut identity, app, t.muted, rows);
+        crate::card_parts::description(&mut identity, app, t.muted, geometry.blurb_rows());
         let byline = crate::card_parts::byline(app.publisher, &t);
         let meta_rect = geometry.meta(identity.min_rect().bottom());
         let mut meta = ui.new_child(

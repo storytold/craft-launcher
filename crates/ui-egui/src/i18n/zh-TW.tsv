@@ -1002,9 +1002,11 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Spacing	Spacing
 	Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet.	Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet.
 	Card height	Card height
-	How tall cards are in Apps and Nightly. The marks are fixed shapes, such as square.	How tall cards are in Apps and Nightly. The marks are fixed shapes, such as square.
-	Square cards (1:1). They keep this shape at any window size.	Square cards (1:1). They keep this shape at any window size.
-	Cards are {ratio}, width to height. They keep this shape at any window size.	Cards are {ratio}, width to height. They keep this shape at any window size.
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
+	Square cards (1:1). They stay square at any window size.	Square cards (1:1). They stay square at any window size.
+	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
+	Between the original shape and square.	Between the original shape and square.
+	Taller than square.	Taller than square.
 	Card gap	Card gap
 	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Room between cards in Apps and Nightly. At 0% the cards share their edges.
 	Color on hover	Color on hover

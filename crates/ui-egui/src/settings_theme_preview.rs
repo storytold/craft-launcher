@@ -7,9 +7,10 @@
 //! The sample card's buttons lead to the app's real card; the other parts act only on the preview
 //! itself (the switch, the field) or not at all (the sample buttons, the menu picture), and say so.
 //! It draws real values only (the installed version, the chosen sizes) and invents no state.
-//! The sample card follows the card options of Layout (`card_style`): it has the shape the cards
-//! of Apps have now (up to [`SAMPLE_TALLEST`]), its description has the lines a card of that
-//! height shows, the top of a second card sits below it at the chosen gap,
+//! The sample card follows the card options of Layout (`card_style`): it is a small copy of a card
+//! of Apps as it is now, from the same geometry (its shape, up to [`SAMPLE_TALLEST`], its icon
+//! beside or above the text, its lines of description), the top of a second card sits below it
+//! at the chosen gap,
 //! and it takes the app's colour under the pointer when Color on hover is on.
 
 use craft_theme::Mode;
@@ -20,8 +21,8 @@ use crate::settings_dialog::{context_card, scaled};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
-/// The tallest the sample card gets, as a share of its width: the tallest shape Card height offers.
-const SAMPLE_TALLEST: f32 = 1.25;
+/// The tallest the sample card gets, as a share of its width, so the parts under it stay in reach.
+const SAMPLE_TALLEST: f32 = 1.6;
 
 /// The preview's own state: its switch and its field. Kept between frames, never saved.
 #[derive(Clone, Default)]
@@ -122,15 +123,24 @@ impl LauncherUi {
     /// real actions are.
     fn preview_card(&mut self, ui: &mut Ui, t: &Tokens) {
         let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") else { return };
-        // Half the catalogue's icon for this setting: the sample is a small card.
-        let icon = crate::catalog_layout::CatalogLayout::new(1280.0, self.settings.icon_size).icon / 2.0;
         let version = self.entry(app.id).and_then(|entry| entry.installed_label());
         let style = crate::card_style::CardStyle::get(ui.ctx());
         // The shape and the lines of description of a card on the Apps page, as wide as it is now.
         let real_w = crate::catalog_layout::CatalogLayout::card_width(ui.ctx(), self.settings.icon_size);
         let real_h = crate::card_parts::card_row_height(ui, self.settings.icon_size, real_w);
-        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size, real_h);
+        let real = crate::card_parts::CardGeometry::shaped(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(real_w, real_h)),
+            crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size).icon,
+            true,
+            crate::card_parts::card_own_height(ui, self.settings.icon_size),
+        );
         const MARGIN: f32 = 14.0;
+        // The sample is a small card: its icon and its lines are the real card's, to scale, and
+        // never under half the catalogue's icon.
+        let scale = (ui.available_width() / real_w.max(1.0)).min(1.0);
+        let icon = (real.icon.width() * scale).max(crate::catalog_layout::CatalogLayout::new(1280.0, self.settings.icon_size).icon / 2.0);
+        let rows = ((real.blurb_rows() as f32 * scale).round() as usize).max(1);
+        let stacked = real.stacked();
         let shape_h = ui.available_width() * (real_h / real_w.max(1.0)).min(SAMPLE_TALLEST) - 2.0 * MARGIN;
         // Where the card was last frame says whether the pointer is over it now.
         let place = ui.scope_id().with("preview-card");
@@ -142,7 +152,7 @@ impl LauncherUi {
             let top = ui.cursor().top();
             // The hover colour goes here, over the surface and under the content.
             under = Some(ui.painter().add(egui::Shape::Noop));
-            ui.horizontal(|ui| {
+            let identity = |ui: &mut Ui| {
                 if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
                     let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), egui::Sense::hover());
                     image.paint_at(ui, style.icon(slot, lit));
@@ -153,7 +163,13 @@ impl LauncherUi {
                         ui.label(RichText::new(version).size(scaled(ui, 12.0)).color(t.muted));
                     }
                 });
-            });
+            };
+            // As the real card: the name beside the icon, or under it on a card about as tall as wide.
+            if stacked {
+                ui.vertical(identity);
+            } else {
+                ui.horizontal(identity);
+            }
             ui.add_space(crate::density::block_gap(ui));
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
