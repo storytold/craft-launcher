@@ -101,7 +101,9 @@ impl SuiteTheme {
                 if !self.client.save_theme(id, bytes, stamp) {
                     return Err(crate::i18n::t("A save is still on its way.").to_owned());
                 }
-                self.before_save = Some(stamp);
+                // The file the list holds now, not the one this save replaces: after a save the
+                // list has not caught up with, those differ, and the list's is the stale one.
+                self.before_save = self.stamp(&draft.id);
                 How::Replace
             }
             None => {

@@ -284,8 +284,8 @@ pub struct SuiteTheme {
     /// A saved draft stays shown until the library theme it became is loaded, so the look does
     /// not fall back in between.
     held: Option<ThemeId>,
-    /// The stamp the library list held for the theme when its save was sent: the file the save
-    /// replaced. `None` for a save that added a theme.
+    /// The stamp the library list held for the theme when its save was sent. `None` for a save
+    /// that added a theme.
     before_save: Option<FileStamp>,
     saving: Option<library::Saving>,
     /// A Use in all apps save whose theme is in the library and whose theme choice is on its way

@@ -216,8 +216,14 @@ fn square_radii_with_the_launchers_offset_are_not_square_corners() {
     let bare = ShapeSeed { radius: None, radius_offset: None, edge: None, knob: None, wells: None };
     let mut theme = Corners::Square.apply(&own()).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!((Corners::of(&theme), roundness(&theme)), (Some(Corners::Square), None));
-    theme.apps.entry(app).or_default().shape =
+    theme.apps.entry(app.clone()).or_default().shape =
         Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(4.0), ..RadiusOffset::default() }), ..bare });
     assert_ne!(Corners::of(&theme), Some(Corners::Square));
     assert!(roundness(&theme).is_some_and(|read| read > 0.0), "the slider stays hidden");
+    // An offset that rounds nothing leaves the corners square.
+    for flat in [0.0, -4.0] {
+        theme.apps.entry(app.clone()).or_default().shape =
+            Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(flat), ..RadiusOffset::default() }), ..bare });
+        assert_eq!((Corners::of(&theme), roundness(&theme)), (Some(Corners::Square), None), "offset {flat}");
+    }
 }

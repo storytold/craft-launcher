@@ -328,8 +328,9 @@ impl Corners {
 /// Whether the launcher draws `theme` with square corners everywhere: every radius 0 and no offset
 /// that rounds one again (as ThemeCraft can add, on the theme or on the launcher's own shape).
 fn drawn_square(theme: &ThemeDef) -> bool {
-    drawn_shape(theme)
-        .is_some_and(|shape| shape.radius == Some(square()) && shape.radius_offset.is_none_or(|offset| offset == RadiusOffset::default()))
+    // An offset of 0 or less leaves a radius of 0 at 0: the suite never draws below 0.
+    let rounds = |offset: RadiusOffset| [offset.control, offset.surface, offset.window, offset.panel].iter().flatten().any(|&by| by > 0.0);
+    drawn_shape(theme).is_some_and(|shape| shape.radius == Some(square()) && !shape.radius_offset.is_some_and(rounds))
 }
 
 /// Square corners everywhere, switch and slider shapes included, as the launcher draws.
