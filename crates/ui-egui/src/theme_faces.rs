@@ -61,7 +61,7 @@ const FACES: [Face; 7] = [
     Face { name: "Figtree-Medium", bytes: FIGTREE, coords: &[(*b"wght", 500.0)], families: &[MEDIUM] },
     Face { name: "Figtree-SemiBold", bytes: FIGTREE, coords: &[(*b"wght", 600.0)], families: &[SEMIBOLD] },
     Face { name: "Figtree-Bold", bytes: FIGTREE, coords: &[(*b"wght", 700.0)], families: &[BOLD] },
-    Face { name: "Archivo-Display", bytes: ARCHIVO, coords: &[(*b"wght", 650.0), (*b"wdth", 110.0)], families: &[DISPLAY] },
+    Face { name: "Archivo-Display", bytes: ARCHIVO, coords: &[(*b"wght", 620.0), (*b"wdth", 118.0)], families: &[DISPLAY] },
     Face { name: "GeistMono-Medium", bytes: GEIST_MONO, coords: &[(*b"wght", 500.0)], families: &[MONO] },
     Face { name: "GeistMono-Bold", bytes: GEIST_MONO, coords: &[(*b"wght", 700.0)], families: &[MONO_BOLD] },
 ];

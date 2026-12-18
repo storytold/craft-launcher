@@ -1410,9 +1410,9 @@ impl LauncherUi {
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
-        // The app's colour identifies its name and icon. On a version it can read as a status.
-        // Its Install button keeps its look (Jeremy, 15/12).
+        // Installed versions share the wordmark colour. The badge and action indicate updates.
         let in_colour = status.is_installed();
+        let version_ink = if in_colour { t.app_ink(app) } else { t.ink };
         // The whole card takes clicks: a click opens the details where the app has them, and a
         // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
         // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
@@ -1456,7 +1456,18 @@ impl LauncherUi {
             ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
+        let name = widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
+        if menu && status == AppStatus::UpdateAvailable && matches!(self.primary_action(&entry, &status), Primary::Update(_) | Primary::Retry(..)) {
+            // Use only the spare part of the title line. The update action remains visible
+            // when a long name or translation leaves no room for the extra status.
+            let text = tl!("Update available");
+            let start = name.rect.right_center() + vec2(10.0, -widgets::BADGE_H / 2.0);
+            let slot = Rect::from_min_size(start, vec2(widgets::badge_width(ui, text), widgets::BADGE_H));
+            if slot.right() + 8.0 <= info.right() {
+                let mut badge = identity.new_child(egui::UiBuilder::new().id_salt("update-badge").max_rect(slot));
+                widgets::badge(&mut badge, text, t.warn);
+            }
+        }
         // One line of description and the publisher's line at one place on every card, installed
         // or not, so every card has the same height and spacing (`card_row_height`).
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
@@ -1475,7 +1486,7 @@ impl LauncherUi {
                     if let Some(newer) = self.out_of_reach(&entry) {
                         let style = ui.style().clone();
                         let mut job = egui::text::LayoutJob::default();
-                        RichText::new(version.to_string()).size(12.0).color(t.ink).append_to(
+                        RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
                             &mut job,
                             &style,
                             egui::FontSelection::Default,
@@ -1492,7 +1503,7 @@ impl LauncherUi {
                             describe(resp, tip);
                         }
                     } else {
-                        let r = crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), t.ink, t.muted);
+                        let r = crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
                         release_hint(r, &entry, &status);
                     }
                 }
@@ -1504,7 +1515,8 @@ impl LauncherUi {
             let behind = self.behind_latest(&entry);
             let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let spans: Vec<_> = version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.ink } else { t.muted })).collect();
+                let spans: Vec<_> =
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
                 let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
                 if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
                     describe(r, tip);
@@ -1515,7 +1527,7 @@ impl LauncherUi {
             // Not installed: the version Install would fetch, written like an installed card's
             // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = crate::card_parts::version_note(ui, tl!("Available Version"), &latest, t.ink, t.muted);
+                let r = crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
                 release_hint(r, &entry, &status);
             });
         }
@@ -1882,8 +1894,8 @@ impl LauncherUi {
         }
     }
 
-    /// The version column accents only an update the user can take. A version kept on purpose
-    /// gets a quiet note about the latest release.
+    /// The installed version matches the app name. A muted arrow leads to an available
+    /// update, and a version kept on purpose gets a quiet note about the latest release.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
         if entry.installed_without_stable_release() {
             ui.small(tl!("No stable release"));
@@ -1892,13 +1904,13 @@ impl LauncherUi {
         }
         let version_text = |text: String, color| RichText::new(text).color(color);
         let (first, second) = match (*status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
-            Some((from, to)) => (version_text(from, t.ink), Some(version_text(format!(" → {to}"), t.accent_ink))),
+            Some((from, to)) => (version_text(from, t.app_ink(entry.app)), Some(version_text(format!(" → {to}"), t.muted))),
             None => match (entry.installed_label(), entry.latest_label()) {
                 (Some(installed), _) => {
                     let note = self
                         .behind_latest(entry)
                         .map(|newer| version_text(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])), t.faint));
-                    (version_text(installed, t.ink), note)
+                    (version_text(installed, t.app_ink(entry.app)), note)
                 }
                 (None, Some(latest)) => (version_text(latest, t.faint), None),
                 (None, None) => (version_text("—".into(), t.faint), None),

@@ -1,7 +1,7 @@
 //! The shape of type and controls. It is the same in every theme: a theme (Settings > Appearance >
 //! Theme, or the suite theme chosen in ThemeCraft) changes only the colours.
 //!
-//! The launcher draws sentence-case Figtree buttons on raised control surfaces. Widgets read the
+//! Buttons use tracked Geist Mono capitals where they fit the Figtree layout. Widgets read the
 //! [`Skin`] from their [`Tokens`] (`t.skin()`), so type and button style stay in one place. Sizes
 //! and gaps come from the Density setting (`density.rs`).
 
@@ -23,13 +23,16 @@ pub struct Skin {
     egui_button_family: Fam,
     /// Extra room between the letters of a HUD label (`widgets::hud`).
     pub hud_spacing: f32,
-    /// The size of our buttons' labels.
+    /// The size used to measure controls and draw labels that need the proportional face.
     pub button_size: f32,
     button_family: Fam,
 }
 
 /// Uppercase table and metadata labels.
 pub const HUD_SIZE: f32 = 11.0;
+
+/// Letter spacing of the original ArtCraft action labels, in points.
+pub(crate) const BUTTON_SPACING: f32 = HUD_SIZE * 0.12;
 
 impl Skin {
     pub const LAUNCHER: Self =

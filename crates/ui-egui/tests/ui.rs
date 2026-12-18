@@ -1899,6 +1899,31 @@ fn an_update_can_open_the_installed_copy_without_updating() {
     }
 }
 
+#[test]
+fn update_badge_and_caps_fit_the_existing_card_and_keep_accessible_names() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(720.0, 822.0));
+    h.run_steps(8);
+    let card = h.get_by_label("EffectCraft details").rect();
+    let menu = h.get_by_label("More actions for EffectCraft").rect();
+    let update = h.get_by_label("Update to 0.6.0").rect();
+    assert!(painted_text_in(&h, update, "UPDATE TO 0.6.0"));
+    assert!(painted_text_in(&h, h.get_by_label("Update all (2)").rect(), "UPDATE ALL"));
+    assert!(painted_text_in(&h, h.get_by_label("Apps").rect(), "APPS"));
+    let badge = h.query_all_by_label("Update available").map(|n| n.rect()).find(|r| card.contains_rect(*r)).unwrap();
+    assert!(painted_text_in(&h, badge, "UPDATE AVAILABLE"));
+    let name = h.get_by_role_and_label(egui::accesskit::Role::Label, "EffectCraft").rect();
+    assert!(name.right() < badge.left() && badge.right() < menu.left() && badge.bottom() < update.top());
+    assert!(!painted_text_in(&h, h.get_by_label("LightCraft details").rect(), "UPDATE AVAILABLE"));
+    h.check_accessibility();
+
+    h.set_size(egui::vec2(380.0, 822.0));
+    h.run_steps(8);
+    let narrow = h.get_by_label("EffectCraft details").rect();
+    assert!(!painted_text_in(&h, narrow, "UPDATE AVAILABLE"));
+    assert!(narrow.contains_rect(h.get_by_label("Update to 0.6.0").rect()));
+}
+
 /// Update should stand out even before hover. The card, list and toolbar use different call sites.
 #[test]
 fn updates_stand_out_beside_open() {
@@ -2116,7 +2141,34 @@ fn the_wide_update_all_button_is_named_by_its_visible_label() {
     assert!(!sent.borrow().is_empty(), "the button starts the update");
 }
 
-/// The tooltip on the note beside a copy behind a release it can't take.
+#[test]
+fn installed_versions_share_their_apps_colour_in_cards_and_rows() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for (view, version) in [(ViewMode::Grid, "Current Version · 0.4.1"), (ViewMode::Table, "0.4.1 → 0.5.0")] {
+            let (mut h, _) = harness(view, theme, true);
+            h.run_steps(8);
+            let colour = |label: &str, part: &str| {
+                h.output()
+                    .shapes
+                    .iter()
+                    .find_map(|s| {
+                        let egui::Shape::Text(text) = &s.shape else { return None };
+                        let job = &text.galley.job;
+                        if job.text != label {
+                            return None;
+                        }
+                        let format = job.format_at_byte(label.find(part)?.into());
+                        Some(text.override_text_color.unwrap_or(format.color))
+                    })
+                    .unwrap_or_else(|| panic!("missing {part} in {label}"))
+            };
+            assert_eq!(colour(version, "0.4.1"), colour("PhotoCraft", "Craft"), "{view:?} {theme:?}");
+            assert_ne!(colour(version, "0.4.1"), colour("PhotoCraft", "Photo"));
+        }
+    }
+}
+
+/// The release date belongs to the offered version, even when an older version is installed.
 #[test]
 fn versions_expose_the_date_of_the_offered_release() {
     for (view, label) in [(ViewMode::Grid, "Current Version · 0.4.1"), (ViewMode::Table, "0.4.1 → 0.5.0")] {

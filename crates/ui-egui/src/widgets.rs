@@ -522,12 +522,24 @@ pub enum Kind {
     Danger,
 }
 
-/// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
-/// [`theme::Skin`] sets its type: sentence-case Figtree, in every theme.
+/// The proportional label sets the width and wrapping breakpoints of every control.
 pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
     let t = Tokens::get(ui.ctx());
     let skin = t.skin();
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(skin.button_size, skin.button_family()), t.ink)
+}
+
+/// Apply the original face only after sizing. Long translations first lose tracking,
+/// then fall back to the measured label. The accessible name always keeps its case.
+fn action_label(ui: &Ui, measured: Arc<Galley>, room: egui::Vec2, bold: bool) -> Arc<Galley> {
+    let family = if bold { theme::mono_bold() } else { theme::mono() };
+    for spacing in [crate::skin::BUTTON_SPACING, 0.0] {
+        let label = caps(ui, measured.text(), theme::HUD_SIZE, family.clone(), spacing, Color32::PLACEHOLDER);
+        if label.size().x + 12.0 <= room.x && label.size().y + 4.0 <= room.y {
+            return label;
+        }
+    }
+    measured
 }
 
 /// A button's width around its label: 16 px of padding each side, at least `minimum`.
@@ -561,7 +573,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     let pressed = enabled && resp.is_pointer_button_down_on();
     let (fill, border, color) = button_look(&t, kind, hovered, pressed);
     ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    paint_centred(ui, rect, galley, color);
+    paint_centred(ui, rect, action_label(ui, galley, rect.size(), true), color);
     paint_focus(ui, &resp, &t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
@@ -812,7 +824,8 @@ fn paint_cell<T: PartialEq + Copy>(
         let c = if on { t.invert_fg } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
-    let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let count_width = count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let content = label.size().x + count_width;
     let size = if let Some(minimum) = minimum {
         vec2((content + 24.0).max(minimum.x), minimum.y)
     } else {
@@ -834,7 +847,8 @@ fn paint_cell<T: PartialEq + Copy>(
         ui.painter().rect_filled(rect.with_min_y(rect.bottom() - 2.0).shrink2(vec2(1.0, 0.0)), CornerRadius::ZERO, t.accent);
     }
     paint_focus(ui, &resp, t);
-    let group_width = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
+    let label = action_label(ui, label, rect.size() - vec2(count_width, 0.0), on);
+    let group_width = label.size().x + count_width;
     let text_rect = Rect::from_center_size(rect.center(), vec2(group_width, rect.height()));
     let label_w = label.size().x;
     paint_left(ui, text_rect, label, ink);
@@ -1306,8 +1320,12 @@ pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, siz
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
-    let format =
-        |color| egui::TextFormat { font_id: egui::FontId::new(size, theme::display()), color, extra_letter_spacing: 0.0, ..Default::default() };
+    let format = |color| egui::TextFormat {
+        font_id: egui::FontId::new(size, theme::display()),
+        color,
+        extra_letter_spacing: -0.03 * size,
+        ..Default::default()
+    };
     job.append(prefix, 0.0, format(t.ink_strong));
     job.append(craft, 0.0, format(if in_colour { t.app_ink(app) } else { t.muted }));
     job
