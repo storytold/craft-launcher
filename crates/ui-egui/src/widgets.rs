@@ -507,12 +507,13 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     TableAction,
-    TableUpdate,
+    /// An available update, including the toolbar's Update all.
+    Update,
     /// Explicit opt-in action.
     Consent,
     /// Raised control surface.
     Primary,
-    /// A toolbar control joined to icon boxes (Update all beside refresh): the raised surface
+    /// A toolbar control joined to icon boxes: the raised surface
     /// with the hairline those boxes have, not the strong border (Jeremy, 05/12).
     Toolbar,
     /// Card surface with a neutral border.
@@ -539,7 +540,7 @@ pub fn button_width(ui: &Ui, text: &str, minimum: f32) -> f32 {
     button_width_of(&button_label(ui, text), minimum)
 }
 
-/// A square button with a mono upper-case label, at least `width` wide.
+/// A square-cornered button, at least `width` wide.
 pub fn button(ui: &mut Ui, text: &str, kind: Kind, width: f32) -> Response {
     labelled_button(ui, text, text, kind, width)
 }
@@ -569,13 +570,22 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
 /// The look of a button of `kind`: fill, edge, text.
 fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
     match kind {
+        // Keep Update distinct from Open, even under the pointer. Tint the inverse surface
+        // with the theme's softer update colour for feedback without changing the label.
+        Kind::Update => {
+            let (amount, edge) = match (pressed, hovered) {
+                (true, _) => (0.20, t.accent),
+                (_, true) => (0.10, t.table_update_border),
+                _ => (0.0, t.invert_bg),
+            };
+            (t.invert_bg.lerp_to_gamma(t.table_update, amount), edge, t.invert_fg)
+        }
         Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
         _ if hovered => (t.hover, t.hover_border, t.ink),
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
         Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
-        Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
         Kind::Primary => (t.control, t.line_strong, t.ink),
         Kind::Toolbar => (t.control, t.line, t.ink),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
@@ -799,7 +809,7 @@ fn paint_cell<T: PartialEq + Copy>(
         button_label(ui, cell.label)
     };
     let count = cell.count.map(|(n, highlight)| {
-        let c = if on { t.muted } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
+        let c = if on { t.invert_fg } else { highlight.filter(|_| n > 0).unwrap_or(t.faint) };
         (hud_galley(ui, &n.to_string(), c), c)
     });
     let content = label.size().x + count.as_ref().map_or(0.0, |(g, _)| g.size().x + 8.0);
@@ -815,7 +825,7 @@ fn paint_cell<T: PartialEq + Copy>(
     }
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
-        (true, _) => (t.segment_selected, t.ink_strong),
+        (true, _) => (t.invert_bg, t.invert_fg),
         (false, true) => (t.hover, t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
@@ -1296,25 +1306,36 @@ pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, siz
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
-    let format = |color| egui::TextFormat {
-        font_id: egui::FontId::new(size, if size >= 17.0 { theme::bold() } else { theme::semibold() }),
-        color,
-        extra_letter_spacing: 0.0,
-        ..Default::default()
-    };
+    let format =
+        |color| egui::TextFormat { font_id: egui::FontId::new(size, theme::display()), color, extra_letter_spacing: 0.0, ..Default::default() };
     job.append(prefix, 0.0, format(t.ink_strong));
     job.append(craft, 0.0, format(if in_colour { t.app_ink(app) } else { t.muted }));
     job
 }
 
-/// A heading in the display face, tracked in like the site's (`tracking-[-0.02em]`).
+/// Keep headings in the body family so text zoom never switches their font metrics.
 pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text).size(size).family(if size <= 16.0 { theme::semibold() } else { theme::display() }).color(color)
+    RichText::new(text).size(size).family(if size <= 16.0 { theme::semibold() } else { theme::bold() }).color(color)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_remains_legible_while_interacting_in_each_theme() {
+        let own = theme::Palette::ALL.into_iter().flat_map(|p| [Tokens::of(p, true), Tokens::of(p, false)]);
+        for t in own.chain(crate::theme_suite::tests::every_suite_look()) {
+            for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
+                let (fill, _, ink) = button_look(&t, Kind::Update, hovered, pressed);
+                let contrast = |other: Color32| craft_theme::contrast_ratio(fill.into(), other.into());
+                assert!(contrast(ink) >= 4.5, "update text {ink:?} on {fill:?}");
+                for surface in [t.bg, t.surface, t.table_action, t.table_row_hover] {
+                    assert!(contrast(surface) >= 3.0, "update {fill:?} on {surface:?}");
+                }
+            }
+        }
+    }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
     /// both drags below are left unreleased on purpose: each must still start its own move.

@@ -1,15 +1,16 @@
-//! The bundled faces, and the font families widgets draw with. The launcher draws everything in
-//! Figtree, in every theme: a theme changes only colours ([`crate::skin`] says why).
+//! The bundled faces. Figtree keeps the metrics of headings, controls and body text.
+//! Archivo draws app wordmarks, and Geist Mono draws the small uppercase labels.
 //!
 //! Invariant: the faces fill every family in [`FAMILIES`], so no widget asks for a family that is
-//! not installed. One face may lead several families (Figtree 700 leads `bold`, `display` and
-//! `mono-bold`), so four faces fill seven families.
+//! not installed. Switching palettes never swaps out the font stack.
 
 use egui::FontFamily;
 use egui::epaint::text::VariationCoords;
 use egui::{FontData, FontTweak};
 
 const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
+const ARCHIVO: &[u8] = include_bytes!("../../../assets/fonts/Archivo-Variable.ttf");
+const GEIST_MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variable.ttf");
 
 /// A family by name, without the `Arc` a [`FontFamily`] holds, so faces can be `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,11 +56,14 @@ impl Face {
     }
 }
 
-const FACES: [Face; 4] = [
+const FACES: [Face; 7] = [
     Face { name: "Figtree", bytes: FIGTREE, coords: &[(*b"wght", 400.0)], families: &[Fam::Proportional] },
     Face { name: "Figtree-Medium", bytes: FIGTREE, coords: &[(*b"wght", 500.0)], families: &[MEDIUM] },
-    Face { name: "Figtree-SemiBold", bytes: FIGTREE, coords: &[(*b"wght", 600.0)], families: &[SEMIBOLD, MONO] },
-    Face { name: "Figtree-Bold", bytes: FIGTREE, coords: &[(*b"wght", 700.0)], families: &[BOLD, DISPLAY, MONO_BOLD] },
+    Face { name: "Figtree-SemiBold", bytes: FIGTREE, coords: &[(*b"wght", 600.0)], families: &[SEMIBOLD] },
+    Face { name: "Figtree-Bold", bytes: FIGTREE, coords: &[(*b"wght", 700.0)], families: &[BOLD] },
+    Face { name: "Archivo-Display", bytes: ARCHIVO, coords: &[(*b"wght", 650.0), (*b"wdth", 110.0)], families: &[DISPLAY] },
+    Face { name: "GeistMono-Medium", bytes: GEIST_MONO, coords: &[(*b"wght", 500.0)], families: &[MONO] },
+    Face { name: "GeistMono-Bold", bytes: GEIST_MONO, coords: &[(*b"wght", 700.0)], families: &[MONO_BOLD] },
 ];
 
 /// The bundled faces.
@@ -71,7 +75,8 @@ pub(crate) fn faces() -> &'static [Face] {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn weight(family: Fam) -> Option<u16> {
     match family {
-        SEMIBOLD | MONO => Some(600),
+        SEMIBOLD => Some(600),
+        MONO => Some(500),
         _ => None,
     }
 }
@@ -91,17 +96,17 @@ pub fn bold() -> FontFamily {
     BOLD.family()
 }
 
-/// Display headings and app wordmarks: Figtree 700.
+/// Archivo for app wordmarks.
 pub fn display() -> FontFamily {
     DISPLAY.family()
 }
 
-/// Labels and badges: Figtree 600.
+/// Labels and badges in Geist Mono.
 pub fn mono() -> FontFamily {
     MONO.family()
 }
 
-/// Emphasized labels: Figtree 700.
+/// Emphasized labels in Geist Mono.
 pub fn mono_bold() -> FontFamily {
     MONO_BOLD.family()
 }

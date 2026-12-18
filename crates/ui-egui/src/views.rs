@@ -121,6 +121,11 @@ struct UpdateLabels {
 }
 
 impl UpdateLabels {
+    /// A kept download can be a first install as well as an update.
+    fn kind(status: &AppStatus) -> Kind {
+        if *status == AppStatus::UpdateAvailable { Kind::Update } else { Kind::Primary }
+    }
+
     /// The labels when `primary` installs an update or retries one; `None` otherwise.
     fn of(primary: Primary) -> Option<Self> {
         match primary {
@@ -410,7 +415,7 @@ impl LauncherUi {
                 self.launcher_update = None;
             }
             if self.caps.self_update {
-                if widgets::button(ui, tl!("Update and restart"), Kind::Primary, 0.0)
+                if widgets::button(ui, tl!("Update and restart"), Kind::Update, 0.0)
                     .on_hover_text(tl!("Downloads the new version, replaces this one and opens it again"))
                     .clicked()
                 {
@@ -1163,7 +1168,14 @@ impl LauncherUi {
                 info.current_text_value = Some(order.to_owned());
                 info
             });
-            response.accessible_name(&name).on_hover_text(order);
+            let response = response.accessible_name(&name);
+            if let (SortKey::Installation, reversed) = current {
+                // Both groups stay visible. Show their order so the picker doesn't read as a filter.
+                let last = grid_sort_label((SortKey::Installation, !reversed));
+                describe(response, format!("{} · {order} → {last}", tl!("Sort")));
+            } else {
+                response.on_hover_text(order);
+            }
         });
         // The card order's lock, joined to the Sort box as one control; not in the list view,
         // where no card can be dragged (Jeremy, 05/12).
@@ -1398,10 +1410,9 @@ impl LauncherUi {
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
-        // An app not installed is greyed out: its icon, name and version lose the app's colour.
+        // The app's colour identifies its name and icon. On a version it can read as a status.
         // Its Install button keeps its look (Jeremy, 15/12).
         let in_colour = status.is_installed();
-        let version_ink = if in_colour { t.app_ink(app) } else { t.ink };
         // The whole card takes clicks: a click opens the details where the app has them, and a
         // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
         // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
@@ -1464,7 +1475,7 @@ impl LauncherUi {
                     if let Some(newer) = self.out_of_reach(&entry) {
                         let style = ui.style().clone();
                         let mut job = egui::text::LayoutJob::default();
-                        RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
+                        RichText::new(version.to_string()).size(12.0).color(t.ink).append_to(
                             &mut job,
                             &style,
                             egui::FontSelection::Default,
@@ -1478,10 +1489,11 @@ impl LauncherUi {
                         );
                         let resp = ui.label(job);
                         if let Some(tip) = out_of_reach_tip(Some(newer)) {
-                            resp.on_hover_text(tip);
+                            describe(resp, tip);
                         }
                     } else {
-                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
+                        let r = crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), t.ink, t.muted);
+                        release_hint(r, &entry, &status);
                     }
                 }
                 self.version_lock(ui, id);
@@ -1492,11 +1504,10 @@ impl LauncherUi {
             let behind = self.behind_latest(&entry);
             let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let spans: Vec<_> =
-                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
+                let spans: Vec<_> = version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.ink } else { t.muted })).collect();
                 let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
                 if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
-                    r.on_hover_text(tip);
+                    describe(r, tip);
                 }
                 self.version_lock(ui, id);
             });
@@ -1504,7 +1515,8 @@ impl LauncherUi {
             // Not installed: the version Install would fetch, written like an installed card's
             // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
+                let r = crate::card_parts::version_note(ui, tl!("Available Version"), &latest, t.ink, t.muted);
+                release_hint(r, &entry, &status);
             });
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
@@ -1796,7 +1808,7 @@ impl LauncherUi {
                                                     ui,
                                                     text,
                                                     &update,
-                                                    Kind::TableUpdate,
+                                                    Kind::Update,
                                                     vec2(update_w, crate::density::table_control_h(ui)),
                                                 );
                                                 if self.size_hint(response, &entry).clicked() {
@@ -1870,8 +1882,8 @@ impl LauncherUi {
         }
     }
 
-    /// The version column: what is installed, in the app's colour, with an arrow to the new one when an update waits, or a quiet note of the newer release for a version kept on
-    /// purpose; the latest, for an app not installed yet.
+    /// The version column accents only an update the user can take. A version kept on purpose
+    /// gets a quiet note about the latest release.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
         if entry.installed_without_stable_release() {
             ui.small(tl!("No stable release"));
@@ -1880,13 +1892,13 @@ impl LauncherUi {
         }
         let version_text = |text: String, color| RichText::new(text).color(color);
         let (first, second) = match (*status == AppStatus::UpdateAvailable).then(|| entry.installed_label().zip(entry.latest_label())).flatten() {
-            Some((from, to)) => (version_text(from, t.app_ink(entry.app)), Some(version_text(format!(" → {to}"), t.muted))),
+            Some((from, to)) => (version_text(from, t.ink), Some(version_text(format!(" → {to}"), t.accent_ink))),
             None => match (entry.installed_label(), entry.latest_label()) {
                 (Some(installed), _) => {
                     let note = self
                         .behind_latest(entry)
                         .map(|newer| version_text(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])), t.faint));
-                    (version_text(installed, t.app_ink(entry.app)), note)
+                    (version_text(installed, t.ink), note)
                 }
                 (None, Some(latest)) => (version_text(latest, t.faint), None),
                 (None, None) => (version_text("—".into(), t.faint), None),
@@ -1909,7 +1921,9 @@ impl LauncherUi {
             })
             .inner;
         if let Some(tip) = out_of_reach_tip(self.out_of_reach(entry)) {
-            r.on_hover_text(tip);
+            describe(r, tip);
+        } else {
+            release_hint(r, entry, status);
         }
     }
 
@@ -2041,7 +2055,7 @@ impl LauncherUi {
             && let Some(update) = UpdateLabels::of(primary)
         {
             // Right to left: the update at the right, Open before it.
-            let resp = widgets::button(ui, &update.label, Kind::Primary, 128.0);
+            let resp = widgets::button(ui, &update.label, UpdateLabels::kind(status), 128.0);
             let resp = match update.tip {
                 Some(tip) => resp.on_hover_text(tip),
                 None => resp,
@@ -2348,7 +2362,7 @@ impl LauncherUi {
             let (open, install) = widgets::split_button(
                 ui,
                 widgets::Half { label: &about, kind: Kind::Secondary, enabled: true },
-                widgets::Half { label: &update.label, kind: Kind::Primary, enabled: true },
+                widgets::Half { label: &update.label, kind: UpdateLabels::kind(status), enabled: true },
                 split,
             );
             if open.on_hover_text(&about).clicked() {
@@ -2364,7 +2378,8 @@ impl LauncherUi {
             return;
         }
         // Shortened to fit, it is still read out in full.
-        let resp = widgets::labelled_button(ui, fitted(ui, &update.label, &update.shorter, main_w), &update.label, Kind::Primary, main_w);
+        let resp =
+            widgets::labelled_button(ui, fitted(ui, &update.label, &update.shorter, main_w), &update.label, UpdateLabels::kind(status), main_w);
         let resp = match update.tip {
             Some(tip) => resp.on_hover_text(tip),
             None => resp,
@@ -2610,6 +2625,18 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
         (SortKey::Custom, _) => tl!("Custom").to_owned(),
         (_, true) => tl!("Name (Z–A)").to_owned(),
         _ => tl!("Name (A–Z)").to_owned(),
+    }
+}
+
+fn describe(response: egui::Response, text: String) {
+    response.ctx.accesskit_node_builder(response.id, |node| node.set_description(text.as_str()));
+    response.on_hover_text(text);
+}
+
+/// Use the details line so the date belongs to the release, even when an older copy is installed.
+fn release_hint(response: egui::Response, entry: &AppEntry, status: &AppStatus) {
+    if entry.release().and_then(|r| r.published_at).is_some() {
+        describe(response, version_line(entry, status));
     }
 }
 

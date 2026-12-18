@@ -1899,6 +1899,39 @@ fn an_update_can_open_the_installed_copy_without_updating() {
     }
 }
 
+/// Update should stand out even before hover. The card, list and toolbar use different call sites.
+#[test]
+fn updates_stand_out_beside_open() {
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for view in [ViewMode::Grid, ViewMode::Table] {
+            let (mut h, _) = harness(view, theme, true);
+            h.run_steps(8);
+            for source in [ThemeSource::ArtCraft, ThemeSource::Legacy] {
+                h.state_mut().as_mut().unwrap().settings.theme_source = source;
+                h.run_steps(4);
+                let fill = |label: &str| {
+                    let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+                    h.output()
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r) if r.rect == rect && r.fill.is_opaque() => Some(r.fill),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("no fill for {label}"))
+                };
+                let open = fill(KEEP_PHOTOCRAFT);
+                for label in ["Update to 0.5.0", "Update all (2)"] {
+                    let ratio = contrast(fill(label), open);
+                    assert!(ratio >= 3.0, "{source:?} {theme:?} {view:?}: {label} against Open is {ratio:.2}:1");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn wide_table_keeps_update_open_and_menu_in_the_row() {
     let (mut h, sent) = harness(ViewMode::Table, egui::Theme::Dark, true);
@@ -2084,6 +2117,20 @@ fn the_wide_update_all_button_is_named_by_its_visible_label() {
 }
 
 /// The tooltip on the note beside a copy behind a release it can't take.
+#[test]
+fn versions_expose_the_date_of_the_offered_release() {
+    for (view, label) in [(ViewMode::Grid, "Current Version · 0.4.1"), (ViewMode::Table, "0.4.1 → 0.5.0")] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.run_steps(8);
+        let version = h.get_by_label(label);
+        let facts = version.accesskit_node().description().expect("accessible release details");
+        assert!(facts.starts_with("0.4.1 installed → 0.5.0 released · Oct ") && facts.ends_with(", 2026"), "{facts}");
+        version.hover();
+        h.run_steps(4);
+        h.get_by_label(&facts);
+    }
+}
+
 const OUT_OF_REACH_TIP: &str = "0.5.0 is out, but ArtCraft Launcher can't install it over this copy.";
 
 #[test]
@@ -6054,7 +6101,9 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.run_steps(6);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").click();
+    let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
+    assert_eq!(sort.accesskit_node().description().as_deref(), Some("Sort · Installed → Not installed"));
+    sort.click();
     h.run_steps(3);
     for label in ["Name (A–Z)", "Name (Z–A)", "Recently updated", "Frequently used", "Not installed", "Installed"] {
         h.get_by_label(label);

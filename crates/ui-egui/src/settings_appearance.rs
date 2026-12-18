@@ -397,7 +397,7 @@ impl LauncherUi {
                         let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
                         let tip = tl!("App details");
                         open |= widgets::button(ui, tl!("Open"), Kind::Secondary, width).on_hover_text(tip).clicked();
-                        open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
+                        open |= widgets::button(ui, tl!("Update"), Kind::Update, width).on_hover_text(tip).clicked();
                     });
                 });
             });
