@@ -314,6 +314,7 @@ filter	Installed	Installiert
 @msg	Couldn't open {name}: {e}	{name} konnte nicht geöffnet werden: {e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher konnte sein Fenster auf {backend} nicht starten: {e}
 @msg	Download cancelled	Download abgebrochen
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	Der Download wurde pausiert, weil die Verbindung immer wieder abbricht. Drücke auf „Fortsetzen“, um dort weiterzumachen, wo er stehen geblieben ist.
 @msg	{name} updated to {version}	{name} auf {version} aktualisiert
 @msg	{name} installed: {version}	{name} installiert: {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} auf {version} aktualisiert (diese Version veröffentlicht keine Prüfsumme, daher wurde nur die Größe geprüft)

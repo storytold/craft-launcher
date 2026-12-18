@@ -346,6 +346,7 @@ figcraft	Interface design and prototyping	介面設計與原型製作
 @msg	Couldn't open {name}: {e}	無法開啟 {name}：{e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	無法在 {backend} 上啟動 ArtCraft Launcher 的視窗：{e}
 @msg	Download cancelled	已取消下載
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	由於連線反覆中斷，下載已暫停。按一下「繼續」即可從中斷處接著下載。
 @msg	{name} updated to {version}	{name} 已更新至 {version}
 @msg	{name} installed: {version}	{name} 已安裝：{version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} 已更新至 {version}（此版本未公布檢查碼，因此僅核對檔案大小）

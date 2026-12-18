@@ -331,6 +331,7 @@ filter	Installed	Zainstalowane
 @msg	Couldn't open {name}: {e}	Nie udało się otworzyć {name}: {e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	Nie udało się uruchomić okna ArtCraft Launcher na {backend}: {e}
 @msg	Download cancelled	Anulowano pobieranie
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	Pobieranie zostało wstrzymane, ponieważ połączenie ciągle się zrywa. Naciśnij „Wznów”, aby kontynuować od miejsca, w którym się zatrzymało.
 @msg	{name} updated to {version}	Zaktualizowano {name} do wersji {version}
 @msg	{name} installed: {version}	Zainstalowano {name} w wersji {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	Zaktualizowano {name} do wersji {version} (to wydanie nie zawiera sumy kontrolnej, więc sprawdzono tylko rozmiar)
