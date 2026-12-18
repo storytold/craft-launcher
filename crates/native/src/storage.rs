@@ -53,22 +53,46 @@ pub fn measured_path(location: &Path, layout: Layout, own_apps: &Path) -> PathBu
 
 /// The bytes held by the file at `path`, or by every file under the folder at `path`.
 pub fn tree_size(path: &Path) -> u64 {
+    walk_tree_size(path).0
+}
+
+/// Returns a size only if every entry was readable and the traversal stayed within its budget.
+pub fn tree_size_checked(path: &Path) -> Option<u64> {
+    let (total, complete) = walk_tree_size(path);
+    complete.then_some(total)
+}
+
+fn walk_tree_size(path: &Path) -> (u64, bool) {
     let mut total = 0;
+    let mut complete = true;
     let mut pending = vec![path.to_path_buf()];
     let mut seen = 0usize;
     while let Some(next) = pending.pop() {
-        let Ok(meta) = std::fs::symlink_metadata(&next) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&next) else {
+            complete = false;
+            continue;
+        };
         seen += 1;
         if seen > MAX_ENTRIES {
-            break;
+            return (total, false);
         }
         if meta.is_file() {
             total += meta.len();
         } else if meta.is_dir() {
-            pending.extend(std::fs::read_dir(&next).into_iter().flatten().flatten().map(|entry| entry.path()));
+            match std::fs::read_dir(&next) {
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry {
+                            Ok(entry) => pending.push(entry.path()),
+                            Err(_) => complete = false,
+                        }
+                    }
+                }
+                Err(_) => complete = false,
+            }
         }
     }
-    total
+    (total, complete)
 }
 
 /// The nearest folder at or above `path` that exists: a disk is asked about a folder on it, and

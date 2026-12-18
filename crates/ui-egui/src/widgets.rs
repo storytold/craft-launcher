@@ -45,7 +45,7 @@ pub fn caps(ui: &Ui, text: &str, size: f32, family: egui::FontFamily, spacing: f
 
 /// A `.hud-label`: 11 px Geist Mono, upper case, widely spaced.
 pub fn hud_galley(ui: &Ui, text: &str, color: Color32) -> Arc<Galley> {
-    caps(ui, text, theme::HUD_SIZE, theme::mono(), theme::HUD_SPACING, color)
+    caps(ui, text, theme::HUD_SIZE, theme::mono(), Tokens::get(ui.ctx()).skin().hud_spacing, color)
 }
 
 /// Paints `galley` at the left of `rect`, centred vertically.
@@ -77,11 +77,12 @@ pub fn hud_elided(ui: &mut Ui, text: &str, color: Color32, max_width: f32) -> Re
 /// [`hud_elided`] with each piece of the text in its own colour.
 pub fn hud_elided_spans(ui: &mut Ui, spans: &[(&str, Color32)], max_width: f32) -> Response {
     let mut job = egui::text::LayoutJob::default();
+    let spacing = Tokens::get(ui.ctx()).skin().hud_spacing;
     for (text, color) in spans {
         let format = egui::TextFormat {
             font_id: egui::FontId::new(theme::HUD_SIZE, theme::mono()),
             color: *color,
-            extra_letter_spacing: theme::HUD_SPACING,
+            extra_letter_spacing: spacing,
             ..Default::default()
         };
         job.append(&upper(text), 0.0, format);
@@ -112,7 +113,7 @@ pub fn eyebrow(ui: &mut Ui, index: &str, label: &str) {
 
 /// A solid chip with a bold mono label: an app's number tab (the site's `AppTab`).
 pub fn tag(ui: &mut Ui, text: &str, fill: Color32, ink: Color32) -> Response {
-    let galley = caps(ui, text, theme::HUD_SIZE, theme::mono_bold(), theme::HUD_SPACING, ink);
+    let galley = caps(ui, text, theme::HUD_SIZE, theme::mono_bold(), Tokens::get(ui.ctx()).skin().hud_spacing, ink);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     paint_centred(ui, rect, galley, ink);
@@ -151,7 +152,8 @@ pub(crate) fn nav_icon_joined(
     selected: bool,
 ) -> Response {
     let t = Tokens::get(ui.ctx());
-    if ui.ctx().content_rect().width() >= 1200.0 && height == 40.0 {
+    // Every header width keeps the shared square, so a narrower window doesn't fall back to bare dividers.
+    if height >= 36.0 {
         // Joined: the shared icon square, as in the toolbar.
         if joined_left {
             ui.add_space(-JOINED_OVERLAP);
@@ -482,6 +484,8 @@ pub fn hud_link(ui: &mut Ui, text: &str, url: &str) -> Response {
 
 /// The room a [`badge`] gives its text, left and right together.
 const BADGE_PAD_X: f32 = 12.0;
+/// The height of a [`badge`].
+pub(crate) const BADGE_H: f32 = 20.0;
 
 /// How wide [`badge`] draws `text`, for a row that must leave it room.
 pub fn badge_width(ui: &Ui, text: &str) -> f32 {
@@ -492,7 +496,7 @@ pub fn badge_width(ui: &Ui, text: &str) -> f32 {
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, 20.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, BADGE_H), Sense::hover());
     ui.painter().rect(rect, CornerRadius::ZERO, t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
@@ -518,8 +522,11 @@ pub enum Kind {
 }
 
 /// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
+/// [`theme::Skin`] sets its type: sentence-case Figtree, in every theme.
 pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
-    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(theme::BUTTON_SIZE, theme::semibold()), Tokens::get(ui.ctx()).ink)
+    let t = Tokens::get(ui.ctx());
+    let skin = t.skin();
+    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(skin.button_size, skin.button_family()), t.ink)
 }
 
 /// A button's width around its label: 16 px of padding each side, at least `minimum`.
@@ -551,7 +558,17 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     let enabled = ui.is_enabled();
     let hovered = resp.hovered() && enabled;
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let (fill, border, color) = match kind {
+    let (fill, border, color) = button_look(&t, kind, hovered, pressed);
+    ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    paint_centred(ui, rect, galley, color);
+    paint_focus(ui, &resp, &t);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// The look of a button of `kind`: fill, edge, text.
+fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
+    match kind {
         Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
@@ -562,12 +579,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
         Kind::Primary => (t.control, t.line_strong, t.ink),
         Kind::Toolbar => (t.control, t.line, t.ink),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
-    };
-    ui.painter().rect(rect, CornerRadius::ZERO, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    paint_centred(ui, rect, galley, color);
-    paint_focus(ui, &resp, &t);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+    }
 }
 
 /// The house focus ring: 2 px, outside the control, square (#1803, P0-4). It is drawn on a sublayer

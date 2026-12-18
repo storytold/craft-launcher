@@ -166,10 +166,10 @@
 	Cancel update	Anuluj aktualizację
 	Stop waiting; the update can be started again later	Przerwij oczekiwanie; aktualizację można uruchomić ponownie później
 	Download again	Pobierz ponownie
-	Install cancelled	Anulowano instalację
-	Install cancelled. The download is kept for the next try.	Anulowano instalację. Pobrany plik zostanie zachowany na następną próbę.
-	Update cancelled	Anulowano aktualizację
-	Uninstall cancelled	Anulowano odinstalowanie
+	Install canceled	Anulowano instalację
+	Install canceled. The download is kept for the next try.	Anulowano instalację. Pobrany plik zostanie zachowany na następną próbę.
+	Update canceled	Anulowano aktualizację
+	Uninstall canceled	Anulowano odinstalowanie
 	Retry install	Ponów instalację
 	Retry update	Ponów aktualizację
 	Retry update to {version}	Ponów aktualizację do {version}
@@ -235,7 +235,7 @@ month	Dec	gru
 	Join the ArtCraft community on Discord	Dołącz do społeczności ArtCraft na Discordzie
 	ArtCraft on {name}	ArtCraft w serwisie {name}
 	Couldn't open {name}: {e}	Nie udało się otworzyć {name}: {e}
-	Download cancelled	Anulowano pobieranie
+	Download canceled	Anulowano pobieranie
 	Available to install	Dostępna do instalacji
 	Available	Dostępna
 	Installed · up to date	Zainstalowana · aktualna
@@ -629,7 +629,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Discover	Odkrywaj
 	View	Widok
 	All fonts	Wszystkie czcionki
-	Favourites	Ulubione
+	Favorites	Ulubione
 	Filters	Filtry
 	Search fonts	Szukaj czcionek
 	Preview	Podgląd
@@ -640,6 +640,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Publisher	Wydawca
 	Actions	Działania
 	Search apps, fonts, extensions	Szukaj aplikacji, czcionek i rozszerzeń
+	Loading…	Ładowanie…
+	Results: {count}	Wyniki: {count}
 	About this app	O tej aplikacji
 	Installation	Instalacja
 	Top rated	Najwyżej oceniane
@@ -663,7 +665,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	{count} downloads · {size}	Pobrania: {count} · {size}
 	All categories	Wszystkie kategorie
 	Close matches for “{query}”	Wyniki podobne do „{query}”
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Przejdź   Enter Otwórz   Esc Zamknij
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -674,7 +675,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	No stable release	No stable release
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
-	Launcher color palette.	Launcher color palette.
+	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
 	Logo	Logo
 	The ArtCraft logo in the header.	The ArtCraft logo in the header.
 	Wordmark	Wordmark
@@ -772,6 +773,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -969,3 +974,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy
+	Match suite	Match suite

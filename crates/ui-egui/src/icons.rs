@@ -17,20 +17,40 @@ pub(crate) fn custom(ctx: &egui::Context, id: &str) -> Option<egui::TextureHandl
     ctx.data(|data| data.get_temp(egui::Id::unique(("custom-app-icon", id))))
 }
 
+/// The person's own icon for the app in greys, while the app is not installed.
+fn custom_grey(ctx: &egui::Context, id: &str) -> Option<egui::TextureHandle> {
+    ctx.data(|data| data.get_temp(egui::Id::unique(("grey-custom-app-icon", id))))
+}
+
+/// Sets or removes the person's own icon for the app. Its grey copy is made here, since a
+/// texture's pixels cannot be read back later.
 pub(crate) fn set_custom(ctx: &egui::Context, id: &str, image: Option<egui::ColorImage>) {
-    let key = egui::Id::unique(("custom-app-icon", id));
+    let (key, grey_key) = (egui::Id::unique(("custom-app-icon", id)), egui::Id::unique(("grey-custom-app-icon", id)));
     if let Some(image) = image {
+        let grey = ctx.load_texture(format!("grey-custom-app-icon-{id}"), in_greys(&image), egui::TextureOptions::LINEAR);
         let handle = ctx.load_texture(format!("custom-app-icon-{id}"), image, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|data| data.insert_temp(key, handle));
+        ctx.data_mut(|data| {
+            data.insert_temp(key, handle);
+            data.insert_temp(grey_key, grey);
+        });
     } else {
-        ctx.data_mut(|data| data.remove::<egui::TextureHandle>(key));
+        ctx.data_mut(|data| {
+            data.remove::<egui::TextureHandle>(key);
+            data.remove::<egui::TextureHandle>(grey_key);
+        });
     }
 }
 
+fn in_greys(image: &egui::ColorImage) -> egui::ColorImage {
+    let mut pixels: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+    desaturate(&mut pixels);
+    egui::ColorImage::from_rgba_premultiplied(image.size, &pixels)
+}
+
 /// A Craft App's icon: in colour, or in greys for an app that is not installed. The grey copy is
-/// made once per app from the same bundled picture and kept in the context.
+/// made once per app from the same picture, bundled or the person's own, and kept in the context.
 pub fn app_image(ctx: &egui::Context, id: &str, in_colour: bool) -> Option<egui::Image<'static>> {
-    if let Some(custom) = custom(ctx, id) {
+    if let Some(custom) = if in_colour { custom(ctx, id) } else { custom_grey(ctx, id) } {
         return Some(egui::Image::new(&custom));
     }
     let colour = app(id).map(egui::Image::new);
@@ -218,7 +238,24 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{desaturate, nightly_app, nightly_icon_revision};
+    use super::{app_image, desaturate, in_greys, nightly_app, nightly_icon_revision, set_custom};
+
+    #[test]
+    fn a_custom_icon_is_grey_while_its_app_is_not_installed() {
+        let ctx = egui::Context::default();
+        let texture = |in_colour| match app_image(&ctx, "photocraft", in_colour).unwrap().source(&ctx) {
+            egui::ImageSource::Texture(texture) => Some(texture.id),
+            _ => None,
+        };
+        let bundled_grey = texture(false);
+        let red = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+        assert!(in_greys(&red).pixels.iter().all(|p| p.r() == p.g() && p.g() == p.b() && p.a() == 255));
+        set_custom(&ctx, "photocraft", Some(red));
+        assert!(texture(true).is_some() && texture(false).is_some());
+        assert!(texture(false) != texture(true) && texture(false) != bundled_grey, "the grey copy is of the custom icon");
+        set_custom(&ctx, "photocraft", None);
+        assert_eq!(texture(false), bundled_grey, "Reset brings the bundled icon back, grey too");
+    }
 
     #[test]
     fn nightly_icon_falls_back_to_bundled_or_app_icon_when_unactivated() {

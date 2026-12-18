@@ -248,6 +248,9 @@ fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<()
     for entry in entries {
         safe_relative(entry)?;
         let text = entry.to_str().ok_or("Invalid nightly path.")?;
+        if entry == &adapter.cli() && files.contains(entry) {
+            continue;
+        }
         let allowed = match adapter.os() {
             Os::Linux => {
                 entry.components().count() == 1
@@ -260,12 +263,6 @@ fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<()
         };
         if !allowed {
             return Err("The nightly archive contains content outside its dedicated GUI flavor.".into());
-        }
-    }
-    if let Some((folder, _)) = adapter.bundle() {
-        let macos = Path::new(&folder).join("Contents/MacOS");
-        if files.iter().any(|file| file.starts_with(&macos) && file != &executable) {
-            return Err("The nightly bundle contains an unexpected command-line executable.".into());
         }
     }
     Ok(())
@@ -414,11 +411,27 @@ fn verify_mac(adapter: Adapter, root: &Path, version: &str) -> Result<(), String
     let (folder, _) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
     let bundle = root.join(folder);
     let executable = root.join(adapter.executable());
-    let path = executable.to_str().ok_or("The nightly executable path cannot be checked losslessly.")?;
-    let architecture = crate::process::run_with_output("/usr/bin/lipo", &["-archs", path], std::time::Duration::from_secs(60))?;
-    let expected = if adapter.arch_str() == "aarch64" { "arm64" } else { adapter.arch_str() };
-    if !architecture.success || architecture.stdout.trim() != expected {
-        return Err(format!("The nightly bundle must contain exactly the {expected} target."));
+    let cli = root.join(adapter.cli());
+    for binary in std::iter::once(&executable).chain(cli.is_file().then_some(&cli)) {
+        let path = binary.to_str().ok_or("The nightly executable path cannot be checked losslessly.")?;
+        let architecture = crate::process::run_with_output("/usr/bin/lipo", &["-archs", path], std::time::Duration::from_secs(60))?;
+        let expected = if adapter.arch_str() == "aarch64" { "arm64" } else { adapter.arch_str() };
+        if !architecture.success || architecture.stdout.trim() != expected {
+            return Err(format!("The nightly bundle must contain exactly the {expected} target."));
+        }
+    }
+    if cli.is_file() {
+        let team = crate::nightly_profile::mac_team(adapter.app())?;
+        let requirement = crate::install::macos_verify::developer_id_requirement(team)?;
+        let path = cli.to_str().ok_or("The nightly CLI path cannot be checked losslessly.")?;
+        let checked = crate::process::run_with_output(
+            "/usr/bin/codesign",
+            &["--verify", "--strict", "-R", &requirement, path],
+            std::time::Duration::from_secs(60),
+        )?;
+        if !checked.success {
+            return Err("The nightly CLI does not have the expected Developer ID signature.".into());
+        }
     }
     verify_mac_signature(adapter, &bundle, crate::process::run_with_output)
 }
@@ -438,11 +451,19 @@ fn verify_mac_signature(
     crate::install::macos_verify::verify_bundle_id_with(&bundle_id, bundle, team, run)
 }
 
-/// Only the entrypoint and, when the row has one, the program its launcher script starts may be
-/// executable; every notice, badge and resource stays plain data.
+/// Check every executable role and keep notices and resources non-executable.
 fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<(), String> {
     let executable = adapter.executable();
     for file in files {
+        if file == &adapter.cli() {
+            let path = root.join(file);
+            if regular(&path)?.permissions().mode() & 0o111 == 0 {
+                return Err("The nightly CLI is not executable.".into());
+            }
+            #[cfg(target_os = "linux")]
+            elf_x86_64_for(&path, "CLI")?;
+            continue;
+        }
         if file != &executable
             && !adapter.binary().is_some_and(|binary| file == &binary)
             && regular(&root.join(file))?.permissions().mode() & 0o111 != 0
@@ -456,10 +477,15 @@ fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<()
 /// The x86_64 Linux header every app's GUI program must still carry.
 #[cfg(any(target_os = "linux", test))]
 fn elf_x86_64(path: &Path) -> Result<(), String> {
+    elf_x86_64_for(path, "GUI")
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn elf_x86_64_for(path: &Path, program: &str) -> Result<(), String> {
     let mut header = [0u8; 20];
     std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)).map_err(|e| e.to_string())?;
     if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [62, 0] || !matches!(header[16..18], [2, 0] | [3, 0]) {
-        return Err("The nightly GUI is not an x86_64 Linux ELF executable.".into());
+        return Err(format!("The nightly {program} is not an x86_64 Linux ELF executable."));
     }
     Ok(())
 }

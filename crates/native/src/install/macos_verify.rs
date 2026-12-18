@@ -120,9 +120,6 @@ where
     I: IntoIterator,
     I::Item: AsRef<str>,
 {
-    if team.is_empty() || !team.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return Err("no valid macOS signing team is configured, so the app wasn't installed".into());
-    }
     let mut identifiers = Vec::new();
     // Catalog data only, never an identifier supplied by the downloaded app. Keep approved
     // former IDs so detecting/updating an older bundle still agrees with the catalog.
@@ -133,12 +130,17 @@ where
         }
         identifiers.push(format!("identifier \"{id}\""));
     }
-    // Developer ID Application's standard requirement, also observed in the real app's DR.
+    Ok(format!("{} and ({})", developer_id_requirement(team)?, identifiers.join(" or ")))
+}
+
+pub(crate) fn developer_id_requirement(team: &str) -> Result<String, String> {
+    if team.is_empty() || !team.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("no valid macOS signing team is configured, so the app wasn't installed".into());
+    }
     Ok(format!(
         "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
          and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
-         and certificate leaf[subject.OU]=\"{team}\" and ({})",
-        identifiers.join(" or ")
+         and certificate leaf[subject.OU]=\"{team}\""
     ))
 }
 

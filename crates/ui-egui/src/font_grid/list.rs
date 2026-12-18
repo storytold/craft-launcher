@@ -97,7 +97,7 @@ impl FontGrid {
         let active = settings.favourites.contains(&item.family);
         let tint = if active { t.accent_ink } else { t.muted };
         let button = egui::Button::image(egui::Image::new(star).fit_to_exact_size(egui::Vec2::splat(18.0)).tint(tint)).selected(active);
-        let response = ui.put(rect, button).accessible_name(format!("{} · {}", tl!("Favourites"), item.family));
+        let response = ui.put(rect, button).accessible_name(format!("{} · {}", tl!("Favorites"), item.family));
         if response.clicked() {
             if active {
                 settings.favourites.remove(&item.family);

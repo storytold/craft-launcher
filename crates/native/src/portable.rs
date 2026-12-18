@@ -219,14 +219,14 @@ pub(crate) fn install_checked(
     install_with_authentication(package, check_layout, None, commit)
 }
 
-/// The signed Nightly entry point always authenticates its permitted staged executable.
+/// The signed Nightly entry point always authenticates the staged GUI and the optional matching CLI.
 /// Stable's transaction entry point and policy are unchanged.
 pub(crate) fn install_signed(
     package: Package<'_>,
     check_layout: &CheckLayout<'_>,
     commit: &mut dyn FnMut(&Record) -> Result<(), String>,
 ) -> Result<Record, String> {
-    // The staged payload is authenticated as the row's own executable, whatever the app.
+    // Authenticate the program names allowed for this app by its adapter.
     let adapter = windows_nightly_adapter(package.app)?;
     install_with_authentication(
         package,
@@ -236,14 +236,14 @@ pub(crate) fn install_signed(
     )
 }
 
-/// The source-owned Windows row for this app: it names the executable Authenticode must vouch
-/// for. Every Windows Nightly row is that app's x86_64 ZIP, which an ARM64 Windows host runs
+/// The source-owned Windows row for this app: it names the programs Authenticode must vouch for.
+/// Every Windows Nightly row is that app's x86_64 ZIP, which an ARM64 Windows host runs
 /// too, so the row is looked up by app rather than by the host's architecture.
 fn windows_nightly_adapter(app: &CraftApp) -> Result<crate::nightly_profile::Adapter, String> {
     crate::nightly_profile::for_app(app, Platform { os: Os::Windows, arch: Arch::X64 })
 }
 
-type Authenticate = dyn Fn(&Path, &[PathBuf]) -> Result<std::fs::File, String>;
+type Authenticate = dyn Fn(&Path, &[PathBuf]) -> Result<Vec<std::fs::File>, String>;
 
 fn install_with_authentication(
     package: Package<'_>,
@@ -275,7 +275,7 @@ fn install_with_authentication(
     std::fs::create_dir(&unpacked).map_err(|e| e.to_string())?;
     let (files, entries) = extract(file, &unpacked)?;
     check_layout(&files, &entries)?;
-    let _held_verified_executable = authenticate.map(|verify| verify(&unpacked, &files)).transpose()?;
+    let _held_verified_executables = authenticate.map(|verify| verify(&unpacked, &files)).transpose()?;
     // Accept both a flat layout (files at the ZIP root) and a single wrapper-folder layout,
     // but never arbitrary nesting.
     let (unpacked, files) = flatten_zip_layout(app, &unpacked, files, &entries)?;

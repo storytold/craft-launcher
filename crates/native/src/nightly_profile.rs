@@ -367,6 +367,11 @@ impl Adapter {
         }
     }
 
+    pub(crate) fn cli(self) -> PathBuf {
+        let suffix = if self.os() == Os::Windows { "-cli.exe" } else { "-cli" };
+        self.executable().with_file_name(format!("{}{suffix}", self.app))
+    }
+
     /// The program a Linux launcher script starts, beside it.
     /// PhotoCraft starts its Linux GUI directly, with no launcher script.
     #[cfg(any(unix, test))]
@@ -558,8 +563,7 @@ impl Adapter {
         }
     }
 
-    /// The first flavor is GUI-only and flat. Textual license/notice material is allowed;
-    /// portable mode, a CLI, nested program trees and any extra executable are not.
+    /// The portable ZIP holds the GUI, optional matching CLI, and notices at its root.
     #[cfg(any(windows, test))]
     pub(crate) fn validate_layout(self, files: &[PathBuf], entries: &[PathBuf]) -> Result<(), String> {
         let executable = self.executable();
@@ -568,10 +572,12 @@ impl Adapter {
         }
         for entry in entries {
             let text = entry.to_str().ok_or("The nightly ZIP has a non-textual filename.")?;
-            let notice = ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md"].contains(&text)
+            let notice = ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "COPYRIGHT"]
+                .contains(&text)
                 || (text.starts_with("OFL-") && text.ends_with(".txt") && text.len() > "OFL-.txt".len());
-            if entry.components().count() != 1 || (entry != &executable && !notice) {
-                return Err("The nightly ZIP may contain only its root GUI and declared notice files, never portable.txt or another program.".into());
+            let cli = entry == &self.cli() && files.contains(entry);
+            if entry.components().count() != 1 || (entry != &executable && !cli && !notice) {
+                return Err("The nightly ZIP may contain only its GUI, matching CLI, and notice files at the root.".into());
             }
         }
         Ok(())
@@ -830,11 +836,14 @@ mod tests {
     }
 
     #[test]
-    fn nightly_zip_flavor_accepts_only_the_flat_gui_and_declared_notices() {
+    fn nightly_zip_accepts_the_optional_matching_cli_as_a_root_file() {
         let adapter = Adapter::PhotoCraftWindowsV1;
         let gui = PathBuf::from("photocraft.exe");
         let good = vec![gui.clone(), "LICENSE-MIT".into(), "OFL-Noto.txt".into()];
         assert!(adapter.validate_layout(&good, &good).is_ok());
+        let mut with_cli = good.clone();
+        with_cli.push("photocraft-cli.exe".into());
+        assert!(adapter.validate_layout(&with_cli, &with_cli).is_ok());
         for unwanted in ["portable.txt", "photocraft-cli.exe", "helper.dll", "data/preferences.json", "nested"] {
             let mut entries = good.clone();
             entries.push(unwanted.into());

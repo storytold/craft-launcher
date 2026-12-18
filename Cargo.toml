@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.20.7"
+version = "0.21.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -56,6 +56,8 @@ craft-font-manager = { version = "=0.1.0", git = "https://github.com/storytold/c
 craft-i18n = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd" }
 craft-host = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd" }
 craft-theme = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd" }
+# The suite theme folder and its watcher: the launcher follows the theme chosen in ThemeCraft.
+craft-theme-store = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd" }
 craft-window = { version = "=0.1.0", git = "https://github.com/storytold/craft-libs", rev = "d0ea46b9fdd364de1115451629550eed2e03afcd" }
 
 [profile.dev.package."*"]

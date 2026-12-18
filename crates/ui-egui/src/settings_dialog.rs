@@ -5,6 +5,7 @@ use artcraft_launcher_core::PackageKind;
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
+use crate::settings_nav::SubPage;
 use crate::sheet;
 use crate::theme::{self, Tokens};
 use crate::widgets::{self, Kind};
@@ -24,7 +25,7 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => tl!("General"),
             Self::Updates => tl!("Updates"),
@@ -85,7 +86,7 @@ fn window_scale(width: f32) -> f32 {
 /// row heights and column widths all follow the one number, and a `ui` outside Settings (a
 /// dialog that shares these helpers) keeps the scale 1.
 pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
-    points * egui::TextStyle::Body.resolve(ui.style()).size / theme::BODY_SIZE
+    points * egui::TextStyle::Body.resolve(ui.style()).size / theme::Skin::LAUNCHER.body_size
 }
 
 /// The size of one cell of a segmented choice in a Settings row, `width` wide.
@@ -207,38 +208,9 @@ impl LauncherUi {
             .collect()
     }
 
-    fn settings_nav_button(&mut self, ui: &mut Ui, section: Category, size: egui::Vec2) {
-        let active = self.settings_category == section;
-        let t = Tokens::get(ui.ctx());
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        let fill = if active {
-            t.segment_selected
-        } else if response.hovered() {
-            t.hover
-        } else {
-            t.sunken
-        };
-        ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
-        let text_pos = if size.x >= 160.0 { rect.left_center() + vec2(18.0, 0.0) } else { rect.center() };
-        let align = if size.x >= 160.0 { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER };
-        ui.painter().text(
-            text_pos,
-            align,
-            section.label(),
-            egui::FontId::new(crate::settings_dialog::scaled(ui, 14.0), theme::medium()),
-            if active { t.ink } else { t.muted },
-        );
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
-        if response.gained_focus() {
-            response.scroll_to_me(None);
-        }
-        crate::widgets::paint_focus(ui, &response, &t);
-        if active {
-            ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
-        }
-        if response.clicked() {
-            self.settings_category = section;
-        }
+    /// The settings body's scroll state is kept per category and page, so each opens at its top.
+    fn settings_scroll_salt(&self) -> (&'static str, u8, u8) {
+        ("settings-category", self.settings_category as u8, self.settings_page as u8)
     }
 
     fn settings_category_body(&mut self, ui: &mut Ui, host: &mut dyn Host) {
@@ -248,12 +220,15 @@ impl LauncherUi {
                 self.settings_general(ui, host);
             }
             Updates => self.settings_updates(ui),
-            Appearance => {
-                self.settings_appearance(ui);
-                if self.caps.manage_apps {
-                    self.settings_app_icons(ui, host);
+            Appearance => match self.settings_page {
+                SubPage::Theme => self.settings_appearance_theme(ui),
+                SubPage::Layout => self.settings_appearance_layout(ui),
+                SubPage::AppIcons => {
+                    if self.caps.manage_apps {
+                        self.settings_app_icons(ui, host);
+                    }
                 }
-            }
+            },
             Storage => self.settings_storage(ui, host),
             Agents => self.settings_agents(ui),
             AiConnections => self.settings_ai_connections(ui, host),
@@ -343,8 +318,9 @@ impl LauncherUi {
         ui.add_space(8.0);
         let categories = self.visible_settings_categories();
         if !categories.contains(&self.settings_category) {
-            self.settings_category = Category::General;
+            self.open_settings_category(Category::General);
         }
+        self.settings_page_in_force();
         let avail = ui.available_width();
         // The room that is left under the Done arrow, less a margin above the window's edge. A
         // fixed guess here left a band unused, so a page a little taller than the guess scrolled
@@ -377,13 +353,17 @@ impl LauncherUi {
                         ui.set_width(ui.available_width());
                         for section in categories {
                             self.settings_nav_button(ui, section, vec2(ui.available_width(), row_height));
+                            // An open category's pages hang under it, a little shorter.
+                            if section == self.settings_category {
+                                self.settings_page_buttons(ui, vec2(ui.available_width(), (row_height - 6.0).round()), false);
+                            }
                         }
                     });
                 });
                 ui.vertical(|ui| {
                     ui.set_width(center);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt(self.settings_scroll_salt()).max_height(height).show(ui, |ui| {
                         *ui.visuals_mut() = page.clone();
                         ui.set_width(ui.available_width());
                         ui.ctx().data_mut(|d| {
@@ -424,10 +404,18 @@ impl LauncherUi {
                     self.settings_nav_button(ui, section, vec2(text_w + 24.0, 36.0));
                 }
             });
+            // The open category's pages, as a second row.
+            if !self.settings_pages(self.settings_category).is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    self.settings_page_buttons(ui, vec2(0.0, 32.0), true);
+                });
+            }
             ui.add_space(12.0);
             let body_h = (ui.available_height() - 12.0).max(80.0);
             let page = sheet::quiet_scroll(ui, &t);
-            egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(body_h).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(self.settings_scroll_salt()).max_height(body_h).show(ui, |ui| {
                 *ui.visuals_mut() = page;
                 ui.set_width(ui.available_width());
                 ui.ctx()

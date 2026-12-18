@@ -89,7 +89,8 @@ impl Extensions {
         self.kind = "theme".to_owned();
     }
 
-    pub fn search(&self, query: &str) -> Vec<(String, String)> {
+    /// The `limit` best matches for `query` on the loaded catalogue page, as (name, summary).
+    pub fn search(&self, query: &str, limit: usize) -> Vec<(String, String)> {
         let Some(Ok(page)) = &self.page else {
             return Vec::new();
         };
@@ -102,7 +103,17 @@ impl Extensions {
             })
             .collect();
         hits.sort_unstable();
-        hits.into_iter().take(3).map(|(_, name, summary)| (name, summary)).collect()
+        hits.into_iter().take(limit).map(|(_, name, summary)| (name, summary)).collect()
+    }
+
+    /// The first catalogue page is still on its way: there is nothing to list or search yet.
+    pub(crate) fn first_page_pending(&self) -> bool {
+        self.pending.is_some() && self.page.is_none()
+    }
+
+    /// Why there is no catalogue to list or search, when the first page could not be read.
+    pub(crate) fn load_error(&self) -> Option<&str> {
+        self.page.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// A listing's details dialog is open (or asked for, until the page draws it).
@@ -275,13 +286,12 @@ impl Extensions {
         self.load(ui.ctx(), backend);
         // Only the first page waits behind the loading state. Later pages add to the listings in
         // sight (a spinner under them says more is coming), so the page appears after one request.
-        if self.pending.is_some() && self.page.is_none() {
+        if self.first_page_pending() {
             crate::page_parts::loading(ui);
             return;
         }
         let Some(Ok(page)) = &self.page else {
-            let message = self.page.as_ref().and_then(|page| page.as_ref().err()).map(String::as_str);
-            if crate::page_parts::error(ui, message) {
+            if crate::page_parts::error(ui, self.load_error()) {
                 self.retry();
             }
             return;
