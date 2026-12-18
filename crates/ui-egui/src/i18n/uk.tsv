@@ -1022,7 +1022,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студія вінілу, тр
 	Spacing	Spacing
 	Card style	Card style
 	Classic	Classic
-	Classic puts the version and the GitHub link along the top of each card in Apps.	Classic puts the version and the GitHub link along the top of each card in Apps.
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
 	Modern	Modern
 	GitHub: {name}	GitHub: {name}
 	Card height	Card height

@@ -142,9 +142,14 @@ impl LauncherUi {
         let mut layout = self.theme_layout_shown();
         rows_card(ui, |ui| {
             let looks = crate::card_style::CardLook::ALL.map(|look| (look, widgets::Cell { label: look.label(), tip: look.label(), count: None }));
-            setting_row(ui, tl!("Card style"), tl!("Classic puts the version and the GitHub link along the top of each card in Apps."), |ui, _| {
-                widgets::cells_filled(ui, &mut layout.card_look, &looks, &[crate::settings_dialog::choice(ui, 2); 2]);
-            });
+            setting_row(
+                ui,
+                tl!("Card style"),
+                tl!("Classic puts the version and the GitHub link along the top of each card in Apps and Nightly."),
+                |ui, _| {
+                    widgets::cells_filled(ui, &mut layout.card_look, &looks, &[crate::settings_dialog::choice(ui, 2); 2]);
+                },
+            );
             card_height_row(ui, &mut layout);
             setting_row(ui, tl!("Card gap"), tl!("Room between cards in Apps and Nightly. At 0% the cards share their edges."), |ui, label| {
                 let pct = &mut layout.card_gap_pct;
