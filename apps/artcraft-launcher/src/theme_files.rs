@@ -6,6 +6,7 @@
 //! when it is no larger than a theme can be; the suite's theme store then parses and checks it,
 //! so nothing here trusts what it holds. Nothing is written but the one file the person named.
 
+use std::io::Read;
 use std::path::Path;
 
 use artcraft_launcher_ui_egui::theme_suite::library::THEME_FILE_MAX;
@@ -22,16 +23,18 @@ pub fn save(name: &str, bytes: &[u8]) -> Result<bool, String> {
     let Some(target) = rfd::FileDialog::new().set_file_name(file_name(name)).add_filter("JSON", &["json"]).save_file() else {
         return Ok(false);
     };
-    std::fs::write(target, bytes).map(|()| true).map_err(|e| e.to_string())
+    artcraft_launcher_native::paths::write_atomic(&target, bytes).map(|()| true)
 }
 
-/// The file's bytes, refused before reading when it is larger than a theme can be.
+/// Read one extra byte to distinguish a full theme from an oversized one, even if the file grows.
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    if size > THEME_FILE_MAX as u64 {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(THEME_FILE_MAX as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > THEME_FILE_MAX {
         return Err("that file is too large to be a theme".into());
     }
-    std::fs::read(path).map_err(|e| e.to_string())
+    Ok(bytes)
 }
 
 /// A file name for theme `name`: its letters, digits, spaces, hyphens and underscores, so a name
@@ -62,6 +65,9 @@ mod tests {
         let small = dir.path().join("small.json");
         std::fs::write(&small, b"{}").unwrap();
         assert_eq!(read(&small).unwrap(), b"{}");
+        let full = vec![b' '; THEME_FILE_MAX];
+        std::fs::write(&small, &full).unwrap();
+        assert_eq!(read(&small).unwrap(), full);
         let large = dir.path().join("large.json");
         std::fs::write(&large, vec![b' '; THEME_FILE_MAX + 1]).unwrap();
         assert!(read(&large).is_err());
