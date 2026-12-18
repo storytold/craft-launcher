@@ -227,6 +227,21 @@ fn german_switches_persists_and_keeps_install_actions() {
         main_buttons_fit_the_narrowest_window(language.code);
     }
     a_table_update_keeps_open_and_update_clear_of_the_menu();
+
+    // The narrow preview has no overflow menu to recover a missing Open button.
+    let (mut preview, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, true, "de", Vec::new());
+    preview.set_size(egui::vec2(1150.0, 900.0));
+    preview.run_steps(6);
+    preview.get_by_label("Einstellungen").click();
+    preview.run_steps(4);
+    preview.get_by_role_and_label(egui::accesskit::Role::Button, "Erscheinungsbild").click();
+    preview.run_steps(4);
+    preview.get_by_label("Live preview");
+    let open = preview.get_by_label("0.4.1 ohne Aktualisierung öffnen. 0.5.0 bleibt verfügbar.").rect();
+    let update = preview.get_by_label("Auf 0.5.0 aktualisieren").rect();
+    assert!(open.bottom() <= update.top(), "Open should stack above Update in the narrow preview: {open:?} {update:?}");
+    assert!(preview.ctx.content_rect().contains_rect(open.union(update)), "both actions must stay on screen");
+    snapshot(&mut preview, "preview-de-dark");
 }
 
 /// In the redesigned catalog table, Open and Update sit side by side cleanly inside the row,
