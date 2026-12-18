@@ -1808,23 +1808,32 @@ impl LauncherUi {
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
         // A query scoped to another section this build offers (`fonts: …`) does not filter the
         // app cards.
-        let needle = match crate::search_scope::split(&self.search, &crate::search_scope::available(self.flags.extensions)) {
-            _ if self.search_open => String::new(),
-            (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
-            _ => String::new(),
+        let search_text = match crate::search_scope::split(&self.search, &crate::search_scope::available(self.flags.extensions)) {
+            _ if self.search_open => "",
+            (None | Some(crate::search_scope::Scope::Apps), query) => query,
+            _ => "",
         };
+        let needle = crate::i18n::to_lowercase(search_text);
+        let needle_neutral = search_text.to_lowercase();
+        let lang = crate::i18n::current();
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, e)| {
+                let tagline = crate::i18n::tr_ctx(lang, e.app.id, e.app.tagline);
                 self.in_filter(e, self.settings.filter)
                     && !(self.settings.hide_community_apps && e.app.kind == artcraft_launcher_core::catalog::AppKind::Community)
                     && (self.settings.hide_community_apps || self.origin_filter.is_none_or(|kind| kind == e.app.kind))
                     && self.platform.is_none_or(|p| e.app.runs_on(p.os))
                     && (needle.is_empty()
                         || crate::views::search_rank(e.app.name, &needle).is_some()
-                        || e.app.tagline.to_lowercase().contains(&needle))
+                        || crate::views::search_rank(e.app.name, &needle_neutral).is_some()
+                        || {
+                            let tagline_lower = crate::i18n::to_lowercase(tagline);
+                            tagline_lower.contains(&needle) || tagline_lower.contains(&needle_neutral)
+                        }
+                        || e.app.tagline.to_lowercase().contains(&needle_neutral))
             })
             .collect();
         let platform = self.platform;
