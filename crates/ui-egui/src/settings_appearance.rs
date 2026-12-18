@@ -228,6 +228,12 @@ impl LauncherUi {
                 tl!("Color on hover"),
                 tl!("A card under the pointer takes its app's color in Apps and Nightly."),
             );
+            switch_row(
+                ui,
+                &mut self.settings.card_minimal,
+                tl!("Compact cards"),
+                tl!("Cards in Apps and Nightly show only the icon, the name and the buttons."),
+            );
             self.card_restore_row(ui);
             switch_row(
                 ui,

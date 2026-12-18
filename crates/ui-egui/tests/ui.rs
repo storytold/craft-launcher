@@ -9154,6 +9154,31 @@ fn the_layout_page_offers_the_card_options() {
     assert!(parts_top(&h) > tall, "the second card moved away with Card gap");
 }
 
+/// Compact cards gives minimal cards on Apps: the icon, the name and the buttons stay, the
+/// description and the publisher's line go. Off brings them back.
+#[test]
+fn compact_cards_show_only_icon_name_and_buttons() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").expect("PhotoCraft").tagline;
+    let texts = |h: &Harness<'_, Option<LauncherUi>>| (h.query_all_by_label(tagline).count(), h.query_all_by_label_contains("By ArtCraft").count());
+    let (taglines, bylines) = texts(&h);
+    assert!(taglines > 0 && bylines > 0, "cards show their description and publisher");
+    let buttons = h.query_all_by_role(egui::accesskit::Role::Button).count();
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    assert_eq!(texts(&h), (0, 0), "minimal cards show neither");
+    h.get_by_label("PhotoCraft icon");
+    h.get_by_label("PhotoCraft details");
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::Button).count(), buttons, "every button is still there");
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = false;
+    h.run_steps(4);
+    assert_eq!(texts(&h), (taglines, bylines));
+}
+
 /// A theme chosen brings its card layout, and Restore defaults on the Layout page puts the three
 /// card options back to that theme's own.
 #[test]

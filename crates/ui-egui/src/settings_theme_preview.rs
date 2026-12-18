@@ -159,7 +159,7 @@ impl LauncherUi {
                 }
                 ui.vertical(|ui| {
                     widgets::wordmark(ui, app, 16.0);
-                    if let Some(version) = version {
+                    if let Some(version) = version.filter(|_| !style.minimal) {
                         ui.label(RichText::new(version).size(scaled(ui, 12.0)).color(t.muted));
                     }
                 });
@@ -171,10 +171,13 @@ impl LauncherUi {
                 ui.horizontal(identity);
             }
             ui.add_space(crate::density::block_gap(ui));
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                crate::card_parts::description(ui, app, t.ink, rows);
-            });
+            // A minimal card has no description (`CardStyle::minimal`).
+            if !style.minimal {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    crate::card_parts::description(ui, app, t.ink, rows);
+                });
+            }
             // The buttons sit at the bottom of the card's shape, as a card's action row does.
             let spare = top + shape_h - ui.cursor().top() - crate::density::control_h(ui);
             ui.add_space(spare.max(crate::density::block_gap(ui)));

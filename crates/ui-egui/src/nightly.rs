@@ -1312,16 +1312,19 @@ impl LauncherUi {
         });
         // As on an Apps card: the same lines of description, and the publisher's line at one place
         // on every card, so every card has the same height and spacing (`card_row_height`).
-        crate::card_parts::description(&mut identity, entry.app, tokens.muted, geometry.blurb_rows());
-        let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
-        let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
-        meta.spacing_mut().interact_size.y = 0.0;
-        meta.add(byline);
-        if !footer.meta.is_empty() {
-            meta.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let width = build_line_width(ui, footer, tokens).min(ui.available_width());
-                build_line(ui, footer, tokens, egui::vec2(width, 18.0), Some(tokens.app_ink(entry.app)));
-            });
+        // A minimal card (`CardStyle::minimal`) stops at the name, as on Apps.
+        if !style.minimal {
+            crate::card_parts::description(&mut identity, entry.app, tokens.muted, geometry.blurb_rows());
+            let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
+            let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
+            meta.spacing_mut().interact_size.y = 0.0;
+            meta.add(byline);
+            if !footer.meta.is_empty() {
+                meta.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let width = build_line_width(ui, footer, tokens).min(ui.available_width());
+                    build_line(ui, footer, tokens, egui::vec2(width, 18.0), Some(tokens.app_ink(entry.app)));
+                });
+            }
         }
 
         // The "…" button, where an Apps card has it; as there, not while a job runs.
