@@ -64,10 +64,6 @@ impl CardLook {
     }
 }
 
-/// How much taller a Classic card is than a Modern one at its own height: the strip along its
-/// top, and the line under its texts.
-pub const CLASSIC_EXTRA: f32 = 64.0;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CardStyle {
     pub look: CardLook,

@@ -25,7 +25,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets;
 
 /// The strip along the top of the card.
-const STRIP_H: f32 = 36.0;
+const STRIP_H: f32 = crate::card_parts::CLASSIC_STRIP_H;
 /// The name's size, and the gap between the name and the tagline under it.
 const NAME_SIZE: f32 = 20.0;
 const LINES_GAP: f32 = 4.0;

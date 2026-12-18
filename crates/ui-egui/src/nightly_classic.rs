@@ -25,7 +25,7 @@ use crate::widgets;
 
 /// The strip along the top of the card, the name's size, and the gap between the name and the
 /// tagline under it: the Classic Apps card's.
-const STRIP_H: f32 = 36.0;
+const STRIP_H: f32 = crate::card_parts::CLASSIC_STRIP_H;
 const NAME_SIZE: f32 = 20.0;
 const LINES_GAP: f32 = 4.0;
 

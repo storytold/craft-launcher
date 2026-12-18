@@ -9276,6 +9276,11 @@ fn a_classic_card_has_the_link_on_top_and_pin_beside_the_main_button() {
             );
         }
     }
+    // At its own height the card has room for the whole date line: it is clear of the buttons by
+    // half a line or more, so no part of it is cut.
+    let date = h.query_all_by_label_contains("Last updated").map(|date| date.rect()).find(|date| card.contains_rect(*date));
+    let date = date.expect("the date of the last release is in the Classic card");
+    assert!(pin.top() - date.bottom() >= date.height() / 2.0, "the date is whole, above the buttons: {date:?} {pin:?}");
     h.get_by_label("Pin PhotoCraft to top").click();
     h.run_steps(3);
     assert!(h.state().as_ref().unwrap().settings.is_pinned("photocraft"));

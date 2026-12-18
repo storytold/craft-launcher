@@ -235,8 +235,21 @@ pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, car
     // A Classic card has a strip along its top and a line more under its texts, so it starts
     // taller. A Nightly card has the same parts (`nightly_classic`), so the same height.
     let style = crate::card_style::CardStyle::get(ui.ctx());
-    let classic = if style.look == crate::card_style::CardLook::Classic { crate::card_style::CLASSIC_EXTRA } else { 0.0 };
-    style.height(card_own_height(ui, icon_size) + classic, card_w)
+    let own = if style.look == crate::card_style::CardLook::Classic { classic_own_height(ui, icon_size) } else { card_own_height(ui, icon_size) };
+    style.height(own, card_w)
+}
+
+/// The strip along the top of a Classic card (`card_classic`, `nightly_classic`).
+pub(crate) const CLASSIC_STRIP_H: f32 = 36.0;
+
+/// A Classic card's own height: its parts as `card_classic` stacks them, so the date under the
+/// texts is never cut. The strip, the icon, one line of the headline and the date, the actions,
+/// with the gaps that card puts between them.
+fn classic_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
+    let icon = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), icon_size).icon;
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(13.0)));
+    let texts = 2.0 * line + 6.0;
+    CLASSIC_STRIP_H + 16.0 + icon + 14.0 + texts + 8.0 + card_action_h(ui) + 16.0
 }
 
 /// The space to add between two rows of cards of the Apps and Nightly grids, after the gap egui
