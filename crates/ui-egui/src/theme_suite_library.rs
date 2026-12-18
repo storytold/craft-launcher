@@ -222,6 +222,7 @@ impl SuiteTheme {
     /// it. False until the library has been listed (the snapshot at open lists none), while it
     /// cannot be listed, and for a theme whose file is there but cannot be used. The store
     /// reports a missing file of the theme the launcher shows as a problem too: that one is gone.
+    /// The generation is the snapshot's own, so a listing published since is not taken for it.
     pub fn has_gone(&self, id: &ThemeId) -> bool {
         let snapshot = self.client.snapshot();
         let unsure = |problem: &Problem| match problem {
@@ -229,7 +230,7 @@ impl SuiteTheme {
             Problem::Theme { stem, error } => stem == id.as_str() && !matches!(error, StoreError::NotFound(_)),
             _ => false,
         };
-        self.client.watch().generation() > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)
+        snapshot.generation > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)
     }
 
     /// The stamp of library theme `id`'s file.

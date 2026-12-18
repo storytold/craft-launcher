@@ -80,8 +80,12 @@ impl LauncherUi {
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
             if self.settings.theme_source == ThemeSource::Mine {
-                // Its unsaved cards and logo go with it: they are not the suite theme's.
-                self.forget_theme_layout_draft();
+                // Its unsaved cards and logo go with it: they are not the suite theme's. A
+                // colour draft still here is of another theme (a copy a failed Save as new
+                // left), and the cards and logo are that draft's to save.
+                if self.suite.draft().is_none() {
+                    self.forget_theme_layout_draft();
+                }
                 self.settings.theme_source = ThemeSource::Suite;
             }
         }

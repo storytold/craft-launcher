@@ -157,3 +157,28 @@ fn a_deleted_theme_not_shown_is_forgotten_and_the_choice_stays() {
     assert_eq!((ui.settings.theme_source, ui.settings.own_theme.as_deref()), (ThemeSource::Legacy, None));
     assert!(!ui.settings.theme_layouts.contains_key(id.as_str()));
 }
+
+/// A failed Save as new leaves its copy as the draft while the settings still name the theme it
+/// was copied from. That theme deleted, in another app or here, the copy keeps its colours, cards
+/// and logo: all of them are still there to save.
+#[test]
+fn a_copys_draft_outlives_the_theme_it_was_copied_from() {
+    for deleted_here in [false, true] {
+        let (mut ui, id) = showing_own_theme();
+        let original = ui.suite.theme(&id).expect("the saved theme");
+        let copy = crate::theme_draft::copy_named(&original, "Fern").expect("an id for the copy");
+        ui.suite.set_draft(Some(copy.clone()));
+        let cards = ThemeLayout { logo: LogoStyle::Mark, ..ui.theme_layout_shown() };
+        ui.draft_theme_layout(cards);
+
+        if deleted_here {
+            assert_eq!(ui.suite.delete(&id), Ok(()));
+        } else {
+            ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
+        }
+        settle(&mut ui);
+        assert_eq!(ui.settings.own_theme, None, "deleted here: {deleted_here}");
+        assert_eq!(ui.suite.draft().map(|draft| &draft.id), Some(&copy.id), "deleted here: {deleted_here}");
+        assert_eq!(ui.theme_layout_shown(), cards, "deleted here: {deleted_here}");
+    }
+}
