@@ -144,10 +144,35 @@ pub(crate) fn fitted_scroll<R>(
     let room = if content > height && content <= height + spare + 0.5 { height + spare } else { height };
     let out = scroll_hiding_small_bar(ui, egui::ScrollArea::vertical().max_height(room), salt, |ui| {
         page_start(ui);
+        // Before the content: a list that fills the column must not grow into the spare room.
+        let taken = SpareTaken { points: (ui.clip_rect().height() - height).max(0.0), frame: ui.ctx().cumulative_frame_nr() };
+        ui.data_mut(|d| d.insert_temp(spare_taken_id(), taken));
         add_contents(ui)
     });
     ui.data_mut(|d| d.insert_temp(id, out.content_size.y));
     out
+}
+
+/// How much of its spare room the [`fitted_scroll`] column being drawn has taken, and the frame.
+#[derive(Clone, Copy)]
+struct SpareTaken {
+    points: f32,
+    frame: u64,
+}
+
+fn spare_taken_id() -> egui::Id {
+    egui::Id::unique("fitted-scroll-spare-taken")
+}
+
+/// How far the view of the [`fitted_scroll`] column being drawn reaches past the column's own
+/// height: the spare room it has taken to fit a small overflow. Nothing outside such a column.
+///
+/// Content sized from the view's bottom edge (`settings_general::fill_height`) takes this off.
+/// Sized from the stretched view it grew with the view, was then over by more than the spare
+/// room, and the column went back to its own height: the page changed height on every frame.
+pub(crate) fn spare_taken(ui: &Ui) -> f32 {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.data(|d| d.get_temp::<SpareTaken>(spare_taken_id())).filter(|taken| taken.frame == frame).map_or(0.0, |taken| taken.points)
 }
 
 /// The most a column may be over its view and still show no scroll bar
