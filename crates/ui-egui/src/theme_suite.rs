@@ -286,6 +286,9 @@ pub struct SuiteTheme {
     /// not fall back in between.
     held: Option<ThemeId>,
     saving: Option<library::Saving>,
+    /// A Use in all apps save whose theme is in the library and whose theme choice is on its way
+    /// to the suite: the save is done when that is answered.
+    selecting: Option<Saved>,
     /// The last save's outcome, for the editor's notice.
     notice: Option<Result<Saved, String>>,
     /// A finished save the settings have not taken yet ([`Self::take_saved`]).
@@ -306,6 +309,7 @@ impl SuiteTheme {
             replaces: None,
             held: None,
             saving: None,
+            selecting: None,
             notice: None,
             unapplied: None,
             library: library::LibraryState::default(),
@@ -329,6 +333,7 @@ impl SuiteTheme {
         self.client = SuiteClient::new(craft_theme_store::SuiteWatch::open(&SuiteDir::resolve(false), options, wake));
         self.resolved = None;
         self.saving = None;
+        self.selecting = None;
     }
 
     /// Takes the suite's news, then resolves again when the suite, `wanted` or the draft changed
@@ -336,9 +341,17 @@ impl SuiteTheme {
     pub fn refresh(&mut self, wanted: &Wanted) -> bool {
         self.client.sync();
         self.settle_save();
+        if self.selecting.is_some() {
+            // An in-memory suite has answered the theme choice already; a folder answers later.
+            self.client.sync();
+        }
+        self.settle_selection();
         self.settle_library();
         self.client.set_app_theme(wanted.own_theme().cloned().map(ThemePair::same));
-        if self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
+        // While a Use in all apps choice is on its way the draft stays, loaded or not: a refusal
+        // needs it to try again with, and the Theme picker stays off until the choice is answered,
+        // so that answer cannot land on a theme picked after it was sent.
+        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
             self.held = None;
             self.draft = None;
             self.replaces = None;
@@ -348,7 +361,9 @@ impl SuiteTheme {
         if self.draft.is_none() && wanted.own_theme().is_some_and(|id| self.client.is_loading(id)) {
             return false;
         }
-        let key = (wanted.clone(), self.client.watch().generation(), self.draft_revision);
+        // The generation of the snapshot resolved from, not the watch's: the watch may have a newer
+        // one already, and its number would mark that one as resolved before it is read.
+        let key = (wanted.clone(), self.client.snapshot().generation, self.draft_revision);
         if self.resolved.as_ref() == Some(&key) {
             return false;
         }
@@ -426,9 +441,10 @@ impl SuiteTheme {
         self.draft_revision += 1;
     }
 
-    /// True from [`Self::save`] until its answer arrives.
+    /// True from [`Self::save`] until its answer arrives, and for Use in all apps until the suite
+    /// has answered the theme choice too.
     pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
+        self.saving.is_some() || self.selecting.is_some()
     }
 
     /// The last save's outcome: where the theme went, or why it was not saved.

@@ -991,6 +991,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	Unsaved changes	Unsaved changes
 	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
 	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.
+	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
 	Discard	Discard
 	Saving…	Saving…
 	Accent	Accent
