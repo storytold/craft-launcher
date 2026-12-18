@@ -331,6 +331,29 @@ impl Thumbs {
         }
     }
 
+    /// Drops decoded textures bound to a destroyed `egui::Context` while keeping downloaded bytes so
+    /// the next window re-uploads them without fetching again.
+    pub(super) fn detach_context(&mut self) {
+        self.drawn.clear();
+        self.wanted.borrow_mut().clear();
+        self.frame = 0;
+    }
+
+    #[cfg(test)]
+    pub(super) fn seed_context_state_for_test(&mut self, ctx: &egui::Context) {
+        let texture = ctx.load_texture("extension-thumbs/test", egui::ColorImage::example(), egui::TextureOptions::LINEAR);
+        self.drawn.insert(
+            "https://craft.ing/test.png".into(),
+            Drawn { texture: Some(texture), full: (2, 2), side: 2, limit: 2, request: 1, decoding: false, reserved: 0, failed: false, seen: 1 },
+        );
+        self.frame = 5;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_context_state_for_test(&self) -> bool {
+        !self.drawn.is_empty() || self.frame > 0
+    }
+
     /// The bytes of pixels in the decoded pictures kept.
     #[cfg(test)]
     pub(super) fn kept(&self) -> usize {

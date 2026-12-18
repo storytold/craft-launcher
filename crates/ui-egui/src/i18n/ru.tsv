@@ -163,10 +163,10 @@
 	Cancel update	Отменить обновление
 	Stop waiting; the update can be started again later	Не ждать; обновление можно будет запустить позже
 	Download again	Скачать заново
-	Install cancelled	Установка отменена
-	Install cancelled. The download is kept for the next try.	Установка отменена. Скачанный файл сохранён для следующей попытки.
-	Update cancelled	Обновление отменено
-	Uninstall cancelled	Удаление отменено
+	Install canceled	Установка отменена
+	Install canceled. The download is kept for the next try.	Установка отменена. Скачанный файл сохранён для следующей попытки.
+	Update canceled	Обновление отменено
+	Uninstall canceled	Удаление отменено
 	Retry install	Повторить установку
 	Retry update	Повторить обновление
 	Retry update to {version}	Повторить обновление до {version}
@@ -232,7 +232,7 @@ month	Dec	дек.
 	Join the ArtCraft community on Discord	Присоединиться к сообществу ArtCraft в Discord
 	ArtCraft on {name}	ArtCraft в {name}
 	Couldn't open {name}: {e}	Не удалось открыть {name}: {e}
-	Download cancelled	Скачивание отменено
+	Download canceled	Скачивание отменено
 	Available to install	Доступно для установки
 	Available	Доступно
 	Installed · up to date	Установлено · актуально
@@ -562,7 +562,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back to {version}?	Go back to {version}?
 	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
 	Go back	Go back
-	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	{app} {version} isn't published any more, so it couldn't be put back if going back fails.
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
 
@@ -623,7 +623,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Discover	Обзор
 	View	Вид
 	All fonts	Все шрифты
-	Favourites	Избранное
+	Favorites	Избранное
 	Filters	Фильтры
 	Search fonts	Поиск шрифтов
 	Preview	Образец
@@ -634,6 +634,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Publisher	Издатель
 	Actions	Действия
 	Search apps, fonts, extensions	Поиск приложений, шрифтов и расширений
+	Loading…	Загрузка…
+	Results: {count}	Результаты: {count}
 	About this app	О приложении
 	Installation	Установка
 	Top rated	С высоким рейтингом
@@ -657,7 +659,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	{count} downloads · {size}	Загрузок: {count} · {size}
 	All categories	Все категории
 	Close matches for “{query}”	Похожие результаты для «{query}»
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Выбор   Enter Открыть   Esc Закрыть
 	Works with	Works with
 	Mode	Mode
 	Themes and presets	Themes and presets
@@ -668,7 +669,15 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	No stable release	No stable release
 	Featured	Featured
 	Follow the system or choose a mode.	Follow the system or choose a mode.
-	Launcher color palette.	Launcher color palette.
+	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
+	Logo	Logo
+	The ArtCraft logo in the header.	The ArtCraft logo in the header.
+	Wordmark	Wordmark
+	Wordmark, accent A	Wordmark, accent A
+	Accent wordmark	Accent wordmark
+	A mark	A mark
+	Accent A mark	Accent A mark
+	A mark on accent	A mark on accent
 	Comfortable gives controls more room.	Comfortable gives controls more room.
 	Scales interface text.	Scales interface text.
 	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
@@ -758,6 +767,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
 	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -955,3 +968,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Legacy	Legacy
+	Match suite	Match suite

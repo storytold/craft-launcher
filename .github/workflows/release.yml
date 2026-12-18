@@ -3,10 +3,21 @@ name: Release
 on:
   push:
     branches: [release]
+  # Publishing the draft (in the UI) pushes its staged Flatpak OCI images: nothing reaches
+  # ghcr.io/storytold/craft-launcher, and stable-<arch> does not move, while the release is a draft.
+  # published fires for every publication of a draft, prereleases included; released also fires
+  # when a prerelease is promoted. For a stable draft both fire: the concurrency group below runs
+  # the second after the first, and it re-pushes the same digests.
+  release:
+    types: [published, released]
   workflow_dispatch:
     inputs:
       version:
         description: "Version override for a test run, e.g. 0.2.0-rc.1 (empty: Cargo.toml)"
+        type: string
+        default: ""
+      flatpak-oci-tag:
+        description: "Only push the staged Flatpak OCI images of this published release, e.g. v0.2.0 (empty: build)"
         type: string
         default: ""
 
@@ -20,9 +31,13 @@ concurrency:
 
 jobs:
   release:
+    if: github.event_name != 'release' && inputs.flatpak-oci-tag == ''
     # Intentionally tracked at @main (not SHA-pinned) so org-wide CI improvements, security fixes, and build optimizations propagate without PR churn across all craftapp repos.
     uses: storytold/craft-common-actions/.github/workflows/release.yml@main
     with:
+      macos-architectures: '["aarch64","x86_64","universal"]'
+      # Build and sign the Flatpak OCI layout, but push it only from the flatpak-oci job below.
+      stage-flatpak-oci: true
       app-name: craft-launcher
       app-title: ArtCraft Launcher
       macos-runner: macos-15
@@ -44,3 +59,12 @@ jobs:
       AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
       LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
       ARTCRAFT_SERVICES_DISPATCH_TOKEN: ${{ secrets.ARTCRAFT_SERVICES_DISPATCH_TOKEN }}
+  flatpak-oci:
+    if: github.event_name == 'release' || inputs.flatpak-oci-tag != ''
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+    uses: storytold/craft-common-actions/.github/workflows/publish-flatpak-oci.yml@main
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.flatpak-oci-tag }}
