@@ -201,35 +201,9 @@ pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
 
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    write_atomic_as(path, bytes, false)
-}
-
-/// As [`write_atomic`], for a file the person hands to others (an export). It has the mode any
-/// file they save has, where [`write_atomic`] leaves the temporary file's, which on Unix only
-/// they can read.
-pub fn write_atomic_shared(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    write_atomic_as(path, bytes, true)
-}
-
-/// The mode of a new file anyone may be given. The umask still applies, as for any new file.
-#[cfg(unix)]
-fn shared_mode(builder: &mut tempfile::Builder<'_, '_>) {
-    use std::os::unix::fs::PermissionsExt;
-    builder.permissions(std::fs::Permissions::from_mode(0o666));
-}
-
-/// Windows has no owner-only mode on a temporary file: the folder's access list is inherited.
-#[cfg(not(unix))]
-fn shared_mode(_builder: &mut tempfile::Builder<'_, '_>) {}
-
-fn write_atomic_as(path: &std::path::Path, bytes: &[u8], shared: bool) -> Result<(), String> {
     let dir = path.parent().ok_or("no parent folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
-    let mut builder = tempfile::Builder::new();
-    if shared {
-        shared_mode(&mut builder);
-    }
-    let mut tmp = builder.tempfile_in(dir).map_err(|e| format!("couldn't create a temporary file in {} ({e})", dir.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("couldn't create a temporary file in {} ({e})", dir.display()))?;
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
     Ok(())

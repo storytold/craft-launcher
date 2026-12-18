@@ -6,8 +6,7 @@
 //! read than a theme can hold, counted on the open file itself and not on a size asked for
 //! beforehand; the suite's theme store then parses and checks it, so nothing here trusts what it
 //! holds. A file is written beside the one the person named and then put in its place, so a write
-//! that fails leaves what was there whole, and it has the mode of any file the person saves, so
-//! whoever it is shared with can read it. Nothing else is written.
+//! that fails leaves what was there whole. Nothing else is written.
 
 use std::io::Read;
 use std::path::Path;
@@ -32,7 +31,7 @@ pub fn save(name: &str, bytes: &[u8]) -> Result<bool, String> {
 /// Puts `bytes` at `target` as a whole new file. A file already there is replaced only once the
 /// new one is complete, never written into, so a write that fails leaves it as it was.
 fn write(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    artcraft_launcher_native::paths::write_atomic_shared(target, bytes)
+    artcraft_launcher_native::paths::write_atomic(target, bytes)
 }
 
 /// The file's bytes, refused when it holds more than a theme can.
@@ -100,20 +99,6 @@ mod tests {
         assert_eq!(file_name("COM10"), "COM10.json");
         let long = "é".repeat(400);
         assert!(file_name(&long).len() < 255, "a file system takes a name of 255 bytes");
-    }
-
-    /// An exported file is for other people: it has the mode of a file saved the usual way, not
-    /// the owner-only mode of the temporary file it was written as.
-    #[cfg(unix)]
-    #[test]
-    fn an_exported_file_has_the_mode_of_any_saved_file() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let (usual, exported) = (dir.path().join("usual.json"), dir.path().join("Moss.json"));
-        std::fs::write(&usual, b"{}").unwrap();
-        write(&exported, b"{}").unwrap();
-        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&exported), mode(&usual));
     }
 
     #[test]
