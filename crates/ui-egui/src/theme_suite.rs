@@ -347,7 +347,10 @@ impl SuiteTheme {
         self.settle_selection();
         self.settle_library();
         self.client.set_app_theme(wanted.own_theme().cloned().map(ThemePair::same));
-        if self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
+        // While a Use in all apps choice is on its way the draft stays, loaded or not: a refusal
+        // needs it to try again with, and the Theme picker stays off until the choice is answered,
+        // so that answer cannot land on a theme picked after it was sent.
+        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
             self.held = None;
             self.draft = None;
             self.replaces = None;
