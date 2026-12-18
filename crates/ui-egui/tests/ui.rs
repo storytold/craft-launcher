@@ -9164,6 +9164,16 @@ fn the_theme_page_offers_the_card_options() {
     assert!(!ui.settings.card_colour_hover, "the click saved nothing");
     assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).colour_hover, "the window draws the draft");
 
+    // Card style is the theme's as well: Classic changes the draft, and saves nothing.
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    h.get_by_label("Classic").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Classic").click();
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown().card_look, ui.settings.card_look), (CardLook::Classic, CardLook::Modern));
+    assert_eq!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).look, CardLook::Classic, "the window draws the draft");
+
     // Spacing is the theme's too: on Customize, through the same draft.
     h.get_by_role_and_label(egui::accesskit::Role::Slider, "Spacing");
     open_settings_page(&mut h, "Appearance", "Display");
@@ -9230,6 +9240,46 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
     let (compact, name_h, icon_h) = offset(&h, "PhotoCraft icon");
     assert!(compact.abs() <= 1.5, "the name is centred on the icon: {compact}");
     assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
+}
+
+/// Card style: a Classic card has the repository link along its top and Pin in its row of
+/// actions, where a Modern card keeps Pin in its menu. It is a taller card, and Pin works there.
+#[test]
+fn a_classic_card_has_the_link_on_top_and_pin_beside_the_main_button() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "a Modern card keeps Pin in its menu");
+    assert!(h.query_by_label("GitHub: PhotoCraft").is_none());
+    let modern = h.get_by_label("PhotoCraft details").rect();
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    let card = h.get_by_label("PhotoCraft details").rect();
+    assert!(card.height() > modern.height(), "the strip makes the card taller: {} then {}", modern.height(), card.height());
+    let icon = h.get_by_label("PhotoCraft icon").rect();
+    let link = h.get_by_role_and_label(Role::Link, "GitHub: PhotoCraft").rect();
+    assert!(card.contains_rect(link) && link.bottom() <= icon.top(), "the link is in the card, above the icon: {link:?} {icon:?}");
+    assert!(link.center().x > card.center().x, "the link is at the right of the strip");
+    let pin = h.get_by_label("Pin PhotoCraft to top").rect();
+    assert!(card.contains_rect(pin) && pin.top() >= icon.bottom(), "Pin is in the card, under the icon: {pin:?}");
+    // The other parts of a card are still there, each inside the card.
+    for label in ["PhotoCraft icon", "More actions for PhotoCraft"] {
+        let part = h.query_all_by_label(label).map(|part| part.rect()).find(|part| card.contains_rect(*part));
+        let part = part.unwrap_or_else(|| panic!("{label} is in the Classic card"));
+        if label != "PhotoCraft icon" {
+            assert!(
+                (part.center().y - pin.center().y).abs() <= 1.5 && part.left() >= pin.right(),
+                "{label} is in Pin's row, after it: {part:?} {pin:?}"
+            );
+        }
+    }
+    h.get_by_label("Pin PhotoCraft to top").click();
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.is_pinned("photocraft"));
+    assert!(h.query_by_label("Unpin PhotoCraft").is_some(), "the button now offers to unpin");
 }
 
 /// The Themes page is a gallery in three groups. A theme of the person's own is exported to a

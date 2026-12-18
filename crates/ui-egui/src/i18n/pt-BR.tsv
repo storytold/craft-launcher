@@ -1022,6 +1022,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estúdio de vinil, estêncil e 
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
 	Spacing	Spacing
+	Card style	Card style
+	Classic puts the version and the GitHub link along the top of each card in Apps.	Classic puts the version and the GitHub link along the top of each card in Apps.
+	Modern	Modern
+	GitHub: {name}	GitHub: {name}
 	Card height	Card height
 	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
 	Square cards (1:1). They stay square at any window size.	Square cards (1:1). They stay square at any window size.

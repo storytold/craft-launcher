@@ -1436,6 +1436,11 @@ impl LauncherUi {
         style.paint_hover(ui, rect, t.app_ink(app), lit);
         // The drag mark on the card's left edge, above the card's own click (Jeremy, 05/12).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), app.id, app.name);
+        // Card style: the Classic card arranges the same parts its own way (`card_classic`).
+        if style.look == crate::card_style::CardLook::Classic {
+            self.card_classic(ui, &entry, rect, icon_size, lit, in_colour);
+            return;
+        }
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
         let icon_rect = style.icon(geometry.icon, lit);
@@ -2667,6 +2672,9 @@ pub(crate) fn launcher_asset(
     };
     pick_asset(r, &[artcraft_launcher_core::catalog::LAUNCHER_ID], p, kinds).map(|(a, _)| a)
 }
+
+#[path = "card_classic.rs"]
+mod card_classic;
 
 #[cfg(test)]
 mod tests {

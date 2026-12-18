@@ -232,7 +232,11 @@ pub(crate) fn card_action_h(ui: &Ui) -> f32 {
 /// (Jeremy, 05/12). So every card shows the same lines of description and lays out the same.
 /// The Card height setting gives every card one shape for its width `card_w` (`card_style`).
 pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, card_w: f32) -> f32 {
-    crate::card_style::CardStyle::get(ui.ctx()).height(card_own_height(ui, icon_size), card_w)
+    // A Classic card has a strip along its top and a line more under its texts, so it starts
+    // taller. A Nightly card in that height gives the room to its description.
+    let style = crate::card_style::CardStyle::get(ui.ctx());
+    let classic = if style.look == crate::card_style::CardLook::Classic { crate::card_style::CLASSIC_EXTRA } else { 0.0 };
+    style.height(card_own_height(ui, icon_size) + classic, card_w)
 }
 
 /// The space to add between two rows of cards of the Apps and Nightly grids, after the gap egui

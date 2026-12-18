@@ -30,6 +30,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::brand::LogoStyle;
+use crate::card_style::CardLook;
 use crate::settings::Settings;
 use crate::theme_suite::ThemeSource;
 
@@ -37,6 +38,8 @@ use crate::theme_suite::ThemeSource;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemeLayout {
+    /// Card style. Absent in entries saved before it joined the group: Modern.
+    pub card_look: CardLook,
     pub card_shape_pct: u16,
     pub card_gap_pct: u16,
     pub card_colour_hover: bool,
@@ -55,11 +58,19 @@ impl Default for ThemeLayout {
 }
 
 impl ThemeLayout {
-    pub const MODERN: Self =
-        Self { card_shape_pct: 0, card_gap_pct: 100, card_colour_hover: false, card_minimal: false, logo: LogoStyle::AccentA, spacing_pct: 100 };
+    pub const MODERN: Self = Self {
+        card_look: CardLook::Modern,
+        card_shape_pct: 0,
+        card_gap_pct: 100,
+        card_colour_hover: false,
+        card_minimal: false,
+        logo: LogoStyle::AccentA,
+        spacing_pct: 100,
+    };
     /// The card grid the launcher had before the design system: square cards that share their
     /// edges and light up in the app's colour (Jeremy, 18/12/2026).
-    pub const CLASSIC: Self = Self { card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
+    pub const CLASSIC: Self =
+        Self { card_look: CardLook::Classic, card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
 
     /// The layout of a built-in choice of the Theme page. `None` for a theme of the person's own.
     pub fn built_in(source: ThemeSource) -> Option<Self> {
@@ -73,6 +84,7 @@ impl ThemeLayout {
     /// The saved group of the theme that is showing, as `settings` has it.
     pub fn of(settings: &Settings) -> Self {
         Self {
+            card_look: settings.card_look,
             card_shape_pct: settings.card_shape_pct,
             card_gap_pct: settings.card_gap_pct,
             card_colour_hover: settings.card_colour_hover,
@@ -83,6 +95,7 @@ impl ThemeLayout {
     }
 
     fn apply(self, settings: &mut Settings) {
+        settings.card_look = self.card_look;
         settings.card_shape_pct = self.card_shape_pct;
         settings.card_gap_pct = self.card_gap_pct;
         settings.card_colour_hover = self.card_colour_hover;
@@ -145,6 +158,20 @@ impl Settings {
             }
             self.card_minimal_by_theme = true;
         }
+        if !self.card_look_by_theme {
+            // Card style is new. A built-in theme that is showing takes its own (Classic for
+            // Legacy), and so does a layout an older launcher saved for one: before this, every
+            // theme had the Modern card, so nobody chose it.
+            if let Some(own) = self.built_in_theme_layout().filter(|_| self.layout_theme.is_some()) {
+                self.card_look = own.card_look;
+            }
+            for source in ThemeSource::ALL {
+                if let (Some(saved), Some(own)) = (self.theme_layouts.get_mut(&key_of(source, None)), ThemeLayout::built_in(source)) {
+                    saved.card_look = own.card_look;
+                }
+            }
+            self.card_look_by_theme = true;
+        }
         if !self.spacing_by_theme {
             // Spacing was one choice for every theme. A choice the person made stays, for each
             // theme known.
@@ -168,6 +195,8 @@ impl Settings {
         // become this theme's. Untouched values give way to the theme's own.
         let chosen_before = self.layout_theme.is_none() && ThemeLayout::of(self) != ThemeLayout::default();
         if chosen_before {
+            // Card style did not exist then, so it is the theme's own.
+            self.card_look = self.built_in_theme_layout().unwrap_or_default().card_look;
             self.theme_layouts.insert(key.clone(), ThemeLayout::of(self));
         } else {
             let layout = self.theme_layouts.get(&key).copied().or_else(|| self.built_in_theme_layout()).unwrap_or_default();
@@ -287,7 +316,7 @@ mod tests {
         // Saved by a launcher without per-theme layouts: no `layout_theme`.
         let mut chosen: Settings = serde_json::from_str(r#"{"theme_source":"Legacy","card_gap_pct":60}"#).unwrap();
         chosen.sync_theme_layout();
-        assert_eq!(chosen.card_gap_pct, 60);
+        assert_eq!((chosen.card_gap_pct, chosen.card_look), (60, CardLook::Classic));
         assert!(!chosen.card_colour_hover);
         // And they are now that theme's: another theme and back shows them again.
         pick(&mut chosen, ThemeSource::ArtCraft);
@@ -321,6 +350,25 @@ mod tests {
         s.sync_theme_layout();
         assert_eq!((s.card_shape_pct, s.card_minimal), (25, false));
         assert_eq!(s.theme_layouts.len(), 1);
+    }
+
+    /// Card style is new: a Legacy theme kept from an older launcher, showing or saved, takes
+    /// the Classic card, and a theme of the person's own keeps the Modern one.
+    #[test]
+    fn a_legacy_theme_from_before_takes_the_classic_card() {
+        let old = r#"{"theme_source":"Legacy","layout_theme":"legacy","card_shape_pct":50,"card_gap_pct":30,"card_colour_hover":true,
+            "theme_layouts":{"legacy":{"card_shape_pct":50,"card_gap_pct":30,"card_colour_hover":true,"logo":"AccentA"},
+            "user.mine":{"card_shape_pct":25,"card_gap_pct":100,"card_colour_hover":false,"logo":"Mark"}}}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        s.sync_theme_layout();
+        assert_eq!((s.card_look, s.card_gap_pct), (CardLook::Classic, 30), "the card is Classic and the gap chosen stays");
+        pick(&mut s, ThemeSource::ArtCraft);
+        assert_eq!(s.card_look, CardLook::Modern);
+        pick(&mut s, ThemeSource::Legacy);
+        assert_eq!((s.card_look, s.card_gap_pct), (CardLook::Classic, 30));
+        s.own_theme = Some("user.mine".to_owned());
+        pick(&mut s, ThemeSource::Mine);
+        assert_eq!(s.card_look, CardLook::Modern, "a theme of the person's own was not changed");
     }
 
     /// Spacing was one choice for every theme before it joined the group. A choice the person
