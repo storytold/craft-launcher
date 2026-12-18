@@ -113,6 +113,20 @@ impl SuiteTheme {
         Ok(())
     }
 
+    /// Saves `copy` in place of the draft, as [`Self::save`] does. Refused, the draft is back as
+    /// it was, with the stamp its edit started from: a later save still replaces only the file
+    /// that draft was made from, not one another app has written since.
+    pub fn save_as(&mut self, copy: ThemeDef, scope: Scope) -> Result<(), String> {
+        let before = (self.draft.clone(), self.replaces.clone(), self.held.clone());
+        self.set_draft(Some(copy));
+        let sent = self.save(scope);
+        if sent.is_err() {
+            (self.draft, self.replaces, self.held) = before;
+            self.draft_revision += 1;
+        }
+        sent
+    }
+
     /// Takes the answer to the save in flight, if it has arrived.
     pub(super) fn settle_save(&mut self) {
         let Some(Saving { scope, draft_revision, how }) = self.saving.clone() else { return };

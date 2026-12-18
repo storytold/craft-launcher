@@ -217,3 +217,57 @@ fn save_as_new_from_the_ask_adds_nothing_once_the_changes_are_gone() {
     settle(&mut ui);
     assert!(ui.suite.own_themes().is_empty());
 }
+
+/// A launcher on the ArtCraft theme with a layout an older launcher saved for it, and that layout.
+fn with_an_older_layout() -> (LauncherUi, ThemeLayout) {
+    let settings: Settings = serde_json::from_str(r#"{"language":"en","theme_source":"ArtCraft","card_gap_pct":60}"#).expect("settings");
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    frame(&mut ui);
+    assert!(ui.theme_can_restore(), "the built-in theme has a saved layout");
+    let older = ui.theme_layout_shown();
+    (ui, older)
+}
+
+/// The web build's library is in memory: a reload brings the settings back from storage and not
+/// the theme saved as new. The built-in theme it was made from still has its saved layout then.
+#[test]
+fn a_built_in_themes_saved_layout_outlives_a_copy_that_is_not_kept() {
+    let (mut ui, older) = with_an_older_layout();
+    let shown = ui.theme_to_edit(true).expect("the ArtCraft theme");
+    draft(&mut ui, &shown);
+    assert_eq!(ui.save_theme(&shown, true), Ok(()));
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Mine);
+
+    let stored: Settings = serde_json::from_str(&serde_json::to_string(&ui.settings).expect("json")).expect("settings");
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), stored);
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite, "the copy is gone");
+    ui.pick_theme(ThemePick::built_in(ThemeSource::ArtCraft));
+    settle(&mut ui);
+    assert_eq!(ui.theme_layout_shown(), older);
+}
+
+/// In the suite folder a theme saved as new lasts, and takes the built-in theme's saved layout
+/// with it: the built-in is its own again. Not when another app deleted the new theme before the
+/// launcher read the save's answer: the layout then stays where it was.
+#[test]
+fn a_built_in_themes_saved_layout_goes_only_with_a_copy_still_in_the_library() {
+    for deleted in [false, true] {
+        let (mut ui, older) = with_an_older_layout();
+        ui.suite.keep_themes_for_test();
+        let shown = ui.theme_to_edit(true).expect("the ArtCraft theme");
+        draft(&mut ui, &shown);
+        assert_eq!(ui.save_theme(&shown, true), Ok(()));
+        if deleted {
+            ui.suite.refresh(&Wanted::of(&ui.settings));
+            let Some(Ok(saved)) = ui.suite.notice().cloned() else { panic!("no answer to the save") };
+            ui.suite.watch().request(craft_theme_store::Op::Delete(saved.id));
+        }
+        settle(&mut ui);
+        ui.pick_theme(ThemePick::built_in(ThemeSource::ArtCraft));
+        settle(&mut ui);
+        assert_eq!(ui.theme_can_restore(), deleted, "deleted: {deleted}");
+        assert_eq!(ui.theme_layout_shown() == older, deleted, "deleted: {deleted}");
+    }
+}

@@ -348,6 +348,12 @@ impl SuiteTheme {
         self.kept
     }
 
+    /// Counts the in-memory library as the suite folder, so a test can follow a desktop save.
+    #[cfg(test)]
+    pub(crate) fn keep_themes_for_test(&mut self) {
+        self.kept = true;
+    }
+
     /// Takes the suite's news, then resolves again when the suite, `wanted` or the draft changed
     /// since the last call. Returns whether [`Self::look`] changed.
     pub fn refresh(&mut self, wanted: &Wanted) -> bool {
