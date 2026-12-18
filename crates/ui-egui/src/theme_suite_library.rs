@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use craft_theme::edit::{self, Edit, Meta};
 use craft_theme::{ThemeId, format};
-use craft_theme_store::{FileStamp, Op, OpOutput, SelectionChange};
+use craft_theme_store::{FileStamp, Op, OpOutput, Problem, SelectionChange, StoreError};
 
 use super::{Saved, Scope, SuiteTheme};
 
@@ -139,6 +139,20 @@ impl SuiteTheme {
             self.unapplied = Some(saved.clone());
         }
         self.notice = Some(answer);
+    }
+
+    /// Whether library theme `id` has gone from the library, as when another Craft app deletes
+    /// it. False until the library has been listed (the snapshot at open lists none), while it
+    /// cannot be listed, and for a theme whose file is there but cannot be used. The store
+    /// reports a missing file of the theme the launcher shows as a problem too: that one is gone.
+    pub fn has_gone(&self, id: &ThemeId) -> bool {
+        let snapshot = self.client.snapshot();
+        let unsure = |problem: &Problem| match problem {
+            Problem::LibraryUnreadable(_) | Problem::Watcher(_) => true,
+            Problem::Theme { stem, error } => stem == id.as_str() && !matches!(error, StoreError::NotFound(_)),
+            _ => false,
+        };
+        self.client.watch().generation() > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)
     }
 
     /// The stamp of library theme `id`'s file.

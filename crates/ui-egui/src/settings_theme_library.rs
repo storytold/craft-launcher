@@ -35,10 +35,24 @@ fn open_id() -> egui::Id {
 }
 
 impl LauncherUi {
-    /// Follows a finished delete: a launcher that showed the deleted theme on its own follows the
-    /// suite again.
+    /// Follows a delete, made here or in another Craft app: a launcher that showed the deleted
+    /// theme on its own follows the suite again.
     pub(crate) fn apply_deleted_theme(&mut self) {
-        let Some(id) = self.suite.take_deleted() else { return };
+        if let Some(id) = self.suite.take_deleted() {
+            self.stop_showing_theme(&id);
+        }
+        // Another app's delete sends no answer here: the library no longer has the theme.
+        let own = self.settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
+        if let Some(id) = own.filter(|id| self.suite.has_gone(id)) {
+            // A draft of its colours has no theme to be saved over.
+            if self.suite.draft().is_some_and(|draft| draft.id == id) {
+                self.suite.set_draft(None);
+            }
+            self.stop_showing_theme(&id);
+        }
+    }
+
+    fn stop_showing_theme(&mut self, id: &ThemeId) {
         self.settings.forget_theme_layout(id.as_str());
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
