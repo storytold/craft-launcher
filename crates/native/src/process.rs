@@ -697,6 +697,21 @@ pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     spawn_detached(opener(target)?)
 }
 
+/// Opens `target` and checks for a launch failure during a bounded grace period. Call from a
+/// worker: some handlers need time to report an error; others stay open until the window closes.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_checked(target: &std::ffi::OsStr) -> Result<(), String> {
+    open_checked_cmd(opener(target)?, Duration::from_secs(10))
+}
+
+#[cfg(target_os = "linux")]
+fn open_checked_cmd(cmd: Command, startup: Duration) -> Result<(), String> {
+    match observe_startup(cmd, startup)? {
+        Some(status) => Err(format!("the file manager exited with {status}")),
+        None => Ok(()),
+    }
+}
+
 /// macOS: opens an `.app` bundle with `open`, handing `args` to the app (`open … --args`).
 pub fn open_app(bundle: &Path, args: &[String]) -> Result<(), String> {
     let mut cmd = opener(bundle.as_os_str())?;
@@ -1555,5 +1570,24 @@ mod update_cancel_tests {
     fn capture_c_locale_forces_c_locale() {
         let out = capture_c_locale("sh", &["-c", "printf '%s' \"$LC_ALL\""], Duration::from_secs(5));
         assert_eq!(out.as_deref(), Some("C"));
+    }
+
+    #[test]
+    fn open_checked_reports_late_nonzero_exit() {
+        let mut ok = command("sh");
+        ok.args(["-c", "exit 0"]);
+        assert_eq!(open_checked_cmd(ok, Duration::from_secs(3)), Ok(()));
+
+        let mut fail = command("sh");
+        fail.args(["-c", "sleep 1.1; exit 4"]);
+        let err = open_checked_cmd(fail, Duration::from_secs(3)).unwrap_err();
+        assert!(err.contains("exited"), "expected exit failure message, got {err}");
+    }
+
+    #[test]
+    fn open_checked_stops_observing_a_long_running_handler() {
+        let mut foreground = command("sh");
+        foreground.args(["-c", "sleep 2; exit 4"]);
+        assert_eq!(open_checked_cmd(foreground, Duration::from_millis(50)), Ok(()));
     }
 }

@@ -937,7 +937,7 @@ impl Host for DesktopHost {
         runtime_info::export_settings(&settings)
     }
 
-    fn storage(&mut self, apps: &[(String, String)], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
+    fn storage(&mut self, apps: &[artcraft_launcher_ui_egui::StorageApp], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
         self.storage.snapshot(apps, apps_folder)
     }
 
@@ -1028,6 +1028,8 @@ impl Launcher {
             self.restore_saved_settings(settings);
         }
         self.waker = Some(waker.clone());
+        let suite_wake = waker.clone();
+        self.ui.open_suite(move || suite_wake.wake());
         let (wake, on_quit) = (waker.clone(), waker.clone());
         match tray::Tray::new(move || wake.wake(), move || on_quit.quit_from_tray()) {
             Ok(t) => self.tray = Some(t),
@@ -1369,6 +1371,9 @@ impl eframe::App for Shell<'_> {
         frame_log::frame(ui.ctx(), frame);
         artcraft_launcher_ui_egui::framework::before_ui(ui.ctx(), frame);
         artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
+        if let Some(wait) = self.launcher.ui.warm_up_fonts(ui.input(|i| i.time)) {
+            ui.ctx().request_repaint_after(wait);
+        }
         frame_log::drew(self.launcher.ui.drawn());
         ui.ctx().output_mut(|o| {
             o.commands.retain(|cmd| {

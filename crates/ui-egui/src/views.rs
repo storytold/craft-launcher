@@ -12,9 +12,13 @@ use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
 use crate::app::{Dialog, LauncherUi, Page, TitleBar};
 use crate::i18n::{current, fmt, t, tn, tr_ctx};
 use crate::model::{self, AppEntry};
+use crate::search_scope::{self, Scope};
 use crate::settings::{Filter, SortKey, ViewMode};
 use crate::theme::{self, Tokens, rgb, tint};
 use crate::widgets::{self, Kind};
+
+/// The height of one result row in the search popup.
+const SEARCH_ROW_H: f32 = 52.0;
 
 /// Prefix, word boundary, substring, then ordered subsequence. The query is normalized once by the caller.
 pub(crate) fn search_rank(name: &str, query: &str) -> Option<u8> {
@@ -186,12 +190,20 @@ fn header_page_choices(nightly_visible: bool, extensions: bool) -> Vec<(Option<P
     choices
 }
 
-fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly_visible: bool, wide_tabs: bool) -> Vec<egui::Vec2> {
+/// How far the header is into its wide layout: 0 at 1024 points and below, 1 from 1200, linear
+/// between, so the brand column and tab widths ease in instead of jumping at one width.
+fn header_wide_ramp(width: f32) -> f32 {
+    ((width - 1024.0) / (1200.0 - 1024.0)).clamp(0.0, 1.0)
+}
+
+/// Each tab's size; `ramp` ([`header_wide_ramp`]) scales the wide layout's minimum widths, which
+/// never go below the label's own width plus padding ([`header_pages_width`]).
+fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly_visible: bool, ramp: f32) -> Vec<egui::Vec2> {
     choices
         .iter()
         .map(|(page, _)| {
-            let min_w = if wide_tabs {
-                match (page, nightly_visible) {
+            let min_w = ramp
+                * match (page, nightly_visible) {
                     (Some(Page::Apps), true) => 78.0,
                     (None, true) => 85.0,
                     (Some(Page::Fonts), true) => 76.0,
@@ -200,10 +212,7 @@ fn header_page_sizes(choices: &[(Option<Page>, widgets::Cell<'static>)], nightly
                     (Some(Page::Fonts), false) => 89.0,
                     (Some(Page::Extensions), false) => 154.0,
                     (None, false) => 85.0,
-                }
-            } else {
-                0.0
-            };
+                };
             vec2(min_w, 38.0)
         })
         .collect()
@@ -231,11 +240,12 @@ impl LauncherUi {
         let wide_desktop = width >= 1200.0;
         let nightly_visible = self.nightly_tab_visible();
         let choices = header_page_choices(nightly_visible, self.flags.extensions);
-        let tab_sizes = header_page_sizes(&choices, nightly_visible, wide_desktop);
+        let ramp = header_wide_ramp(width);
+        let tab_sizes = header_page_sizes(&choices, nightly_visible, ramp);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
         let logo_style = self.settings.logo;
         let logo = crate::brand::size(logo_style, false);
-        let side_pad = if bar == TitleBar::MacOs {
+        let side_pad: f32 = if bar == TitleBar::MacOs {
             8.0
         } else if width >= 1024.0 {
             40.0
@@ -250,11 +260,14 @@ impl LauncherUi {
             (width - crate::catalog_layout::CatalogLayout::new(width, self.settings.icon_size).rail) / 2.0
         };
         let utility = 40.0;
-        let win_gap = if wide_desktop { 16.0 } else { 8.0 };
-        let utility_w = if wide_desktop { 36.0 * 2.0 - widgets::JOINED_OVERLAP } else { utility * 2.0 };
+        let win_gap = 8.0 + 8.0 * ramp;
+        let utility_w = 36.0 * 2.0 - widgets::JOINED_OVERLAP;
         let right_w = right_inset + utility_w + if bar == TitleBar::Custom { widgets::window_buttons_width() + win_gap } else { 0.0 };
         let mac_w = if bar == TitleBar::MacOs { TRAFFIC_LIGHTS_W } else { 0.0 };
-        let full_brand_w = if wide_desktop { 258.0 } else { side_pad + logo.x + 16.0 };
+        // The logo's inset and the brand column grow with `ramp` to the wide layout's 40 and 258.
+        let logo_pad = side_pad + (40.0 - side_pad).max(0.0) * ramp;
+        let narrow_brand_w = side_pad + logo.x + 16.0;
+        let full_brand_w = narrow_brand_w + (258.0 - narrow_brand_w).max(0.0) * ramp;
         let compact_brand = !wide_desktop && mac_w + full_brand_w + tabs_w + 12.0 + right_w > width;
         let brand_w = if compact_brand { 48.0 } else { full_brand_w };
         if bar != TitleBar::Native {
@@ -271,11 +284,7 @@ impl LauncherUi {
             let logo_rect = if compact_brand {
                 Rect::from_center_size(cell.center(), crate::brand::size(logo_style, true))
             } else {
-                let logo_center = if wide_desktop {
-                    egui::pos2(cell.left() + 40.0 + logo.x / 2.0, cell.center().y)
-                } else {
-                    egui::pos2(cell.left() + side_pad + logo.x / 2.0, cell.center().y)
-                };
+                let logo_center = egui::pos2(cell.left() + logo_pad + logo.x / 2.0, cell.center().y);
                 Rect::from_center_size(logo_center, logo)
             };
             crate::brand::paint(ui, logo_style, compact_brand, logo_rect, &t);
@@ -309,7 +318,8 @@ impl LauncherUi {
                     }
                     let remaining = ui.available_width();
                     let gap = ((remaining - 480.0) * 0.5).max(12.0);
-                    let field_width = (remaining - gap).min(480.0);
+                    // The same gap on its right, so the field never runs up against the bell.
+                    let field_width = (remaining - 2.0 * gap).min(480.0);
                     if field_width >= MIN_HEADER_SEARCH_W {
                         ui.add_space(gap);
                         self.apps_search(ui, field_width);
@@ -525,9 +535,10 @@ impl LauncherUi {
         // The field moves between header and page body as the window narrows.
         let field_id = egui::Id::unique("apps-search");
         // Any modal in front (a dialog, the details drawer, a Nightly prompt, Extension Details)
-        // keeps the shortcut and the results away from the page behind it.
+        // keeps the shortcut and the results away from the page behind it. Settings is a page in
+        // the window, not a modal, so the search works there and a result leaves it.
         let can_search = self.detail.is_none()
-            && self.dialog.is_none()
+            && self.dialog.as_ref().is_none_or(|d| matches!(d, Dialog::Settings))
             && !self.nightly.consent_open
             && !self.nightly.uninstall_open()
             && !(self.page == Page::Extensions && self.extensions.detail_open())
@@ -584,17 +595,32 @@ impl LauncherUi {
         let rows_id = field_id.with("results-rows");
         // Keyboard focus that moves past the field and its results (Tab from the last row) hides the
         // results until focus returns to the field, so they stop handling Enter and the arrow keys.
+        let layer_id = field_id.with("results-layer");
         let focus_left = {
             let rows = ui.data(|d| d.get_temp::<Vec<egui::Id>>(rows_id).unwrap_or_default());
-            ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !rows.contains(&id))
+            let popup = ui.data(|d| d.get_temp::<egui::LayerId>(layer_id));
+            // A scope cell is in the popup too: focus on anything drawn in the popup's layer stays.
+            let in_popup = |id: egui::Id| popup.is_some() && ui.ctx().read_response(id).map(|r| r.layer_id) == popup;
+            ui.memory(|m| m.focused()).is_some_and(|id| id != field_id && !rows.contains(&id) && !in_popup(id))
         };
-        if !self.search_open || focus_left || self.search.trim().is_empty() {
+        if !self.search_open || focus_left {
             ui.data_mut(|d| d.insert_temp(shown_id, false));
             return;
         }
         let shown_before = ui.data(|d| d.get_temp::<bool>(shown_id).unwrap_or(false));
-        let query = self.search.trim().to_lowercase();
-        let matches = self.search_app_matches(&query);
+        let available = search_scope::available(self.flags.extensions);
+        let (scope, query) = search_scope::split(&self.search, &available);
+        let query = query.to_lowercase();
+        // An empty field opens the popup for its scope buttons and lists nothing until there is a
+        // query or a scope.
+        let listing = scope.is_some() || !query.is_empty();
+        let wanted = |section: Scope| listing && scope.is_none_or(|scope| scope == section);
+        let heading = if query.is_empty() {
+            scope.map_or_else(String::new, |scope| scope.label().to_owned())
+        } else {
+            fmt(tl!("Close matches for “{query}”"), &[("query", search_scope::split(&self.search, &available).1)])
+        };
+        let matches = if wanted(Scope::Apps) { self.search_app_matches(&query) } else { Vec::new() };
         #[derive(Clone)]
         enum Hit {
             App(&'static str),
@@ -606,7 +632,7 @@ impl LauncherUi {
             tl!("Apps"),
             matches
                 .into_iter()
-                .take(4)
+                .take(Scope::Apps.limit(scope, 4))
                 .filter_map(|id| {
                     let entry = self.entry(id)?;
                     let description = tr_ctx(current(), id, entry.app.tagline).to_string();
@@ -616,20 +642,52 @@ impl LauncherUi {
         )];
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let fonts = self.fonts.search(&query);
-            groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
+            if wanted(Scope::Fonts) {
+                let fonts = self.fonts.search(&query, Scope::Fonts.limit(scope, 3));
+                // The search starts the Fonts page's background load when nothing has yet. Its threads
+                // cannot wake the window, so look again shortly: the font hits arrive with the indexes.
+                if self.loading_fonts() {
+                    ui.ctx().request_repaint_after(crate::font_grid::SCAN_POLL);
+                }
+                groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
+            }
         }
-        if self.flags.extensions {
+        if self.flags.extensions && wanted(Scope::Extensions) {
             if !cfg!(target_arch = "wasm32") {
                 self.extensions.load(ui.ctx(), self.backend.as_ref());
             }
             groups.push((
                 tl!("Extensions"),
-                self.extensions.search(&query).into_iter().map(|(name, description)| (name.clone(), description, Hit::Extension(name))).collect(),
+                self.extensions
+                    .search(&query, Scope::Extensions.limit(scope, 3))
+                    .into_iter()
+                    .map(|(name, description)| (name.clone(), description, Hit::Extension(name)))
+                    .collect(),
             ));
         }
+        // A scope button pressed this frame: the scope it leaves the query with.
+        let mut scope_pressed = None;
+        // The pointer pressed a scope button, which took the keyboard from the field even when
+        // the scope was already on.
+        let mut scope_clicked = false;
+        let mut retry_catalog = false;
+        let mut popup_layer = None;
+        // The popup's own node in the accessibility tree: the outermost `Ui` of its layer.
+        let mut popup_node = None;
         let mut open = self.search_open;
         let hits: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter()).collect();
+        // While the fonts are still being read, nothing found is not yet "no match". A scope that
+        // leaves the fonts out does not wait for them.
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending = wanted(Scope::Fonts) && self.loading_fonts();
+        #[cfg(target_arch = "wasm32")]
+        let pending = false;
+        // The same goes for the extension catalogue while its pages arrive, the first and the
+        // later ones. A catalogue that could not be read, or was read only in part, is not "no
+        // match" either: the results say why, with Retry.
+        let catalog_wanted = self.flags.extensions && wanted(Scope::Extensions);
+        let pending = pending || (catalog_wanted && self.extensions.more_pending());
+        let catalog_error = self.extensions.load_error().or_else(|| self.extensions.part_failure()).filter(|_| catalog_wanted).map(str::to_owned);
         if field.changed() {
             self.search_index = 0;
         }
@@ -648,10 +706,22 @@ impl LauncherUi {
         let mut ordinal = 0;
         let mut row_ids = Vec::new();
         // The rows scroll inside the room between the field and the window's bottom edge, less the
-        // popup's gap, frame margins and (on the wide header) its heading and key hints.
-        let chrome = 4.0 + 16.0 + 8.0 + 64.0;
-        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0);
-        egui::Popup::from_response(&field)
+        // popup's gap, frame margins and (on the wide header) its heading.
+        // That height is the popup's own, measured on the frame before; the sum stands in on the
+        // first frame.
+        let chrome_id = field_id.with("results-chrome");
+        let chrome = ui.data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(4.0 + 16.0 + 8.0 + 64.0 + crate::density::control_h(ui));
+        let mut rows_shown = 0.0;
+        // At most six rows show at once, with the section headings that sit above them; the rest
+        // scroll.
+        let gap = ui.spacing().item_spacing.y;
+        let (headings, _) = groups
+            .iter()
+            .filter(|(_, items)| !items.is_empty())
+            .fold((0.0, 0), |(headings, rows), (_, items)| if rows < 6 { (headings + 1.0, rows + items.len()) } else { (headings, rows) });
+        let six_rows = 6.0 * (SEARCH_ROW_H + gap) + headings * (ui.text_style_height(&egui::TextStyle::Small) + gap) - gap;
+        let rows_height = (ui.ctx().content_rect().bottom() - field.rect.bottom() - chrome).max(60.0).min(six_rows);
+        let popup = egui::Popup::from_response(&field)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::BOTTOM_START)
@@ -661,10 +731,72 @@ impl LauncherUi {
             .accessible_name(tl!("Search apps"))
             .show(|ui| {
                 ui.set_min_width((field.rect.width() - 16.0).max(80.0));
-                ui.label(fmt(tl!("Close matches for “{query}”"), &[("query", self.search.trim())]));
+                // The scope bar: the house joined cells, All first. Choosing a cell scopes the query
+                // to that section; All searches every section again.
+                popup_layer = Some(ui.layer_id());
+                popup_node = ui.stack().iter().last().map(|outermost| outermost.unique_id);
+                let mut choice = scope;
+                let tips: Vec<String> = available.iter().map(|section| format!("{}:", section.keyword())).collect();
+                let mut cells = vec![(None, widgets::Cell { label: tl!("All"), tip: tl!("All"), count: None })];
+                cells.extend(
+                    available.iter().zip(&tips).map(|(section, tip)| (Some(*section), widgets::Cell { label: section.label(), tip, count: None })),
+                );
+                let sizes = vec![vec2(0.0, crate::density::control_h(ui)); cells.len()];
+                let bar = ui.horizontal(|ui| {
+                    if widgets::cells_with_focus(ui, &mut choice, &cells, 0.0, false, &sizes) {
+                        scope_pressed = Some(choice);
+                    }
+                });
+                // A press on the cell that is already on changes no scope, so the cells do not report
+                // it: by pointer it is a click inside the bar, by keyboard Enter or Space on a cell.
+                let on_cell = ui
+                    .memory(|m| m.focused())
+                    .and_then(|id| ui.ctx().read_response(id))
+                    .is_some_and(|focused| Some(focused.layer_id) == popup_layer && bar.response.rect.contains_rect(focused.rect));
+                scope_clicked = ui.input(|i| {
+                    (i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|pos| bar.response.rect.contains(pos)))
+                        || (on_cell && (i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)))
+                });
+                if listing {
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(RichText::new(heading.as_str()).color(Tokens::get(ui.ctx()).muted)).truncate());
+                }
                 ui.separator();
-                if hits.is_empty() {
-                    ui.label(tl!("No apps match"));
+                let waiting = pending && hits.is_empty();
+                // The keyboard stays in the field while the results change under it, so each
+                // outcome is a live region: a screen reader says it without the focus moving.
+                let live = |ui: &Ui, said: &egui::Response| {
+                    ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                };
+                if listing && waiting {
+                    ui.spinner();
+                } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
+                    // The mixed list did search the apps, so it still says none of them match.
+                    let said = ui.label(search_scope::none_found(scope));
+                    live(ui, &said);
+                }
+                // A catalogue that could not be read shows above the other sections' results too,
+                // so a list without Extensions says why.
+                if let Some(message) = catalog_error.as_ref().filter(|_| listing && !waiting) {
+                    let said = ui.label(RichText::new(message).color(Tokens::get(ui.ctx()).muted));
+                    live(ui, &said);
+                    retry_catalog = widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked();
+                }
+                // Loading and the count of results have no text on screen: a node with no size
+                // says them. It takes no room, so the rows stay where they were.
+                let status = if !listing {
+                    None
+                } else if waiting {
+                    Some(tl!("Loading…").to_owned())
+                } else if hits.is_empty() {
+                    None
+                } else {
+                    Some(fmt(tl!("Results: {count}"), &[("count", &hits.len().to_string())]))
+                };
+                if let Some(status) = status {
+                    let said = ui.interact(Rect::from_min_size(ui.cursor().min, egui::Vec2::ZERO), field_id.with("results-status"), Sense::hover());
+                    said.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &status));
+                    live(ui, &said);
                 }
                 let mut results = egui::ScrollArea::vertical()
                     .id_salt("apps-search-results")
@@ -674,7 +806,7 @@ impl LauncherUi {
                 if restart {
                     results = results.vertical_scroll_offset(0.0);
                 }
-                results.show(ui, |ui| {
+                let rows_out = results.show(ui, |ui| {
                     let mut rows = Vec::with_capacity(hits.len());
                     let mut in_view = Vec::with_capacity(hits.len());
                     // The highlighted hit when Enter in the field would open it, with whether it is in view.
@@ -687,7 +819,16 @@ impl LauncherUi {
                         for (name, description, hit) in items {
                             let t = Tokens::get(ui.ctx());
                             let active = ordinal == self.search_index;
-                            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+                            // A row is known by its hit, not its place: font hits arrive after the
+                            // others, and the keyboard focus must stay on the hit it was on.
+                            let kind = match hit {
+                                Hit::App(_) => 0_u8,
+                                #[cfg(not(target_arch = "wasm32"))]
+                                Hit::Font(_) => 1,
+                                Hit::Extension(_) => 2,
+                            };
+                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), SEARCH_ROW_H));
+                            let r = ui.interact(rect, ui.scope_id().with(("search-hit", kind, name, description)), Sense::click());
                             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                             if active || r.hovered() {
                                 ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
@@ -819,13 +960,59 @@ impl LauncherUi {
                         ui.ctx().request_repaint();
                     }
                 });
-                ui.separator();
-                ui.small(tl!("↑ ↓ Move   Enter Open   Esc Close"));
+                // `inner_rect` is the viewport before it shrinks to a short list, so the content's own
+                // height bounds it.
+                rows_shown = rows_out.content_size.y.min(rows_out.inner_rect.height());
             });
+        if let Some(popup) = popup {
+            // egui names the popup's node and leaves it without a place: say where it is.
+            if let Some(node) = popup_node {
+                let rect = popup.response.rect;
+                ui.ctx().accesskit_node_builder(node, |node| {
+                    node.set_bounds(egui::accesskit::Rect {
+                        x0: rect.min.x.into(),
+                        y0: rect.min.y.into(),
+                        x1: rect.max.x.into(),
+                        y1: rect.max.y.into(),
+                    });
+                });
+            }
+            // Everything in the popup but the rows, and its gap under the field.
+            let measured = 4.0 + popup.response.rect.height() - rows_shown;
+            if (measured - chrome).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(chrome_id, measured));
+                ui.ctx().request_repaint();
+            }
+        }
         self.search_open = open && selected.is_none();
+        if let Some(scope) = scope_pressed {
+            // The button writes the scope into the field, where typing continues after it.
+            self.search = search_scope::with_scope(&self.search, scope, &available);
+            self.search_index = 0;
+            self.search_focused = false;
+            ui.memory_mut(|m| m.request_focus(field_id));
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field_id) {
+                let end = egui::text::CCursor::new(self.search.chars().count());
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                state.store(ui.ctx(), field_id);
+            }
+            ui.ctx().request_repaint();
+        } else if scope_clicked || retry_catalog {
+            // Typing goes on in the field after a press that changed no scope, and after Retry.
+            ui.memory_mut(|m| m.request_focus(field_id));
+        }
+        if retry_catalog {
+            // The next frame's search asks for the first page again.
+            self.extensions.retry();
+            ui.ctx().request_repaint();
+        }
         ui.data_mut(|d| {
-            d.insert_temp(shown_id, self.search_open);
+            // A new scope is a new query: the results start at the top again.
+            d.insert_temp(shown_id, self.search_open && scope_pressed.is_none());
             d.insert_temp(rows_id, row_ids);
+            if let Some(layer) = popup_layer {
+                d.insert_temp(layer_id, layer);
+            }
         });
         if !self.search_open {
             self.search_focused = false;
@@ -833,6 +1020,8 @@ impl LauncherUi {
         }
         if selected.is_some() {
             self.nightly.active = false;
+            // Only Settings can be open here (`can_search`); the result's page replaces it.
+            self.dialog = None;
         }
         match selected {
             Some(Hit::App(id)) => {
@@ -1111,22 +1300,34 @@ impl LauncherUi {
     // ---- grid ----------------------------------------------------------------------------
 
     /// Pinned apps first (user order), then every other app in one block in the chosen order,
-    /// installed or not (Jeremy, 03/12: no separate "Not installed" section).
+    /// installed or not (Jeremy, 03/12: no separate "Not installed" section). With "Group apps
+    /// not installed" on (Settings > Appearance), those apps follow under a heading of their own.
     pub(crate) fn grid(&mut self, ui: &mut Ui, ids: &[&'static str]) {
-        let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
-        let (pinned, rest) = ids.split_at(pinned_n);
-        if !pinned.is_empty() {
-            let t = Tokens::get(ui.ctx());
-            widgets::hud(ui, tl!("Pinned"), t.faint);
-            ui.add_space(12.0);
-            self.grid_block(ui, pinned, false);
-            if !rest.is_empty() {
+        let [pinned, installed, missing] = self.catalog_sections(ids);
+        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
+        // It ends the last section after Pinned.
+        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
+        let t = Tokens::get(ui.ctx());
+        let sections = [
+            (Some(tl!("Pinned")), pinned, false),
+            (None, installed, bridge && missing.is_empty()),
+            (Some(tl!("Not installed")), missing, bridge && !missing.is_empty()),
+        ];
+        let mut first = true;
+        for (heading, ids, bridge) in sections {
+            if ids.is_empty() && !bridge {
+                continue;
+            }
+            if !first {
                 ui.add_space(28.0);
             }
+            first = false;
+            if let Some(heading) = heading {
+                widgets::hud(ui, heading, t.muted);
+                ui.add_space(12.0);
+            }
+            self.grid_block(ui, ids, bridge);
         }
-        // The card only leads to the Extensions page, so it shows where that page does (`EXTENSIONS`).
-        let bridge = self.flags.extensions && self.origin_filter == Some(AppKind::Community) && self.search.is_empty();
-        self.grid_block(ui, rest, bridge);
         ui.add_space(24.0);
     }
 
@@ -1197,6 +1398,10 @@ impl LauncherUi {
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
         let status = entry.status(self.platform, self.caps.manage_apps);
+        // An app not installed is greyed out: its icon, name and version lose the app's colour.
+        // Its Install button keeps its look (Jeremy, 15/12).
+        let in_colour = status.is_installed();
+        let version_ink = if in_colour { t.app_ink(app) } else { t.ink };
         // The whole card takes clicks: a click opens the details where the app has them, and a
         // right-click (or Shift+F10 with the card focused) opens the same menu as the "…" button,
         // so either way reaches it (Jeremy, 05/12). The buttons drawn later lie above the card.
@@ -1229,7 +1434,7 @@ impl LauncherUi {
         // No transfer edge on cards: the card's own progress bar already shows the transfer, and a
         // second bar along the bottom said the same thing twice (Jeremy, 03/12). Table rows keep it.
         let icon_rect = geometry.icon;
-        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, in_colour) {
             icon.corner_radius((icon_size * 0.21).round() as u8).paint_at(ui, icon_rect);
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
@@ -1240,7 +1445,7 @@ impl LauncherUi {
             ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark(&mut identity, app, geometry.name_size());
+        widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
         // One line of description and the publisher's line at one place on every card, installed
         // or not, so every card has the same height and spacing (`card_row_height`).
         crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, 1);
@@ -1259,7 +1464,7 @@ impl LauncherUi {
                     if let Some(newer) = self.out_of_reach(&entry) {
                         let style = ui.style().clone();
                         let mut job = egui::text::LayoutJob::default();
-                        RichText::new(version.to_string()).size(12.0).color(t.app_ink(app)).append_to(
+                        RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
                             &mut job,
                             &style,
                             egui::FontSelection::Default,
@@ -1276,7 +1481,7 @@ impl LauncherUi {
                             resp.on_hover_text(tip);
                         }
                     } else {
-                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), t.app_ink(app), t.muted);
+                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
                     }
                 }
                 self.version_lock(ui, id);
@@ -1288,7 +1493,7 @@ impl LauncherUi {
             let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let spans: Vec<_> =
-                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { t.app_ink(app) } else { t.muted })).collect();
+                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
                 let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
                 if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
                     r.on_hover_text(tip);
@@ -1299,7 +1504,7 @@ impl LauncherUi {
             // Not installed: the version Install would fetch, written like an installed card's
             // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
             meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, t.app_ink(app), t.muted);
+                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
             });
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
@@ -1409,21 +1614,35 @@ impl LauncherUi {
 
     // ---- table ---------------------------------------------------------------------------
 
+    /// One table, installed or not, in the order `visible_ids` gives (Jeremy, 03/12: no separate
+    /// "Not installed" section; clickable data headers choose the order). With "Group apps not
+    /// installed" on, those apps follow in a second table under their own heading, as in the grid.
     pub(crate) fn table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
-        self.catalog_table(ui, ids);
+        let [pinned, installed, missing] = self.catalog_sections(ids);
+        let top = &ids[..pinned.len() + installed.len()];
+        self.catalog_table(ui, ids, top, "table-section");
+        if !missing.is_empty() {
+            if !top.is_empty() {
+                // The grid's gap between sections, less the space the table above ends with.
+                ui.add_space(28.0 - 7.0);
+            }
+            widgets::hud(ui, tl!("Not installed"), Tokens::get(ui.ctx()).muted);
+            ui.add_space(12.0);
+            self.catalog_table(ui, ids, missing, "table-section-not-installed");
+        }
     }
 
-    fn catalog_table(&mut self, ui: &mut Ui, ids: &[&'static str]) {
+    /// A table of the rows `group`. Its columns are sized for every row on the page (`all`), so
+    /// the two tables of a grouped page line up.
+    fn catalog_table(&mut self, ui: &mut Ui, all: &[&'static str], group: &[&'static str], salt: &str) {
         use egui_extras::{Column, TableBuilder};
         let t = Tokens::get(ui.ctx());
-        // One table, installed or not, in the order `visible_ids` gives (Jeremy, 03/12: no separate
-        // "Not installed" section; clickable data headers choose the order).
         {
-            let group = ids.to_vec();
+            let group = group.to_vec();
             if group.is_empty() {
                 return;
             }
-            ui.push_id("table-section", |ui| {
+            ui.push_id(salt, |ui| {
                 // The frame, heading row and dividers every table shares (`table.rs`).
                 let side = f32::from(crate::table::SIDE);
                 crate::table::frame(ui, crate::table::SIDE, |ui| {
@@ -1435,7 +1654,7 @@ impl LauncherUi {
                     let update_w = widgets::button_width(ui, tl!("Update"), 132.0);
                     let pin_slot = crate::density::control_h(ui) + 8.0;
                     // A pinned row leads its actions with the drag mark, unless the lock holds the order (`order_held`).
-                    let marks = !self.order_held() && ids.iter().any(|id| self.settings.is_pinned(id));
+                    let marks = !self.order_held() && all.iter().any(|id| self.settings.is_pinned(id));
                     let grip_slot = if marks { crate::card_order::MARK_SLOT_W + 8.0 } else { 0.0 };
                     // Whole points, so no column edge falls between pixels (button widths follow the text).
                     let controls_w = (update_w + open_w + 16.0 + crate::density::table_control_h(ui) + pin_slot + grip_slot).ceil();
@@ -1532,14 +1751,18 @@ impl LauncherUi {
                                                 self.detail = Some(id.to_string());
                                             }
                                         }
-                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, true) {
+                                        if let Some(icon) = crate::icons::app_image(ui.ctx(), id, status.is_installed()) {
                                             ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                             ui.add_space(12.0);
                                         }
-                                        ui.add(egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, true)).selectable(false));
+                                        ui.add(
+                                            egui::Label::new(widgets::wordmark_text(ui, entry.app, 15.0, status.is_installed())).selectable(false),
+                                        );
                                     });
                                     if show_description {
                                         row.col(|ui| {
+                                            // Stop short of the Publisher column, so a cut line reads apart from it.
+                                            ui.set_max_width((ui.available_width() - 32.0).max(0.0));
                                             ui.add(
                                                 egui::Label::new(RichText::new(tr_ctx(current(), id, entry.app.tagline)).color(t.muted)).truncate(),
                                             );

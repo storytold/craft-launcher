@@ -141,6 +141,8 @@ impl FontGrid {
         });
         let needle = self.query.trim().to_lowercase();
         let matching = self.families.iter().filter(|family| self.matches(family, settings, &needle)).count();
-        filter_panel::footer(ui, &crate::i18n::tn(matching as u64, "{n} matching font", "{n} matching fonts"));
+        // No count while the page is still loading its fonts: the list is not whole before that.
+        let count = if self.warm() { crate::i18n::tn(matching as u64, "{n} matching font", "{n} matching fonts") } else { String::new() };
+        filter_panel::footer(ui, &count);
     }
 }
