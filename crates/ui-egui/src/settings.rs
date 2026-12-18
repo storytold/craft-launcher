@@ -153,6 +153,9 @@ pub struct Settings {
     /// Compact cards is kept by theme (`theme_layout`). False in settings saved while it was one
     /// switch for every theme, until the first sync has given it to each theme.
     pub card_minimal_by_theme: bool,
+    /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
+    pub card_minimal_before_themes: bool,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -417,6 +420,7 @@ impl Default for Settings {
             theme_layouts: BTreeMap::new(),
             layout_theme: None,
             card_minimal_by_theme: false,
+            card_minimal_before_themes: false,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,
