@@ -1328,7 +1328,7 @@ impl LauncherUi {
             }
             self.grid_block(ui, ids, bridge);
         }
-        ui.add_space(24.0);
+        crate::sheet::end_space(ui, 24.0);
     }
 
     fn grid_block(&mut self, ui: &mut Ui, ids: &[&'static str], bridge: bool) {

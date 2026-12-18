@@ -129,15 +129,82 @@ pub(crate) fn fitted_scroll<R>(
     let content = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     // Half a point of slack: a height that only rounding puts over the room is not an overflow.
     let room = if content > height && content <= height + spare + 0.5 { height + spare } else { height };
-    let out = egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, add_contents);
+    let out = egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, |ui| {
+        page_start(ui);
+        add_contents(ui)
+    });
     ui.data_mut(|d| d.insert_temp(id, out.content_size.y));
     out
+}
+
+/// Where the scrolled page being drawn starts, how tall its view is, and the frame it was noted in.
+#[derive(Clone, Copy)]
+struct PageFrame {
+    top: f32,
+    view: f32,
+    frame: u64,
+}
+
+fn page_frame_id() -> egui::Id {
+    egui::Id::unique("scrolled-page-frame")
+}
+
+/// Notes the start of a scrolled page: call it first inside the scroll area, before any content.
+/// [`end_space`] then knows how much of the view the page's content has used.
+pub(crate) fn page_start(ui: &Ui) {
+    let noted = PageFrame { top: ui.cursor().top(), view: ui.clip_rect().height(), frame: ui.ctx().cumulative_frame_nr() };
+    ui.data_mut(|d| d.insert_temp(page_frame_id(), noted));
+}
+
+/// The empty space that ends a scrolled page, up to `pad`. A page whose content fits its view
+/// gets only the space the view has left, so the space alone never makes the page scroll: a
+/// scroll bar for a few points of nothing (Jeremy, 18/12/2026: common on most pages). A page
+/// that scrolls anyway gets `pad` whole. Use it for the last space of every scrolled page, in
+/// place of `add_space`. Outside a page noted this frame ([`page_start`]) it is `pad`.
+pub(crate) fn end_space(ui: &mut Ui, pad: f32) {
+    let frame = ui.ctx().cumulative_frame_nr();
+    let noted = ui.data(|d| d.get_temp::<PageFrame>(page_frame_id())).filter(|noted| noted.frame == frame);
+    let space = noted.map_or(pad, |noted| {
+        // Measured from the page's start, so it is the same wherever the page is scrolled to.
+        let content = ui.cursor().top() - noted.top;
+        // Half a point under the view: a height that rounding puts over it would scroll.
+        if content <= noted.view { pad.min((noted.view - content - 0.5).max(0.0)) } else { pad }
+    });
+    ui.add_space(space);
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
+
+    /// The space that ends a page never makes the page scroll: content that fits its view keeps
+    /// fitting with the space after it. A page that scrolls anyway, and a page with room to
+    /// spare, get the space whole.
+    #[test]
+    fn the_space_that_ends_a_page_never_makes_it_scroll() {
+        const PAD: f32 = 24.0;
+        // The content's height with its end space, and the view's, for content `tall` in a view of 200.
+        let page = |tall: f32| {
+            let seen = Rc::new(Cell::new((0.0, 0.0)));
+            let out = seen.clone();
+            let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+                let scroll = super::fitted_scroll(ui, "page", 200.0, 0.0, |ui| {
+                    ui.allocate_space(egui::vec2(40.0, tall));
+                    super::end_space(ui, PAD);
+                });
+                out.set((scroll.content_size.y, scroll.inner_rect.height()));
+            });
+            harness.run_steps(3);
+            seen.get()
+        };
+        let (content, view) = page(190.0);
+        assert!(content <= view, "content that fits must not scroll for its end space: {content} in {view}");
+        let (content, _) = page(100.0);
+        assert!(content >= 100.0 + PAD, "room to spare: the space is whole: {content}");
+        let (content, view) = page(300.0);
+        assert!(content >= 300.0 + PAD && content > view, "a page that scrolls keeps the space whole: {content}");
+    }
 
     /// Content a little taller than the column, by no more than the spare room under it, is
     /// shown whole with nothing to scroll. Taller than that, the column keeps its height and scrolls.

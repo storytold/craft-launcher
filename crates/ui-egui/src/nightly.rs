@@ -1064,7 +1064,7 @@ impl LauncherUi {
                         }
                     }
                 });
-                ui.add_space(24.0);
+                crate::sheet::end_space(ui, 24.0);
                 return;
             }
             // The same grid as the Apps page (`views::grid_block`): row heights, gaps and card
@@ -1090,7 +1090,7 @@ impl LauncherUi {
                     ui.add_space(crate::card_parts::card_row_space(ui));
                 }
             }
-            ui.add_space(24.0);
+            crate::sheet::end_space(ui, 24.0);
         }
     }
 
