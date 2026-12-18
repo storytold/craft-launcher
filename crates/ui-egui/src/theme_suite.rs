@@ -397,7 +397,8 @@ impl SuiteTheme {
     /// once it is there.
     fn saved_is_listed(&self, id: &ThemeId) -> bool {
         match self.before_save {
-            Some(replaced) => self.stamp(id).is_some_and(|listed| listed != replaced),
+            // No entry counts too: the list held the theme at the save, so another app has deleted it.
+            Some(replaced) => self.stamp(id) != Some(replaced),
             None => self.client.preview(id).is_some(),
         }
     }
