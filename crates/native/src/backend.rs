@@ -1008,7 +1008,7 @@ impl NativeBackend {
             };
             // One signed catalog fetch (document + detached signature) for the entire roster.
             let (catalog, held, retry) = match http.as_ref() {
-                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, &enabled),
+                Some(http) if enabled() => nightly_catalog(http, &paths, &shared, generation, &enabled),
                 _ => (None, false, None),
             };
             {
@@ -1021,7 +1021,7 @@ impl NativeBackend {
                     state.clear_catalog_hold();
                 }
                 if !held && catalog.is_some() {
-                    state.catalog_started();
+                    state.catalog_started(generation);
                 }
             }
             let mut used_catalog = false;
@@ -2103,6 +2103,10 @@ fn run_nightly_install(
             Err("The selected Developer Build changed or is no longer current. Refresh before installing.".to_owned())
         }
     };
+    let mut tracking = local_mirror()
+        .is_none()
+        .then(|| crate::catalog_downloads::Attempt::for_signed_release(paths, app, verified.release(), &artifact.asset))
+        .flatten();
     let result = install::install_nightly_at(
         (&verified, &artifact),
         (existing.as_ref(), previous.as_ref()),
@@ -2110,6 +2114,7 @@ fn run_nightly_install(
         Some(&mut commit_record),
         &lease,
         &still_selected,
+        tracking.as_mut(),
     );
     // Even an error can follow a real atomic manifest replacement. Never report the old
     // in-memory record as authoritative after the transaction has classified that boundary.
@@ -2117,6 +2122,9 @@ fn run_nightly_install(
     let record = result?;
     if record.is_none() || !committed {
         return Err("The nightly transaction did not commit its private record.".into());
+    }
+    if let Some(attempt) = tracking {
+        attempt.installed(job.http);
     }
     Ok(installed_text(app, existing.is_some(), verified.release()))
 }
@@ -2369,20 +2377,24 @@ fn run_install(
         place,
         put_back: None,
     };
+    let mut tracking =
+        local_mirror().is_none().then(|| crate::catalog_downloads::Attempt::for_signed_release(paths, app, &release, &asset)).flatten();
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
-        Ok(new_record) => new_record,
-        Err(e) => {
-            // A failed Windows Installer downgrade that put `previous` back reports which
-            // registration that package is in now; only then is a release recorded for it.
-            if let Some(put_back) = job.put_back.take()
-                && let Some(previous) = previous.as_ref()
-            {
-                remember_put_back(app, shared, paths, previous, &put_back);
+    let new_record =
+        match install::install_at_with_tracking(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record), tracking.as_mut())
+        {
+            Ok(new_record) => new_record,
+            Err(e) => {
+                // A failed Windows Installer downgrade that put `previous` back reports which
+                // registration that package is in now; only then is a release recorded for it.
+                if let Some(put_back) = job.put_back.take()
+                    && let Some(previous) = previous.as_ref()
+                {
+                    remember_put_back(app, shared, paths, previous, &put_back);
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
-    };
+        };
     // Windows Installer keeps only the numbers of the version: remember which release this was.
     let released =
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
@@ -2405,6 +2417,9 @@ fn run_install(
         {
             log::warn!("couldn't save the install record: {e}");
         }
+    }
+    if let Some(attempt) = tracking {
+        attempt.installed(http);
     }
     Ok(installed_text(app, existing.is_some(), &release))
 }
@@ -3037,7 +3052,10 @@ fn launcher_update(paths: &Paths, latest: Option<LatestRelease>, repo: &str, sha
     };
     if version::is_newer(newest, &current) && !crate::self_update::just_updated_to(paths, &r) {
         shared.self_install.get_or_init(crate::self_update::current);
-        shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        // An inconclusive Rosetta probe leaves eligibility open for the next update check.
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) || craft_update::Platform::current().is_some() {
+            shared.self_updating.get_or_init(crate::self_update::is_self_updating);
+        }
         *shared.launcher_release.lock().unwrap_or_else(PoisonError::into_inner) = Some((r.clone(), repo.to_string()));
         shared.emit(Event::LauncherUpdate(r));
     }
@@ -3308,6 +3326,18 @@ struct SignedFeedCache {
     signature: String,
 }
 
+impl SignedFeedCache {
+    fn parse(&self) -> Option<Feed> {
+        Feed::parse_signed_catalog(self.catalog.as_bytes(), self.signature.as_bytes()).ok()
+    }
+}
+
+/// Reverify the saved catalog before enrolling a managed download.
+pub(crate) fn load_signed_feed(paths: &Paths) -> Option<Feed> {
+    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
+    serde_json::from_str::<SignedFeedCache>(&body).ok()?.parse()
+}
+
 /// Fetch and verify both parts of a signed feed using the caller's catalog transport.
 fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
     let sig_url = format!("{url}.sig");
@@ -3416,7 +3446,7 @@ fn fetch_feed_with_catalog(
 /// Nightly uses the pinned signed endpoint only. A failed/bad/stale catalog never proves absence.
 /// Cached bytes are reverified; legacy JSON is not a Nightly source. The second value is set when
 /// the ArtCraft throttle held the request: nothing was asked; the third is its retry deadline.
-fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
+fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64, enabled: &impl Fn() -> bool) -> (Option<Feed>, bool, Option<i64>) {
     // Existing backend fixtures and the opt-in local mirror must stay deterministic.
     if !enabled() || local_mirror().is_some() {
         return (None, false, None);
@@ -3426,7 +3456,7 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, enabled: &impl F
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
     nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
-        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started();
+        shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
         http.get_catalog_feed_bytes(url, max)
     })
 }
@@ -3567,7 +3597,7 @@ fn mirror_chosen(app: &CraftApp, feed: Option<&Feed>, now: i64, track: &VersionT
 fn load_feed(paths: &Paths) -> Option<Feed> {
     let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
     if let Ok(signed) = serde_json::from_str::<SignedFeedCache>(&body) {
-        return Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok();
+        return signed.parse();
     }
     Feed::parse(&body)
 }
@@ -3646,6 +3676,36 @@ impl NativeBackend {
             });
         });
     }
+}
+
+/// Opens the installed app's location in the file manager. On Linux, Flatpak apps record their
+/// bare application ID rather than a path, so their deployment folder is resolved via `flatpak info`.
+fn reveal_installed(inst: &Installed) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        reveal_installed_with(inst, crate::packages::flatpak_location, |path| crate::process::open_checked(path.as_os_str()), crate::process::reveal)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let path = std::path::PathBuf::from(&inst.location);
+        if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reveal_installed_with(
+    inst: &Installed,
+    flatpak_location: impl FnOnce(&str, Option<&str>) -> Option<std::path::PathBuf>,
+    open_folder: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    reveal_path: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if inst.source == artcraft_launcher_core::InstallSource::Flatpak {
+        let location = flatpak_location(&inst.location, inst.installation.as_deref())
+            .ok_or_else(|| "the Flatpak deployment folder is unavailable".to_owned())?;
+        return open_folder(&location);
+    }
+    let path = std::path::PathBuf::from(&inst.location);
+    if path.exists() { reveal_path(&path) } else { Err("it isn't a file on this computer".into()) }
 }
 
 impl Backend for NativeBackend {
@@ -3729,6 +3789,10 @@ impl Backend for NativeBackend {
     /// Carries out a command from the UI. Long work (checks, installs, removals) runs on its own
     /// thread.
     fn send(&mut self, command: Command) {
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if self.platform.is_none() {
+            self.platform = native_platform();
+        }
         if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
             match &command {
                 Command::UpdateLauncher
@@ -3884,11 +3948,12 @@ impl Backend for NativeBackend {
             }
             Command::Reveal { app } => {
                 if let Some(inst) = self.installed(&app) {
-                    let path = std::path::PathBuf::from(&inst.location);
-                    let result = if path.exists() { crate::process::reveal(&path) } else { Err("it isn't a file on this computer".into()) };
-                    if let Err(e) = result {
-                        self.shared.emit(Event::JobFinished { app, result: Err(format!("Couldn't show it: {e}")) });
-                    }
+                    let shared = self.shared.clone();
+                    (self.spawn)(Box::new(move || {
+                        if let Err(e) = reveal_installed(&inst) {
+                            shared.emit(Event::Notice { app, result: Err(format!("Couldn't show it: {e}")) });
+                        }
+                    }));
                 }
             }
             Command::CreateDesktopShortcut { app } => {
@@ -5255,6 +5320,50 @@ prerelease = true
         assert!(matches!(latest, Some(LatestRelease::Found(ref r)) if r.tag == "v0.7.0"), "{latest:?}");
     }
 
+    /// A whole check, not only `latest_for`, looks past the signed catalog saved on disk when the
+    /// user pressed Refresh and GitHub names something newer (#91).
+    #[test]
+    fn a_forced_sweep_looks_past_the_saved_signed_catalog() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML};
+        struct Ahead(AtomicUsize);
+        impl ReleaseSource for Ahead {
+            fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let found = Release { tag: "v9999.0.0".into(), version: version::parse("9999.0.0"), ..Release::default() };
+                Answer { latest: LatestRelease::Found(found), source: Source::GitHubApi }
+            }
+            fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+            fn newest_tag(&self, _repo: &str) -> Option<String> {
+                Some("v9999.0.0".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG) };
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&saved).unwrap()).unwrap();
+        let feed = load_signed_feed(&paths).unwrap();
+        let now = feed.last_fetched.unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert!(matches!(feed.answer(app, now), FeedAnswer::Fresh(Some(_))), "the saved catalog vouches for a release");
+
+        let asked = |force| {
+            let github = Arc::new(Ahead(AtomicUsize::new(0)));
+            let source: Arc<dyn ReleaseSource> = github.clone();
+            let options = BackendOptions::default();
+            sweep(&Mutex::new(vec![app]), &None, Some(&feed), LOADED, &source, &Arc::new(shared()), &paths, (None, &options), force, now, None);
+            github.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(asked(false), 0, "an automatic check takes the fresh catalog's answer");
+        assert!(asked(true) > 0, "Refresh asks GitHub for the newer release");
+    }
+
     /// Refresh looks past a feed that is behind GitHub (#91).
     #[test]
     fn refresh_asks_github_when_its_redirect_names_a_newer_release_than_the_feed() {
@@ -5629,6 +5738,49 @@ prerelease = true
     /// so an answer doesn't depend on the computer the test runs on.
     fn system_installs(backend: &NativeBackend, available: Vec<PackageKind>) {
         *backend.shared.system.lock().unwrap() = Some((Instant::now(), install::SystemKinds { available, can_pacman: false }));
+    }
+
+    #[test]
+    fn reveal_failure_emits_notice_without_clearing_job_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), Platform { os: Os::Linux, arch: Arch::X64 }, None);
+        backend.spawn = Arc::new(|work| work());
+        backend.shared.installed.lock().unwrap().insert(APP.into(), copy_of("0.5.0", InstallSource::Launcher, "/nonexistent/photocraft.AppImage"));
+
+        backend.send(Command::Reveal { app: APP.into() });
+        let events = backend.poll();
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Notice { app, result: Err(msg) } if app == APP && msg.starts_with("Couldn't show it:"))),
+            "expected Event::Notice error, got {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, Event::JobFinished { .. })),
+            "reveal errors must not emit Event::JobFinished and clear active jobs: {events:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reveal_installed_resolves_flatpak_deployment_folder_with_scope() {
+        let mut inst = copy_of("0.5.0", InstallSource::Flatpak, "ai.storyteller.photocraft");
+        inst.installation = Some("extra".into());
+        let mut looked_up = None;
+        let mut opened = None;
+        let result = reveal_installed_with(
+            &inst,
+            |id, installation| {
+                looked_up = Some((id.to_owned(), installation.map(str::to_owned)));
+                Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active"))
+            },
+            |path| {
+                opened = Some(path.to_path_buf());
+                Ok(())
+            },
+            |_| Err("Flatpak deployment folders open directly instead of calling reveal()".into()),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(looked_up, Some(("ai.storyteller.photocraft".into(), Some("extra".into()))));
+        assert_eq!(opened, Some(std::path::PathBuf::from("/mnt/games/flatpak/app/ai.storyteller.photocraft/current/active")));
     }
 
     /// Each answer tells the UI whether an install would go ahead before it says the release is

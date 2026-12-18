@@ -126,6 +126,8 @@ pub struct Settings {
     pub sort: SortKey,
     pub sort_descending: bool,
     pub theme: ThemeChoice,
+    /// Where the colours come from: the suite theme (ThemeCraft), or one of the launcher's own.
+    pub theme_source: crate::theme_suite::ThemeSource,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -186,6 +188,9 @@ pub struct Settings {
     /// The card order may change: drag marks show, and cards and pinned apps move. Off unless
     /// the user unlocks it, so nothing moves by accident (Jeremy, 05/12: locked is the default).
     pub card_order_unlocked: bool,
+    /// The Apps page lists the apps not installed in a section of their own at the bottom, as
+    /// pinned apps have theirs at the top (Settings > Appearance). Off: one list, installed or not.
+    pub group_not_installed: bool,
     /// Extra command-line flags each app is opened with (catalog id → the text as typed, split
     /// by [`args::split`](artcraft_launcher_core::args::split) at launch).
     pub launch_flags: BTreeMap<String, String>,
@@ -329,10 +334,13 @@ impl Settings {
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`, because Flatpak IDEs/terminals leak
+/// `$FLATPAK_ID` into host child processes.
 pub fn is_flatpak_sandbox() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists()
+        std::path::Path::new("/.flatpak-info").exists()
     }
     #[cfg(not(target_os = "linux"))]
     false
@@ -374,6 +382,7 @@ impl Default for Settings {
             sort: SortKey::Suite,
             sort_descending: false,
             theme: ThemeChoice::System,
+            theme_source: crate::theme_suite::ThemeSource::Suite,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,
@@ -401,6 +410,7 @@ impl Default for Settings {
             pinned: Vec::new(),
             card_order: Vec::new(),
             card_order_unlocked: false,
+            group_not_installed: false,
             launch_flags: BTreeMap::new(),
             fonts: FontSettings::default(),
         }

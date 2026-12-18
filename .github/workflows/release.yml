@@ -35,6 +35,7 @@ jobs:
     # Intentionally tracked at @main (not SHA-pinned) so org-wide CI improvements, security fixes, and build optimizations propagate without PR churn across all craftapp repos.
     uses: storytold/craft-common-actions/.github/workflows/release.yml@main
     with:
+      macos-architectures: '["aarch64","x86_64","universal"]'
       # Build and sign the Flatpak OCI layout, but push it only from the flatpak-oci job below.
       stage-flatpak-oci: true
       app-name: craft-launcher

@@ -167,10 +167,10 @@
 	Cancel update	업데이트 취소
 	Stop waiting; the update can be started again later	대기를 중단합니다. 업데이트는 나중에 다시 시작할 수 있습니다
 	Download again	다시 다운로드
-	Install cancelled	설치 취소됨
-	Install cancelled. The download is kept for the next try.	설치가 취소되었습니다. 다운로드한 파일은 다음 설치를 위해 보관됩니다.
-	Update cancelled	업데이트 취소됨
-	Uninstall cancelled	제거 취소됨
+	Install canceled	설치 취소됨
+	Install canceled. The download is kept for the next try.	설치가 취소되었습니다. 다운로드한 파일은 다음 설치를 위해 보관됩니다.
+	Update canceled	업데이트 취소됨
+	Uninstall canceled	제거 취소됨
 	Retry install	설치 재시도
 	Retry update	업데이트 재시도
 	Retry update to {version}	{version} 업데이트 재시도
@@ -236,7 +236,7 @@ month	Dec	12월
 	Join the ArtCraft community on Discord	Discord에서 ArtCraft 커뮤니티 참여
 	ArtCraft on {name}	{name}의 ArtCraft
 	Couldn't open {name}: {e}	{name} 실행 실패: {e}
-	Download cancelled	다운로드 취소됨
+	Download canceled	다운로드 취소됨
 	Available to install	설치 가능
 	Available	사용 가능
 	Installed · up to date	설치됨 · 최신 버전
@@ -630,7 +630,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	커팅 시트, 스텐실, 레�
 	Discover	둘러보기
 	View	보기
 	All fonts	모든 글꼴
-	Favourites	즐겨찾기
+	Favorites	즐겨찾기
 	Filters	필터
 	Search fonts	글꼴 검색
 	Preview	미리 보기
@@ -641,6 +641,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	커팅 시트, 스텐실, 레�
 	Publisher	게시자
 	Actions	작업
 	Search apps, fonts, extensions	앱, 글꼴, 확장 기능 검색
+	Loading…	불러오는 중…
+	Results: {count}	결과: {count}개
 	About this app	이 앱 정보
 	Installation	설치
 	Top rated	인기순
@@ -658,13 +660,16 @@ stencilcraft	Vinyl, stencil and laser cut studio	커팅 시트, 스텐실, 레�
 	Browse community projects on craft.ing.	craft.ing에서 커뮤니티 프로젝트를 둘러보세요.
 	Open Extensions	확장 기능 열기
 	Custom app icons	사용자 지정 앱 아이콘
+	Group apps not installed	설치하지 않은 앱 따로 모으기
+	Lists apps you have not installed in their own section at the bottom of Apps.	설치하지 않은 앱을 앱 목록 맨 아래의 별도 구역에 모아 보여 줍니다.
+	Layout	레이아웃
+	App icons	앱 아이콘
 	Change icon	아이콘 바꾸기
 	Set icon	아이콘 설정
 	Reset icon	아이콘 초기화
 	{count} downloads · {size}	다운로드 {count}회 · {size}
 	All categories	모든 분류
 	Close matches for “{query}”	“{query}”와(과) 비슷한 결과
-	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ 이동   Enter 열기   Esc 닫기
 	Works with	함께 쓰는 앱
 	Mode	모드
 	Themes and presets	테마와 프리셋
@@ -675,7 +680,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	커팅 시트, 스텐실, 레�
 	No stable release	안정 릴리스 없음
 	Featured	추천
 	Follow the system or choose a mode.	시스템 설정을 따르거나 모드를 고르세요.
-	Launcher color palette.	런처 색상 팔레트입니다.
+	Match suite follows the theme chosen in ThemeCraft.	스위트 맞춤은 ThemeCraft에서 고른 테마를 따릅니다.
 	Comfortable gives controls more room.	넉넉하게를 고르면 컨트롤 간격이 넓어집니다.
 	Scales interface text.	인터페이스 글자 크기를 조절합니다.
 	Sets the app icon size on catalog cards.	카탈로그 카드의 앱 아이콘 크기를 정합니다.
@@ -1006,6 +1011,8 @@ mailcraft	A desktop app, a browser app, a CLI and an MCP server, all running the
 	Logo	로고
 	The ArtCraft logo in the header.	상단에 표시할 ArtCraft 로고입니다.
 	Wordmark	워드마크
+	Legacy	레거시
+	Match suite	스위트에 맞춤
 	Wordmark, accent A	워드마크, 강조색 A
 stencilcraft	Prepare vector paths, kerf offsets, tiling, and machine jobs for vinyl cutters and lasers.	비닐 커터와 레이저 가공용 벡터 경로, 절단 폭 보정, 타일 분할 및 장비 작업을 준비합니다.
 stencilcraft	Design and prepare cut jobs for vinyl cutters, stencils, and lasers in a fast, native app. Open source, offline, and yours.	비닐 커터, 스텐실, 레이저 가공용 절단 작업을 설계하고 준비하는 오픈 소스 오프라인 앱입니다.

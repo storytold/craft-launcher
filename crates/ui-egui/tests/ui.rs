@@ -106,6 +106,9 @@ impl Backend for Fake {
     fn download_size(&self, app: &str) -> Option<(artcraft_launcher_core::PackageKind, u64)> {
         self.downloads.get(app).copied()
     }
+    fn extension_catalog(&self, _offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
+        CATALOG_REPLY.take().ok_or_else(|| "offline".to_owned())
+    }
 }
 
 struct PlatformFake {
@@ -279,6 +282,9 @@ thread_local! {
     /// How often this test's host was asked to clear the downloads cache. Each test has its own
     /// thread, so its own count.
     static CACHE_CLEARS: Cell<u32> = const { Cell::new(0) };
+    /// What this test's backend answers the next extension catalogue request with. Without one
+    /// the request is refused, as it is offline.
+    static CATALOG_REPLY: RefCell<Option<artcraft_launcher_core::extensions::CatalogReply>> = const { RefCell::new(None) };
 }
 
 #[allow(clippy::too_many_arguments)] // Test fixture inputs vary independently across existing cases.
@@ -418,6 +424,18 @@ fn open_settings_category(h: &mut Harness<'_, Option<LauncherUi>>, category: &st
             .click();
         h.run_steps(4);
     }
+}
+
+/// Opens Settings on `category`, then on its page `page` in the side menu (`settings_nav`).
+fn open_settings_page(h: &mut Harness<'_, Option<LauncherUi>>, category: &str, page: &str) {
+    open_settings_category(h, category);
+    settings_menu_tile(h, page).unwrap_or_else(|| panic!("settings page {page} not found")).click();
+    h.run_steps(4);
+}
+
+/// A button of the Settings side menu, below the header.
+fn settings_menu_tile<'a>(h: &'a Harness<'_, Option<LauncherUi>>, label: &'a str) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, label).find(|node| node.rect().top() > 62.0)
 }
 
 #[test]
@@ -2454,7 +2472,7 @@ fn a_dismissed_install_prompt_is_not_called_a_cancelled_download() {
     let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
     snapshot(&mut h, "grid-install-cancelled-dark");
-    for toast in ["Install cancelled. The download is kept for the next try.", "Install cancelled", "Download cancelled"] {
+    for toast in ["Install canceled. The download is kept for the next try.", "Install canceled", "Download canceled"] {
         assert_eq!(h.query_all_by_label(toast).count(), 1, "{toast}");
     }
 }
@@ -2586,7 +2604,7 @@ fn each_cancellation_says_what_it_called_off() {
     ev.push(finished("filmcraft", CANCELLED));
     let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
-    for toast in ["Uninstall cancelled", "Update cancelled", "Download cancelled"] {
+    for toast in ["Uninstall canceled", "Update canceled", "Download canceled"] {
         assert_eq!(h.query_all_by_label(toast).count(), 1, "{toast}");
     }
 }
@@ -2642,10 +2660,10 @@ fn pinning_an_app_keeps_it_on_top_until_unpinned() {
     h.state_mut().as_mut().unwrap().settings.reorder_pinned_to("photocraft", 3);
     h.run_steps(2);
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["filmcraft", "wordcraft", "photocraft"]);
-    assert!(h.query_all_by_label_contains("Reorder").next().is_none(), "a locked order shows no drag marks");
-    unlock_card_order(&mut h);
-    h.run_steps(2);
-    h.get_all_by_label_contains("Reorder").next().expect("unlocked, pinned rows expose reorder handles");
+    // The table has no card-order lock (it sits beside Sort, on the cards), so the lock does not
+    // hold pinned rows: they keep their reorder handles with the card order locked (#1969).
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    h.get_all_by_label_contains("Reorder").next().expect("pinned rows expose reorder handles");
 }
 
 #[test]
@@ -4872,6 +4890,44 @@ fn fetches(sent: &Rc<RefCell<Vec<Command>>>, app: &str) -> usize {
     sent.borrow().iter().filter(|c| matches!(c, Command::FetchScreenshots { app: a } if a == app)).count()
 }
 
+/// The label of the node that has the keyboard focus, or "" when it has none.
+fn focused_label(h: &Harness<'static, Option<LauncherUi>>) -> String {
+    let focused = h.root().query_all(egui_kittest::kittest::by()).find(|n| n.accesskit_node().is_focused());
+    focused.map_or(String::new(), |n| n.accesskit_node().label().unwrap_or_default().to_string())
+}
+
+/// Enlarged from the keyboard, the picture takes the focus like a dialog, Tab never stops on its
+/// unnamed backdrop, and Esc gives the focus back to the tile that opened it (#1978).
+#[test]
+fn the_enlarged_picture_takes_the_focus_and_gives_it_back() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(10);
+    open_gallery(&mut h);
+    h.get_by_label(LEAD_PICTURE).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft");
+    assert_eq!(focused_label(&h), "Close (Esc)", "opening the picture moves the focus into it");
+    // With the focus there, → still flips the picture and leaves the focus where it is.
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    h.get_by_label_contains("Levels with a live histogram · 2/4");
+    assert_eq!(focused_label(&h), "Close (Esc)", "the arrows flip pictures, not the focus");
+    // Back through the picture's controls and past them: every stop is a named control.
+    for _ in 0..3 {
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        h.run_steps(2);
+        assert!(!focused_label(&h).is_empty(), "Tab stopped on a control with no name");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "Enlarge picture: PhotoCraft").is_none());
+    assert_eq!(focused_label(&h), LEAD_PICTURE, "closing gives the focus back to the tile that opened it");
+}
+
 #[test]
 fn opening_a_page_asks_for_its_pictures_once_and_only_while_it_lacks_some() {
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -5958,13 +6014,14 @@ fn an_occupied_folder_asks_before_replacing_it() {
 }
 
 #[test]
-fn available_apps_keep_their_brand_icon_before_and_after_hover() {
+fn an_app_not_installed_has_a_grey_icon_before_and_after_hover() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1180.0, 1100.0));
     h.run_steps(8);
-    let icon = h.get_by_label("CADCraft icon").rect();
-    // The most colourful pixel in the icon: how far apart its red, green and blue are.
-    let colour = |h: &mut Harness<'_, Option<LauncherUi>>| {
+    let installed = h.get_by_label("PhotoCraft icon").rect();
+    let missing = h.get_by_label("CADCraft icon").rect();
+    // The most colourful pixel in an icon: how far apart its red, green and blue are.
+    let colour = |h: &mut Harness<'_, Option<LauncherUi>>, icon: egui::Rect| {
         let image = h.render().unwrap();
         let mut most = 0_i32;
         for y in icon.top() as u32..icon.bottom() as u32 {
@@ -5976,13 +6033,12 @@ fn available_apps_keep_their_brand_icon_before_and_after_hover() {
         }
         most
     };
-    assert!(colour(&mut h) > 40, "the available app has its brand colours");
-    h.hover_at(icon.center());
+    let brand = colour(&mut h, installed);
+    assert!(brand > 40, "the installed app has its brand colours");
+    assert!(colour(&mut h, missing) * 4 < brand, "the app not installed is grey");
+    h.hover_at(missing.center());
     h.run_steps(8);
-    assert!(colour(&mut h) > 40);
-    h.hover_at(egui::pos2(5.0, 400.0));
-    h.run_steps(8);
-    assert!(colour(&mut h) > 40);
+    assert!(colour(&mut h, missing) * 4 < brand, "hovering does not bring the colours back");
 }
 
 /// Whether `text` is painted inside `area` (a combo box's caption has no node of its own).
@@ -6020,6 +6076,43 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").rect();
     assert!(painted_text_in(&h, sort, "Frequently used"), "the button follows the new order");
     assert!((sort.width() - width).abs() < 0.5, "the button keeps its width: {width} vs {}", sort.width());
+}
+
+#[test]
+/// "Group apps not installed" (Settings > Appearance) puts the apps not installed after the rest
+/// under a heading of their own, in the grid and the table alike, even under a sort that would put
+/// them first. A pinned app stays first, installed or not. Off, the page is one list again.
+fn grouping_puts_the_apps_not_installed_last_under_their_own_heading() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 3000.0));
+        h.run_steps(6);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        let missing = ids.iter().copied().filter(|id| !ui.is_installed_for_test(id)).collect::<Vec<_>>();
+        assert!(missing.len() >= 2 && missing.len() < ids.len(), "{view:?}: the fixture has both kinds: {ids:?}");
+        let pinned = missing[0];
+        {
+            let settings = &mut h.state_mut().as_mut().unwrap().settings;
+            (settings.sort, settings.sort_descending) = (SortKey::Installation, true);
+            settings.pin_app(pinned);
+            settings.group_not_installed = true;
+        }
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        assert_eq!(ids[0], pinned, "{view:?}: the pinned app leads: {ids:?}");
+        let installed: Vec<bool> = ids[1..].iter().map(|id| ui.is_installed_for_test(id)).collect();
+        assert_eq!(installed.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{view:?}: installed, then not installed: {ids:?}");
+        assert!(installed[0], "{view:?}: the installed apps come before the rest: {ids:?}");
+        assert!(h.query_by_label("Not installed").is_some(), "{view:?}: the apps not installed have a heading");
+        h.state_mut().as_mut().unwrap().settings.group_not_installed = false;
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        assert!(!ui.is_installed_for_test(ui.visible_ids_for_test()[1]), "{view:?}: off, the sort puts them first again");
+        assert!(h.query_by_label("Not installed").is_none(), "{view:?}: off, no heading");
+    }
 }
 
 #[test]
@@ -6531,8 +6624,14 @@ fn header_fits_the_gear_the_bell_and_the_pre_release_switch() {
             }
             for (i, (a, ra)) in controls.iter().enumerate() {
                 for (b, rb) in &controls[i + 1..] {
-                    assert!(!ra.shrink(0.5).intersects(rb.shrink(0.5)), "{a} overlaps {b} at {width}: {ra:?} {rb:?}");
+                    // The bell and gear are a joined pair: they share their 1-point edge.
+                    assert!(!ra.shrink(1.0).intersects(rb.shrink(1.0)), "{a} overlaps {b} at {width}: {ra:?} {rb:?}");
                 }
+            }
+            let bell = controls[1].1;
+            // An inline search field stops short of the bell instead of running into it.
+            if let Some(search) = h.query_all_by_label("Search apps").map(|n| n.rect()).find(|r| r.center().y < bell.bottom()) {
+                assert!(search.right() + 8.0 <= bell.left(), "search runs into the bell at {width}: {search:?} {bell:?}");
             }
             let name = format!("header-{}-{}", if theme == egui::Theme::Dark { "dark" } else { "light" }, width as u32);
             snapshot(&mut h, &name);
@@ -6621,6 +6720,341 @@ fn search_shortcut_finds_an_app_by_subsequence() {
     h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: TextureCraft");
 }
 
+/// Cmd+K behind an open Extension Details dialog leaves focus in the dialog: the search behind it
+/// neither takes focus nor opens its results.
+#[test]
+fn search_shortcut_stays_off_behind_extension_details() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[{"name":"Proof","summary":"Example","path_slug":"proof",
+            "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    h.get_by_label("Proof").click();
+    h.run_steps(4);
+    assert!(h.query_all_by_role(egui::accesskit::Role::Dialog).count() > 0, "clicking the listing must open its details");
+    // A query in the field: the results would show as soon as the search opens.
+    h.state_mut().as_mut().expect("launcher").set_search_for_test("Proof");
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(!field.accesskit_node().is_focused(), "Cmd+K must not move focus behind the dialog");
+    assert!(search_results(&h).is_none(), "Cmd+K must not open the results behind the dialog");
+}
+
+/// Where the search results popup is, when it is open: the node named like the field that is not
+/// the field.
+fn search_results(h: &Harness<'static, Option<LauncherUi>>) -> Option<egui::Rect> {
+    h.query_all_by_label("Search apps").find(|n| n.accesskit_node().role() != egui::accesskit::Role::TextInput).map(|n| n.rect())
+}
+
+/// The search popup's toggle buttons under the field, as (label, on, height): the scope buttons
+/// in its heading row and the result rows.
+fn search_popup_toggles(h: &Harness<'static, Option<LauncherUi>>, field_rect: egui::Rect) -> Vec<(String, bool, f32)> {
+    h.query_all_by_role(egui::accesskit::Role::Button)
+        .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+        .map(|n| {
+            let node = n.accesskit_node();
+            (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), n.rect().height())
+        })
+        .collect()
+}
+
+/// `apps:` before the query searches only apps and lists more of them than the mixed list does.
+#[test]
+fn search_scope_prefix_lists_more_results_from_one_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(4);
+    // A result row is taller than a scope button.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        let toggles = search_popup_toggles(h, field_rect);
+        let tallest = toggles.iter().map(|t| t.2).fold(0.0, f32::max);
+        toggles.into_iter().filter(|t| t.2 >= tallest - 1.0).count()
+    };
+    let mixed = rows(&h);
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: craft");
+    h.run_steps(4);
+    let scoped = rows(&h);
+    assert!(scoped > mixed, "the scoped list ({scoped}) must be longer than the mixed one ({mixed})");
+    let on: Vec<_> = search_popup_toggles(&h, field_rect).into_iter().filter(|t| t.1 && t.0 == "Apps").collect();
+    assert_eq!(on.len(), 1, "the Apps scope button must show as on");
+}
+
+/// The search shortcut on an empty field already shows the scope buttons, with no results yet.
+#[test]
+fn search_shortcut_shows_the_scope_buttons_before_any_text() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    let field_rect = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").rect();
+    let toggles = search_popup_toggles(&h, field_rect);
+    assert!(toggles.iter().any(|t| t.0 == "Apps"), "the scope buttons must show: {toggles:?}");
+    assert!(toggles.iter().all(|t| ["All", "Apps", "Fonts", "Extensions"].contains(&t.0.as_str())), "no result is listed yet: {toggles:?}");
+}
+
+/// A scope button writes its scope into the field and leaves the keyboard there; All removes
+/// the scope. A query scoped to another section does not filter the app cards.
+#[test]
+fn search_scope_button_scopes_the_query_and_keeps_the_field_focused() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let all_apps = h.state().as_ref().unwrap().visible_ids_for_test().len();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("txtur");
+    h.run_steps(4);
+    let press = |h: &mut Harness<'static, Option<LauncherUi>>, scope: &str| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::Button, scope)
+            .find(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom())
+            .expect("the scope button in the results")
+            .click();
+        h.run_steps(4);
+    };
+    press(&mut h, "Fonts");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the field keeps the keyboard after a scope button");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("fonts: txtur"));
+    assert!(search_popup_toggles(&h, field_rect).iter().all(|t| t.0 != "TextureCraft"), "a fonts search lists no app");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test().len(), all_apps, "a fonts query must not hide app cards");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    press(&mut h, "All");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("txtur"));
+}
+
+/// A scope keyword this build does not offer is plain query text for the app cards too, as it is
+/// in the results.
+#[test]
+fn search_scope_the_build_does_not_offer_still_filters_the_app_cards() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let ui = h.state_mut().as_mut().unwrap();
+    ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    ui.set_search_for_test("plugins: no-such-app");
+    let offered = ui.visible_ids_for_test().len();
+    ui.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags::default());
+    let not_offered = ui.visible_ids_for_test().len();
+    assert!(not_offered < offered, "without Extensions the text is a query ({not_offered} cards), with it a scope ({offered})");
+}
+
+/// Opens the search with Extensions on and types `plugins: dark`, with no catalogue held yet.
+fn search_plugins_for_dark(h: &mut Harness<'static, Option<LauncherUi>>) {
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("plugins: dark");
+    h.run_steps(4);
+}
+
+/// A catalogue page with the one listing "Dark Ink".
+fn dark_ink_catalog() -> artcraft_launcher_core::extensions::CatalogPage {
+    serde_json::from_value(serde_json::json!({"items":[{"name":"Dark Ink","summary":"Example","path_slug":"dark-ink",
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+    .expect("catalog")
+}
+
+/// The Extensions scope opened before the catalogue's first page has arrived is still loading,
+/// not "No matching extensions". The listings are searched once the page lands.
+#[test]
+fn search_scoped_to_extensions_waits_for_the_catalogue() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (reply, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue that is still loading is not yet \"no match\"");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_none(), "loading is not a failure");
+
+    reply.send(Ok(dark_ink_catalog())).expect("the catalogue request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "the listing must show once the page lands");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "a catalogue that arrives must not take the keyboard from the field");
+}
+
+/// A catalogue that could not be read is not "no matching extensions": the Extensions scope says
+/// why. Retry asks again, lists what then arrives and leaves the keyboard in the field.
+#[test]
+fn search_scoped_to_extensions_shows_a_failed_catalogue_with_retry() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    search_plugins_for_dark(&mut h);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue that failed to load is not \"no match\"");
+    assert!(h.query_by_label("offline").is_some(), "the results must say why the catalogue is missing");
+
+    let (reply, held) = std::sync::mpsc::channel();
+    reply.send(Ok(dark_ink_catalog())).expect("the reply is held");
+    CATALOG_REPLY.set(Some(held));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Retry").click();
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "Retry must load and list the catalogue");
+    assert!(h.query_by_label("offline").is_none(), "the failure must clear once the catalogue is read");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Retry must leave the keyboard in the field");
+}
+
+/// A catalogue that could not be read shows with Retry in the mixed list too, above the results
+/// the other sections found.
+#[test]
+fn search_mixed_list_shows_a_failed_catalogue_above_other_results() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("craft");
+    h.run_steps(6);
+    let scopes = ["All", "Apps", "Fonts", "Extensions"];
+    assert!(search_popup_toggles(&h, field_rect).iter().any(|t| !scopes.contains(&t.0.as_str())), "the apps that match must still list");
+    assert!(h.query_by_label("offline").is_some(), "the list must say why Extensions is missing");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered beside other results");
+}
+
+/// A first catalogue page with the one listing "Light Ink" and more to come after it.
+fn light_ink_first_page() -> artcraft_launcher_core::extensions::CatalogPage {
+    serde_json::from_value(serde_json::json!({"items":[{"name":"Light Ink","summary":"Example","path_slug":"light-ink",
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}],"next_offset":1}))
+    .expect("catalog")
+}
+
+/// The search status a screen reader is told without the focus moving: the text of the live node
+/// that holds `text`. A label on screen keeps its text as the node's value.
+fn search_said(h: &Harness<'static, Option<LauncherUi>>, text: &str) -> Option<String> {
+    h.query_all_by_label_contains(text)
+        .find(|n| n.accesskit_node().live() == egui::accesskit::Live::Polite)
+        .and_then(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value()))
+}
+
+/// A listing on a later catalogue page is not "No matching extensions" while that page is still
+/// on its way: the results keep loading, and list it once the page lands.
+#[test]
+fn search_scoped_to_extensions_waits_for_later_catalogue_pages() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (first, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    let (second, held) = std::sync::mpsc::channel();
+    CATALOG_REPLY.set(Some(held));
+    first.send(Ok(light_ink_first_page())).expect("the first request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue with pages still to come is not yet \"no match\"");
+    assert!(search_said(&h, "Loading").is_some(), "the wait must be said to a screen reader");
+
+    second.send(Ok(dark_ink_catalog())).expect("the second request is waiting");
+    h.run_steps(6);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Dark Ink").is_some(), "the listing must show once its page lands");
+}
+
+/// A catalogue that stopped loading part way was not searched whole, so nothing found is not
+/// "No matching extensions": the results say why, with Retry.
+#[test]
+fn search_scoped_to_extensions_says_when_only_part_of_the_catalogue_loaded() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    let (first, held) = std::sync::mpsc::channel();
+    first.send(Ok(light_ink_first_page())).expect("the reply is held");
+    CATALOG_REPLY.set(Some(held));
+    search_plugins_for_dark(&mut h);
+    h.run_steps(4);
+    assert!(h.query_by_label("No matching extensions").is_none(), "a catalogue read in part is not \"no match\"");
+    assert!(search_said(&h, "offline").is_some(), "the results must say why the rest is missing, to a screen reader too");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Retry").is_some(), "Retry must be offered");
+}
+
+/// The keyboard stays in the field while the results change, so a screen reader is told the
+/// outcome through a live region: how many results there are, and when there are none.
+#[test]
+fn search_results_are_said_to_a_screen_reader_as_they_change() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    assert!(search_said(&h, "Results").is_none(), "an empty field lists nothing, so there is nothing to say");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    let mixed = search_said(&h, "Results").expect("the count of results must be a live region");
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: craft");
+    h.run_steps(4);
+    let scoped = search_said(&h, "Results").expect("the count of results must be a live region");
+    assert_ne!(mixed, scoped, "a longer list must be said with its own count");
+    h.state_mut().as_mut().unwrap().set_search_for_test("apps: no-such-app");
+    h.run_steps(4);
+    assert!(search_said(&h, "Results").is_none(), "no result is not a count");
+    assert!(search_said(&h, "No apps match").is_some(), "no match must be a live region");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the keyboard stays in the field throughout");
+}
+
+/// Enter on the scope button that is already on changes nothing, and the keyboard goes back to
+/// the field so typing goes on.
+#[test]
+fn search_scope_button_already_on_returns_the_keyboard_after_enter() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("apps: craft");
+    h.run_steps(4);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Apps")
+        .find(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True) && n.rect().top() >= field_rect.bottom())
+        .expect("the Apps scope button, on")
+        .focus();
+    h.run_steps(2);
+    assert!(!h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").accesskit_node().is_focused(), "the button has the keyboard");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "Enter on the scope already on gives the keyboard back to the field");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("apps: craft"));
+}
+
+/// A press on the scope button that is already on changes nothing, and the keyboard stays in the
+/// field so typing goes on.
+#[test]
+fn search_scope_button_already_on_keeps_the_keyboard_in_the_field() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("apps: craft");
+    h.run_steps(4);
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Apps")
+        .find(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True) && n.rect().top() >= field_rect.bottom())
+        .expect("the Apps scope button, on")
+        .click();
+    h.run_steps(4);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    assert!(field.accesskit_node().is_focused(), "the field keeps the keyboard after a press on the scope already on");
+    assert_eq!(field.accesskit_node().value().as_deref(), Some("apps: craft"));
+}
+
 /// Enter on a search result that Tab focused opens that result, not the highlighted first match.
 #[test]
 fn search_enter_opens_the_result_focused_with_tab() {
@@ -6632,10 +7066,12 @@ fn search_enter_opens_the_result_focused_with_tab() {
     let field_rect = field.rect();
     field.type_text("craft");
     h.run_steps(4);
-    // Result rows are the toggle buttons under the field; the highlighted one is toggled on.
+    // Result rows are the toggle buttons under the field, after the scope buttons in the popup's
+    // heading; the highlighted one is toggled on.
     let rows = |h: &Harness<'static, Option<LauncherUi>>| {
         h.query_all_by_role(egui::accesskit::Role::Button)
             .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .filter(|n| !["All", "Apps", "Fonts", "Extensions"].contains(&n.accesskit_node().label().unwrap_or_default().as_str()))
             .map(|n| {
                 let node = n.accesskit_node();
                 (node.label().unwrap_or_default(), node.toggled() == Some(egui::accesskit::Toggled::True), node.is_focused())
@@ -6743,19 +7179,21 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open");
+    // Font hits that join during the Down presses below would leave the focus short of the last result.
+    wait_for_fonts(&mut h);
+    assert!(search_results(&h).is_some(), "the results must be open");
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
     }
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_some(), "the results must be open on the last row");
+    assert!(search_results(&h).is_some(), "the results must be open on the last row");
     h.key_press(egui::Key::Tab);
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Tab past the last result must close the results");
+    assert!(search_results(&h).is_none(), "Tab past the last result must close the results");
 }
 
 /// In the shortest window the global search keeps every result group below the field and the
-/// key hints inside the window: the results scroll, and arrow keys bring the active row into view.
+/// results inside the window: the results scroll, and arrow keys bring the active row into view.
 #[test]
 fn global_search_results_scroll_inside_a_short_window() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -6787,18 +7225,18 @@ fn global_search_results_scroll_inside_a_short_window() {
     let field_bottom = field.rect().bottom();
     field.type_text("Craft Serif One");
     h.run_steps(4);
-    let narrow_hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
+    let narrow = search_results(&h).expect("the results are open");
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
-    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
-    assert!(hints.bottom() <= 500.0, "key hints run off the window: {hints:?}");
-    assert!(hints.top() > narrow_hints.bottom() + 52.0, "broader results must grow the viewport: {narrow_hints:?} -> {hints:?}");
-    assert!(hints.bottom() >= 500.0 - 32.0, "results must use the room below the field: {hints:?}");
+    let results = search_results(&h).expect("the results are open");
+    assert!(results.bottom() <= 500.0, "the results run off the window: {results:?}");
+    assert!(results.bottom() > narrow.bottom() + 52.0, "broader results must grow the viewport: {narrow:?} -> {results:?}");
+    assert!(results.bottom() >= 500.0 - 32.0, "results must use the room below the field: {results:?}");
     let first = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Serif One").rect();
     assert!(first.top() >= field_bottom, "results cover the search field: {first:?}");
-    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= results.bottom();
     // The first press focuses the first row; the rest move down and stop at the last one.
     for _ in 0..12 {
         h.key_press(egui::Key::ArrowDown);
@@ -6807,7 +7245,7 @@ fn global_search_results_scroll_inside_a_short_window() {
     // Equal ranks sort by name, so "Craft Ext Two" is the last result.
     let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two");
     assert!(last.accesskit_node().is_focused(), "the last result must have keyboard focus");
-    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, hints {hints:?}", last.rect());
+    assert!(in_view(last.rect()), "the active last row is out of view: {:?}, results {results:?}", last.rect());
     // Reopening the search starts at the top again, with the first result in view.
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -6840,7 +7278,167 @@ fn global_search_results_scroll_inside_a_short_window() {
     assert!(in_view(last.rect()), "Enter must reveal the keyboard target before opening it: {:?}", last.rect());
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Enter on a visible target must open it and close the results");
+    assert!(search_results(&h).is_none(), "Enter on a visible target must open it and close the results");
+}
+
+/// Waits until the fonts the header search started reading are in: their hits join the results then.
+fn wait_for_fonts(h: &mut Harness<'static, Option<LauncherUi>>) {
+    for _ in 0..2000 {
+        if h.state().as_ref().is_none_or(|l| !l.loading_fonts()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(2);
+    }
+    assert!(h.state().as_ref().is_some_and(|l| !l.loading_fonts()), "the fonts never finished loading");
+}
+
+/// Font hits arrive after the other results. A result that joins the list above the focused one
+/// must not move the keyboard focus to another result.
+#[test]
+fn global_search_keeps_the_keyboard_focus_on_its_result_when_another_joins_above_it() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1200.0, 700.0));
+    h.run_steps(4);
+    let item = |name: &str| {
+        serde_json::json!({"name":name,"summary":"Example","path_slug":name,
+        "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]})
+    };
+    let catalog = |names: &[&str]| -> Vec<serde_json::Value> { names.iter().map(|name| item(name)).collect() };
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items": catalog(&["Craft Ext One", "Craft Ext Two"])})).expect("catalog"),
+        vec![],
+    );
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+    h.run_steps(4);
+    wait_for_fonts(&mut h);
+    for _ in 0..40 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+    }
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two").accesskit_node().is_focused(),
+        "the last result must have keyboard focus"
+    );
+
+    // Equal ranks sort by name, so this one joins the list above the focused result.
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items": catalog(&["Craft Ext Alpha", "Craft Ext One", "Craft Ext Two"])})).expect("catalog"),
+        vec![],
+    );
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Alpha");
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Ext Two").accesskit_node().is_focused(),
+        "the focus moved to another result"
+    );
+}
+
+/// A font store whose indexes are read only once the test lets them be, so the header search
+/// stays in its loading state until then. Nothing else is asked of it.
+struct HeldFontStore(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl craft_font_manager::store::PreviewStore for HeldFontStore {}
+
+impl craft_font_manager::store::Installer for HeldFontStore {
+    fn downloads_allowed(&self) -> bool {
+        false
+    }
+    fn allow_downloads(&self, allowed: bool) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.allow_downloads(allowed)
+    }
+    fn install(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.install(index, family, progress)
+    }
+    fn install_file(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        path: &str,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.install_file(index, family, path, progress)
+    }
+    fn remove(&self, request: &craft_font_manager::store::RemoveRequest) -> Result<(), craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.remove(request)
+    }
+    fn download(
+        &self,
+        index: &craft_font_manager::index::Index,
+        family: &craft_font_manager::index::Family,
+        progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+    ) -> Result<Vec<craft_font_manager::store::Downloaded>, craft_font_manager::store::StoreError> {
+        craft_font_manager::store::NoStore.download(index, family, progress)
+    }
+    fn indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+        // A test that ended early dropped its end: the read goes on, so its thread ends too.
+        if let Ok(held) = self.0.lock() {
+            let _ = held.recv();
+        }
+        craft_font_manager::index::bundled().map_err(|e| craft_font_manager::store::StoreError::new(e.to_string()))
+    }
+}
+
+/// The Fonts scope opened while the font indexes are still being read shows that it is loading,
+/// not "No fonts found". Once the read ends the fonts are listed, the keyboard is still in the
+/// field, and Down moves it to a font.
+#[test]
+fn search_scoped_to_fonts_waits_for_the_fonts_and_keeps_the_keyboard_in_the_field() {
+    use craft_font_manager::craft_font_catalog::Os as FontOs;
+    use craft_font_manager::store::Installer;
+    use craft_font_manager::{Catalog, FontEnv, Options};
+    use std::sync::Arc;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(4);
+    let (release, held) = std::sync::mpsc::channel();
+    let store: Arc<dyn Installer> = Arc::new(HeldFontStore(std::sync::Mutex::new(held)));
+    let catalog = Catalog::new(FontEnv { os: FontOs::None, ..Default::default() }).with_font_service(false);
+    let index = craft_font_manager::index::bundled().map_err(|e| e.to_string());
+    h.state_mut().as_mut().expect("launcher").use_font_options(Options::new(Arc::new(catalog), store, index));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps");
+    let field_rect = field.rect();
+    field.type_text("fonts:");
+    h.run_steps(4);
+    // Result rows are the toggle buttons under the field that are not scope buttons.
+    let rows = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|n| n.accesskit_node().toggled().is_some() && n.rect().top() >= field_rect.bottom() && n.rect().left() >= field_rect.left() - 1.0)
+            .filter(|n| !["All", "Apps", "Fonts", "Extensions"].contains(&n.accesskit_node().label().unwrap_or_default().as_str()))
+            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.accesskit_node().is_focused()))
+            .collect::<Vec<_>>()
+    };
+    let field_focused = |h: &Harness<'static, Option<LauncherUi>>| {
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").accesskit_node().is_focused()
+    };
+
+    assert!(h.state().as_ref().is_some_and(LauncherUi::loading_fonts), "the search must have started reading the fonts");
+    assert!(h.query_by_label("No fonts found").is_none(), "fonts that are still being read are not yet \"none found\"");
+    assert!(rows(&h).is_empty(), "no font can be listed before the indexes are read: {:?}", rows(&h));
+    assert!(field_focused(&h), "the field must keep the keyboard while the fonts load");
+
+    release.send(()).expect("the index read is waiting");
+    wait_for_fonts(&mut h);
+    h.run_steps(4);
+    let listed = rows(&h);
+    assert!(!listed.is_empty(), "the fonts must be listed once they are read");
+    assert!(h.query_by_label("No fonts found").is_none());
+    assert!(field_focused(&h), "fonts that arrive must not take the keyboard from the field");
+    assert!(listed.iter().all(|row| !row.1), "no result takes the keyboard by itself: {listed:?}");
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert!(rows(&h).iter().any(|row| row.1), "Down must move the keyboard to a font: {:?}", rows(&h));
 }
 
 /// Up and Enter in one frame open the visible result Up selected when the focused result was
@@ -6868,8 +7466,10 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     let field_bottom = field.rect().bottom();
     field.type_text("craft");
     h.run_steps(4);
-    let hints = h.get_by_label("↑ ↓ Move   Enter Open   Esc Close").rect();
-    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= hints.top() + 1.0;
+    // The font hits join the results once their read ends: wait, so the list no longer changes.
+    wait_for_fonts(&mut h);
+    let results = search_results(&h).expect("the results are open");
+    let in_view = |rect: egui::Rect| rect.top() >= field_bottom && rect.bottom() <= results.bottom();
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
         h.run_steps(3);
@@ -6897,7 +7497,7 @@ fn global_search_up_and_enter_open_a_visible_result_from_a_hidden_focused_one() 
     }
     h.step();
     h.run_steps(4);
-    assert!(h.query_by_label("↑ ↓ Move   Enter Open   Esc Close").is_none(), "Up and Enter must open the visible result and close the results");
+    assert!(search_results(&h).is_none(), "Up and Enter must open the visible result and close the results");
     assert_eq!(h.state().as_ref().expect("launcher").page(), artcraft_launcher_ui_egui::Page::Extensions, "the opened result must be an extension");
     assert_eq!(
         h.state().as_ref().expect("launcher").drawn(),
@@ -6975,13 +7575,13 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(3);
     h.get_by_label("Done").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Favourites · Example Fixed").is_none());
-    h.get_by_label("Favourites · Example Variable");
+    assert!(h.query_by_label("Favorites · Example Fixed").is_none());
+    h.get_by_label("Favorites · Example Variable");
     h.get_by_label("Filters · 1");
     h.get_by_label("1 of 2 fonts");
     h.get_by_label("Clear all").click();
     h.run_steps(3);
-    h.get_by_label("Favourites · Example Fixed");
+    h.get_by_label("Favorites · Example Fixed");
     h.get_by_label("Filters").click();
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search fonts").focus();
@@ -6990,11 +7590,11 @@ fn font_grid_filter_survives_closing_the_popover_and_can_be_cleared() {
     h.run_steps(3);
     h.get_by_label("Done").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Favourites · Example Variable").is_none());
-    h.get_by_label("Favourites · Example Fixed");
+    assert!(h.query_by_label("Favorites · Example Variable").is_none());
+    h.get_by_label("Favorites · Example Fixed");
     h.get_by_label("Fixed ×").click();
     h.run_steps(3);
-    h.get_by_label("Favourites · Example Variable");
+    h.get_by_label("Favorites · Example Variable");
 }
 
 #[test]
@@ -7021,6 +7621,38 @@ fn extension_host_tiles_work_without_an_editorial_feature() {
     h.get_by_label("photocraft ×").click();
     h.run_steps(3);
     h.get_by_label("Layout");
+}
+
+/// A tab the launcher does not track yet (Updates; Installed before anything reports it) shows
+/// only its notice: the catalog's View, Filters and type controls go with the count, as they
+/// would change nothing on it. Back on Discover they return.
+#[test]
+fn untracked_extension_tabs_hide_the_catalog_controls() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    let launcher = h.state_mut().as_mut().expect("launcher");
+    launcher.set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { extensions: true, ..Default::default() });
+    launcher.preview_extensions(
+        serde_json::from_value(serde_json::json!({"items":[{"name":"Proof","summary":"Example","path_slug":"proof",
+            "namespace":{"handle":"example","display_name":"Example"},"compatibility":[{"host":"photocraft"}]}]}))
+        .expect("catalog"),
+        vec![],
+    );
+    launcher.preview_route(&ctx, "/extensions/discover").expect("discovery");
+    h.run_steps(4);
+    let controls = |h: &Harness<'static, Option<LauncherUi>>| {
+        ["View", "Filters", "All types"].into_iter().filter(|label| h.query_by_label(label).is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(controls(&h).len(), 3, "Discover has the catalog controls: {:?}", controls(&h));
+    h.get_by_label("Updates").click();
+    h.run_steps(4);
+    h.get_by_label("The launcher lists extensions from craft.ing. It does not install or track them yet.");
+    assert!(controls(&h).is_empty(), "an untracked tab has no catalog controls: {:?}", controls(&h));
+    h.get_by_label("Discover").click();
+    h.run_steps(4);
+    assert_eq!(controls(&h).len(), 3, "the controls return on Discover: {:?}", controls(&h));
 }
 
 #[test]
@@ -7059,6 +7691,8 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     h.get_by_label("Search apps").click();
     h.event(egui::Event::Text("Grainroom".into()));
     h.run_steps(4);
+    // The search reads the fonts in the background and says "no match" only once that has ended.
+    wait_for_fonts(&mut h);
     h.get_by_label("No apps match");
     assert!(h.query_by_label("Grainroom").is_none(), "Extensions search hits must stay hidden when flag is off");
     h.key_press(egui::Key::Escape);
@@ -7071,10 +7705,11 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance keeps static "ArtCraft" theme and hides the ThemeCraft "Open Extensions" button.
+    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag, and hides
+    // the ThemeCraft "Open Extensions" button.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_none(), "Theme dropdown stays gated off");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the Theme picker needs no flag");
     assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
 }
 
@@ -7316,8 +7951,8 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     assert!(has_frame(&h.output().shapes, filtered_source, tokens.accent), "an applied filter keeps its fill and gains an accent outline");
     h.get_by_label("Done").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Favourites · Example Local").is_none());
-    h.get_by_label("Favourites · Example Remote");
+    assert!(h.query_by_label("Favorites · Example Local").is_none());
+    h.get_by_label("Favorites · Example Remote");
 }
 
 /// The toolbar is the first thing in the catalog's scroll area (item 8). At scroll 0 the
@@ -7518,6 +8153,30 @@ fn table_pin_menu_moves_rows_across_installation_status() {
     assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..3], &["vectorcraft", "wordcraft", "photocraft"]);
 }
 
+/// Table view shows no card-order lock, so the lock cannot hold its pinned rows: with the order
+/// locked (the default) a pinned row's menu still moves it, and Grid still hides Move (#1969).
+#[test]
+fn table_pinned_rows_move_with_the_card_order_locked() {
+    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1300.0, 1200.0));
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().settings.pinned = vec!["photocraft".into(), "vectorcraft".into()];
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.order_locked());
+    assert!(h.query_by_label("Unlock card order").is_none(), "Table view has no lock to open");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    h.get_by_label("Move down").click();
+    h.run_steps(4);
+    assert_eq!(&h.state().as_ref().unwrap().visible_ids_for_test()[..2], &["vectorcraft", "photocraft"]);
+    // Grid has the lock beside Sort, and the lock still holds its pinned cards.
+    h.state_mut().as_mut().unwrap().settings.view = ViewMode::Grid;
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Move up").is_none() && h.query_by_label("Move down").is_none(), "a locked grid offers no Move");
+}
+
 #[test]
 fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     use artcraft_launcher_ui_egui::TitleBar;
@@ -7533,7 +8192,8 @@ fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     for (i, rect) in rects.iter().enumerate() {
         assert!(rect.left() >= 0.0 && rect.right() <= 360.5, "{} {rect:?}", controls[i]);
         for other in rects.iter().skip(i + 1) {
-            assert!(!rect.shrink(0.5).intersects(other.shrink(0.5)), "{rect:?} {other:?}");
+            // The bell and gear are a joined pair: they share their 1-point edge.
+            assert!(!rect.shrink(1.0).intersects(other.shrink(1.0)), "{rect:?} {other:?}");
         }
     }
     h.get_by_label("Browse…").click();
@@ -7774,6 +8434,36 @@ fn arrow_keys_on_a_drag_mark_move_the_card_and_make_the_order_custom() {
     assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
 }
 
+/// With "Group apps not installed" on, a card moves only within its own section: the arrow that
+/// would take the first app not installed across its heading moves nothing and leaves the sort as
+/// it was, and the other arrow moves it among the apps not installed.
+#[test]
+fn with_grouping_on_a_card_moves_only_within_its_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 3000.0));
+    unlock_card_order(&mut h);
+    h.state_mut().as_mut().unwrap().settings.group_not_installed = true;
+    h.run_steps(6);
+    let ui = h.state().as_ref().unwrap();
+    let before = ui.visible_ids_for_test();
+    let sort = ui.settings.sort;
+    let at = before.iter().position(|id| !ui.is_installed_for_test(id)).expect("the fixture has apps not installed");
+    assert!(at > 0 && before.get(at + 1).is_some_and(|id| !ui.is_installed_for_test(id)), "installed apps, then two not installed: {before:?}");
+    let marks = drag_marks(&h);
+    assert_eq!(marks.len(), before.len(), "every card is on screen with its mark");
+    h.query_all_by_label_contains("Reorder ").find(|n| n.rect() == marks[at]).unwrap().focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.visible_ids_for_test(), before, "no card crossed the heading");
+    assert_eq!(ui.settings.sort, sort, "a move that cannot happen leaves the sort as it was");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let after = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((after[at], after[at + 1]), (before[at + 1], before[at]), "it moves among the apps not installed");
+}
+
 /// Dragging a card by its mark moves it to the slot under the middle of the lifted card. Escape
 /// during the drag puts back both the order and the sort it started from; a release keeps them.
 #[test]
@@ -8003,6 +8693,54 @@ fn compact_density_makes_table_controls_and_rows_shorter() {
     assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
 }
 
+/// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Theme,
+/// Layout, App icons) show under it and it reports itself expanded. It opens on Theme, each page
+/// shows only its own rows, and opening it again after another category starts on Theme again.
+#[test]
+fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let expanded =
+        |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
+    assert_eq!(expanded(&h), Some(true), "open, Appearance reports its pages shown");
+    let (mode, density, icons) = ("Follow the system or choose a mode.", "Comfortable gives controls more room.", "Custom app icons");
+    let tile = settings_menu_tile(&h, "Theme").expect("the Theme page").rect();
+    assert!(tile.top() > settings_menu_tile(&h, "Appearance").unwrap().rect().bottom() - 0.5, "the pages hang under Appearance");
+    assert!(h.query_by_label(mode).is_some() && h.query_by_label(density).is_none(), "Appearance opens on Theme");
+    for (page, shown, hidden) in [("Layout", density, mode), ("App icons", icons, density)] {
+        settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} page")).click();
+        h.run_steps(4);
+        assert!(h.query_by_label(shown).is_some() && h.query_by_label(hidden).is_none(), "{page} shows its own rows only");
+    }
+    settings_menu_tile(&h, "Updates").expect("Updates").click();
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Layout").is_none(), "closed, Appearance shows no pages");
+    assert_eq!(expanded(&h), Some(false));
+    settings_menu_tile(&h, "Appearance").expect("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(mode).is_some(), "opened again, Appearance starts on Theme");
+    // By keyboard: the pages are the focus stops right after their category, and Enter opens one.
+    settings_menu_tile(&h, "Appearance").expect("Appearance").focus();
+    h.run_steps(2);
+    for page in ["Theme", "Layout"] {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(settings_menu_tile(&h, page).is_some_and(|tile| tile.is_focused()), "Tab reaches {page}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Layout");
+    // Opening a category below takes the pages away above it. It keeps the focus all the same.
+    settings_menu_tile(&h, "Storage").expect("Storage").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Layout").is_none(), "Enter opens Storage");
+    assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
+}
+
 /// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
 /// control itself is shorter, and choosing Comfortable gives it its room back.
 #[test]
@@ -8010,7 +8748,7 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
     let comfortable = height(&h, "Compact");
     h.get_by_label("Compact").click();
@@ -8023,6 +8761,54 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     assert!((height(&h, "Compact") - comfortable).abs() < 0.5, "Comfortable gives the room back");
 }
 
+/// At every window width, an Appearance row's control stays clear of the row's text: a control
+/// too wide for the room beside its name and help goes under them instead of over them (#1968).
+#[test]
+fn appearance_controls_never_cover_their_rows_text() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 900.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    // The help under each row's name, the widest part of the row's text, page by page.
+    let pages: [(&str, &[&str]); 2] = [
+        ("Theme", &["Follow the system or choose a mode.", "Match suite follows the theme chosen in ThemeCraft."]),
+        (
+            "Layout",
+            &[
+                "Comfortable gives controls more room.",
+                "Scales text only. Controls and icons stay the same size.",
+                "Sets app icon size on cards in Apps and Nightly.",
+            ],
+        ),
+    ];
+    for (page, helps) in pages {
+        settings_menu_tile(&h, page).expect("the Appearance page").click();
+        h.run_steps(4);
+        // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
+        for width in (660..=1200).step_by(20) {
+            h.set_size(egui::vec2(width as f32, 900.0));
+            h.run_steps(4);
+            let controls: Vec<egui::Rect> = h
+                .query_all_by_role(egui::accesskit::Role::Button)
+                .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
+                .map(|node| node.rect())
+                .collect();
+            for help in helps {
+                let text = h.get_by_label(help).rect();
+                for control in &controls {
+                    assert!(!control.shrink(0.5).intersects(text), "{page}: at {width} points a control {control:?} covers {help:?} {text:?}");
+                }
+            }
+        }
+    }
+    // Where there is room, the control stays beside its text rather than under it.
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(4);
+    let help = h.get_by_label("Comfortable gives controls more room.").rect();
+    let compact = h.get_by_label("Compact").rect();
+    assert!(compact.left() > help.right() && compact.top() < help.bottom(), "a wide row keeps Density beside its help: {compact:?} {help:?}");
+}
+
 /// A Settings row is as tall as its text needs. In Compact with the largest text size, at a width
 /// where the help under "Text size" wraps to a second line, that help stays above the next row.
 #[test]
@@ -8030,7 +8816,7 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8038,17 +8824,18 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     h.get_by_label("125%").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
-    let mut wrapped = false;
+    // The help's height at each width: the least is one line, and a wrapped help is taller.
+    let mut heights = Vec::new();
     for width in (760..=1280).step_by(20) {
         h.set_size(egui::vec2(width as f32, 820.0));
         h.run_steps(4);
         let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
-        let one_line = h.get_by_label("Launcher color palette.").rect().height();
         let next = h.get_by_label("Icon size").rect();
         assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
-        wrapped |= help.height() > one_line * 1.5;
+        heights.push(help.height());
     }
-    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+    let one_line = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(heights.iter().any(|height| *height > one_line * 1.5), "no width made the help wrap, so the rows were never under test");
 }
 
 /// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
@@ -8060,7 +8847,7 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     let (mut h, _) = folder_harness(picked);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(8);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8094,7 +8881,7 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Layout");
     let comfortable = h.get_by_label("Compact").rect().height();
     h.get_by_label("Compact").click();
     for _ in 0..4 {
@@ -8106,4 +8893,65 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     assert!(h.state().as_ref().unwrap().settings.compact_density, "the click chose Compact");
     let compact = h.get_by_label("Compact").rect().height();
     assert!(compact < comfortable, "the control is shorter in the frame of the choice: {compact} against {comfortable}");
+}
+
+/// Pressing Escape while a Settings dropdown is open closes only the dropdown; a second Escape
+/// closes Settings.
+#[test]
+fn escape_in_settings_dropdown_closes_only_the_dropdown() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Layout");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
+    h.run_steps(4);
+    h.get_by_label("125%");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("125%").is_none(), "first Escape closes the dropdown");
+    assert!(h.query_by_label("Done").is_some(), "Settings stays open after dismissing the dropdown");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Done").is_none(), "second Escape closes Settings");
+}
+
+/// Pressing Escape while the Details version menu is open closes only the menu; a second Escape
+/// closes the Details drawer.
+#[test]
+fn escape_in_details_version_menu_closes_only_the_menu() {
+    let (mut h, _, _) = details_version_list(Some(signed_photocraft("0.5.0")), vec![signed_photocraft("0.5.0"), signed_photocraft("0.4.0")]);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the version menu popup must be open before pressing Escape");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "first Escape closes the version menu");
+    assert!(h.query_by_label("Close (Esc)").is_some(), "Details stays open after dismissing the version menu");
+
+    h.key_press(egui::Key::Escape);
+    h.run_steps(30);
+    assert!(h.query_by_label("Close (Esc)").is_none(), "second Escape closes Details");
+}
+
+/// Clicking "Nightly settings" from the Nightly page opens Settings on Advanced, even when
+/// another Settings category was visited earlier.
+#[test]
+fn nightly_settings_button_opens_advanced_settings_category() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+
+    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
+    h.run_steps(4);
+    h.get_by_label("Nightly").click();
+    h.run_steps(4);
+    h.get_by_label("Nightly settings").click();
+    h.run_steps(4);
+
+    // Advanced shows the Developer builds (Nightly) section; Appearance does not.
+    h.get_by_label("Turn off Nightly builds");
 }

@@ -13,8 +13,7 @@ use craft_font_manager::CATALOGS;
 use craft_host::target::{Backend, ShellInfo};
 use craft_host::{AppInfo, Host, MemorySections};
 use craft_i18n::{I18n, Lang};
-use craft_theme::{ColorToken, ContrastIntent, Mode, ModePins, ModeSeeds, Pins, RadiusSet, Rgba, SeedOverrides, Seeds, ShapeSeed, Status};
-use craft_theme::{ThemeDef, ThemeId, Variants};
+use craft_theme::{Mode, ThemeDef};
 use craft_ui::fonts::{I18nScripts, SystemFonts, UiFonts};
 use craft_ui::runtime::env::{RootEnv, Scale};
 use craft_ui::runtime::frame::FrameInput;
@@ -22,7 +21,7 @@ use craft_ui::runtime::keys::{Intent, with_window_intents};
 use craft_ui::shell::embed::{self, CloseDecision};
 use craft_window::system::{NoWindows, SystemWindows, WindowSystem};
 
-use crate::theme::Tokens;
+use crate::theme::Palette;
 
 /// Each pass of the window, first in `App::ui`: hands the runtime the native window it answers the hit test of
 /// (Windows) and fits the window to its monitor once.
@@ -63,7 +62,10 @@ pub(crate) struct Framework {
     pub(crate) host: Arc<Host>,
     /// The panel's catalogs; the Host's language follows the launcher's (see [`Framework::before_input`]).
     i18n: Arc<I18n>,
-    theme: Arc<ThemeDef>,
+    /// The themes the launcher shows in the light and the dark mode ([`crate::theme_suite`]).
+    themes: [Option<Arc<ThemeDef>>; 2],
+    /// The contrast the launcher shows them in.
+    contrast: craft_theme::Contrast,
     /// The interface zoom, which the runtime writes to the context each frame; the context's own (egui saves it with
     /// the window) until the first frame.
     pub(crate) zoom: Option<f32>,
@@ -76,7 +78,8 @@ impl Framework {
         let (i18n, _) = I18n::new(CATALOGS, &["ja"]);
         let i18n = Arc::new(i18n);
         let host = Host::builder(app).settings(Arc::new(MemorySections::default())).i18n(Arc::clone(&i18n)).lang(Lang::EN).build();
-        Framework { host: Arc::new(host), i18n, theme: Arc::new(theme()), zoom: None }
+        let own = crate::theme_suite::own_theme(Palette::ArtCraft).cloned().map(Arc::new);
+        Framework { host: Arc::new(host), i18n, themes: [own.clone(), own], contrast: craft_theme::Contrast::Standard, zoom: None }
     }
 
     /// The root values of this frame: the launcher's appearance, zoom and language. `lang_code` is the code of the
@@ -88,12 +91,34 @@ impl Framework {
         }
         let zoom = *self.zoom.get_or_insert_with(|| ctx.zoom_factor());
         let mode = if ctx.theme() == egui::Theme::Dark { Mode::Dark } else { Mode::Light };
-        let mut root = RootEnv::new().library_theme(Arc::clone(&self.theme)).mode(mode).scale(Scale::new(zoom));
+        let mut root = self.root(mode).scale(Scale::new(zoom));
         if reduce_motion {
             root.motion = craft_theme::MotionChoice::Reduced;
         }
         let host = Arc::clone(&self.host);
         embed::before_input(ctx, |_| FrameInput::new(root).host(host));
+    }
+}
+
+impl Framework {
+    /// The root values that come from the launcher's look: the mode, its theme and the contrast.
+    pub(crate) fn root(&self, mode: Mode) -> RootEnv {
+        let root = RootEnv::new().mode(mode).contrast(self.contrast);
+        let [light, dark] = &self.themes;
+        match if mode == Mode::Dark { dark } else { light } {
+            Some(theme) => root.library_theme(Arc::clone(theme)),
+            None => root,
+        }
+    }
+
+    /// The look the launcher shows: the Fonts page draws in its themes and contrast from the next frame.
+    pub(crate) fn set_look(&mut self, look: &crate::theme_suite::Look) {
+        self.contrast = look.contrast;
+        for (mine, theirs) in self.themes.iter_mut().zip(&look.themes) {
+            if theirs.is_some() {
+                mine.clone_from(theirs);
+            }
+        }
     }
 }
 
@@ -111,74 +136,5 @@ pub(crate) fn return_window_escape(ctx: &egui::Context) {
             let key = egui::Key::Escape;
             i.events.insert(0, egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers });
         });
-    }
-}
-
-/// `color` as it shows over `on`: theme colours are opaque.
-fn over(on: egui::Color32, color: egui::Color32) -> Rgba {
-    let [r, g, b, _] = on.blend(color).to_array();
-    Rgba::rgb(r, g, b)
-}
-
-fn pins(t: &Tokens) -> Pins {
-    let on_bg = |color| over(t.bg, color);
-    [
-        (ColorToken::SurfaceBackground, on_bg(t.bg)),
-        (ColorToken::SurfacePanel, on_bg(t.surface)),
-        (ColorToken::SurfaceChrome, on_bg(t.top_bar)),
-        (ColorToken::SurfaceRaised, on_bg(t.control)),
-        (ColorToken::SurfaceSunken, on_bg(t.sunken)),
-        (ColorToken::TextNormal, on_bg(t.ink)),
-        (ColorToken::TextMuted, on_bg(t.muted)),
-        (ColorToken::TextFaint, on_bg(t.faint)),
-        (ColorToken::LineDivider, on_bg(t.line)),
-        (ColorToken::LineBorder, on_bg(t.line)),
-        (ColorToken::LineControlEdge, on_bg(t.line_strong)),
-        (ColorToken::AccentSolid, on_bg(t.accent)),
-        (ColorToken::AccentText, on_bg(t.accent_ink)),
-    ]
-    .into_iter()
-    .collect()
-}
-
-fn seeds(t: &Tokens) -> SeedOverrides {
-    let solid = |color| Some(over(t.bg, color));
-    SeedOverrides {
-        neutral: solid(t.bg),
-        accent: solid(t.accent),
-        status: Status { good: solid(t.good), warn: solid(t.warn), bad: solid(t.bad), info: solid(t.accent) },
-    }
-}
-
-/// The launcher's colours and hard corners as a craft theme.
-fn theme() -> ThemeDef {
-    let (dark, light) = (Tokens::DARK, Tokens::LIGHT);
-    let solid = |color| over(dark.bg, color);
-    ThemeDef {
-        id: ThemeId::parse("artcraft-launcher").unwrap_or_else(|_| ThemeId::suite_default()),
-        name: "ArtCraft Launcher".into(),
-        version: 1,
-        seeds: Seeds {
-            neutral: solid(dark.bg),
-            accent: solid(dark.accent),
-            status: Status { good: solid(dark.good), warn: solid(dark.warn), bad: solid(dark.bad), info: solid(dark.accent) },
-        },
-        mode_seeds: ModeSeeds { light: seeds(&light), dark: seeds(&dark) },
-        shape: Some(ShapeSeed {
-            radius: Some(RadiusSet::default()),
-            radius_offset: None,
-            button_radius: None,
-            edge: None,
-            knob: None,
-            wells: None,
-            grip: None,
-            locator: None,
-        }),
-        variants: Variants::Both,
-        pins: ModePins { light: pins(&light), dark: pins(&dark) },
-        high_contrast: ModePins::default(),
-        contrast_intent: ContrastIntent::Standard,
-        icon_pack: None,
-        apps: Default::default(),
     }
 }

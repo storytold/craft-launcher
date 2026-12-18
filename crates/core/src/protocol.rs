@@ -630,6 +630,10 @@ pub trait Backend {
     }
     /// The machine apps would be installed on (on the web: the visitor's, best guess).
     fn platform(&self) -> Option<Platform>;
+    /// A release page where a visitor can choose a download when the browser conceals their CPU.
+    fn manual_download_page(&self, _release: &Release) -> Option<String> {
+        None
+    }
     /// The cached package format and published bytes the next install would download.
     /// Unknown until the backend has planned it; this must never perform installer discovery.
     fn download_size(&self, _app: &str) -> Option<(PackageKind, u64)> {

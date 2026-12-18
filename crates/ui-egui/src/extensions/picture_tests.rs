@@ -302,3 +302,21 @@ fn the_room_kept_for_a_decoding_is_never_less_than_the_picture_it_gives() {
         assert!(room <= (side.max(1) as usize).pow(2) * 4 || (width <= side && height <= side), "no more room than a square of that side: {room}");
     }
 }
+
+#[test]
+fn detaching_a_context_drops_textures_and_reuploads_without_refetching() {
+    let ctx1 = context();
+    let backend = Pictures::answering(PNG);
+    let listings = [hosted()];
+    let mut thumbs = Thumbs::default();
+    assert!(drawn(&mut thumbs, &ctx1, &backend, &listings, &listings[0]));
+    assert!(thumbs.kept() > 0);
+    assert_eq!(backend.requests(), 1);
+
+    thumbs.detach_context();
+    assert_eq!(thumbs.kept(), 0, "textures belonging to the old context must be dropped");
+
+    let ctx2 = context();
+    assert!(drawn(&mut thumbs, &ctx2, &backend, &listings, &listings[0]));
+    assert_eq!(backend.requests(), 1, "downloaded bytes stay cached so reopening does not refetch");
+}
