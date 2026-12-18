@@ -419,7 +419,7 @@ impl Default for Settings {
             theme_layouts: BTreeMap::new(),
             layout_theme: None,
             language: "auto".to_string(),
-            close_to_tray: true,
+            close_to_tray: false,
             show_on_current_desktop: true,
             hide_from_dock_when_hidden: false,
             check_every: CheckEvery::Hour,
