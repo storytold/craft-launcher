@@ -1445,12 +1445,18 @@ impl LauncherUi {
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
-        let info = geometry.info;
-        let mut identity =
-            ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
+        // A minimal card has its name centred on the icon (`CardGeometry::identity`).
+        let (info, layout) = geometry.identity(style.minimal);
+        let mut identity = ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(layout));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
+        if style.minimal {
+            // One line, cut short: a name that ran on would leave the card or cover the "…" button.
+            let name = widgets::wordmark_text(&identity, app, geometry.name_size(), in_colour);
+            identity.add(egui::Label::new(name).selectable(false).truncate());
+        } else {
+            widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
+        }
         // The same lines of description and the publisher's line at one place on every card,
         // installed or not, so every card has the same height and spacing (`card_row_height`).
         // A minimal card (`CardStyle::minimal`) stops at the name: no description, no publisher's line.

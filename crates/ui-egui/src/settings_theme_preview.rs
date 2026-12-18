@@ -157,9 +157,15 @@ impl LauncherUi {
                     let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), egui::Sense::hover());
                     image.paint_at(ui, style.icon(slot, lit));
                 }
+                if style.minimal {
+                    // The name alone, straight in the row, so it is centred on the icon beside it
+                    // as on a real minimal card (`CardGeometry::identity`).
+                    widgets::wordmark(ui, app, 16.0);
+                    return;
+                }
                 ui.vertical(|ui| {
                     widgets::wordmark(ui, app, 16.0);
-                    if let Some(version) = version.filter(|_| !style.minimal) {
+                    if let Some(version) = version {
                         ui.label(RichText::new(version).size(scaled(ui, 12.0)).color(t.muted));
                     }
                 });
