@@ -23,7 +23,7 @@ use craft_theme::{
     AppDefaults, AppId, AppOverrides, ComponentSet, Contrast, Mode, ModeChoice, Size, SuiteChoice, SystemAppearance, TextSize, ThemeDef, ThemeId,
     ThemePair, format, resolve_selection,
 };
-use craft_theme_store::{FileStamp, SuiteClient};
+use craft_theme_store::{FileKind, FileStamp, Problem, SuiteClient};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{Palette, Tokens};
@@ -285,13 +285,22 @@ pub struct SuiteTheme {
     /// A saved draft stays shown until the library theme it became is loaded, so the look does
     /// not fall back in between.
     held: Option<ThemeId>,
+    /// The stamp the library list held for the theme when its save was sent. `None` for a save
+    /// that added a theme.
+    before_save: Option<FileStamp>,
     saving: Option<library::Saving>,
+    /// A Use in all apps save whose theme is in the library and whose theme choice is on its way
+    /// to the suite: the save is done when that is answered.
+    selecting: Option<Saved>,
     /// The last save's outcome, for the editor's notice.
     notice: Option<Result<Saved, String>>,
     /// A finished save the settings have not taken yet ([`Self::take_saved`]).
     unapplied: Option<Saved>,
     /// A rename or delete on its way to the suite folder, and the last one's outcome.
     library: library::LibraryState,
+    /// Whether the library is a folder on this machine. An in-memory one (the web build) loses
+    /// its themes when the launcher closes or the page reloads.
+    kept: bool,
 }
 
 impl SuiteTheme {
@@ -305,10 +314,13 @@ impl SuiteTheme {
             draft_revision: 0,
             replaces: None,
             held: None,
+            before_save: None,
             saving: None,
+            selecting: None,
             notice: None,
             unapplied: None,
             library: library::LibraryState::default(),
+            kept: false,
         }
     }
 
@@ -329,6 +341,21 @@ impl SuiteTheme {
         self.client = SuiteClient::new(craft_theme_store::SuiteWatch::open(&SuiteDir::resolve(false), options, wake));
         self.resolved = None;
         self.saving = None;
+        self.selecting = None;
+        self.kept = true;
+    }
+
+    /// Whether a saved theme outlives this run of the launcher: the library is the suite folder.
+    /// False in the web build, whose library is in memory: the Theme page then says that saved
+    /// themes are not kept, in place of showing a save as lasting.
+    pub fn keeps_themes(&self) -> bool {
+        self.kept
+    }
+
+    /// Counts the in-memory library as the suite folder, so a test can follow a desktop save.
+    #[cfg(test)]
+    pub(crate) fn keep_themes_for_test(&mut self) {
+        self.kept = true;
     }
 
     /// Takes the suite's news, then resolves again when the suite, `wanted` or the draft changed
@@ -336,25 +363,39 @@ impl SuiteTheme {
     pub fn refresh(&mut self, wanted: &Wanted) -> bool {
         self.client.sync();
         self.settle_save();
+        if self.selecting.is_some() {
+            // An in-memory suite has answered the theme choice already; a folder answers later.
+            self.client.sync();
+        }
+        self.settle_selection();
         self.settle_library();
-        self.client.set_app_theme(wanted.own_theme().cloned().map(ThemePair::same));
-        if self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
+        // While a Use in all apps choice is on its way the draft stays, loaded or not: a refusal
+        // needs it to try again with, and the Theme picker stays off until the choice is answered,
+        // so that answer cannot land on a theme picked after it was sent.
+        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.saved_is_listed(id)) {
             self.held = None;
             self.draft = None;
             self.replaces = None;
             self.draft_revision += 1;
         }
-        // The launcher's own library theme, just picked, keeps the current look until it loads.
-        if self.draft.is_none() && wanted.own_theme().is_some_and(|id| self.client.is_loading(id)) {
+        // The launcher's own library theme keeps the current look until the library has been listed.
+        if self.draft.is_none() && wanted.own_theme().is_some() && self.listing_pending() {
             return false;
         }
-        let key = (wanted.clone(), self.client.watch().generation(), self.draft_revision);
+        // The generation of the snapshot resolved from, not the watch's: the watch may have a newer
+        // one already, and its number would mark that one as resolved before it is read.
+        let key = (wanted.clone(), self.client.snapshot().generation, self.draft_revision);
         if self.resolved.as_ref() == Some(&key) {
             return false;
         }
         self.resolved = Some(key);
         let client = &self.client;
-        let look = resolve(wanted, &client.shown(), self.draft.as_ref(), &|id| client.theme(id));
+        // `preview` and not `theme`: the launcher's own choice is in its settings, not in the suite's
+        // selection, so the suite loads it only as a library theme it lists.
+        // shortcut: such a theme follows a change when the library is listed again (a save from any
+        // Craft app), not a file edited by hand; move the choice into the suite's selection
+        // (`Scope::App`) to have it watched.
+        let look = resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), self.draft.as_ref(), &|id| client.preview(id));
         // The themes too: the craft-ui pages read suite tokens the launcher has none for.
         let changed = look.dark != self.look.dark
             || look.light != self.look.light
@@ -366,6 +407,26 @@ impl SuiteTheme {
             self.revision += 1;
         }
         changed
+    }
+
+    /// Whether the library list has moved on to the saved theme `id`. The list may still hold the
+    /// file the save replaced (a listing that failed keeps the old one), and letting the draft go
+    /// then would show the old colours. Any other file counts, the save's own or a later one from
+    /// another app: the library's theme is then the one to show. A theme the save added is listed
+    /// once it is there.
+    fn saved_is_listed(&self, id: &ThemeId) -> bool {
+        match self.before_save {
+            // No entry counts too: the list held the theme at the save, so another app has deleted it.
+            Some(replaced) => self.stamp(id) != Some(replaced),
+            None => self.client.preview(id).is_some(),
+        }
+    }
+
+    /// True until the library has been listed once or the suite has said it cannot list it. A
+    /// folder that cannot be read is an answer too: the look then resolves without the library.
+    fn listing_pending(&self) -> bool {
+        let unreadable = |problem: &Problem| matches!(problem, Problem::LibraryUnreadable { kind: FileKind::Theme, .. });
+        !self.client.snapshot().listed && !self.client.problems().iter().any(unreadable)
     }
 
     pub fn look(&self) -> &Look {
@@ -386,7 +447,7 @@ impl SuiteTheme {
     /// theme that is not the one chosen. Any theme the suite knows resolves, loaded or not.
     pub fn preview_look(&self, wanted: &Wanted) -> Look {
         let client = &self.client;
-        resolve(wanted, &client.shown(), None, &|id| client.preview(id))
+        resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), None, &|id| client.preview(id))
     }
 
     /// Any theme the suite knows, for a name or a preview.
@@ -405,6 +466,12 @@ impl SuiteTheme {
         self.draft.as_ref()
     }
 
+    /// Whether the draft has a change no save has taken: a saved draft stays shown until its
+    /// theme loads, with nothing left to save.
+    pub fn draft_is_unsaved(&self) -> bool {
+        self.draft.is_some() && self.held.is_none()
+    }
+
     /// Shows `draft` in place of the chosen theme, or with `None` drops it.
     ///
     /// The first draft of a theme decides what a save does: a theme in the library is replaced, if
@@ -420,9 +487,10 @@ impl SuiteTheme {
         self.draft_revision += 1;
     }
 
-    /// True from [`Self::save`] until its answer arrives.
+    /// True from [`Self::save`] until its answer arrives, and for Use in all apps until the suite
+    /// has answered the theme choice too.
     pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
+        self.saving.is_some() || self.selecting.is_some()
     }
 
     /// The last save's outcome: where the theme went, or why it was not saved.

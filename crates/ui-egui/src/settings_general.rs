@@ -51,9 +51,13 @@ const LIST_FOOT: f32 = 30.0;
 /// The room is measured as if the page were not scrolled ([`PAGE_SCROLL`]), so the answer does
 /// not change while the page scrolls. A list held at a minimum a little taller than the room
 /// made the page scroll by those few points.
+///
+/// The room ends at the column's own height, not at spare room the column took to fit a small
+/// overflow (`sheet::spare_taken`): a list that grew into that room put the page over again.
 pub(crate) fn fill_height(ui: &Ui, comfortable: f32) -> f32 {
     let scrolled = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique(PAGE_SCROLL))).unwrap_or(0.0);
-    let room = ui.clip_rect().bottom() - (ui.cursor().top() + scrolled) - LIST_FOOT;
+    let bottom = ui.clip_rect().bottom() - crate::sheet::spare_taken(ui);
+    let room = bottom - (ui.cursor().top() + scrolled) - LIST_FOOT;
     if room >= comfortable / 2.0 { room.floor() } else { comfortable }
 }
 
@@ -429,5 +433,48 @@ mod tests {
         let value = harness.get_by_label(value).rect();
         assert!(value.left() >= key.right(), "the value runs over its key: {key:?} and {value:?}");
         assert!(value.height() > key.height(), "the value did not wrap, so the card was wide enough and the test checks nothing");
+    }
+}
+
+#[cfg(test)]
+mod fitted_column_tests {
+    use super::{LIST_FOOT, PAGE_SCROLL, fill_height};
+
+    /// The page's content height and its view's height on each of 16 frames: a last list that
+    /// fills the page (`fill_height`), in a column that fits small overflows
+    /// (`sheet::fitted_scroll`), with `extra` more under the list than `LIST_FOOT` allows for.
+    fn frames(extra: f32) -> Vec<(f32, f32)> {
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, seen: &mut Vec<(f32, f32)>| {
+                let out = crate::sheet::fitted_scroll(ui, "page", 300.0, 12.0, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top()));
+                    ui.allocate_space(egui::vec2(40.0, 100.0));
+                    let list = fill_height(ui, 264.0);
+                    ui.allocate_space(egui::vec2(40.0, list));
+                    ui.allocate_space(egui::vec2(40.0, LIST_FOOT + extra));
+                });
+                seen.push((out.content_size.y, out.inner_rect.height()));
+            },
+            Vec::new(),
+        );
+        for _ in 0..16 {
+            harness.step();
+        }
+        harness.state().clone()
+    }
+
+    /// A page that is a little over because of what is under its filling list keeps one height
+    /// and is shown whole. Before, the list grew into the spare room the column took to fit the
+    /// page, the page was then over by more than that room, and its height changed every frame.
+    #[test]
+    fn a_filling_list_does_not_grow_into_the_spare_room() {
+        for extra in [0.0, 5.0, 11.0] {
+            let seen = frames(extra);
+            let settled = &seen[seen.len() - 6..];
+            let (content, view) = settled[0];
+            assert!(settled.iter().all(|(height, _)| (height - content).abs() < 0.5), "{extra} over: the page never settles: {seen:?}");
+            assert!(content <= view + 0.5, "{extra} over: the page fits its spare room: {content} in {view}");
+        }
     }
 }

@@ -57,10 +57,13 @@ impl Group {
         }
     }
 
-    fn note(self) -> &'static str {
+    /// `kept`: the library lasts. An in-memory one (the web build) reaches no other app and is
+    /// gone on a reload.
+    fn note(self, kept: bool) -> &'static str {
         match self {
             Self::BuiltIn => tl!("Match suite follows the theme chosen in ThemeCraft."),
-            Self::Yours => tl!("Themes you save from the editor. Every Craft app lists them."),
+            Self::Yours if kept => tl!("Themes you save from the editor. Every Craft app lists them."),
+            Self::Yours => tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded."),
             Self::Installed => tl!("Themes added from a file someone shared."),
         }
     }
@@ -127,7 +130,7 @@ impl LauncherUi {
             if group == Group::Installed && members.is_empty() && !files {
                 continue;
             }
-            section_heading(ui, group.title(), group.note());
+            section_heading(ui, group.title(), group.note(self.suite.keeps_themes()));
             rows_card(ui, |ui| {
                 ui.add_space(ROW_PAD);
                 if members.is_empty() {
