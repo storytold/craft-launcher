@@ -113,3 +113,49 @@ pub(crate) fn quiet_scroll(ui: &mut Ui, t: &Tokens) -> egui::Visuals {
 pub(crate) fn scrolled_width(ui: &Ui, column: f32) -> f32 {
     (column - ui.spacing().scroll.allocated_width()).max(0.0)
 }
+
+/// A column that scrolls up and down in `height`, and takes up to `spare` more under it before it
+/// offers a scroll bar: content that is over by less than the margin left under the column fits
+/// in that margin, so no bar comes for a scroll of a few points (Jeremy, 18/12/2026). The content's
+/// height is known from the frame before, so the column settles one frame after a change.
+pub(crate) fn fitted_scroll<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    height: f32,
+    spare: f32,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let id = ui.scope_id().with(("fitted-scroll", salt));
+    let content = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    // Half a point of slack: a height that only rounding puts over the room is not an overflow.
+    let room = if content > height && content <= height + spare + 0.5 { height + spare } else { height };
+    let out = egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, add_contents);
+    ui.data_mut(|d| d.insert_temp(id, out.content_size.y));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// Content a little taller than the column, by no more than the spare room under it, is
+    /// shown whole with nothing to scroll. Taller than that, the column keeps its height and scrolls.
+    #[test]
+    fn a_small_overflow_takes_the_spare_room_and_a_large_one_scrolls() {
+        let overflow = |over: f32| {
+            let seen = Rc::new(Cell::new((0.0, 0.0)));
+            let out = seen.clone();
+            let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+                let scroll = super::fitted_scroll(ui, "column", 200.0, 12.0, |ui| ui.allocate_space(egui::vec2(40.0, 200.0 + over)));
+                out.set((scroll.content_size.y, scroll.inner_rect.height()));
+            });
+            harness.run_steps(3);
+            let (content, view) = seen.get();
+            content - view
+        };
+        assert!(overflow(0.0) <= 0.0);
+        assert!(overflow(8.0) <= 0.0, "a few points over must not scroll: {}", overflow(8.0));
+        assert!(overflow(60.0) > 12.0, "content well over the room scrolls: {}", overflow(60.0));
+    }
+}

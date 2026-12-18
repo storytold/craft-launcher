@@ -21,7 +21,7 @@ use craft_theme::ThemeDef;
 use egui::{RichText, Ui};
 
 use crate::app::LauncherUi;
-use crate::settings_dialog::{NAME_HELP_GAP, ROW_PAD, note, scaled};
+use crate::settings_dialog::{NAME_HELP_GAP, ROW_PAD, note, scaled, section_gap};
 use crate::settings_general::rows_card;
 use crate::theme::{self, Tokens};
 use crate::theme_builder::Answer;
@@ -74,6 +74,9 @@ impl LauncherUi {
         if !draft && !restorable && error.is_none() && notice.is_none() {
             return;
         }
+        // The gap comes with the bar: left under the last section alone, it made the page scroll
+        // by its own height.
+        ui.add_space(section_gap(ui));
         // Save is drawn only where it can write. It stays, off, while a save is in flight, so the
         // row does not jump.
         let save = !built_in && (self.theme_can_save() || saving);
