@@ -9,6 +9,8 @@
 //! Invariants:
 //! - Nothing is saved as a control is touched. The draft shows in the window and the preview
 //!   ([`LauncherUi::theme_layout_shown`]) until Save, Save as new, Discard or Restore defaults.
+//! - A save commits both parts as they were at its click. The suite answers a save of colours
+//!   with a later frame; a change made in between is in neither part saved, and stays unsaved.
 //! - A built-in theme (Match suite, the launcher's own) is never saved over: Save is for a theme
 //!   in the person's library only, and Save as new makes one ([`LauncherUi::theme_can_save`]).
 //! - The suite folder is written only by the saves `theme_suite` already has: a new library theme,
@@ -55,6 +57,8 @@ pub enum Answer {
 pub(crate) struct ThemeBuild {
     /// The card layout and logo as changed and not yet saved. `None` while they are as saved.
     layout: Option<ThemeLayout>,
+    /// The layout submitted with the colour draft, independent of later edits.
+    submitted: Option<ThemeLayout>,
     /// The theme chosen while there were unsaved changes: the page asks what to do with them.
     pub(crate) asking: Option<ThemePick>,
     /// The theme to show once the save in flight has finished (Save or Save as new in the ask).
@@ -110,6 +114,11 @@ impl LauncherUi {
         self.own_theme_shown().is_none() && self.settings.theme_layout_is_overridden()
     }
 
+    /// Drops the unsaved cards and logo of a theme that was deleted.
+    pub(crate) fn forget_theme_layout_draft(&mut self) {
+        self.theme_build.layout = None;
+    }
+
     /// Drops every unsaved change: the theme shows as saved.
     pub(crate) fn discard_theme_changes(&mut self) {
         self.suite.set_draft(None);
@@ -138,7 +147,7 @@ impl LauncherUi {
             return Err(tl!("Built-in themes cannot be changed. Save as new makes a theme of your own.").to_owned());
         }
         if self.suite.draft().is_some() {
-            return self.suite.save(Scope::Launcher);
+            return self.submit_theme();
         }
         // The cards or the logo alone: the theme's file stays as it is.
         if let Some(id) = self.own_theme_shown() {
@@ -147,6 +156,13 @@ impl LauncherUi {
             self.theme_build.layout = None;
             self.show_theme_asked_for();
         }
+        Ok(())
+    }
+
+    fn submit_theme(&mut self) -> Result<(), String> {
+        let layout = self.theme_layout_shown();
+        self.suite.save(Scope::Launcher)?;
+        self.theme_build.submitted = Some(layout);
         Ok(())
     }
 
@@ -164,7 +180,7 @@ impl LauncherUi {
             base
         };
         self.suite.set_draft(Some(theme));
-        let sent = self.suite.save(Scope::Launcher);
+        let sent = self.submit_theme();
         if sent.is_err() {
             self.suite.set_draft(before);
         }
@@ -228,18 +244,30 @@ impl LauncherUi {
     pub(crate) fn apply_saved_theme(&mut self) {
         self.apply_deleted_theme();
         if matches!(self.suite.notice(), Some(Err(_))) {
+            self.theme_build.submitted = None;
             // The save failed: the changes stay, and so does the theme they are of.
             self.theme_build.then = None;
         }
         let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
         match scope {
             Scope::Launcher => {
-                let layout = self.theme_layout_shown();
-                self.settings.show_saved_theme(id.as_str(), layout);
-                self.theme_build.layout = None;
+                // Even a change back to the previous settings is now an unsaved edit.
+                let current = self.theme_layout_shown();
+                let submitted = self.theme_build.submitted.take().unwrap_or(current);
+                self.settings.show_saved_theme(id.as_str(), submitted);
+                self.draft_theme_layout(current);
+                // A change made while the save was on its way, of cards, logo or colours, is in
+                // no saved theme: the theme asked for would drop it, so this one stays shown.
+                if current != submitted || self.suite.draft_is_unsaved() {
+                    self.theme_build.then = None;
+                }
             }
             Scope::AllApps => self.settings.theme_source = ThemeSource::Suite,
         }
         self.show_theme_asked_for();
     }
 }
+
+#[cfg(test)]
+#[path = "theme_builder_tests.rs"]
+mod tests;

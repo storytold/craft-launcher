@@ -405,6 +405,12 @@ impl SuiteTheme {
         self.draft.as_ref()
     }
 
+    /// Whether the draft has a change no save has taken: a saved draft stays shown until its
+    /// theme loads, with nothing left to save.
+    pub fn draft_is_unsaved(&self) -> bool {
+        self.draft.is_some() && self.held.is_none()
+    }
+
     /// Shows `draft` in place of the chosen theme, or with `None` drops it.
     ///
     /// The first draft of a theme decides what a save does: a theme in the library is replaced, if
