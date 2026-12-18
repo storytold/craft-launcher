@@ -767,6 +767,8 @@ enum Request {
     Toggle,
     Show,
     Quit,
+    /// The tray host went away: a window put away in the tray has no way back, so show it.
+    TrayLost,
 }
 
 /// What the launcher does next while it has no window.
@@ -1121,7 +1123,11 @@ impl Launcher {
                 }
             }
         }
+        let had_tray = self.host.tray;
         self.host.tray = self.has_tray();
+        if had_tray && !self.host.tray {
+            requests.push(Request::TrayLost);
+        }
         if let Some(t) = self.tray.as_mut() {
             t.set_updates(self.ui.update_count());
         }
@@ -1361,6 +1367,8 @@ impl eframe::App for Shell<'_> {
             match request {
                 Request::Toggle if self.visible => self.put_away(ctx),
                 Request::Toggle | Request::Show => self.show(ctx),
+                Request::TrayLost if !self.visible => self.show(ctx),
+                Request::TrayLost => {}
                 Request::Quit => self.quit(ctx),
             }
         }
@@ -1615,6 +1623,17 @@ mod tests {
         assert_eq!(tray_step(&[Request::Quit]), TrayStep::Quit);
         assert_eq!(tray_step(&[Request::Show, Request::Quit]), TrayStep::Quit);
         assert_eq!(tray_step(&[Request::Quit, Request::Toggle]), TrayStep::Quit);
+    }
+
+    #[test]
+    fn losing_the_tray_host_opens_the_window() {
+        let (mut launcher, _show, _) = launcher();
+        // The tray was there when the window was put away; now its host is gone.
+        launcher.host.tray = true;
+        assert_eq!(tray_step(&launcher.tick_in_tray()), TrayStep::OpenWindow);
+        assert!(!launcher.host.tray);
+        // Only the change asks for the window, not every tick without a tray.
+        assert_eq!(tray_step(&launcher.tick_in_tray()), TrayStep::Stay);
     }
 
     #[test]
