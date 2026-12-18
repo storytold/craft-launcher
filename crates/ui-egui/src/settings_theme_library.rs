@@ -59,45 +59,57 @@ fn leaving_step(leaving: Option<&str>, in_library: bool, shown: Option<&str>, bu
 impl LauncherUi {
     /// Follows a delete, made here or in another Craft app: a launcher that showed the deleted
     /// theme on its own follows the suite again.
+    ///
+    /// A delete made here was confirmed with the theme's changes in view, and takes them. Another
+    /// app's delete was not: every unsaved change stays, a draft over Match suite that Save as
+    /// new makes a theme of, and the save bar says what happened.
     pub(crate) fn apply_deleted_theme(&mut self) {
         if let Some(id) = self.suite.take_added() {
             self.settings.installed_themes.insert(id.as_str().to_owned());
             self.pick_theme(crate::theme_builder::ThemePick::own(&id));
         }
         if let Some(id) = self.suite.take_deleted() {
-            self.stop_showing_theme(&id);
+            // A colour draft still here is of another theme (a copy a failed Save as new left),
+            // or was changed after the delete was confirmed.
+            let keep = self.suite.draft().is_some();
+            self.stop_showing_theme(&id, keep);
         }
         // Another app's delete sends no answer here: the library no longer has the theme.
         let own = self.settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
         if let Some(id) = own.filter(|id| self.suite.has_gone(id)) {
-            // A draft of its colours has no theme to be saved over.
-            if self.suite.draft().is_some_and(|draft| draft.id == id) {
+            // A draft saved and only waiting for its theme to load has no change to lose.
+            if !self.suite.draft_is_unsaved() && self.suite.draft().is_some_and(|draft| draft.id == id) {
                 self.suite.set_draft(None);
             }
-            self.stop_showing_theme(&id);
+            let keep = self.theme_has_unsaved_changes();
+            if self.stop_showing_theme(&id, keep) {
+                self.theme_deleted_elsewhere(keep);
+            }
         }
         // A theme added from a file and since deleted in another app is no longer installed.
         let suite = &self.suite;
         self.settings.installed_themes.retain(|id| !ThemeId::parse_user(id).is_ok_and(|id| suite.has_gone(&id)));
     }
 
-    fn stop_showing_theme(&mut self, id: &ThemeId) {
+    /// Forgets deleted theme `id`. Returns whether it was the theme showing: the launcher then
+    /// follows the suite. With `keep`, the cards and logo shown stay as the draft's.
+    fn stop_showing_theme(&mut self, id: &ThemeId, keep: bool) -> bool {
         let shown = self.settings.own_theme.as_deref() == Some(id.as_str()) && self.settings.theme_source == ThemeSource::Mine;
-        // A colour draft still here is of another theme (a copy a failed Save as new left). The
-        // cards and logo it shows are that draft's to save, whether changed or as the deleted
+        // The cards and logo shown are the draft's to save, whether changed or as the deleted
         // theme had them saved: read before that theme's are forgotten.
-        let kept = (shown && self.suite.draft().is_some()).then(|| self.theme_layout_shown());
+        let kept = (shown && keep).then(|| self.theme_layout_shown());
         self.settings.forget_theme_layout(id.as_str());
         self.settings.installed_themes.remove(id.as_str());
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
             if shown {
-                // With no draft, its unsaved cards and logo go with it: they are not the suite
-                // theme's.
+                // With nothing kept, its unsaved cards and logo go with it: they are not the
+                // suite theme's.
                 self.keep_theme_layout_draft(kept);
                 self.settings.theme_source = ThemeSource::Suite;
             }
         }
+        shown
     }
 
     /// Saves a theme file the suite has read for Export, where the person chooses.

@@ -167,6 +167,8 @@ pub struct Settings {
     pub installed_themes: std::collections::BTreeSet<String>,
     /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
     /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
+    // shortcut: kept for good, since the settings cannot list the library to give each theme an
+    // entry. Drop it once theme files carry the card keys (`theme_layout`'s own shortcut).
     pub card_minimal_before_themes: bool,
     /// The Spacing chosen, as one choice for every theme, when it became each theme's own. A
     /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it.

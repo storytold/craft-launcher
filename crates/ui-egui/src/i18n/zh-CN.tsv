@@ -954,7 +954,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Unsaved changes	Unsaved changes
 	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
 	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
-	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.
 	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
 	Discard	Discard
 	Saving…	Saving…
@@ -1041,14 +1041,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	The theme was not added: {error}	The theme was not added: {error}
 	The theme was not exported: {error}	The theme was not exported: {error}
 	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
-	Colors and shape	Colors and shape
 	In Apps and Nightly	In Apps and Nightly
-	No changes	No changes
 	Save as new	Save as new
 	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
 	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.
 	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
 	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
+	This theme was deleted in another Craft app. Save as new keeps your changes.	This theme was deleted in another Craft app. Save as new keeps your changes.
+	Saved to your themes and shown in the launcher.	Saved to your themes and shown in the launcher.
 	Save your theme changes?	Save your theme changes?
 	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
 	Cards	Cards

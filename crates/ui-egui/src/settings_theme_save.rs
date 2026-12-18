@@ -12,7 +12,8 @@
 //! A built-in theme has no Save button, in the bar or the question. No button is drawn that can
 //! never be pressed in the state shown; one is off only while a save is in flight. The status and
 //! the save's outcome are announced as they change. The question takes the keyboard to Cancel
-//! when it opens, and Escape answers Cancel without closing Settings behind it.
+//! when it opens, and Escape answers Cancel without closing Settings behind it. A save from the
+//! question that fails leaves it open with the reason in it.
 //!
 //! shortcut: when Discard or a save takes the bar away, the keyboard's place goes with its button
 //! and nothing says "No changes". Give the focus a place to land if people report it.
@@ -62,9 +63,11 @@ impl LauncherUi {
         let name = self.theme_name_shown();
         let error = ui.data(|d| d.get_temp::<String>(crate::settings_theme_editor::error_id()));
         let notice = match self.suite.notice() {
-            Some(Ok(Saved { scope: Scope::Launcher, .. })) => {
+            Some(Ok(Saved { scope: Scope::Launcher, .. })) if self.suite.keeps_themes() => {
                 Some((tl!("Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.").to_owned(), t.muted))
             }
+            // An in-memory library reaches no other app: ThemeCraft never lists the theme.
+            Some(Ok(Saved { scope: Scope::Launcher, .. })) => Some((tl!("Saved to your themes and shown in the launcher.").to_owned(), t.muted)),
             Some(Ok(Saved { scope: Scope::AllApps, .. })) => Some((tl!("Saved to your themes and shown in every Craft app.").to_owned(), t.muted)),
             Some(Err(error)) => Some((error.clone(), t.bad)),
             None => None,
@@ -103,7 +106,10 @@ impl LauncherUi {
             if !self.suite.keeps_themes() {
                 note(ui, tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded."));
             }
-            for (text, ink) in error.map(|error| (error, t.bad)).into_iter().chain(notice) {
+            let gone = self
+                .theme_was_deleted_elsewhere()
+                .then(|| (tl!("This theme was deleted in another Craft app. Save as new keeps your changes.").to_owned(), t.ink));
+            for (text, ink) in gone.into_iter().chain(error.map(|error| (error, t.bad))).chain(notice) {
                 let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
                 live(ui, &line);
             }
@@ -149,15 +155,23 @@ impl LauncherUi {
     /// The question asked when another theme is chosen with changes unsaved: save them, as a new
     /// theme or (a theme of the person's own) over it, discard them, or stay.
     pub(crate) fn theme_ask(&mut self, ui: &mut Ui, shown: Option<&ThemeDef>) {
+        let opened = egui::Id::unique("theme-ask-opened");
         if self.theme_build.asking.is_none() {
+            // Closed from outside too (the theme was deleted in another app): the next one opens
+            // as new.
+            ui.data_mut(|d| d.remove::<bool>(opened));
             return;
         }
         let t = Tokens::get(ui.ctx());
         let name = self.theme_name_shown();
         let can_save = self.theme_can_save();
         let saving = self.suite.is_saving();
-        let opened = egui::Id::unique("theme-ask-opened");
         let first = !ui.data(|d| d.get_temp::<bool>(opened).unwrap_or(false));
+        if first {
+            // A refusal the save bar showed earlier is not this question's.
+            note_error(ui, Ok(()));
+        }
+        let error = ui.data(|d| d.get_temp::<String>(crate::settings_theme_editor::error_id()));
         let mut answer = None;
         let modal = crate::sheet::modal(egui::Id::unique("theme-ask")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let response = modal.show(ui.ctx(), |ui| {
@@ -167,6 +181,13 @@ impl LauncherUi {
             let text =
                 crate::i18n::fmt(tl!("{name} has changes that are not saved. Choosing another theme without saving drops them."), &[("name", &name)]);
             ui.add(egui::Label::new(RichText::new(text).color(t.muted)).wrap());
+            // A save that failed leaves the question open, and says why here: the save bar is on
+            // another page. Announced as it appears.
+            if let Some(error) = &error {
+                ui.add_space(6.0);
+                let line = ui.add(egui::Label::new(RichText::new(error).color(t.bad)).wrap());
+                ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            }
             ui.add_space(14.0);
             ui.horizontal_wrapped(|ui| {
                 // Each is named for the theme, so it is not the same control as the save bar's.

@@ -9395,15 +9395,25 @@ fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
 }
 
 /// A launcher whose theme library is in memory, as the web build's is, loses a saved theme on a
-/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists them.
+/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists
+/// them. The save bar says so beside a draft, and a save there does not send the person to
+/// ThemeCraft, which never lists the theme.
 #[test]
 fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
+    let not_kept = "Themes saved here are not kept. They last until the launcher is closed or reloaded.";
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.set_size(egui::vec2(1280.0, 820.0));
+    h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(4);
     open_settings_category(&mut h, "Appearance");
-    assert!(h.query_by_label("Themes saved here are not kept. They last until the launcher is closed or reloaded.").is_some());
+    assert!(h.query_by_label(not_kept).is_some());
     assert!(h.query_by_label("Themes you save from the editor. Every Craft app lists them.").is_none());
+
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.query_by_label(not_kept).is_some(), "the save bar says it beside the draft");
+    click_button(&mut h, "Save as new");
+    assert!(h.query_by_label(not_kept).is_some(), "and beside the save's outcome");
+    assert!(h.query_by_label("Saved to your themes and shown in the launcher.").is_some());
+    assert!(h.query_by_label_contains("ThemeCraft").is_none(), "no other app has the theme");
 }
 
 /// The save bar's buttons on the Customize page, in the order drawn. None of them is there while
