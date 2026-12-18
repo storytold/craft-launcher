@@ -1547,47 +1547,55 @@ impl LauncherUi {
                 let width = actions.available_width();
                 self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
             } else {
-                // The lifetime total helps someone choose an app, so it sits with the download
-                // size on cards not yet installed, and stands alone when no size is known.
-                // "Available to install" is gone: the Install button already says it
-                // (Jeremy, 05/12).
-                let size = self.card_size(&entry, &status);
-                let total = entry.downloads.map(crate::card_parts::downloads_text);
-                let icon = (size.is_some() || total.is_some()).then(|| crate::icons::glyph("download")).flatten();
-                let (text, tip) = match (total, size) {
-                    (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
-                    (None, Some((size, tip))) => (size, Some(tip)),
-                    (Some(total), None) => (total, None),
-                    (None, None) if status == AppStatus::Unavailable && matches!(self.primary_action(&entry, &status), Primary::Download(_)) => {
-                        (String::new(), None)
-                    }
-                    (None, None) if status != AppStatus::Available => (model::entry_status_text(&entry, &status, self.caps.manage_apps).0, None),
-                    (None, None) => (String::new(), None),
-                };
-                // The info takes the width of its text and the button takes the rest of the row, so
-                // the button grows when less is known about the download and shrinks when more is
-                // (Jeremy, 05/12). The text is cut short only to keep the button at its least width.
-                if !text.is_empty() {
-                    let gap = actions.spacing().item_spacing.x;
-                    let icon_w = if icon.is_some() { 12.0 + gap } else { 0.0 };
-                    let text_w = actions.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), t.muted).size().x.ceil();
-                    let least = self.primary_least_width(&actions, &entry, &status);
-                    let info = vec2((icon_w + text_w).min((actions.available_width() - gap - least).floor().max(0.0)), action_h);
-                    actions.allocate_ui_with_layout(info, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.set_min_size(info);
-                        if let Some(icon) = icon {
-                            ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
-                        }
-                        let label = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false));
-                        if let Some(tip) = tip {
-                            label.on_hover_text(tip);
-                        }
-                    });
-                }
-                let width = actions.available_width();
-                self.primary_button(&mut actions, &entry, id, &status, width, Place::Card);
+                self.info_then_primary(&mut actions, &entry, id, &status, action_h, 0.0);
             }
         }
+    }
+
+    /// The main button of a card whose app is not installed, after what is known of the download:
+    /// the lifetime total and the size, or why there is nothing to install. `keep`: the width left
+    /// free after the button, for what a card draws there (a Classic card's Pin and menu).
+    fn info_then_primary(&mut self, actions: &mut Ui, entry: &AppEntry, id: &str, status: &AppStatus, action_h: f32, keep: f32) {
+        let t = Tokens::get(actions.ctx());
+        // The lifetime total helps someone choose an app, so it sits with the download
+        // size on cards not yet installed, and stands alone when no size is known.
+        // "Available to install" is gone: the Install button already says it
+        // (Jeremy, 05/12).
+        let size = self.card_size(entry, status);
+        let total = entry.downloads.map(crate::card_parts::downloads_text);
+        let icon = (size.is_some() || total.is_some()).then(|| crate::icons::glyph("download")).flatten();
+        let (text, tip) = match (total, size) {
+            (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
+            (None, Some((size, tip))) => (size, Some(tip)),
+            (Some(total), None) => (total, None),
+            (None, None) if *status == AppStatus::Unavailable && matches!(self.primary_action(entry, status), Primary::Download(_)) => {
+                (String::new(), None)
+            }
+            (None, None) if *status != AppStatus::Available => (model::entry_status_text(entry, status, self.caps.manage_apps).0, None),
+            (None, None) => (String::new(), None),
+        };
+        // The info takes the width of its text and the button takes the rest of the row, so
+        // the button grows when less is known about the download and shrinks when more is
+        // (Jeremy, 05/12). The text is cut short only to keep the button at its least width.
+        if !text.is_empty() {
+            let gap = actions.spacing().item_spacing.x;
+            let icon_w = if icon.is_some() { 12.0 + gap } else { 0.0 };
+            let text_w = actions.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), t.muted).size().x.ceil();
+            let least = self.primary_least_width(actions, entry, status);
+            let info = vec2((icon_w + text_w).min((actions.available_width() - keep - gap - least).floor().max(0.0)), action_h);
+            actions.allocate_ui_with_layout(info, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_size(info);
+                if let Some(icon) = icon {
+                    ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(12.0, 12.0)).tint(t.muted));
+                }
+                let label = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate().selectable(false));
+                if let Some(tip) = tip {
+                    label.on_hover_text(tip);
+                }
+            });
+        }
+        let width = (actions.available_width() - keep).max(0.0);
+        self.primary_button(actions, entry, id, status, width, Place::Card);
     }
 
     fn transfer_edge(painter: &egui::Painter, rect: Rect, entry: &AppEntry, t: &Tokens) {

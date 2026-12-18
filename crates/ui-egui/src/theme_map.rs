@@ -45,20 +45,20 @@ pub(crate) const MAP: [&str; 30] = [
     "line.border",
     "line.control_edge",
     "line.divider",
-    "line.outline",
+    "line.button_edge",
     "line.focus",
-    "accent.solid",
+    "accent.indicator",
     "accent.text",
-    "accent.strong",
+    "accent.fill",
     "accent.soft",
     "accent.border",
     "state.hover",
     "state.pressed",
     "state.selected",
-    "status.good.fg",
-    "status.warn.fg",
-    "status.bad.fg",
-    "status.bad.bg",
+    "status.good.text",
+    "status.warn.text",
+    "status.bad.text",
+    "status.bad.soft",
     "status.bad.border",
 ];
 
@@ -72,9 +72,9 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
     let (bg, sunken, surface, control, popover) =
         (p(c.surface.background), p(c.surface.sunken), p(c.surface.panel), p(c.surface.control), p(c.surface.raised));
     let (ink, muted, faint) = (p(c.text.normal), p(c.text.muted), p(c.text.faint));
-    let (line, line_strong, divider, outline) = (p(c.line.border), p(c.line.control_edge), p(c.line.divider), p(c.line.outline));
+    let (line, line_strong, divider, outline) = (p(c.line.border), p(c.line.control_edge), p(c.line.divider), p(c.line.button_edge));
     let (hover, selected) = (p(c.state.hover), p(c.state.selected));
-    let (accent, accent_ink, bad) = (p(c.accent.solid), p(c.accent.text), p(c.status.bad.fg));
+    let (accent, accent_ink, bad) = (p(c.accent.indicator), p(c.accent.text), p(c.status.bad.text));
     // Tokens without a suite name: the tuned palette's, else the nearest suite token.
     let derived = Tokens {
         ink_strong: ink,
@@ -111,7 +111,7 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
         line,
         line_strong,
         table_divider: divider,
-        consent_action: p(c.accent.strong),
+        consent_action: p(c.accent.fill),
         accent,
         accent_ink,
         invert_bg: p(c.surface.inverse),
@@ -129,10 +129,10 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
         table_update_border: p(c.accent.border),
         toggle_track_on: accent,
         toggle_knob: p(c.surface.knob),
-        danger_hover: p(c.status.bad.bg),
+        danger_hover: p(c.status.bad.soft),
         danger_border: p(c.status.bad.border),
-        good: p(c.status.good.fg),
-        warn: p(c.status.warn.fg),
+        good: p(c.status.good.text),
+        warn: p(c.status.warn.text),
         bad,
         ..*extra
     };

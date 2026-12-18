@@ -18,6 +18,8 @@
 //!   writes the launcher's settings only.
 //! - Choosing another theme with unsaved changes asks first ([`ThemeBuild::asking`]); it never
 //!   drops or saves them unasked.
+//! - Another Craft app deleting the theme being changed drops none of the changes: they stay a
+//!   draft, shown over Match suite, to save as a new theme ([`LauncherUi::theme_deleted_elsewhere`]).
 
 use craft_theme::{ThemeDef, ThemeId};
 
@@ -63,6 +65,9 @@ pub(crate) struct ThemeBuild {
     pub(crate) asking: Option<ThemePick>,
     /// The theme to show once the save in flight has finished (Save or Save as new in the ask).
     then: Option<ThemePick>,
+    /// Another Craft app deleted the theme the unsaved changes are of. The save bar says so until
+    /// they are saved or dropped.
+    orphaned: bool,
     /// The tiles' colours, kept until the suite or the mode changes (`settings_theme_tiles`).
     pub(crate) swatches: Option<crate::settings_theme_tiles::Swatches>,
 }
@@ -80,8 +85,21 @@ impl LauncherUi {
     }
 
     /// Whether the colours, the shape, the cards or the logo have a change that is not saved.
+    /// A saved draft still shown while its theme loads is not one.
     pub fn theme_has_unsaved_changes(&self) -> bool {
-        self.suite.draft().is_some() || self.theme_build.layout.is_some()
+        self.suite.draft_is_unsaved() || self.theme_build.layout.is_some()
+    }
+
+    /// Whether the unsaved changes are of a theme another Craft app has deleted since.
+    pub fn theme_was_deleted_elsewhere(&self) -> bool {
+        self.theme_build.orphaned
+    }
+
+    /// Another Craft app deleted the theme that was showing. The question about its unsaved
+    /// changes closes: it named a theme that is gone. `kept` says the changes are still here.
+    pub(crate) fn theme_deleted_elsewhere(&mut self, kept: bool) {
+        self.theme_build.asking = None;
+        self.theme_build.orphaned = kept;
     }
 
     /// The library theme of the person's own that is showing, if one is.
@@ -114,15 +132,18 @@ impl LauncherUi {
         self.own_theme_shown().is_none() && self.settings.theme_layout_is_overridden()
     }
 
-    /// Drops the unsaved cards and logo of a theme that was deleted.
-    pub(crate) fn forget_theme_layout_draft(&mut self) {
-        self.theme_build.layout = None;
+    /// The unsaved cards and logo once the theme shown was deleted: `kept` for changes that
+    /// outlive it, else none. `kept` is a draft even where it matches the settings, which
+    /// are the deleted theme's until the next theme's are applied.
+    pub(crate) fn keep_theme_layout_draft(&mut self, kept: Option<ThemeLayout>) {
+        self.theme_build.layout = kept;
     }
 
     /// Drops every unsaved change: the theme shows as saved.
     pub(crate) fn discard_theme_changes(&mut self) {
         self.suite.set_draft(None);
         self.theme_build.layout = None;
+        self.theme_build.orphaned = false;
     }
 
     /// A built-in theme back to its defaults: its own colours, cards and logo, with the layout an
@@ -141,6 +162,11 @@ impl LauncherUi {
     /// frame ([`Self::apply_saved_theme`]).
     pub(crate) fn save_theme(&mut self, shown: &ThemeDef, as_new: bool) -> Result<(), String> {
         if as_new {
+            // Save as new needs a change. One can go while the question is open: the theme
+            // shown is deleted in another app, and its draft with it.
+            if !self.theme_has_unsaved_changes() {
+                return Err(tl!("There is nothing to save.").to_owned());
+            }
             return self.save_theme_as_new(shown);
         }
         if !self.theme_can_save() {
@@ -179,12 +205,10 @@ impl LauncherUi {
         } else {
             base
         };
-        self.suite.set_draft(Some(theme));
-        let sent = self.submit_theme();
-        if sent.is_err() {
-            self.suite.set_draft(before);
-        }
-        sent
+        let layout = self.theme_layout_shown();
+        self.suite.save_as(theme, Scope::Launcher)?;
+        self.theme_build.submitted = Some(layout);
+        Ok(())
     }
 
     /// Chooses `pick` on the Theme page. With unsaved changes it asks first.
@@ -200,7 +224,7 @@ impl LauncherUi {
     }
 
     /// What to do with the unsaved changes before the theme asked for is shown. Cancel keeps both
-    /// the changes and the theme. A failed save keeps them too, and says why.
+    /// the changes and the theme. A failed save keeps them too, and the question, which says why.
     pub(crate) fn answer_theme_ask(&mut self, answer: Answer, shown: Option<&ThemeDef>) -> Result<(), String> {
         let Some(pick) = self.theme_build.asking.take() else { return Ok(()) };
         match answer {
@@ -210,11 +234,15 @@ impl LauncherUi {
                 Ok(())
             }
             Answer::Save | Answer::SaveAsNew => {
-                let Some(shown) = shown else { return Err(tl!("There is nothing to save.").to_owned()) };
-                self.theme_build.then = Some(pick);
-                let saved = self.save_theme(shown, answer == Answer::SaveAsNew);
+                self.theme_build.then = Some(pick.clone());
+                let saved = match shown {
+                    Some(shown) => self.save_theme(shown, answer == Answer::SaveAsNew),
+                    None => Err(tl!("There is nothing to save.").to_owned()),
+                };
                 if saved.is_err() {
+                    // The question stays open to say why, where the save bar is on another page.
                     self.theme_build.then = None;
+                    self.theme_build.asking = Some(pick);
                 }
                 saved
             }
@@ -243,18 +271,25 @@ impl LauncherUi {
     /// ask. They follow a finished delete too ([`Self::apply_deleted_theme`]). Called once a frame.
     pub(crate) fn apply_saved_theme(&mut self) {
         self.apply_deleted_theme();
+        // A pending suite choice must survive a quit, including when running in the tray.
+        self.settings.suite_handoff = self.suite.handoff().map(|id| id.as_str().to_owned());
         if matches!(self.suite.notice(), Some(Err(_))) {
             self.theme_build.submitted = None;
             // The save failed: the changes stay, and so does the theme they are of.
             self.theme_build.then = None;
         }
         let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
+        self.theme_build.orphaned = false;
         match scope {
             Scope::Launcher => {
                 // Even a change back to the previous settings is now an unsaved edit.
                 let current = self.theme_layout_shown();
                 let submitted = self.theme_build.submitted.take().unwrap_or(current);
-                self.settings.show_saved_theme(id.as_str(), submitted);
+                // The built-in's older layout goes with the new theme only where that theme
+                // lasts: an in-memory library loses it on a reload, and another app may have
+                // deleted it before this answer was read.
+                let lasting = self.suite.keeps_themes() && self.suite.in_library(&id);
+                self.settings.show_saved_theme(id.as_str(), submitted, lasting);
                 self.draft_theme_layout(current);
                 // A change made while the save was on its way, of cards, logo or colours, is in
                 // no saved theme: the theme asked for would drop it, so this one stays shown.

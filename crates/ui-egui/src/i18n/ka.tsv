@@ -986,6 +986,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Unsaved changes	Unsaved changes
 	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
 	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.
+	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
 	Discard	Discard
 	Saving…	Saving…
 	Accent	Accent
@@ -1029,6 +1031,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	That theme is no longer in your themes.	That theme is no longer in your themes.
 	The theme was not renamed: {error}	The theme was not renamed: {error}
 	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
 	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
 	How round	How round
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
@@ -1076,13 +1079,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	The theme was not added: {error}	The theme was not added: {error}
 	The theme was not exported: {error}	The theme was not exported: {error}
 	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
-	Colors and shape	Colors and shape
 	In Apps and Nightly	In Apps and Nightly
-	No changes	No changes
 	Save as new	Save as new
 	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
-	Card or logo changes saved earlier still show. Restore defaults removes them.	Card or logo changes saved earlier still show. Restore defaults removes them.
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.
 	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
+	This theme was deleted in another Craft app. Save as new keeps your changes.	This theme was deleted in another Craft app. Save as new keeps your changes.
+	Saved to your themes and shown in the launcher.	Saved to your themes and shown in the launcher.
 	Save your theme changes?	Save your theme changes?
 	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
 	Cards	Cards

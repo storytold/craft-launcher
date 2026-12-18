@@ -15,7 +15,7 @@ fn featured_page(width: f32) -> egui_kittest::Harness<'static, Extensions> {
     };
     let items = vec![of("Alpha", "theme", true), of("Beta", "theme", true), of("Gamma", "plugin", false)];
     let mut extensions = Extensions::default();
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(width, 1300.0))
@@ -110,4 +110,26 @@ fn a_pointer_drag_across_the_cards_turns_the_stage() {
     harness.run_steps(3);
     assert!(leads(&harness, "Featured · Beta"), "the next listing leads");
     assert!(harness.query_by_label("Done").is_none(), "and the drag did not open the card's details");
+}
+
+/// The launcher loads the start of the catalog, and the featured projects can all stand past it.
+#[test]
+fn a_featured_project_past_the_loaded_listings_takes_the_stage_and_opens_its_details() {
+    let mut catalog = CatalogPage { items: vec![listing("Plain", "plain")], next_offset: Some(1), total: Some(2), apart: Vec::new() };
+    let far = br#"{"items":[{"thumbnail_url":null,"project":{"name":"Far","summary":"","path_slug":"far","public_id":"far",
+        "namespace":{"handle":"studio","display_name":"Studio"}}}]}"#;
+    catalog.apply_featured(&artcraft_launcher_core::extensions::Featured::parse(far).unwrap());
+    let mut extensions = Extensions::default();
+    extensions.fixture(catalog, Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 1300.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, extensions);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Hide · Featured").is_some(), "the banner is there");
+    assert_eq!(harness.query_all_by_label("Far · View details").count(), 1, "only the banner's card: the listings do not gain one");
+    harness.get_by_label("View details").click();
+    harness.run_steps(3);
+    assert!(harness.state().detail_open(), "its details stay open, though the catalog has not reached it");
 }

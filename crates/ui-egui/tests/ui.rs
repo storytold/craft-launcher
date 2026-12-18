@@ -3072,17 +3072,26 @@ fn pin_toggle_button_pins_and_unpins() {
 #[test]
 /// Hidden apps do not show a pin toggle (Pin to top stays out of their menu too).
 fn hidden_app_has_no_pin_toggle_button() {
-    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.run_steps(6);
-    h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
-    h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
-    assert!(h.query_by_label("Pin PhotoCraft to top").is_none());
-    assert!(h.query_by_label("Unpin PhotoCraft").is_none());
-    h.get_by_label("More actions for PhotoCraft").click();
-    h.run_steps(3);
-    assert!(h.query_by_label("Pin to top").is_none());
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    // A Classic card has Pin in its row of actions, a Modern one in its menu: neither offers it.
+    for look in [CardLook::Modern, CardLook::Classic] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1280.0, 1000.0));
+        h.state_mut().as_mut().unwrap().settings.card_look = look;
+        h.run_steps(6);
+        if look == CardLook::Classic {
+            h.get_by_label("Pin PhotoCraft to top");
+        }
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
+        h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
+        assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "{look:?}");
+        assert!(h.query_by_label("Unpin PhotoCraft").is_none(), "{look:?}");
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Pin to top").is_none(), "{look:?}");
+    }
 }
 
 #[test]
@@ -9277,6 +9286,32 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
     assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
 }
 
+/// A Classic card says what a Modern card says of an app not installed (the size of its
+/// download, before Install), and its menu has the same links: the strip links only to the
+/// repository.
+#[test]
+fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1400.0));
+    h.run_steps(4);
+    let sizes = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains(" MB").count();
+    let modern = sizes(&h);
+    assert!(modern > 0, "a Modern card not installed shows the size of its download");
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
+    let install = h.get_all_by_label("Install").next().unwrap().rect();
+    let size = h.get_all_by_label_contains(" MB").find(|n| (n.rect().center().y - install.center().y).abs() < 4.0).unwrap().rect();
+    assert!(size.right() <= install.left(), "the size is before Install, in its row: {size:?} then {install:?}");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    for link in ["Website", "GitHub repository", "All releases"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, link).is_some(), "{link}");
+    }
+}
+
 /// Card style: a Classic card has the repository link along its top and Pin in its row of
 /// actions, where a Modern card keeps Pin in its menu. It is a taller card, and Pin works there.
 #[test]
@@ -9424,6 +9459,7 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     let at = top(&h, &tile);
     assert!(at > top(&h, "Your themes") && at < top(&h, "Installed themes"), "a theme made here is one of Your themes");
 
+    h.get_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.");
     press(&mut h, &format!("Export · {name}"));
     let bytes = {
         let files = files.borrow();
@@ -9437,6 +9473,11 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     press(&mut h, &format!("Delete · {name}"));
     press(&mut h, &format!("Delete · {name}"));
     assert!(h.query_by_label(&tile).is_none(), "the theme was deleted");
+    // The keyboard was on the deleted theme's row: Customize of the row now shown has it.
+    let customize = h.get_all_by_label_contains("Customize · ").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    assert!(customize.accesskit_node().is_focused(), "the keyboard is not lost with the row");
+    // What an exported file leaves behind was in view under the row, and is gone with Export.
+    assert!(h.query_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.").is_none());
     assert!(h.state().as_ref().unwrap().settings.installed_themes.is_empty());
 
     // Its file added back: a theme under Installed, chosen, and listed as installed.
@@ -9507,6 +9548,28 @@ fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
     names.dedup();
     assert_eq!(names.len(), 1, "one theme of the person's own: {names:?}");
     names.remove(0)
+}
+
+/// A launcher whose theme library is in memory, as the web build's is, loses a saved theme on a
+/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists
+/// them. The save bar says so beside a draft, and a save there does not send the person to
+/// ThemeCraft, which never lists the theme.
+#[test]
+fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
+    let not_kept = "Themes saved here are not kept. They last until the launcher is closed or reloaded.";
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label(not_kept).is_some());
+    assert!(h.query_by_label("Themes you save from the editor. Every Craft app lists them.").is_none());
+
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.query_by_label(not_kept).is_some(), "the save bar says it beside the draft");
+    click_button(&mut h, "Save as new");
+    assert!(h.query_by_label(not_kept).is_some(), "and beside the save's outcome");
+    assert!(h.query_by_label("Saved to your themes and shown in the launcher.").is_some());
+    assert!(h.query_by_label_contains("ThemeCraft").is_none(), "no other app has the theme");
 }
 
 /// The save bar's buttons on the Customize page, in the order drawn. None of them is there while
