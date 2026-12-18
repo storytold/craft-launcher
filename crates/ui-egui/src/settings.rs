@@ -161,6 +161,9 @@ pub struct Settings {
     /// suite library does not record where a theme came from, so one added in another Craft app
     /// is not here.
     pub installed_themes: std::collections::BTreeSet<String>,
+    /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
+    pub card_minimal_before_themes: bool,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -427,6 +430,7 @@ impl Default for Settings {
             card_minimal_by_theme: false,
             spacing_by_theme: false,
             installed_themes: std::collections::BTreeSet::new(),
+            card_minimal_before_themes: false,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,

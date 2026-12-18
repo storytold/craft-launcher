@@ -1,0 +1,104 @@
+//! Tests for the builder across the suite's answer to a save or a delete, which arrives with a
+//! later frame: what the person changes in between is never saved or dropped unasked.
+
+use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+
+use super::*;
+use crate::brand::LogoStyle;
+use crate::settings::Settings;
+use crate::theme_suite::Wanted;
+
+struct NoBackend;
+impl Backend for NoBackend {
+    fn send(&mut self, _command: Command) {}
+    fn poll(&mut self) -> Vec<Event> {
+        Vec::new()
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+    }
+    fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+        None
+    }
+    fn now(&self) -> i64 {
+        0
+    }
+}
+
+/// What a frame does before it draws: the suite's news, then the settings follow it.
+fn frame(ui: &mut LauncherUi) {
+    ui.suite.refresh(&Wanted::of(&ui.settings));
+    ui.apply_saved_theme();
+    ui.settings.sync_theme_layout();
+}
+
+/// A launcher on the ArtCraft theme, and that theme as the editor has it.
+fn launcher() -> (LauncherUi, ThemeDef) {
+    let settings = Settings { language: "en".into(), theme_source: ThemeSource::ArtCraft, ..Settings::default() };
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    frame(&mut ui);
+    let shown = ui.theme_to_edit(true).expect("the ArtCraft theme");
+    (ui, shown)
+}
+
+/// A draft of colours and of cards, as the editor and the Cards section make them.
+fn draft(ui: &mut LauncherUi, shown: &ThemeDef) -> ThemeLayout {
+    let copy = crate::theme_draft::copy_named(shown, "Moss").expect("an id for the copy");
+    let green = craft_theme::Rgba([0x2a, 0x9d, 0x4b, 0xff]);
+    ui.suite.set_draft(Some(crate::theme_draft::set_seed(&copy, craft_theme::edit::Seed::Accent, green).expect("a colour")));
+    let cards = ThemeLayout { card_minimal: true, ..ui.theme_layout_shown() };
+    ui.draft_theme_layout(cards);
+    cards
+}
+
+/// Frames until the saved theme has loaded and its draft is gone.
+fn settle(ui: &mut LauncherUi) {
+    for _ in 0..4 {
+        frame(ui);
+    }
+}
+
+/// A save from the ask shows the theme asked for once it has finished. With a colour changed
+/// while it was on its way, the saved theme stays shown with that change, in place of dropping it.
+#[test]
+fn a_colour_changed_before_the_saves_answer_keeps_the_saved_theme_shown() {
+    for edit_before_answer in [false, true] {
+        let (mut ui, shown) = launcher();
+        let at_click = draft(&mut ui, &shown);
+        ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+        assert_eq!(ui.answer_theme_ask(Answer::SaveAsNew, Some(&shown)), Ok(()));
+        if edit_before_answer {
+            let sent = ui.suite.draft().cloned().expect("the draft sent");
+            let red = craft_theme::Rgba([0xc0, 0x39, 0x2b, 0xff]);
+            ui.suite.set_draft(Some(crate::theme_draft::set_seed(&sent, craft_theme::edit::Seed::Accent, red).expect("a colour")));
+        }
+        settle(&mut ui);
+        let id = ui.settings.own_theme.clone().expect("the saved theme's id");
+        assert_eq!(ui.settings.theme_layouts.get(&id), Some(&at_click));
+        if edit_before_answer {
+            assert_eq!(ui.settings.theme_source, ThemeSource::Mine, "the theme chosen would drop the change");
+            assert!(ui.theme_has_unsaved_changes() && ui.theme_can_save(), "the change is there to save");
+        } else {
+            assert_eq!(ui.settings.theme_source, ThemeSource::Legacy);
+            assert!(!ui.theme_has_unsaved_changes());
+        }
+    }
+}
+
+/// A deleted theme takes its unsaved cards and logo with it: Match suite, shown next, has its own.
+#[test]
+fn deleting_the_theme_shown_drops_its_unsaved_cards_and_logo() {
+    let (mut ui, shown) = launcher();
+    draft(&mut ui, &shown);
+    assert_eq!(ui.save_theme(&shown, true), Ok(()));
+    settle(&mut ui);
+    let id = ThemeId::parse_user(ui.settings.own_theme.as_deref().expect("the saved theme")).expect("a library id");
+    ui.draft_theme_layout(ThemeLayout { logo: LogoStyle::Mark, ..ui.theme_layout_shown() });
+    assert!(ui.theme_has_unsaved_changes());
+
+    assert_eq!(ui.suite.delete(&id), Ok(()));
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite);
+    assert!(!ui.theme_has_unsaved_changes());
+    assert_eq!(ui.theme_layout_shown(), ThemeLayout::MODERN, "Match suite shows its own cards and logo");
+}

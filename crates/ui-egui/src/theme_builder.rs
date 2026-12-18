@@ -9,6 +9,8 @@
 //! Invariants:
 //! - Nothing is saved as a control is touched. The draft shows in the window and the preview
 //!   ([`LauncherUi::theme_layout_shown`]) until Save, Save as new, Discard or Restore defaults.
+//! - A save commits both parts as they were at its click. The suite answers a save of colours
+//!   with a later frame; a change made in between is in neither part saved, and stays unsaved.
 //! - A built-in theme (Match suite, the launcher's own) is never saved over: Save is for a theme
 //!   in the person's library only, and Save as new makes one ([`LauncherUi::theme_can_save`]).
 //! - The suite folder is written only by the saves `theme_suite` already has: a new library theme,
@@ -110,6 +112,11 @@ impl LauncherUi {
     /// person's own has no defaults but what it was saved with.
     pub fn theme_can_restore(&self) -> bool {
         self.own_theme_shown().is_none() && self.settings.theme_layout_is_overridden()
+    }
+
+    /// Drops the unsaved cards and logo of a theme that was deleted.
+    pub(crate) fn forget_theme_layout_draft(&mut self) {
+        self.theme_build.layout = None;
     }
 
     /// Drops every unsaved change: the theme shows as saved.
@@ -249,7 +256,9 @@ impl LauncherUi {
                 let submitted = self.theme_build.submitted.take().unwrap_or(current);
                 self.settings.show_saved_theme(id.as_str(), submitted);
                 self.draft_theme_layout(current);
-                if current != submitted {
+                // A change made while the save was on its way, of cards, logo or colours, is in
+                // no saved theme: the theme asked for would drop it, so this one stays shown.
+                if current != submitted || self.suite.draft_is_unsaved() {
                     self.theme_build.then = None;
                 }
             }
@@ -258,3 +267,7 @@ impl LauncherUi {
         self.show_theme_asked_for();
     }
 }
+
+#[cfg(test)]
+#[path = "theme_builder_tests.rs"]
+mod tests;
