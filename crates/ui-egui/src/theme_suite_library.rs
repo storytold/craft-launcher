@@ -245,8 +245,10 @@ impl SuiteTheme {
     pub fn has_gone(&self, id: &ThemeId) -> bool {
         let snapshot = self.client.snapshot();
         let unsure = |problem: &Problem| match problem {
-            Problem::LibraryUnreadable(_) | Problem::Watcher(_) => true,
-            Problem::Theme { stem, error } => stem == id.as_str() && !matches!(error, StoreError::NotFound(_)),
+            Problem::LibraryUnreadable { kind: craft_theme_store::FileKind::Theme, .. } | Problem::Watcher(_) => true,
+            Problem::File { kind: craft_theme_store::FileKind::Theme, stem, error } => {
+                stem == id.as_str() && !matches!(error, StoreError::NotFound(_))
+            }
             _ => false,
         };
         snapshot.generation > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)

@@ -260,7 +260,7 @@ fn a_refused_copy_leaves_the_draft_the_stamp_it_started_from() {
     let (mut suite, moss) = with_moss(&wanted);
     let write = |theme: &ThemeDef| format::to_file(theme).and_then(|file| format::write(&file)).unwrap_or_else(|error| panic!("{error}"));
     let Some(fern) = crate::theme_draft::copy_named(&moss, "Fern") else { panic!("no id for the copy") };
-    suite.watch().request(Op::Import { bytes: write(&fern).into_bytes().into(), as_copy: true });
+    suite.watch().request(Op::Import { bytes: write(&fern).into_bytes().into(), as_copy: true, show_in_apps: true });
     suite.refresh(&wanted);
     suite.set_draft(Some(ThemeDef { name: "Mine".into(), ..moss.clone() }));
     let entry = |suite: &SuiteTheme, name: &str| suite.watch().snapshot().index.iter().find(|entry| entry.name == name).cloned();

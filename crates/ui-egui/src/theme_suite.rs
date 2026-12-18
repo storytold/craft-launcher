@@ -447,7 +447,7 @@ impl SuiteTheme {
     /// theme that is not the one chosen. Any theme the suite knows resolves, loaded or not.
     pub fn preview_look(&self, wanted: &Wanted) -> Look {
         let client = &self.client;
-        resolve(wanted, &client.shown(), None, &|id| client.preview(id))
+        resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), None, &|id| client.preview(id))
     }
 
     /// Any theme the suite knows, for a name or a preview.
