@@ -146,6 +146,7 @@ pub(super) fn run(
         replace: false,
         approved_path: None,
         downgrade: None,
+        quiet: &|| false,
         batch: None,
         place: None,
         put_back: None,
