@@ -6,18 +6,20 @@
 //! Invariants: only library themes (`user.` ids) are listed, renamed or deleted; built-ins never
 //! are. A theme the suite selection shows is not deleted, since every Craft app shows it (the
 //! store refuses it too). One rename or delete at a time, and none while a save is on its way;
-//! each answer arrives with a later [`SuiteTheme::refresh`].
+//! each answer arrives with a later [`SuiteTheme::refresh`]. A save over a library theme carries
+//! the stamp of the file the draft started from, never a stamp read after another app could have
+//! changed it. Use in all apps is done only when the suite has taken the theme choice too.
 
 use std::sync::Arc;
 
 use craft_theme::edit::{self, Edit, Meta};
-use craft_theme::{ThemeId, format};
+use craft_theme::{ThemeDef, ThemeId, format};
 use craft_theme_store::{FileStamp, Op, OpOutput, SelectionChange};
 
 use super::{Saved, Scope, SuiteTheme};
 
 /// A save on its way to the suite folder.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Saving {
     scope: Scope,
     /// The draft's revision when it was sent: a later one has edits the save does not.
@@ -25,10 +27,12 @@ pub(super) struct Saving {
     how: How,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum How {
-    /// A theme new to the library, added as a copy so it never replaces another file.
-    Import { request: u64 },
+    /// A theme new to the library, added as a copy so it never replaces another file. `sent` is
+    /// the theme as the library reads the bytes sent, to know the file again
+    /// ([`SuiteTheme::imported_stamp`]).
+    Import { request: u64, sent: Option<Box<ThemeDef>> },
     /// A library theme saved over, guarded by the stamp it was loaded with.
     Replace,
 }
@@ -77,8 +81,12 @@ impl SuiteTheme {
         let Some(draft) = &self.draft else {
             return Err(crate::i18n::t("There is nothing to save.").to_owned());
         };
-        if self.saving.is_some() {
+        if self.is_saving() {
             return Err(crate::i18n::t("A save is still on its way.").to_owned());
+        }
+        // A delete on its way may be of this draft's theme: the save waits for its answer.
+        if self.library.pending.is_some() {
+            return Err(t("A change is still on its way."));
         }
         let not_written = |error: craft_theme::format::FormatErrors| {
             crate::i18n::fmt(crate::i18n::t("The theme was not saved: {error}"), &[("error", &error.to_string())])
@@ -94,7 +102,10 @@ impl SuiteTheme {
                 }
                 How::Replace
             }
-            None => How::Import { request: self.client.watch().request(Op::Import { bytes, as_copy: true }) },
+            None => {
+                let sent = format::parse(&bytes).ok().map(|parsed| Box::new(parsed.theme));
+                How::Import { request: self.client.watch().request(Op::Import { bytes, as_copy: true }), sent }
+            }
         };
         self.saving = Some(Saving { scope, draft_revision: self.draft_revision, how });
         self.notice = None;
@@ -103,13 +114,13 @@ impl SuiteTheme {
 
     /// Takes the answer to the save in flight, if it has arrived.
     pub(super) fn settle_save(&mut self) {
-        let Some(Saving { scope, draft_revision, how }) = self.saving else { return };
+        let Some(Saving { scope, draft_revision, how }) = self.saving.clone() else { return };
         let lost = || crate::i18n::t("The suite folder did not answer the save. Try again.").to_owned();
         let answer = match how {
-            How::Import { request } => {
+            How::Import { request, sent } => {
                 let snapshot = self.client.snapshot();
                 match snapshot.result(request) {
-                    Some(Ok(OpOutput::Imported(id))) => Some(Ok((id.clone(), self.stamp(id)))),
+                    Some(Ok(OpOutput::Imported(id))) => Some(Ok((id.clone(), self.imported_stamp(id, sent.as_deref())))),
                     Some(Err(error)) => Some(Err(error.to_string())),
                     Some(Ok(_)) => Some(Err(lost())),
                     // Pushed out of the snapshot by newer results before this refresh.
@@ -123,22 +134,69 @@ impl SuiteTheme {
         self.saving = None;
         let answer = answer.map_err(|error| crate::i18n::fmt(crate::i18n::t("The theme was not saved: {error}"), &[("error", &error)]));
         let stamp = answer.as_ref().ok().and_then(|(_, stamp)| *stamp);
-        let answer = answer.map(|(id, _)| Saved { id, scope });
-        if let Ok(saved) = &answer {
-            if saved.scope == Scope::AllApps {
-                let id = Some(saved.id.clone());
-                self.client.change(SelectionChange { theme_light: id.clone(), theme_dark: id, ..SelectionChange::default() });
+        let saved = match answer {
+            Ok((id, _)) => Saved { id, scope },
+            Err(error) => {
+                self.notice = Some(Err(error));
+                return;
             }
-            if let Some(draft) = &mut self.draft {
-                draft.id = saved.id.clone();
-            }
-            self.replaces = stamp.map(|stamp| (saved.id.clone(), stamp));
-            // Edits made while the save was on its way stay a draft, now of the saved theme.
-            self.held = (self.draft_revision == draft_revision).then(|| saved.id.clone());
-            self.draft_revision += 1;
-            self.unapplied = Some(saved.clone());
+        };
+        if let Some(draft) = &mut self.draft {
+            draft.id = saved.id.clone();
         }
-        self.notice = Some(answer);
+        self.replaces = stamp.map(|stamp| (saved.id.clone(), stamp));
+        // Edits made while the save was on its way stay a draft, now of the saved theme.
+        self.held = (self.draft_revision == draft_revision).then(|| saved.id.clone());
+        self.draft_revision += 1;
+        if saved.scope == Scope::AllApps {
+            let id = Some(saved.id.clone());
+            self.client.change(SelectionChange { theme_light: id.clone(), theme_dark: id, ..SelectionChange::default() });
+            // Not done yet: the suite's answer to the choice comes with a later sync.
+            self.selecting = Some(saved);
+        } else {
+            self.unapplied = Some(saved.clone());
+            self.notice = Some(Ok(saved));
+        }
+    }
+
+    /// Takes the suite's answer to the theme choice a Use in all apps save sent, once it has
+    /// arrived. Refused or failed, the theme stays in the library and stays a draft, so Use in all
+    /// apps can be chosen again, and the settings do not follow a choice that was not made.
+    pub(super) fn settle_selection(&mut self) {
+        if self.client.is_pending() {
+            return;
+        }
+        let Some(saved) = self.selecting.take() else { return };
+        let refused = if self.client.conflict().is_some() {
+            Some(t(
+                "Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.",
+            ))
+        } else {
+            self.client.failure().map(|(_, error)| {
+                crate::i18n::fmt(crate::i18n::t("Saved to your themes, but not shown in every Craft app: {error}"), &[("error", &error.to_string())])
+            })
+        };
+        self.client.dismiss();
+        match refused {
+            Some(error) => {
+                self.held = None;
+                self.notice = Some(Err(error));
+            }
+            None => {
+                self.unapplied = Some(saved.clone());
+                self.notice = Some(Ok(saved));
+            }
+        }
+    }
+
+    /// The stamp of the file an import wrote as `id`: what the next save of the draft replaces.
+    /// `None` when the library's file is no longer that one, because another app saved over it
+    /// before this refresh: its stamp would let the next save replace that change, so the next
+    /// save goes in as a new theme instead. An import as a copy changes only the id.
+    fn imported_stamp(&self, id: &ThemeId, sent: Option<&ThemeDef>) -> Option<FileStamp> {
+        let entry = self.client.snapshot().index.iter().find(|entry| entry.id == *id)?;
+        let ours = sent.is_some_and(|sent| ThemeDef { id: id.clone(), ..sent.clone() } == entry.theme);
+        ours.then_some(entry.stamp)
     }
 
     /// The stamp of library theme `id`'s file.
@@ -194,7 +252,7 @@ impl SuiteTheme {
     }
 
     fn ready_for_change(&self) -> Result<(), String> {
-        if self.library.pending.is_some() || self.saving.is_some() {
+        if self.library.pending.is_some() || self.is_saving() {
             return Err(t("A change is still on its way."));
         }
         Ok(())
@@ -229,7 +287,8 @@ impl SuiteTheme {
     }
 
     /// Removes library theme `id` from every Craft app's library. Refused for a built-in and for a
-    /// theme the suite's choice shows. A draft of it is dropped.
+    /// theme the suite's choice shows. A draft of it is dropped once the delete has succeeded: a
+    /// refused delete leaves the draft and its unsaved edits.
     pub fn delete(&mut self, id: &ThemeId) -> Result<(), String> {
         let result = self.request_delete(id);
         self.noted(result)
@@ -254,9 +313,6 @@ impl SuiteTheme {
         let request = self.client.watch().request(Op::Delete(id.clone()));
         self.library.pending = Some(Pending::Delete(request, id.clone()));
         self.library.notice = None;
-        if self.draft.as_ref().is_some_and(|draft| draft.id == *id) {
-            self.set_draft(None);
-        }
         Ok(())
     }
 
@@ -290,6 +346,9 @@ impl SuiteTheme {
                 Ok(LibraryDone::Renamed(id))
             }
             (Pending::Delete(..), Ok(_)) => {
+                if self.draft.as_ref().is_some_and(|draft| draft.id == id) {
+                    self.set_draft(None);
+                }
                 self.library.deleted = Some(id.clone());
                 Ok(LibraryDone::Deleted(id))
             }

@@ -957,6 +957,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Change a color, the corners or the edges to start. A theme that is not yours is copied first.	Change a color, the corners or the edges to start. A theme that is not yours is copied first.
 	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
 	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.
+	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
 	Use in launcher	Use in launcher
 	Use in all apps	Use in all apps
 	Discard	Discard
