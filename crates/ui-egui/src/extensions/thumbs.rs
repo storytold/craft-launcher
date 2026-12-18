@@ -119,7 +119,7 @@ impl Default for Thumbs {
 impl Thumbs {
     /// Takes the thumbnails that have arrived, lets go of the pictures `listings` no longer
     /// names, decodes the ones drawn in sight, then asks for those of `listings` not asked for yet.
-    pub(super) fn sync(&mut self, ctx: &egui::Context, backend: &dyn Backend, listings: &[Listing]) {
+    pub(super) fn sync<'a>(&mut self, ctx: &egui::Context, backend: &dyn Backend, listings: impl IntoIterator<Item = &'a Listing>) {
         let mut waiting = false;
         if let Some(reply) = &self.reply {
             loop {
@@ -139,7 +139,16 @@ impl Thumbs {
                 }
             }
         }
-        let named: HashSet<String> = listings.iter().flat_map(|listing| [listing.thumbnail_url(), listing.cover_url()]).flatten().collect();
+        // One pass: `listings` can be read only once.
+        let mut icons = HashSet::new();
+        let mut named = HashSet::new();
+        for listing in listings {
+            if let Some(icon) = listing.thumbnail_url() {
+                named.insert(icon.clone());
+                icons.insert(icon);
+            }
+            named.extend(listing.cover_url());
+        }
         // A record with no picture (on its way, or failed) is only its address, and stays so that
         // nothing is asked for twice.
         self.held.retain(|url, held| held.is_none() || named.contains(url));
@@ -152,7 +161,7 @@ impl Thumbs {
         let mut wanted: Vec<String> = named.into_iter().filter(|url| !self.held.contains_key(url)).collect();
         wanted.sort_unstable();
         // The small icons first; the covers are far larger.
-        wanted.sort_by_key(|url| url.contains("/project-images/"));
+        wanted.sort_by_key(|url| !icons.contains(url));
         if wanted.is_empty() {
             return;
         }

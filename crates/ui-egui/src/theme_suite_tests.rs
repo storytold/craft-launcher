@@ -105,7 +105,7 @@ fn a_choice_made_in_another_app_is_followed_live() {
     let graphite = builtin(&ThemeId::parse("craft.graphite").unwrap_or_else(|_| ThemeId::suite_default()));
     let Some(graphite) = graphite else { panic!("no Graphite built-in") };
     let base = suite.watch().snapshot().accepted.clone();
-    suite.watch().request(Op::Update { base, change: SelectionChange::pick_theme(&graphite) });
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&graphite) });
     assert!(suite.refresh(&wanted(ThemeSource::Suite)), "the new choice changes the look");
     assert_ne!(suite.look().dark, before.0);
     assert!(suite.revision() > before.1);
@@ -339,7 +339,7 @@ fn a_refused_delete_keeps_the_draft() {
     suite.set_draft(Some(ThemeDef { name: "Edited".into(), ..moss.clone() }));
     // Another app picks the theme after the launcher last looked, so the folder refuses.
     let base = suite.watch().snapshot().accepted.clone();
-    suite.watch().request(Op::Update { base, change: SelectionChange::pick_theme(&moss) });
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&moss) });
     assert_eq!(suite.delete(&moss.id), Ok(()), "sent");
     settle_library(&mut suite, &wanted);
     assert!(matches!(suite.library_notice(), Some(Err(_))), "{:?}", suite.library_notice());
@@ -347,7 +347,7 @@ fn a_refused_delete_keeps_the_draft() {
     // The other app picks another theme, and the delete goes through.
     let Some(graphite) = ThemeId::parse("craft.graphite").ok().and_then(|id| builtin(&id)) else { panic!("no Graphite built-in") };
     let base = suite.watch().snapshot().accepted.clone();
-    suite.watch().request(Op::Update { base, change: SelectionChange::pick_theme(&graphite) });
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&graphite) });
     suite.refresh(&wanted);
     assert_eq!(suite.delete(&moss.id), Ok(()), "sent");
     settle_library(&mut suite, &wanted);
@@ -441,11 +441,11 @@ fn a_choice_unanswered_at_quit_was_taken_only_if_the_suite_shows_its_theme() {
     assert_eq!(suite.took(&moss.id), Some(false), "the suite shows another theme");
     let base = suite.watch().snapshot().accepted.clone();
     let light_only = SelectionChange { theme_light: Some(moss.id.clone()), ..SelectionChange::default() };
-    suite.watch().request(Op::Update { base, change: light_only });
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: light_only });
     suite.refresh(&wanted);
     assert_eq!(suite.took(&moss.id), Some(false), "one mode is not the whole choice");
     let base = suite.watch().snapshot().accepted.clone();
-    suite.watch().request(Op::Update { base, change: SelectionChange::pick_theme(&moss) });
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&moss) });
     suite.refresh(&wanted);
     assert_eq!(suite.took(&moss.id), Some(true));
 }

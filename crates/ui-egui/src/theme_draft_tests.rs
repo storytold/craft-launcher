@@ -13,12 +13,12 @@ fn own() -> ThemeDef {
 /// The suite colour each seed shows most plainly.
 fn family_token(seed: Seed) -> ColorToken {
     let path = match seed {
-        Seed::Accent => "accent.solid",
+        Seed::Accent => "accent.indicator",
         Seed::Neutral => "surface.background",
-        Seed::Good => "status.good.fg",
-        Seed::Warn => "status.warn.fg",
-        Seed::Bad => "status.bad.fg",
-        Seed::Info => "status.info.fg",
+        Seed::Good => "status.good.text",
+        Seed::Warn => "status.warn.text",
+        Seed::Bad => "status.bad.text",
+        Seed::Info => "status.info.text",
     };
     ColorToken::from_path(path).unwrap_or_else(|| panic!("{path} is not a suite token"))
 }
@@ -169,7 +169,8 @@ fn how_round_moves_every_part_together() {
 #[test]
 fn square_corners_square_the_buttons_too() {
     for theme in [own(), suite_default_for_the_launcher()] {
-        let round = set_shape(&theme, ShapeValue::ButtonRadius(Some(10.0))).unwrap_or_else(|error| panic!("{error}"));
+        let round = set_shape(&theme, ShapeValue::Radius(Some(RadiusSeed { button: Some(10.0), ..RadiusSeed::default() })))
+            .unwrap_or_else(|error| panic!("{error}"));
         let square = Corners::Square.apply(&round).unwrap_or_else(|error| panic!("{error}"));
         for app in [launcher(), None] {
             let [before, after] =
@@ -187,5 +188,42 @@ fn a_radius_outside_the_sliders_range_reads_inside_it() {
         let theme = set_shape(&own(), ShapeValue::Radius(Some(uniform(radius)))).unwrap_or_else(|error| panic!("{error}"));
         let read = roundness(&theme).unwrap_or_else(|| panic!("{radius}: no roundness"));
         assert!(ROUNDNESS.contains(&read) && read.fract() == 0.0, "{radius} reads as {read}");
+    }
+}
+
+/// The roundness slider reads the control radius the launcher draws, not the one the file states:
+/// an offset on the launcher's own shape (as ThemeCraft can set) is part of it.
+#[test]
+fn roundness_reads_the_radius_as_drawn_with_the_launchers_offset() {
+    let Some(app) = launcher() else { panic!("no launcher id") };
+    let bare = ShapeSeed { radius: None, radius_offset: None, edge: None, knob: None, wells: None };
+    let mut theme = own();
+    theme.shape = Some(ShapeSeed { radius: Some(RadiusSeed { control: Some(6.0), ..RadiusSeed::default() }), ..bare });
+    let stated = roundness(&theme).unwrap_or_else(|| panic!("no roundness"));
+    theme.apps.entry(app.clone()).or_default().shape =
+        Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(4.0), ..RadiusOffset::default() }), ..bare });
+    let drawn = craft_theme::resolve(&theme, standard(Mode::Dark), Some(&app)).tokens.shape.radius.control;
+    let read = roundness(&theme).unwrap_or_else(|| panic!("no roundness"));
+    assert!(read > stated, "the offset did not reach the slider ({stated} to {read})");
+    assert_eq!(read, drawn.round(), "the slider and the launcher disagree");
+}
+
+/// Square radii with an offset on the launcher's own shape are not square corners: the launcher
+/// draws them round, so the roundness slider shows and reads what is drawn.
+#[test]
+fn square_radii_with_the_launchers_offset_are_not_square_corners() {
+    let Some(app) = launcher() else { panic!("no launcher id") };
+    let bare = ShapeSeed { radius: None, radius_offset: None, edge: None, knob: None, wells: None };
+    let mut theme = Corners::Square.apply(&own()).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!((Corners::of(&theme), roundness(&theme)), (Some(Corners::Square), None));
+    theme.apps.entry(app.clone()).or_default().shape =
+        Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(4.0), ..RadiusOffset::default() }), ..bare });
+    assert_ne!(Corners::of(&theme), Some(Corners::Square));
+    assert!(roundness(&theme).is_some_and(|read| read > 0.0), "the slider stays hidden");
+    // An offset that rounds nothing leaves the corners square.
+    for flat in [0.0, -4.0] {
+        theme.apps.entry(app.clone()).or_default().shape =
+            Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(flat), ..RadiusOffset::default() }), ..bare });
+        assert_eq!((Corners::of(&theme), roundness(&theme)), (Some(Corners::Square), None), "offset {flat}");
     }
 }

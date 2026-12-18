@@ -429,7 +429,7 @@ impl Default for Settings {
             card_minimal_by_theme: false,
             card_minimal_before_themes: false,
             language: "auto".to_string(),
-            close_to_tray: true,
+            close_to_tray: false,
             show_on_current_desktop: true,
             hide_from_dock_when_hidden: false,
             check_every: CheckEvery::Hour,
