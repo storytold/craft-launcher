@@ -20,14 +20,11 @@ use super::{Footer, build_line, build_line_width, nightly_job_progress};
 use crate::app::LauncherUi;
 use crate::i18n::{current, fmt, tr_ctx};
 use crate::model::AppEntry;
-use crate::theme::{self, Tokens};
+use crate::theme::Tokens;
 use crate::widgets;
 
-/// The strip along the top of the card, the name's size, and the gap between the name and the
-/// tagline under it: the Classic Apps card's.
+/// The strip along the top of the card: the Classic Apps card's.
 const STRIP_H: f32 = crate::card_parts::CLASSIC_STRIP_H;
-const NAME_SIZE: f32 = 20.0;
-const LINES_GAP: f32 = 4.0;
 
 /// Where a card is drawn: its rectangle, its icon's size, and how far the hover has come in.
 pub(super) struct At {
@@ -72,33 +69,12 @@ impl LauncherUi {
         let icon_rect = Rect::from_min_size(pos2(content.left() + 4.0, strip.bottom() + 16.0), egui::Vec2::splat(icon_size));
         let mut icon = part(ui, "classic-icon", style.icon(icon_rect, lit), egui::Layout::top_down(egui::Align::Min));
         crate::icons::nightly_icon(&mut icon, id, app.name, icon_rect.width());
-        let name_h = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::new(NAME_SIZE, theme::bold())));
-        let tagline_h = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(13.0)));
-        let block = if style.minimal { name_h } else { name_h + LINES_GAP + tagline_h };
-        let beside = Rect::from_min_max(
-            pos2(icon_rect.right() + 14.0, (icon_rect.center().y - block / 2.0).max(icon_rect.top())),
-            pos2(content.right(), icon_rect.bottom().max(icon_rect.top() + block)),
-        );
-        let mut identity = part(ui, "classic-identity", beside, egui::Layout::top_down(egui::Align::Min));
-        identity.spacing_mut().item_spacing.y = LINES_GAP;
-        identity.spacing_mut().interact_size.y = 0.0;
-        identity.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            // An app with no stable release says so where an Apps card names the publisher.
-            let by = if nightly_only { tl!("Nightly only").to_owned() } else { fmt(tl!("By {name}"), &[("name", app.publisher)]) };
-            let badge = if style.minimal { 0.0 } else { widgets::badge_width(ui, &by) + ui.spacing().item_spacing.x };
-            let text = widgets::wordmark_text(ui, app, NAME_SIZE, true);
-            let wide = ui.painter().layout_job(text.clone()).size().x.ceil();
-            let name = vec2(wide.min((ui.available_width() - badge).max(0.0)), name_h);
-            ui.allocate_ui_with_layout(name, row, |ui| ui.add(egui::Label::new(text).selectable(false).truncate()));
-            if !style.minimal {
-                widgets::badge(ui, &by, t.accent_ink);
-            }
+        // An app with no stable release says so where an Apps card names the publisher.
+        let by = if nightly_only { tl!("Nightly only").to_owned() } else { fmt(tl!("By {name}"), &[("name", app.publisher)]) };
+        let top_down = egui::Layout::top_down(egui::Align::Min);
+        let (beside, tagline_h) = crate::card_parts::classic_identity(ui, app, icon_rect, content.right(), &by, true, |ui, rect| {
+            part(ui, "classic-identity", rect, top_down)
         });
-        if !style.minimal {
-            let tagline = tr_ctx(current(), id, app.tagline);
-            identity.add(egui::Label::new(RichText::new(tagline).size(13.0).color(t.muted)).selectable(false).truncate());
-        }
 
         let action_h = if entry.job.is_some() { crate::density::control_h(ui) } else { crate::card_parts::card_action_h(ui) };
         let footer_rect = Rect::from_min_size(content.left_bottom() + vec2(0.0, -16.0 - action_h), vec2(content.width(), action_h));

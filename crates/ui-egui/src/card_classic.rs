@@ -21,14 +21,11 @@ use super::{Place, out_of_reach_tip};
 use crate::app::LauncherUi;
 use crate::i18n::{current, fmt, tr_ctx};
 use crate::model::AppEntry;
-use crate::theme::{self, Tokens};
+use crate::theme::Tokens;
 use crate::widgets;
 
 /// The strip along the top of the card.
 const STRIP_H: f32 = crate::card_parts::CLASSIC_STRIP_H;
-/// The name's size, and the gap between the name and the tagline under it.
-const NAME_SIZE: f32 = 20.0;
-const LINES_GAP: f32 = 4.0;
 
 impl LauncherUi {
     /// The parts of a Classic card inside `rect`. `lit`: how far the hover has come in. `in_colour`:
@@ -75,34 +72,11 @@ impl LauncherUi {
         }
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), egui::Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
-        let name_h = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::new(NAME_SIZE, theme::bold())));
-        let tagline_h = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(13.0)));
-        let block = if style.minimal { name_h } else { name_h + LINES_GAP + tagline_h };
-        let beside = Rect::from_min_max(
-            pos2(icon_rect.right() + 14.0, (icon_rect.center().y - block / 2.0).max(icon_rect.top())),
-            pos2(content.right(), icon_rect.bottom().max(icon_rect.top() + block)),
-        );
-        let mut identity = part(ui, "classic-identity", beside, egui::Layout::top_down(egui::Align::Min));
-        identity.spacing_mut().item_spacing.y = LINES_GAP;
-        identity.spacing_mut().interact_size.y = 0.0;
-        identity.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let by = fmt(tl!("By {name}"), &[("name", app.publisher)]);
-            let badge = if style.minimal { 0.0 } else { widgets::badge_width(ui, &by) + ui.spacing().item_spacing.x };
-            // The name takes the width of its text, so the badge sits against it; it is cut short
-            // only to leave the badge its room.
-            let text = widgets::wordmark_text(ui, app, NAME_SIZE, in_colour);
-            let wide = ui.painter().layout_job(text.clone()).size().x.ceil();
-            let name = vec2(wide.min((ui.available_width() - badge).max(0.0)), name_h);
-            ui.allocate_ui_with_layout(name, row, |ui| ui.add(egui::Label::new(text).selectable(false).truncate()));
-            if !style.minimal {
-                widgets::badge(ui, &by, t.accent_ink);
-            }
+        let by = fmt(tl!("By {name}"), &[("name", app.publisher)]);
+        let top_down = egui::Layout::top_down(egui::Align::Min);
+        let (beside, tagline_h) = crate::card_parts::classic_identity(ui, app, icon_rect, content.right(), &by, in_colour, |ui, rect| {
+            part(ui, "classic-identity", rect, top_down)
         });
-        if !style.minimal {
-            let tagline = tr_ctx(current(), id, app.tagline);
-            identity.add(egui::Label::new(RichText::new(tagline).size(13.0).color(t.muted)).selectable(false).truncate());
-        }
 
         let transfer = entry.job.is_some() || entry.paused.is_some();
         let action_h = if transfer { crate::density::control_h(ui) } else { crate::card_parts::card_action_h(ui) };
