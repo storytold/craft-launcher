@@ -219,10 +219,13 @@ impl Settings {
     }
 
     /// Shows library theme `id` of the person's own, saved with `layout`. When the theme showing
-    /// before was a built-in, the layout an older launcher saved for that built-in goes with the
-    /// new theme: the built-in is its own again.
-    pub fn show_saved_theme(&mut self, id: &str, layout: ThemeLayout) {
-        if self.built_in_theme_layout().is_some() {
+    /// before was a built-in and the new theme is `lasting`, the layout an older launcher saved
+    /// for that built-in goes with the new theme: the built-in is its own again.
+    ///
+    /// A theme that does not last (the library is in memory, or another app deleted the theme
+    /// already) leaves the built-in its saved layout, which would be lost with the theme.
+    pub fn show_saved_theme(&mut self, id: &str, layout: ThemeLayout, lasting: bool) {
+        if lasting && self.built_in_theme_layout().is_some() {
             self.theme_layouts.remove(&self.layout_key());
         }
         self.own_theme = Some(id.to_owned());
@@ -358,7 +361,7 @@ mod tests {
         pick(&mut s, ThemeSource::Legacy);
         assert_eq!(ThemeLayout::of(&s), ThemeLayout { spacing_pct: 140, ..ThemeLayout::CLASSIC });
         // A theme of the person's own saved with another spacing keeps it, and the others keep theirs.
-        s.show_saved_theme("user.mine", ThemeLayout { spacing_pct: 60, ..ThemeLayout::MODERN });
+        s.show_saved_theme("user.mine", ThemeLayout { spacing_pct: 60, ..ThemeLayout::MODERN }, true);
         s.sync_theme_layout();
         assert_eq!(s.spacing_pct, 60);
         assert_eq!(s.theme_layout_of(ThemeSource::ArtCraft, None).spacing_pct, 140, "a theme not showing is read without choosing it");
@@ -416,7 +419,12 @@ mod tests {
         let mut s = on(ThemeSource::Legacy);
         s.theme_layouts.insert("legacy".to_owned(), ThemeLayout { card_gap_pct: 30, ..ThemeLayout::CLASSIC });
         let saved = ThemeLayout { card_gap_pct: 30, card_minimal: true, logo: LogoStyle::Mark, ..ThemeLayout::CLASSIC };
-        s.show_saved_theme("user.mine", saved);
+        // A theme that will not last takes nothing from the built-in it was saved from.
+        let mut web = s.clone();
+        web.show_saved_theme("user.mine", saved, false);
+        pick(&mut web, ThemeSource::Legacy);
+        assert_eq!(ThemeLayout::of(&web).card_gap_pct, 30, "the built-in's saved layout went with a theme that does not last");
+        s.show_saved_theme("user.mine", saved, true);
         s.sync_theme_layout();
         assert_eq!(ThemeLayout::of(&s), saved);
         pick(&mut s, ThemeSource::Legacy);

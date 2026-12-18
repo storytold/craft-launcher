@@ -114,9 +114,11 @@ impl LauncherUi {
         self.own_theme_shown().is_none() && self.settings.theme_layout_is_overridden()
     }
 
-    /// Drops the unsaved cards and logo of a theme that was deleted.
-    pub(crate) fn forget_theme_layout_draft(&mut self) {
-        self.theme_build.layout = None;
+    /// The unsaved cards and logo once the theme shown was deleted: `kept` for a colour draft
+    /// that outlives it, else none. `kept` is a draft even where it matches the settings, which
+    /// are the deleted theme's until the next theme's are applied.
+    pub(crate) fn keep_theme_layout_draft(&mut self, kept: Option<ThemeLayout>) {
+        self.theme_build.layout = kept;
     }
 
     /// Drops every unsaved change: the theme shows as saved.
@@ -141,6 +143,11 @@ impl LauncherUi {
     /// frame ([`Self::apply_saved_theme`]).
     pub(crate) fn save_theme(&mut self, shown: &ThemeDef, as_new: bool) -> Result<(), String> {
         if as_new {
+            // Save as new needs a change. One can go while the question is open: the theme
+            // shown is deleted in another app, and its draft with it.
+            if !self.theme_has_unsaved_changes() {
+                return Err(tl!("There is nothing to save.").to_owned());
+            }
             return self.save_theme_as_new(shown);
         }
         if !self.theme_can_save() {
@@ -179,12 +186,10 @@ impl LauncherUi {
         } else {
             base
         };
-        self.suite.set_draft(Some(theme));
-        let sent = self.submit_theme();
-        if sent.is_err() {
-            self.suite.set_draft(before);
-        }
-        sent
+        let layout = self.theme_layout_shown();
+        self.suite.save_as(theme, Scope::Launcher)?;
+        self.theme_build.submitted = Some(layout);
+        Ok(())
     }
 
     /// Chooses `pick` on the Theme page. With unsaved changes it asks first.
@@ -256,7 +261,11 @@ impl LauncherUi {
                 // Even a change back to the previous settings is now an unsaved edit.
                 let current = self.theme_layout_shown();
                 let submitted = self.theme_build.submitted.take().unwrap_or(current);
-                self.settings.show_saved_theme(id.as_str(), submitted);
+                // The built-in's older layout goes with the new theme only where that theme
+                // lasts: an in-memory library loses it on a reload, and another app may have
+                // deleted it before this answer was read.
+                let lasting = self.suite.keeps_themes() && self.suite.in_library(&id);
+                self.settings.show_saved_theme(id.as_str(), submitted, lasting);
                 self.draft_theme_layout(current);
                 // A change made while the save was on its way, of cards, logo or colours, is in
                 // no saved theme: the theme asked for would drop it, so this one stays shown.

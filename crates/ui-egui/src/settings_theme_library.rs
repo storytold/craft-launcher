@@ -68,13 +68,19 @@ impl LauncherUi {
     }
 
     fn stop_showing_theme(&mut self, id: &ThemeId) {
+        let shown = self.settings.own_theme.as_deref() == Some(id.as_str()) && self.settings.theme_source == ThemeSource::Mine;
+        // A colour draft still here is of another theme (a copy a failed Save as new left). The
+        // cards and logo it shows are that draft's to save, whether changed or as the deleted
+        // theme had them saved: read before that theme's are forgotten.
+        let kept = (shown && self.suite.draft().is_some()).then(|| self.theme_layout_shown());
         self.settings.forget_theme_layout(id.as_str());
         self.settings.installed_themes.remove(id.as_str());
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
-            if self.settings.theme_source == ThemeSource::Mine {
-                // Its unsaved cards and logo go with it: they are not the suite theme's.
-                self.forget_theme_layout_draft();
+            if shown {
+                // With no draft, its unsaved cards and logo go with it: they are not the suite
+                // theme's.
+                self.keep_theme_layout_draft(kept);
                 self.settings.theme_source = ThemeSource::Suite;
             }
         }

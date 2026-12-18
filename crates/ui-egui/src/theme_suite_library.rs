@@ -136,6 +136,20 @@ impl SuiteTheme {
         Ok(())
     }
 
+    /// Saves `copy` in place of the draft, as [`Self::save`] does. Refused, the draft is back as
+    /// it was, with the stamp its edit started from: a later save still replaces only the file
+    /// that draft was made from, not one another app has written since.
+    pub fn save_as(&mut self, copy: ThemeDef, scope: Scope) -> Result<(), String> {
+        let before = (self.draft.clone(), self.replaces.clone(), self.held.clone());
+        self.set_draft(Some(copy));
+        let sent = self.save(scope);
+        if sent.is_err() {
+            (self.draft, self.replaces, self.held) = before;
+            self.draft_revision += 1;
+        }
+        sent
+    }
+
     /// Takes the answer to the save in flight, if it has arrived.
     pub(super) fn settle_save(&mut self) {
         let Some(Saving { scope, draft_revision, how }) = self.saving.clone() else { return };
@@ -245,6 +259,7 @@ impl SuiteTheme {
     /// it. False until the library has been listed (the snapshot at open lists none), while it
     /// cannot be listed, and for a theme whose file is there but cannot be used. The store
     /// reports a missing file of the theme the launcher shows as a problem too: that one is gone.
+    /// The generation is the snapshot's own, so a listing published since is not taken for it.
     pub fn has_gone(&self, id: &ThemeId) -> bool {
         let snapshot = self.client.snapshot();
         let unsure = |problem: &Problem| match problem {
@@ -252,7 +267,7 @@ impl SuiteTheme {
             Problem::Theme { stem, error } => stem == id.as_str() && !matches!(error, StoreError::NotFound(_)),
             _ => false,
         };
-        self.client.watch().generation() > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)
+        snapshot.generation > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)
     }
 
     /// The stamp of library theme `id`'s file.

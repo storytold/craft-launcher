@@ -252,6 +252,34 @@ fn a_save_never_replaces_another_apps_later_change() {
     assert!(suite.draft().is_some(), "the refused draft was lost");
 }
 
+/// A copy the suite refuses to take leaves the draft it was made from as it was. Saved next, that
+/// draft still does not replace a change another app made after it started.
+#[test]
+fn a_refused_copy_leaves_the_draft_the_stamp_it_started_from() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    let write = |theme: &ThemeDef| format::to_file(theme).and_then(|file| format::write(&file)).unwrap_or_else(|error| panic!("{error}"));
+    let Some(fern) = crate::theme_draft::copy_named(&moss, "Fern") else { panic!("no id for the copy") };
+    suite.watch().request(Op::Import { bytes: write(&fern).into_bytes().into(), as_copy: true });
+    suite.refresh(&wanted);
+    suite.set_draft(Some(ThemeDef { name: "Mine".into(), ..moss.clone() }));
+    let entry = |suite: &SuiteTheme, name: &str| suite.watch().snapshot().index.iter().find(|entry| entry.name == name).cloned();
+    let (Some(ours), Some(other)) = (entry(&suite, "Moss"), entry(&suite, "Fern")) else { panic!("not in the library") };
+    let theirs = ThemeDef { name: "Theirs".into(), ..moss.clone() };
+    suite.watch().request(Op::Save { id: moss.id.clone(), bytes: write(&theirs).into_bytes().into(), expected: ours.stamp });
+    suite.refresh(&wanted);
+    // A delete on its way refuses the copy at once.
+    assert_eq!(suite.delete(&other.id), Ok(()), "sent");
+    let Some(copy) = crate::theme_draft::copy_named(&moss, "Mine copy") else { panic!("no id for the copy") };
+    assert!(suite.save_as(copy, Scope::Launcher).is_err());
+    assert_eq!(suite.draft().map(|draft| (&draft.id, draft.name.as_str())), Some((&moss.id, "Mine")), "the draft is not as it was");
+    settle_library(&mut suite, &wanted);
+    assert_eq!(suite.save(Scope::Launcher), Ok(()), "sent");
+    suite.refresh(&wanted);
+    assert!(matches!(suite.notice(), Some(Err(_))), "{:?}", suite.notice());
+    assert!(entry(&suite, "Theirs").is_some(), "the other app's change was saved over");
+}
+
 /// Another app saves over a theme the launcher has just added, before the launcher hears that its
 /// own save is done. The launcher's next save of the draft goes in as another theme, not over that
 /// change.

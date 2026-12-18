@@ -9388,6 +9388,18 @@ fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
     names.remove(0)
 }
 
+/// A launcher whose theme library is in memory, as the web build's is, loses a saved theme on a
+/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists them.
+#[test]
+fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label("Themes saved here are not kept. They last until the launcher is closed or reloaded.").is_some());
+    assert!(h.query_by_label("Themes you save from the editor. Every Craft app lists them.").is_none());
+}
+
 /// The save bar's buttons on the Customize page, in the order drawn. None of them is there while
 /// the bar is not.
 fn save_bar_buttons(h: &Harness<'_, Option<LauncherUi>>) -> Vec<&'static str> {
