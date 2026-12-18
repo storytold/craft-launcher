@@ -42,9 +42,16 @@ pub struct AppEntry {
     /// `None` where it gives none (the web build), and then [`Self::has_download`] decides. Only
     /// read while a copy is installed.
     pub installable: Option<bool>,
+    /// See [`Event::Running`](artcraft_launcher_core::protocol::Event::Running) and [`Self::can_quit`].
+    pub running: bool,
 }
 
 impl AppEntry {
+    /// Whether to offer Quit: the installed copy is running.
+    pub fn can_quit(&self) -> bool {
+        self.installed.is_some() && self.running
+    }
+
     pub fn transfer_state(&self) -> TransferState {
         match self.job {
             Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing | JobPhase::Moving) => TransferState::Installing,
@@ -78,6 +85,7 @@ impl AppEntry {
             interrupted: false,
             ready: false,
             installable: None,
+            running: false,
         }
     }
 

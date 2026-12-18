@@ -56,6 +56,19 @@
 	Discard download	Odbaci preuzimanje
 	Release notes	Bilješke o izdanju
 	Show in Finder	Prikaži u Finderu
+	Quit {name}	Zatvori {name}
+	Quit {name}?	Zatvoriti {name}?
+	Unsaved work in {name} may be lost.	Nesačuvani rad u {name} može biti izgubljen.
+	Quit	Zatvori
+	{name} has quit	{name} je zatvoren
+	{name} isn't running	{name} nije pokrenut
+	Couldn't quit {name}: {error}	Nije moguće zatvoriti {name}: {error}
+	{name} is running	{name} je pokrenut
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} se ne može ažurirati dok je pokrenut. Zatvoriti ga i sada ažurirati? Nesačuvani rad u {name} može biti izgubljen.
+	{name} is still running	{name} je još uvijek pokrenut
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} je zamoljen da se zatvori, ali je još uvijek pokrenut. Možda čeka da sačuvate svoj rad, ili pozadinski proces aplikacije {name} ne može biti upitan. Ipak ga zatvoriti? Nesačuvani rad u {name} bit će izgubljen.
+	Quit anyway	Ipak zatvori
+	Quit and update	Zatvori i ažuriraj
 	Show in Explorer	Prikaži u Exploreru
 	Show in Files	Prikaži u Datotekama
 	Reinstall	Ponovo instaliraj

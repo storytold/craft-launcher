@@ -74,6 +74,19 @@
 	Discard download	Usuń pobrane
 	Release notes	Informacje o wydaniu
 	Show in Finder	Pokaż w Finderze
+	Quit {name}	Zamknij {name}
+	Quit {name}?	Zamknąć {name}?
+	Unsaved work in {name} may be lost.	Niezapisana praca w {name} może zostać utracona.
+	Quit	Zamknij
+	{name} has quit	{name} został zamknięty
+	{name} isn't running	{name} nie jest uruchomiony
+	Couldn't quit {name}: {error}	Nie udało się zamknąć {name}: {error}
+	{name} is running	{name} jest uruchomiony
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	Nie można zaktualizować {name}, gdy jest uruchomiony. Zamknąć i zaktualizować teraz? Niezapisana praca w {name} może zostać utracona.
+	{name} is still running	{name} nadal działa
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} został poproszony o zamknięcie, ale nadal działa. Może czeka, aż zapiszesz pracę, albo procesu {name} w tle nie da się poprosić. Zamknąć mimo to? Niezapisana praca w {name} zostanie utracona.
+	Quit anyway	Zamknij mimo to
+	Quit and update	Zamknij i zaktualizuj
 	Show in Explorer	Pokaż w Eksploratorze plików
 	Show in Files	Pokaż w menedżerze plików
 	Reinstall	Przeinstaluj
