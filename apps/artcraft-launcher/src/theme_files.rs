@@ -46,7 +46,7 @@ fn read_limited(source: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     source.take(THEME_FILE_MAX as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() > THEME_FILE_MAX {
-        return Err("that file is too large to be a theme".into());
+        return Err(artcraft_launcher_ui_egui::i18n::t("That file is too large to be a theme.").to_owned());
     }
     Ok(bytes)
 }
