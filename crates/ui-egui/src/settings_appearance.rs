@@ -1,8 +1,8 @@
 //! Settings > Appearance, in three pages (`settings_nav`): Theme (mode, palette and logo, then the
 //! ThemeCraft editor and the user's saved themes, one column that scrolls), Layout (density,
-//! spacing, text size, icon size, grouping the apps not installed) and App icons (the custom app
-//! icons). The live preview is beside Theme and Layout (`settings_theme_preview`);
-//! App icons has a card of its own.
+//! spacing, text size, icon size, card height, gap and hover, grouping the apps not installed) and
+//! App icons (the custom app icons). The live preview is beside all three
+//! (`settings_theme_preview`); App icons has a note card of its own above it.
 //!
 //! Invariant: every value is written live to `settings`, so the preview and the window behind
 //! follow each click.
@@ -216,6 +216,18 @@ impl LauncherUi {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
                 widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, 3); 3]);
             });
+            self.card_height_row(ui);
+            setting_row(ui, tl!("Card gap"), tl!("Room between cards in Apps and Nightly. At 0% the cards share their edges."), |ui, label| {
+                let pct = &mut self.settings.card_gap_pct;
+                ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
+                crate::slider::slider(ui, pct, crate::card_style::GAP, 10.0, CONTROL_W - SPACING_VALUE_W, label);
+            });
+            switch_row(
+                ui,
+                &mut self.settings.card_colour_hover,
+                tl!("Color on hover"),
+                tl!("A card under the pointer takes its app's color in Apps and Nightly."),
+            );
             switch_row(
                 ui,
                 &mut self.settings.group_not_installed,
@@ -226,6 +238,26 @@ impl LauncherUi {
         if self.settings.text_scale_pct != previous_scale {
             self.apply_text_scale(ui.ctx());
         }
+    }
+
+    /// Card height: one slider with three fixed points, marked under the track (`card_style`).
+    /// The helper names the shape at each of them.
+    fn card_height_row(&mut self, ui: &mut Ui) {
+        use crate::card_style::{SHAPE, SQUARE};
+        let (first, last) = (*SHAPE.start(), *SHAPE.end());
+        let helper = match self.settings.card_shape_pct {
+            pct if pct == first => tl!("Cards have their original shape. Drag to make them taller in Apps and Nightly."),
+            SQUARE => tl!("Square cards (1:1). They stay square at any window size."),
+            pct if pct >= last => tl!("Cards are as tall for their width as the original is wide for its height."),
+            pct if pct < SQUARE => tl!("Between the original shape and square."),
+            _ => tl!("Taller than square."),
+        };
+        setting_row(ui, tl!("Card height"), helper, |ui, label| {
+            let pct = &mut self.settings.card_shape_pct;
+            ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
+            let slider = crate::slider::slider(ui, pct, SHAPE, 5.0, CONTROL_W - SPACING_VALUE_W, label);
+            crate::slider::paint_marks(ui, &slider, f64::from(first)..=f64::from(last), [first, SQUARE, last].map(f64::from));
+        });
     }
 
     /// Puts each custom icon on its app's shortcuts once, while "Update app shortcuts" is on. An
@@ -283,8 +315,7 @@ impl LauncherUi {
         done
     }
 
-    /// The card beside App icons: which apps take a custom icon. The live preview is about the
-    /// theme and the sizes, so it stays with Theme and Layout.
+    /// The card beside App icons, above the live preview: which apps take a custom icon.
     pub(crate) fn settings_app_icons_card(&mut self, ui: &mut Ui) {
         context_card(ui, tl!("Custom app icons"), 0.0, |ui| {
             note(ui, tl!("ArtCraft apps only · Community apps keep their own icons"));

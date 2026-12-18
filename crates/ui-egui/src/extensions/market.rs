@@ -5,7 +5,7 @@
 //! toolbar, so the page draws it; `featured` chooses its listings.
 //!
 //! A rail's card is the house catalogue card under a cover: its columns come from
-//! `CatalogLayout::columns`, its height from `card_parts::card_row_height` and the places of its
+//! `CatalogLayout::columns`, its height from `card_parts::card_own_height` and the places of its
 //! parts from `card_parts::CardGeometry`, as the Apps and Nightly cards' do. The View button's
 //! Small, Medium and Large mean the same here as there.
 //!
@@ -260,7 +260,7 @@ fn card(
     detail: &mut Option<(String, String)>,
 ) {
     let cover_h = (width / 1.6).round();
-    let body_h = crate::card_parts::card_row_height(ui, size);
+    let body_h = crate::card_parts::card_own_height(ui, size);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, cover_h + body_h), egui::Sense::click());
     // The name the card shows comes first.
     let full = format!("{} · {}", item.name, tl!("View details"));

@@ -25,6 +25,7 @@ pub mod brand;
 mod buttons;
 mod card_order;
 mod card_parts;
+pub mod card_style;
 mod catalog_layout;
 mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]

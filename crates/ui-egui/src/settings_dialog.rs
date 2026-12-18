@@ -270,11 +270,13 @@ impl LauncherUi {
     fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         use Category::*;
         if self.settings_category == Appearance {
+            // App icons has its own note first, then the same live preview as Theme and Layout:
+            // its sample card shows a custom icon at the size and shape the cards have.
             if self.settings_page == SubPage::AppIcons {
                 self.settings_app_icons_card(ui);
-            } else {
-                self.settings_appearance_cards(ui);
+                ui.add_space(crate::density::block_gap(ui));
             }
+            self.settings_appearance_cards(ui);
             return;
         }
         if self.settings_category == Agents {
