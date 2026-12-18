@@ -150,13 +150,19 @@ impl CardStyle {
         if !self.colour_hover || lit <= 0.0 {
             return Vec::new();
         }
-        let inside = rect.shrink(HAIRLINE);
-        let corner = crate::theme_shape::corner((t.shape.panel - HAIRLINE).max(0.0), inside);
-        // The rule keeps to the flat of the top edge, clear of a theme's round corners.
-        let flat = inside.shrink2(vec2(f32::from(corner.nw), 0.0));
-        let rule = Rect::from_min_size(flat.min, vec2(flat.width() * lit, RULE_H));
-        vec![egui::Shape::rect_filled(inside, corner, crate::theme::tint(colour, WASH * lit)), egui::Shape::rect_filled(rule, 0.0, colour)]
+        accent_shapes(t, rect, colour, lit, lit)
     }
+}
+
+/// A box at `rect` marked in `colour`, as a card under the pointer is: a faint wash (`wash` times
+/// the hover's own) and a rule along the top edge, `rule` of its length from the left.
+pub fn accent_shapes(t: &Tokens, rect: Rect, colour: Color32, wash: f32, rule: f32) -> Vec<egui::Shape> {
+    let inside = rect.shrink(HAIRLINE);
+    let corner = crate::theme_shape::corner((t.shape.panel - HAIRLINE).max(0.0), inside);
+    // The rule keeps to the flat of the top edge, clear of a theme's round corners.
+    let flat = inside.shrink2(vec2(f32::from(corner.nw), 0.0));
+    let rule = Rect::from_min_size(flat.min, vec2(flat.width() * rule.clamp(0.0, 1.0), RULE_H));
+    vec![egui::Shape::rect_filled(inside, corner, crate::theme::tint(colour, WASH * wash)), egui::Shape::rect_filled(rule, 0.0, colour)]
 }
 
 fn id() -> egui::Id {

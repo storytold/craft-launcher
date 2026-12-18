@@ -214,15 +214,24 @@ pub(crate) fn note(ui: &mut Ui, text: &str) {
 /// A card in the context column beside a Settings page, under its title. No gap follows it: after
 /// the column's last card, one made the column scroll with nothing more to show.
 pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
+    context_card_under(ui, title, height, body);
+}
+
+/// [`context_card`], for a caller that marks the card: where it is, and a place over its fill
+/// and under its title and body, to paint into.
+pub(crate) fn context_card_under(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) -> (egui::Rect, egui::layers::ShapeIdx) {
     let t = Tokens::get(ui.ctx());
     let card = crate::boxes::context(&t).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
+        let under = ui.painter().add(egui::Shape::Noop);
         ui.set_min_height((height - 38.0).max(0.0));
         ui.set_width(ui.available_width());
         ui.label(widgets::heading(title, crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         body(ui);
+        under
     });
     crate::boxes::bevel(ui, card.response.rect);
+    (card.response.rect, card.inner)
 }
 
 impl LauncherUi {

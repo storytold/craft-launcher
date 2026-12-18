@@ -8754,6 +8754,9 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
     let (before, source) = (accent(&h), h.state().as_ref().unwrap().settings.theme_source);
     assert_eq!(save_bar_buttons(&h), [""; 0], "no save bar before an edit");
+    // The side menu's Customize row says when changes wait there.
+    let waiting = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::Button, "Customize").accesskit_node().description();
+    assert_eq!(waiting(&h), None);
     assert!(h.query_by_label("No changes").is_none() && h.query_by_label("Unsaved changes").is_none());
     h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
     h.run_steps(4);
@@ -8769,6 +8772,7 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     // The bar is in the column beside the page, under the preview, so it does not scroll away.
     let (discard, preview) = (h.get_by_role_and_label(Role::Button, "Discard").rect(), h.get_by_label("Live preview").rect());
     let field = h.get_by_role_and_label(Role::TextInput, "Accent").rect();
+    assert_eq!(waiting(&h).as_deref(), Some("Unsaved changes"), "the menu does not say that changes wait on Customize");
     assert!(discard.left() > field.right() && discard.top() > preview.bottom(), "the save bar is not under the Live preview: {discard:?}");
     assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
     // The first edit adds the Name row above the colours; the field keeps the keyboard.
@@ -8796,6 +8800,7 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     assert_eq!(accent(&h), before, "Discard shows the theme as it was");
     assert!(h.query_by_label("Unsaved changes").is_none());
     assert_eq!(save_bar_buttons(&h), [""; 0], "the bar goes with the draft");
+    assert_eq!(waiting(&h), None, "the menu's mark goes with the draft");
 }
 
 /// Every Settings page has the same shell, so the side menu stays where it is from page to page,
