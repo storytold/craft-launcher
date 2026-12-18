@@ -74,7 +74,9 @@ pub struct CardStyle {
     /// publisher or version line (the Compact cards switch; Jeremy, 18/12/2026, from a request
     /// for a view "where you only see the logos, buttons and app name"). The table and the
     /// details page still give the rest. It is its own switch, not Density's Compact: Compact
-    /// keeps every text and only tightens the room around it.
+    /// keeps every text and only tightens the room around it. A Classic card keeps its top strip,
+    /// with the version or build and the repository link: the strip is what makes the card
+    /// Classic, and the switch's help says so while the style is Classic.
     pub minimal: bool,
 }
 

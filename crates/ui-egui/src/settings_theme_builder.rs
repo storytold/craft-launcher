@@ -157,12 +157,14 @@ impl LauncherUi {
                 tl!("Color on hover"),
                 tl!("A card under the pointer takes its app's color in Apps and Nightly."),
             );
-            switch_row(
-                ui,
-                &mut layout.card_minimal,
-                tl!("Compact cards"),
-                tl!("Cards in Apps and Nightly show only the icon, the name and the buttons."),
-            );
+            // A Classic card's strip is that style's own part, so a Compact card keeps it, and the
+            // switch says so while the style is Classic.
+            let compact_help = if layout.card_look == crate::card_style::CardLook::Classic {
+                tl!("Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.")
+            } else {
+                tl!("Cards in Apps and Nightly show only the icon, the name and the buttons.")
+            };
+            switch_row(ui, &mut layout.card_minimal, tl!("Compact cards"), compact_help);
         });
         self.draft_theme_layout(layout);
     }

@@ -3796,6 +3796,24 @@ mod polish_tests {
         assert!(open.right() <= menu.left(), "Open keeps clear of the menu: {open:?} {menu:?}");
     }
 
+    /// Compact cards on a Classic Nightly card, as on Apps: the strip stays, with its link above
+    /// the icon, and the tagline goes.
+    #[test]
+    fn a_compact_classic_nightly_card_keeps_its_strip_and_drops_the_tagline() {
+        use crate::card_style::CardLook;
+        let mut harness = page(1180.0, ThemeChoice::Dark, current(), Rc::default());
+        harness.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+        harness.run_steps(5);
+        let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").map_or("", |app| app.tagline);
+        assert!(harness.query_all_by_label(tagline).count() > 0, "a Classic card shows its tagline");
+        harness.state_mut().as_mut().unwrap().settings.card_minimal = true;
+        harness.run_steps(5);
+        assert_eq!(harness.query_all_by_label(tagline).count(), 0, "a Compact card does not");
+        let link = harness.get_by_role_and_label(egui::accesskit::Role::Link, "GitHub: PhotoCraft").rect();
+        let icon = harness.get_by_label_contains("PhotoCraft · Developer Build icon").rect();
+        assert!(link.bottom() <= icon.top(), "the strip is still above the icon: {link:?} {icon:?}");
+    }
+
     /// Update all, joined to refresh as on Apps, starts one install per installed copy with a
     /// newer build, each bound to the build its card shows. A copy that is current offers none.
     #[test]
