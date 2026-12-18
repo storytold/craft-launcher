@@ -142,6 +142,12 @@ pub struct Settings {
     /// The library theme the launcher shows on its own (`ThemeSource::Mine`): one saved from the
     /// Theme page's editor with Use in launcher. Its id in the suite library.
     pub own_theme: Option<String>,
+    /// The card layout and logo of each theme that does not have its theme's built-in ones, by
+    /// theme (`theme_layout`). The four settings above hold those of the theme that is showing.
+    pub theme_layouts: BTreeMap<String, crate::theme_layout::ThemeLayout>,
+    /// The theme the card layout and logo above belong to. `None` in settings saved before
+    /// themes carried them.
+    pub layout_theme: Option<String>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -402,6 +408,8 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             theme_source: crate::theme_suite::ThemeSource::Suite,
             own_theme: None,
+            theme_layouts: BTreeMap::new(),
+            layout_theme: None,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,

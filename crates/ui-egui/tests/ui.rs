@@ -9153,3 +9153,38 @@ fn the_layout_page_offers_the_card_options() {
     h.run_steps(4);
     assert!(parts_top(&h) > tall, "the second card moved away with Card gap");
 }
+
+/// A theme chosen brings its card layout, and Restore defaults on the Layout page puts the three
+/// card options back to that theme's own.
+#[test]
+fn restore_defaults_puts_the_card_options_back_to_the_themes_own() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Layout");
+    let layout = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    let restore = |h: &mut Harness<'_, Option<LauncherUi>>| {
+        h.get_by_label("Restore defaults · Card layout").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_label("Restore defaults · Card layout").click();
+        h.run_steps(4);
+    };
+    let own = layout(&h);
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    (settings.card_shape_pct, settings.card_gap_pct, settings.card_colour_hover) = (50, 0, true);
+    h.run_steps(4);
+    restore(&mut h);
+    assert_eq!(layout(&h), own);
+
+    // Another theme has other cards, and Restore defaults goes back to those.
+    h.state_mut().as_mut().unwrap().settings.theme_source = ThemeSource::Legacy;
+    h.run_steps(4);
+    let classic = layout(&h);
+    assert_ne!(classic, own, "the theme brought its own card layout");
+    h.state_mut().as_mut().unwrap().settings.card_gap_pct = 150;
+    h.run_steps(4);
+    restore(&mut h);
+    assert_eq!(layout(&h), classic);
+}

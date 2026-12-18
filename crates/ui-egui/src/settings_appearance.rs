@@ -228,6 +228,7 @@ impl LauncherUi {
                 tl!("Color on hover"),
                 tl!("A card under the pointer takes its app's color in Apps and Nightly."),
             );
+            self.card_restore_row(ui);
             switch_row(
                 ui,
                 &mut self.settings.group_not_installed,
@@ -257,6 +258,31 @@ impl LauncherUi {
             ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
             let slider = crate::slider::slider(ui, pct, SHAPE, 5.0, CONTROL_W - SPACING_VALUE_W, label);
             crate::slider::paint_marks(ui, &slider, f64::from(first)..=f64::from(last), [first, SQUARE, last].map(f64::from));
+        });
+    }
+
+    /// Restore defaults for the three card options: back to those of the theme that is showing
+    /// (`theme_layout`). The button waits, disabled, until one of them differs.
+    fn card_restore_row(&mut self, ui: &mut Ui) {
+        let helper = tl!(
+            "Each theme keeps its own card height, card gap, color on hover and logo. This puts the three card options back to this theme's own."
+        );
+        setting_row(ui, tl!("Card layout"), helper, |ui, _| {
+            let changed = !self.settings.card_layout_is_default();
+            let button = ui
+                .add_enabled_ui(changed, |ui| {
+                    widgets::labelled_button(
+                        ui,
+                        tl!("Restore defaults"),
+                        &format!("{} · {}", tl!("Restore defaults"), tl!("Card layout")),
+                        Kind::Secondary,
+                        0.0,
+                    )
+                })
+                .inner;
+            if button.clicked() {
+                self.settings.restore_card_layout();
+            }
         });
     }
 
