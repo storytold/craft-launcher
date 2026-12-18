@@ -351,7 +351,7 @@ impl SuiteTheme {
             return Err(t("That file is too large to be a theme."));
         }
         self.ready_for_change()?;
-        let request = self.client.watch().request(Op::Import { bytes: Arc::from(bytes), as_copy: true });
+        let request = self.client.watch().request(Op::Import { bytes: Arc::from(bytes), as_copy: true, show_in_apps: true });
         self.library.pending = Some(Pending::Add(request));
         self.library.notice = None;
         Ok(())
@@ -480,7 +480,7 @@ impl SuiteTheme {
                 self.library.deleted = Some(id.clone());
                 Ok(LibraryDone::Deleted(id))
             }
-            (Pending::Add(_), Ok(OpOutput::Imported(id))) => {
+            (Pending::Add(_), Ok(OpOutput::Imported { id, .. })) => {
                 self.library.added = Some(id.clone());
                 Ok(LibraryDone::Added(id.clone()))
             }
