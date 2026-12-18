@@ -1785,14 +1785,8 @@ impl LauncherUi {
                                             ui.label(fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
                                         });
                                     }
-                                    row.col(|ui| {
-                                        // An app not installed shows its download size here.
-                                        if status.is_installed() {
-                                            self.table_version_cell(ui, &entry, &status, &t);
-                                        } else if let Some((size, tip)) = self.card_size(&entry, &status) {
-                                            ui.small(size).on_hover_text(tip);
-                                        }
-                                    });
+                                    // An app not installed shows its latest version; Install shows the download size on hover.
+                                    row.col(|ui| self.table_version_cell(ui, &entry, &status, &t));
                                     row.col(|ui| {
                                         ui.spacing_mut().item_spacing.x = 8.0;
                                         if regular {
