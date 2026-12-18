@@ -146,8 +146,21 @@ pub(crate) fn fitted_scroll<R>(
         page_start(ui);
         // Before the content: a list that fills the column must not grow into the spare room.
         let taken = SpareTaken { points: (ui.clip_rect().height() - height).max(0.0), frame: ui.ctx().cumulative_frame_nr() };
-        ui.data_mut(|d| d.insert_temp(spare_taken_id(), taken));
-        add_contents(ui)
+        let outer = ui.data_mut(|d| {
+            let outer = d.get_temp::<SpareTaken>(spare_taken_id());
+            d.insert_temp(spare_taken_id(), taken);
+            outer
+        });
+        let inner = add_contents(ui);
+        // Put back what an enclosing column noted, or nothing: what is drawn after this column
+        // is not in it, and must not read its spare room.
+        ui.data_mut(|d| match outer {
+            Some(outer) => {
+                d.insert_temp(spare_taken_id(), outer);
+            }
+            None => d.remove::<SpareTaken>(spare_taken_id()),
+        });
+        inner
     });
     ui.data_mut(|d| d.insert_temp(id, out.content_size.y));
     out
@@ -210,6 +223,11 @@ pub(crate) fn scroll_hiding_small_bar<R>(
 /// scroll to it, so a control under the view's edge took focus unseen, and with the bar hidden
 /// nothing showed there was more. It acts once, when focus changes, so the wheel is free to move
 /// the column away from a focused control. `id` keeps the focus of the frame before.
+///
+/// A list that scrolls inside a page calls this before the page does. The list moves the control
+/// into its own view, so the page scrolls to where the control lands ([`Landing`]), not to where
+/// it was drawn this frame: that place can be past the end of the list's view, and the page then
+/// scrolled further than the control needed.
 fn follow_focus(ui: &Ui, id: egui::Id) {
     let focused = ui.memory(|m| m.focused());
     let before = ui.data(|d| d.get_temp::<Option<egui::Id>>(id)).flatten();
@@ -222,8 +240,39 @@ fn follow_focus(ui: &Ui, id: egui::Id) {
     };
     // Only a control of this column: one in another column, or in a popup over it, is not ours.
     if control.layer_id == ui.layer_id() && ui.min_rect().intersects(control.rect) {
-        ui.scroll_to_rect(control.rect, None);
+        let frame = ui.ctx().cumulative_frame_nr();
+        let landed = ui.data(|d| d.get_temp::<Landing>(landing_id())).filter(|landing| landing.frame == frame && landing.control == control.id);
+        let rect = landed.map_or(control.rect, |landing| landing.rect);
+        ui.scroll_to_rect(rect, None);
+        let landing = Landing { control: control.id, rect: moved_into(rect, ui.clip_rect()), frame };
+        ui.data_mut(|d| d.insert_temp(landing_id(), landing));
     }
+}
+
+/// Where the control that has just taken focus will be once the column drawn last has scrolled
+/// to it, and the frame. The column around that one scrolls to this place ([`follow_focus`]).
+#[derive(Clone, Copy)]
+struct Landing {
+    control: egui::Id,
+    rect: egui::Rect,
+    frame: u64,
+}
+
+fn landing_id() -> egui::Id {
+    egui::Id::unique("scroll-focus-landing")
+}
+
+/// `rect` moved up or down by the least that brings it into `view`, as a column scrolls a
+/// control into its view. A rect taller than the view, or already in it, stays where it is.
+fn moved_into(rect: egui::Rect, view: egui::Rect) -> egui::Rect {
+    let down = if rect.bottom() > view.bottom() && rect.top() > view.top() {
+        -(rect.bottom() - view.bottom()).min(rect.top() - view.top())
+    } else if rect.top() < view.top() && rect.bottom() < view.bottom() {
+        (view.top() - rect.top()).min(view.bottom() - rect.bottom())
+    } else {
+        0.0
+    };
+    rect.translate(egui::vec2(0.0, down))
 }
 
 /// Where the scrolled page being drawn starts, how tall its view is, and the frame it was noted in.
@@ -313,6 +362,61 @@ mod tests {
         assert!(overflow(0.0) <= 0.0);
         assert!(overflow(8.0) <= 0.0, "a few points over must not scroll: {}", overflow(8.0));
         assert!(overflow(60.0) > 12.0, "content well over the room scrolls: {}", overflow(60.0));
+    }
+
+    /// The spare room a column took is known to the column's own content and to nothing drawn
+    /// after it: a list sized after the column would lose height the column never took from it.
+    #[test]
+    fn spare_room_taken_is_not_seen_after_the_column() {
+        let seen = Rc::new(Cell::new((0.0, 0.0)));
+        let out = seen.clone();
+        let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+            let scroll = super::fitted_scroll(ui, "column", 200.0, 12.0, |ui| {
+                ui.allocate_space(egui::vec2(40.0, 208.0));
+                super::spare_taken(ui)
+            });
+            out.set((scroll.inner, super::spare_taken(ui)));
+        });
+        harness.run_steps(3);
+        let (inside, after) = seen.get();
+        assert!(inside > 0.0, "the column took spare room for its small overflow: {inside}");
+        assert!(after <= 0.0, "nothing after the column reads its spare room: {after}");
+    }
+
+    /// Tab to a row out of view in a list that scrolls inside a page: the list scrolls to the
+    /// row. The list is whole in the page's view, so the page has no reason to move. The list
+    /// ends at the page's last line, so the row is drawn under the page's view until the list
+    /// has scrolled.
+    #[test]
+    fn a_list_that_scrolls_to_its_focused_row_leaves_the_page_where_it_was() {
+        const ROWS: usize = 16;
+        let seen = Rc::new(Cell::new((egui::Rect::NOTHING, egui::Rect::NOTHING)));
+        let out = seen.clone();
+        let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+            let page = super::fitted_scroll(ui, "page", 200.0, 12.0, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.allocate_space(egui::vec2(60.0, 100.0));
+                let list = super::scroll_hiding_small_bar(ui, egui::ScrollArea::vertical().max_height(100.0), "list", |ui| {
+                    (0..ROWS).map(|row| ui.add_sized(egui::vec2(60.0, 20.0), egui::Button::new(format!("Row {row}"))).rect).last()
+                });
+                ui.allocate_space(egui::vec2(60.0, 400.0));
+                (list.inner.unwrap_or(egui::Rect::NOTHING), list.inner_rect)
+            });
+            out.set(page.inner);
+        });
+        harness.run_steps(3);
+        // The list is drawn in the page, so it is on screen where the page's scrolling puts it.
+        let before = seen.get().1.top();
+        for _ in 0..ROWS {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(1);
+        }
+        harness.run_steps(30);
+        let (last, list) = seen.get();
+        let hidden = (list.top() - last.top()).max(last.bottom() - list.bottom()).max(0.0);
+        assert!(hidden <= 0.5, "the list must bring its focused last row into view: {hidden} hidden");
+        let moved = (list.top() - before).abs();
+        assert!(moved <= 0.5, "the page must stay where it was: scrolled by {moved}");
     }
 
     /// How far the last control of a column is out of the column's view, after `act`: nothing
