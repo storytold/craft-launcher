@@ -1,9 +1,10 @@
 //! The covers of the featured listings on the Extensions page.
 //!
-//! craft.ing's catalog names no cover; its featured list does. The list is asked for apart from
-//! the catalog, so listings show as soon as their page lands and the covers join them when the
-//! list does. It is asked for with the first request of a window until it has been had once, then
-//! kept and applied to every listing that arrives after it.
+//! craft.ing's catalog names no cover; its featured list does. That list also describes each
+//! project, so one past the listings the launcher loads is featured all the same. It is asked for
+//! apart from the catalog, so listings show as soon as their page lands and the covers join them
+//! when the list does. It is asked for with the first request of a window until it has been had
+//! once, then kept and applied to every listing that arrives after it.
 //!
 //! Invariant: nothing here waits. Without the list the page is whole, only without covers.
 use std::sync::mpsc::TryRecvError;
@@ -92,7 +93,7 @@ mod tests {
             ))
             .map_err(|error| error.to_string())?;
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            let page = CatalogPage { items: vec![listing], next_offset: (offset == 0).then_some(1), total: Some(2) };
+            let page = CatalogPage { items: vec![listing], next_offset: (offset == 0).then_some(1), total: Some(2), apart: Vec::new() };
             tx.send(Ok(page)).map_err(|error| error.to_string())?;
             Ok(rx)
         }

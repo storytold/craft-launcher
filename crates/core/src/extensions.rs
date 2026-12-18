@@ -14,9 +14,15 @@ pub struct CatalogPage {
     pub items: Vec<Listing>,
     pub next_offset: Option<u32>,
     pub total: Option<usize>,
+    /// The featured listings that are not in `items`, as the featured list describes them
+    /// ([`CatalogPage::apply_featured`]). The launcher loads only the start of the catalog, and a
+    /// featured project can stand anywhere in it. They are kept apart so that `items` stays what
+    /// the catalog sent: its count and its offsets are what paging goes by.
+    #[serde(default)]
+    pub apart: Vec<Listing>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Listing {
     #[serde(flatten)]
     pub details: ListingDetails,
@@ -28,7 +34,7 @@ pub struct Listing {
     pub compatibility: Vec<Compatibility>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ListingDetails {
     pub kind: String,
@@ -82,7 +88,7 @@ pub struct ListingDetails {
 }
 
 /// One picture of a project's gallery on craft.ing.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Screenshot {
     pub url: Option<String>,
@@ -114,27 +120,67 @@ struct FeaturedItem {
     project: FeaturedProject,
 }
 
+/// The project an entry features. craft.ing describes it as its catalog would; an entry that does
+/// not read as a listing still names one, so it never costs the rest of the list.
 #[derive(Deserialize)]
-struct FeaturedProject {
-    public_id: String,
+#[serde(untagged)]
+enum FeaturedProject {
+    Listing(Box<Listing>),
+    Named { public_id: String },
+}
+
+impl FeaturedProject {
+    fn public_id(&self) -> Option<&str> {
+        match self {
+            Self::Listing(listing) => listing.details.public_id.as_deref(),
+            Self::Named { public_id } => Some(public_id),
+        }
+    }
 }
 
 impl CatalogPage {
     /// Marks the listings craft.ing features and gives each the cover its featured list names,
     /// when that is one the launcher may fetch; otherwise the listing keeps the cover it has.
-    /// Applying the list again changes nothing more, so it can be applied each time listings are
-    /// added.
+    /// A featured project that is not in `items` goes in `apart`, and leaves it once `items` has
+    /// it. Applying the list again changes nothing more, so it can be applied each time listings
+    /// are added.
     pub fn apply_featured(&mut self, featured: &Featured) {
+        self.apart.clear();
         for entry in &featured.items {
-            if let Some(listing) =
-                self.items.iter_mut().find(|listing| listing.details.public_id.as_deref() == Some(entry.project.public_id.as_str()))
-            {
-                listing.details.featured = true;
-                if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named, true).is_some()) {
-                    listing.details.cover_url.clone_from(&entry.thumbnail_url);
-                }
+            let Some(id) = entry.project.public_id() else { continue };
+            let described = match &entry.project {
+                FeaturedProject::Listing(listing) => Some(listing.as_ref()),
+                FeaturedProject::Named { .. } => None,
+            };
+            // The same project by craft.ing's id, or by its publisher and name in the address: the
+            // details dialog finds a listing by those two, so two listings must never share them.
+            let named = |held: &Listing| {
+                held.details.public_id.as_deref() == Some(id)
+                    || described.is_some_and(|listing| listing.path_slug == held.path_slug && listing.namespace.handle == held.namespace.handle)
+            };
+            let listing = if let Some(held) = self.items.iter_mut().find(|listing| named(listing)) {
+                held
+            } else if let Some(at) = self.apart.iter().position(named) {
+                // Featured twice: the one listing held apart takes this entry's cover too.
+                let Some(held) = self.apart.get_mut(at) else { continue };
+                held
+            } else if let Some(listing) = described {
+                self.apart.push(listing.clone());
+                let Some(added) = self.apart.last_mut() else { continue };
+                added
+            } else {
+                continue;
+            };
+            listing.details.featured = true;
+            if entry.thumbnail_url.as_deref().is_some_and(|named| hosted_picture(named).is_some()) {
+                listing.details.cover_url.clone_from(&entry.thumbnail_url);
             }
         }
+    }
+
+    /// Every listing held: the catalog's own, then the featured ones it has not reached.
+    pub fn listings(&self) -> impl Iterator<Item = &Listing> {
+        self.items.iter().chain(&self.apart)
     }
 }
 
@@ -158,13 +204,13 @@ pub fn thumbnail_ok(bytes: &[u8]) -> bool {
         && picture_size(bytes).is_some_and(|(width, height)| (1..=MAX_THUMBNAIL_SIDE).contains(&width) && (1..=MAX_THUMBNAIL_SIDE).contains(&height))
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Publisher {
     pub handle: String,
     pub display_name: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Compatibility {
     pub host: String,
 }
@@ -178,24 +224,24 @@ impl Listing {
     /// Where the launcher fetches this listing's thumbnail (its square icon), or `None` when it
     /// shows no picture.
     ///
-    /// Only a PNG, JPEG or WebP that craft.ing serves itself is fetched: a path on craft.ing, or a
-    /// full craft.ing address. A picture on any other host is not fetched, because a listing must
-    /// not be able to point the launcher at a server of its publisher's choosing.
+    /// Only a PNG, JPEG or WebP, or one of craft.ing's project images, that craft.ing serves itself
+    /// is fetched: a path on craft.ing, or a full craft.ing address. A picture on any other host is
+    /// not fetched, because a listing must not be able to point the launcher at a server of its
+    /// publisher's choosing.
     pub fn thumbnail_url(&self) -> Option<String> {
-        hosted_picture(self.details.icon_url.as_deref()?, false)
+        hosted_picture(self.details.icon_url.as_deref()?)
     }
 
     /// Where the launcher fetches this listing's cover (the wide picture on craft.ing's cards), by
-    /// the same rule as [`Listing::thumbnail_url`]. A cover may also be one of craft.ing's own
-    /// project images, which have no file ending.
+    /// the same rule as [`Listing::thumbnail_url`].
     pub fn cover_url(&self) -> Option<String> {
-        hosted_picture(self.details.cover_url.as_deref()?, true)
+        hosted_picture(self.details.cover_url.as_deref()?)
     }
 }
 
 /// The craft.ing address of the picture a catalog names, or `None` when it is not a plain path on
-/// craft.ing to a PNG, JPEG or WebP (or, with `project_image`, to one of craft.ing's project images).
-fn hosted_picture(named: &str, project_image: bool) -> Option<String> {
+/// craft.ing to a PNG, JPEG or WebP, or to one of craft.ing's project images (which have no file ending).
+fn hosted_picture(named: &str) -> Option<String> {
     let path = named.strip_prefix(MARKETPLACE).unwrap_or(named);
     let plain = path.len() <= 256
         && path.starts_with('/')
@@ -204,7 +250,7 @@ fn hosted_picture(named: &str, project_image: bool) -> Option<String> {
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
     let kind = path.rsplit_once('.').map(|(_, kind)| kind.to_ascii_lowercase());
     let picture = matches!(kind.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
-        || (project_image && path.strip_prefix("/api/v1/project-images/").is_some_and(|id| !id.is_empty() && !id.contains(['/', '.'])));
+        || path.strip_prefix("/api/v1/project-images/").is_some_and(|id| !id.is_empty() && !id.contains(['/', '.']));
     (plain && picture).then(|| format!("{MARKETPLACE}{path}"))
 }
 
@@ -244,6 +290,10 @@ mod tests {
             ("/a.png?next=https://example.org", None),
             ("/craft-apps/artcraft.svg", None),
             ("/craft-apps/photocraft", None),
+            ("/api/v1/project-images/image_1", Some("https://craft.ing/api/v1/project-images/image_1")),
+            ("https://example.org/api/v1/project-images/image_1", None),
+            ("/api/v1/project-images/", None),
+            ("/api/v1/project-images/image_1/edit", None),
         ] {
             listing.details.icon_url = Some(named.to_owned());
             assert_eq!(listing.thumbnail_url().as_deref(), fetched, "{named}");
@@ -290,8 +340,54 @@ mod tests {
             assert!(kept.details.featured);
             assert_eq!(kept.cover_url().as_deref(), Some("https://craft.ing/api/v1/project-images/own"), "a listing keeps its own cover");
         }
-        page.items[0].details.icon_url = Some("/api/v1/project-images/image_1".into());
-        assert_eq!(page.items[0].thumbnail_url(), None, "only a cover may be a project image");
+    }
+
+    #[test]
+    fn a_featured_project_the_catalog_has_not_reached_is_held_apart_until_it_has() {
+        let listing = |id: &str| {
+            format!(r#"{{"name":"{id}","summary":"","namespace":{{"handle":"studio","display_name":""}},"path_slug":"{id}","public_id":"{id}"}}"#)
+        };
+        let page = |ids: &[&str]| -> CatalogPage {
+            let items: Vec<String> = ids.iter().map(|id| listing(id)).collect();
+            serde_json::from_str(&format!(r#"{{"items":[{}],"next_offset":1,"total":9}}"#, items.join(","))).unwrap()
+        };
+        let ids = |listings: &[Listing]| -> Vec<String> { listings.iter().map(|listing| listing.path_slug.clone()).collect() };
+        // "far" is featured twice, and "bare" has too little to show as a listing.
+        let far = format!(r#"{{"thumbnail_url":"/far.png","project":{}}}"#, listing("far"));
+        let featured =
+            Featured::parse(format!(r#"{{"items":[{far},{{"thumbnail_url":null,"project":{{"public_id":"bare"}}}},{far}]}}"#).as_bytes()).unwrap();
+        let mut held = page(&["near"]);
+        held.apply_featured(&featured);
+        held.apply_featured(&featured);
+        assert_eq!(
+            (ids(&held.items), ids(&held.apart)),
+            (vec!["near".to_owned()], vec!["far".to_owned()]),
+            "the catalog's own listings are untouched"
+        );
+        assert!(held.apart[0].details.featured && held.apart[0].cover_url().is_some());
+        // What the launcher saves is read back with it.
+        let mut saved: CatalogPage = serde_json::from_str(&serde_json::to_string(&held).unwrap()).unwrap();
+        assert_eq!(ids(&saved.apart), ["far"]);
+        saved.items.append(&mut page(&["far"]).items);
+        saved.apply_featured(&featured);
+        assert!(saved.apart.is_empty() && saved.items[1].details.featured, "once the catalog has it, it is held once");
+
+        // Featured twice, the cover named only the second time: the one listing held apart has it.
+        let bare = format!(r#"{{"thumbnail_url":null,"project":{}}}"#, listing("far"));
+        let twice = Featured::parse(format!(r#"{{"items":[{bare},{far}]}}"#).as_bytes()).unwrap();
+        let mut held = page(&["near"]);
+        held.apply_featured(&twice);
+        assert_eq!(ids(&held.apart), ["far"]);
+        assert!(held.apart[0].cover_url().is_some(), "a later entry's cover is not lost");
+
+        // The catalog's copy has no id, as an older catalog sends it: it is the same listing by
+        // its publisher and its name in the address, so the featured one is not held beside it.
+        let mut held: CatalogPage = serde_json::from_str(
+            r#"{"items":[{"name":"far","summary":"","namespace":{"handle":"studio","display_name":""},"path_slug":"far"}],"total":1}"#,
+        )
+        .unwrap();
+        held.apply_featured(&featured);
+        assert!(held.apart.is_empty() && held.items[0].details.featured && held.items[0].cover_url().is_some());
     }
 
     #[test]

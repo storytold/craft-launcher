@@ -652,9 +652,19 @@ impl LauncherUi {
     /// Follows the suite theme this machine shares with the other Craft apps (ThemeCraft's "Use in
     /// All Apps"), in place of the in-memory suite the launcher starts with. `wake` asks for a frame
     /// when the suite changes.
+    ///
+    /// A Use in all apps choice the last run quit before hearing the answer to is settled here,
+    /// from the selection the folder was opened with: the launcher follows the suite when the suite
+    /// shows that theme. It is settled once, before the first frame, so it cannot land on a theme
+    /// picked later. A selection that could not be read answers nothing, and the choice is dropped:
+    /// Match suite in the Theme picker makes it again.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_suite(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         self.suite.open(wake);
+        let unanswered = self.settings.suite_handoff.take().and_then(|id| craft_theme::ThemeId::parse_user(&id).ok());
+        if unanswered.is_some_and(|id| self.suite.took(&id) == Some(true)) {
+            self.settings.theme_source = crate::theme_suite::ThemeSource::Suite;
+        }
     }
 
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation
@@ -981,6 +991,11 @@ impl LauncherUi {
         for error in self.nightly.logic(&self.settings) {
             self.toast(error, true);
         }
+        // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
+        // here, so it does with no window too: a window closed to the tray before the answer
+        // would otherwise leave the settings on the theme from before.
+        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        self.apply_saved_theme();
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
         if !self.started {
@@ -1401,8 +1416,15 @@ impl LauncherUi {
             self.fonts_ready = false;
         }
         // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
-        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        let wanted = crate::theme_suite::Wanted::of(&self.settings);
+        self.suite.refresh(&wanted);
         self.apply_saved_theme();
+        // A finished save or delete changed the theme the settings ask for: this frame draws it,
+        // not the one before, which would stay on screen until the next input.
+        let now = crate::theme_suite::Wanted::of(&self.settings);
+        if now != wanted {
+            self.suite.refresh(&now);
+        }
         self.save_exported_theme(host);
         // Leaving Appearance with theme changes unsaved is asked about (`theme_builder`).
         let held = self.theme_leave_guard();
@@ -2074,6 +2096,30 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_edit_while_saving_stays_unsaved() {
+        use crate::theme_layout::ThemeLayout;
+        use crate::theme_suite::{Wanted, own_theme};
+
+        let (mut ui, _, _) = launcher();
+        let wanted = Wanted::of(&ui.settings);
+        ui.suite.refresh(&wanted);
+        let original = ui.theme_layout_shown();
+        let submitted = ThemeLayout { card_minimal: !original.card_minimal, ..original };
+        ui.draft_theme_layout(submitted);
+        let theme = own_theme(crate::theme::Palette::ArtCraft).unwrap();
+        ui.save_theme(theme, true).unwrap();
+        ui.draft_theme_layout(original);
+        ui.suite.refresh(&wanted);
+        ui.apply_saved_theme();
+
+        assert_eq!(ThemeLayout::of(&ui.settings), submitted);
+        assert_eq!(ui.theme_layout_shown(), original);
+        assert!(ui.theme_has_unsaved_changes());
+        ui.discard_theme_changes();
+        assert_eq!(ui.theme_layout_shown(), submitted);
+    }
+
+    #[test]
     fn an_app_found_in_another_place_has_its_shortcut_icon_looked_at_again() {
         let id = "photocraft";
         let (mut launcher, _, _) = launcher();
@@ -2154,6 +2200,21 @@ mod tests {
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.
+    /// The suite's answer to Use in all apps reaches the settings with no window drawn, so a
+    /// window closed to the tray before the answer does not leave the theme from before.
+    #[test]
+    fn a_use_in_all_apps_answer_is_taken_with_no_window() {
+        use crate::theme_suite::{Scope, ThemeSource};
+        let (mut launcher, _, ctx) = launcher();
+        launcher.settings.theme_source = ThemeSource::Legacy;
+        let Some(own) = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+        launcher.suite.set_draft(crate::theme_draft::copy_named(own, "Moss"));
+        assert_eq!(launcher.suite.save(Scope::AllApps), Ok(()));
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(launcher.settings.theme_source, ThemeSource::Suite);
+        assert_eq!(launcher.settings.suite_handoff, None, "nothing is left for the next start");
+    }
+
     fn frame(launcher: &mut LauncherUi, ctx: &egui::Context, time: f64) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),

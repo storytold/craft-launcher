@@ -136,6 +136,18 @@ fn thumbnails_are_asked_for_once_from_craft_ing_only_and_only_a_picture_that_dec
     }
 }
 
+/// craft.ing serves icons and covers from the same place, so the address does not tell them apart.
+#[test]
+fn icons_are_asked_for_before_the_larger_covers() {
+    let backend = Pictures::default();
+    let mut item = listing("Hosted", "hosted");
+    item.details.icon_url = Some("/api/v1/project-images/z_icon".into());
+    item.details.cover_url = Some("/api/v1/project-images/a_cover".into());
+    Thumbs::default().sync(&context(), &backend, &[item]);
+    let asked = backend.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(*asked, [["z_icon", "a_cover"].map(|id| format!("https://craft.ing/api/v1/project-images/{id}"))]);
+}
+
 #[test]
 fn a_picture_still_being_decoded_gives_way_to_the_icon_until_it_is_ready() {
     let backend = Pictures::answering(PNG);
