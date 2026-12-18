@@ -2069,6 +2069,30 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_edit_while_saving_stays_unsaved() {
+        use crate::theme_layout::ThemeLayout;
+        use crate::theme_suite::{Wanted, own_theme};
+
+        let (mut ui, _, _) = launcher();
+        let wanted = Wanted::of(&ui.settings);
+        ui.suite.refresh(&wanted);
+        let original = ui.theme_layout_shown();
+        let submitted = ThemeLayout { card_minimal: !original.card_minimal, ..original };
+        ui.draft_theme_layout(submitted);
+        let theme = own_theme(crate::theme::Palette::ArtCraft).unwrap();
+        ui.save_theme(theme, true).unwrap();
+        ui.draft_theme_layout(original);
+        ui.suite.refresh(&wanted);
+        ui.apply_saved_theme();
+
+        assert_eq!(ThemeLayout::of(&ui.settings), submitted);
+        assert_eq!(ui.theme_layout_shown(), original);
+        assert!(ui.theme_has_unsaved_changes());
+        ui.discard_theme_changes();
+        assert_eq!(ui.theme_layout_shown(), submitted);
+    }
+
+    #[test]
     fn an_app_found_in_another_place_has_its_shortcut_icon_looked_at_again() {
         let id = "photocraft";
         let (mut launcher, _, _) = launcher();
