@@ -12,8 +12,7 @@
 //! Invariants: every action a Modern card offers is here too (the main button, the menu, and Pin,
 //! which a Modern card has in its menu). A Compact card (`CardStyle::minimal`) keeps the top
 //! strip, the icon, the name and the actions, and drops the other texts.
-// shortcut: the Nightly grid keeps the Modern arrangement in a card of the Classic height. Give
-// it the strip (build id, repository link) when Classic is wanted there too.
+//! The Nightly grid's Classic card is `nightly_classic`, arranged the same way.
 
 use artcraft_launcher_core::details::AppDetails;
 use egui::{Rect, RichText, Ui, pos2, vec2};

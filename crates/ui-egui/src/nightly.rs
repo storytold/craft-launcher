@@ -1287,6 +1287,12 @@ impl LauncherUi {
         style.paint_hover(ui, rect, tokens.app_ink(entry.app), lit);
         // The same drag mark as an Apps card (`card_order`).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), entry.app.id, entry.app.name);
+        // Card style: the Classic card arranges the same parts its own way (`nightly_classic`).
+        if style.look == crate::card_style::CardLook::Classic {
+            let at = nightly_classic::At { rect, icon_size, lit };
+            self.nightly_card_classic(ui, entry, footer, at, blocked, nightly_only);
+            return;
+        }
         let part = |ui: &mut Ui, salt: &'static str, rect: egui::Rect, layout: Layout| {
             ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout))
         };
@@ -1522,6 +1528,9 @@ impl LauncherUi {
         self.nightly.return_focus = Some(return_focus);
     }
 }
+
+#[path = "nightly_classic.rs"]
+mod nightly_classic;
 
 #[cfg(test)]
 mod tests {
@@ -3762,6 +3771,29 @@ mod polish_tests {
         harness.run_steps(5);
         let compact = offset(&harness);
         assert!(compact.abs() <= 1.5, "the name is centred on the icon: {compact}");
+    }
+
+    /// Card style Classic arranges a Nightly card as it does an Apps card: a strip along the top
+    /// with the repository link, above the icon, and the "…" menu in the row of actions beside
+    /// Open. A Modern card has no such link, and its menu at the top.
+    #[test]
+    fn a_classic_nightly_card_has_the_strip_on_top_and_the_menu_beside_open() {
+        use crate::card_style::CardLook;
+        let mut harness = page(1180.0, ThemeChoice::Dark, current(), Rc::default());
+        let menu_by_open = |harness: &Harness<'static, Option<LauncherUi>>| {
+            let (menu, open) = (more_actions(harness, egui::accesskit::Role::Button).rect(), harness.get_by_label("Open").rect());
+            menu.y_range().intersects(open.y_range())
+        };
+        assert!(harness.query_by_label("GitHub: PhotoCraft").is_none(), "a Modern card has no strip");
+        assert!(!menu_by_open(&harness), "a Modern card has its menu at the top");
+        harness.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+        harness.run_steps(5);
+        let link = harness.get_by_role_and_label(egui::accesskit::Role::Link, "GitHub: PhotoCraft").rect();
+        let icon = harness.get_by_label_contains("PhotoCraft · Developer Build icon").rect();
+        assert!(link.bottom() <= icon.top(), "the strip is above the icon: {link:?} {icon:?}");
+        assert!(menu_by_open(&harness), "the menu is in the row of actions");
+        let (menu, open) = (more_actions(&harness, egui::accesskit::Role::Button).rect(), harness.get_by_label("Open").rect());
+        assert!(open.right() <= menu.left(), "Open keeps clear of the menu: {open:?} {menu:?}");
     }
 
     /// Update all, joined to refresh as on Apps, starts one install per installed copy with a

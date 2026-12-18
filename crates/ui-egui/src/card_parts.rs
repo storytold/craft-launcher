@@ -233,7 +233,7 @@ pub(crate) fn card_action_h(ui: &Ui) -> f32 {
 /// The Card height setting gives every card one shape for its width `card_w` (`card_style`).
 pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, card_w: f32) -> f32 {
     // A Classic card has a strip along its top and a line more under its texts, so it starts
-    // taller. A Nightly card in that height gives the room to its description.
+    // taller. A Nightly card has the same parts (`nightly_classic`), so the same height.
     let style = crate::card_style::CardStyle::get(ui.ctx());
     let classic = if style.look == crate::card_style::CardLook::Classic { crate::card_style::CLASSIC_EXTRA } else { 0.0 };
     style.height(card_own_height(ui, icon_size) + classic, card_w)
