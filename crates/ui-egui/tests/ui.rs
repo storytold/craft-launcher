@@ -9251,6 +9251,32 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
     assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
 }
 
+/// A Classic card says what a Modern card says of an app not installed (the size of its
+/// download, before Install), and its menu has the same links: the strip links only to the
+/// repository.
+#[test]
+fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1400.0));
+    h.run_steps(4);
+    let sizes = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains(" MB").count();
+    let modern = sizes(&h);
+    assert!(modern > 0, "a Modern card not installed shows the size of its download");
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
+    let install = h.get_all_by_label("Install").next().unwrap().rect();
+    let size = h.get_all_by_label_contains(" MB").find(|n| (n.rect().center().y - install.center().y).abs() < 4.0).unwrap().rect();
+    assert!(size.right() <= install.left(), "the size is before Install, in its row: {size:?} then {install:?}");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    for link in ["Website", "GitHub repository", "All releases"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, link).is_some(), "{link}");
+    }
+}
+
 /// Card style: a Classic card has the repository link along its top and Pin in its row of
 /// actions, where a Modern card keeps Pin in its menu. It is a taller card, and Pin works there.
 #[test]

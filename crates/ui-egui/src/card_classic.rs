@@ -112,8 +112,15 @@ impl LauncherUi {
             return;
         }
         let side = crate::density::control_h(&actions).max(action_h);
-        let main = (footer.width() - 2.0 * (side + 8.0)).max(0.0);
-        self.primary_button(&mut actions, entry, id, status, main, Place::Card);
+        // Pin and the menu, with the gap before each.
+        let keep = 2.0 * (side + 8.0);
+        if status.is_installed() {
+            let main = (footer.width() - keep).max(0.0);
+            self.primary_button(&mut actions, entry, id, status, main, Place::Card);
+        } else {
+            // As on a Modern card: the downloads and the size before Install, or why there is none.
+            self.info_then_primary(&mut actions, entry, id, status, action_h, keep);
+        }
         // A hidden app is not pinned, as on a Modern card: its place stays empty so the row keeps its widths.
         if self.settings.hidden.contains(id) {
             actions.add_space(side);
@@ -121,7 +128,7 @@ impl LauncherUi {
             self.pin_toggle_button(&mut actions, entry);
         }
         actions.spacing_mut().button_padding = egui::Vec2::splat(4.0);
-        // The repository link is in the strip, so the menu leaves the links out.
-        self.menu_sized(&mut actions, entry, status, false, true, action_h);
+        // The menu has the links a Modern card's has: the strip links only to the repository.
+        self.menu_sized(&mut actions, entry, status, true, true, action_h);
     }
 }
