@@ -168,6 +168,9 @@ pub struct Settings {
     /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
     /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
     pub card_minimal_before_themes: bool,
+    /// The Spacing chosen, as one choice for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it.
+    pub spacing_before_themes: Option<u16>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -436,6 +439,7 @@ impl Default for Settings {
             spacing_by_theme: false,
             installed_themes: std::collections::BTreeSet::new(),
             card_minimal_before_themes: false,
+            spacing_before_themes: None,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,
