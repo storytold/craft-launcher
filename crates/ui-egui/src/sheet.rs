@@ -129,11 +129,34 @@ pub(crate) fn fitted_scroll<R>(
     let content = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     // Half a point of slack: a height that only rounding puts over the room is not an overflow.
     let room = if content > height && content <= height + spare + 0.5 { height + spare } else { height };
-    let out = egui::ScrollArea::vertical().id_salt(salt).max_height(room).show(ui, |ui| {
+    let out = quiet_scroll_area(ui, egui::ScrollArea::vertical().max_height(room), salt, |ui| {
         page_start(ui);
         add_contents(ui)
     });
     ui.data_mut(|d| d.insert_temp(id, out.content_size.y));
+    out
+}
+
+/// The most a column may be over its view and still show no scroll bar ([`quiet_scroll_area`]):
+/// under half a row of a list.
+const SMALL_OVERFLOW: f32 = 24.0;
+
+/// Shows `scroll`, an up-and-down column named by `salt`, with no scroll bar while its content
+/// is over the view by [`SMALL_OVERFLOW`] or less. Content that is real, and a little too tall,
+/// has to scroll: the wheel, a drag and the keyboard still move it, but a bar for a few points
+/// of travel is noise (Jeremy, 18/12/2026). The overflow is the frame before's.
+pub(crate) fn quiet_scroll_area<R>(
+    ui: &mut Ui,
+    scroll: egui::ScrollArea,
+    salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let id = ui.scope_id().with(("scroll-overflow", salt));
+    let over = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let small = over > 0.0 && over <= SMALL_OVERFLOW;
+    let bar = if small { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::default() };
+    let out = scroll.id_salt(salt).scroll_bar_visibility(bar).show(ui, add_contents);
+    ui.data_mut(|d| d.insert_temp(id, out.content_size.y - out.inner_rect.height()));
     out
 }
 
