@@ -1017,7 +1017,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Spacing	Spacing
 	Card style	Card style
 	Classic	Classic
-	Classic puts the version and the GitHub link along the top of each card in Apps.	Classic puts the version and the GitHub link along the top of each card in Apps.
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
 	Modern	Modern
 	GitHub: {name}	GitHub: {name}
 	Card height	Card height
@@ -1032,6 +1032,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
 	Compact cards	Compact cards
 	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.
 	Restore defaults	Restore defaults
 	Customize	Customize
 	Display	Display

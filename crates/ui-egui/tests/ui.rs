@@ -9287,6 +9287,37 @@ fn a_classic_card_has_the_link_on_top_and_pin_beside_the_main_button() {
     assert!(h.query_by_label("Unpin PhotoCraft").is_some(), "the button now offers to unpin");
 }
 
+/// Compact cards on a Classic card, as its switch says while the style is Classic: the strip
+/// stays, with its link above the icon, and the texts a Compact card drops are gone.
+#[test]
+fn a_compact_classic_card_keeps_its_strip_and_drops_the_other_texts() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").expect("PhotoCraft").tagline;
+    let texts = |h: &Harness<'_, Option<LauncherUi>>| {
+        [
+            h.query_all_by_label(tagline).count(),
+            h.query_all_by_label_contains("By ArtCraft").count(),
+            h.query_all_by_label_contains("Last updated").count(),
+        ]
+    };
+    assert!(texts(&h).iter().all(|count| *count > 0), "a Classic card shows its tagline, publisher and date: {:?}", texts(&h));
+    let buttons = h.query_all_by_role(Role::Button).count();
+    let links = h.query_all_by_role(Role::Link).count();
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    assert_eq!(texts(&h), [0, 0, 0], "a Compact card shows none of them");
+    let (link, icon) = (h.get_by_role_and_label(Role::Link, "GitHub: PhotoCraft").rect(), h.get_by_label("PhotoCraft icon").rect());
+    assert!(link.bottom() <= icon.top(), "the strip is still above the icon: {link:?} {icon:?}");
+    assert_eq!(h.query_all_by_role(Role::Link).count(), links, "every card keeps its link");
+    assert_eq!(h.query_all_by_role(Role::Button).count(), buttons, "every button is still there");
+}
+
 /// The Themes page is a gallery in three groups. A theme of the person's own is exported to a
 /// file the shell saves, and a theme file is added as a theme of its own under Installed, chosen
 /// at once. A file that is no theme adds nothing.
