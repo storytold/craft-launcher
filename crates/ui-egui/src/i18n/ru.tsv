@@ -316,6 +316,8 @@ filter	Installed	Установлены
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	Приложение {name} обновлено до {version} (в этом релизе нет контрольных сумм, поэтому проверен только размер)
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	Приложение {name} установлено: {version} (в этом релизе нет контрольных сумм, поэтому проверен только размер)
 @msg	{name} was removed	Приложение {name} удалено
+@msg	Disconnect SolidCraft MCP in your AI clients. Save your work, quit SolidCraft and retry the update.	Отключите SolidCraft MCP в клиентах ИИ. Сохраните работу, закройте SolidCraft и повторите обновление.
+@msg	Disconnect SolidCraft MCP in your AI clients ({clients}). Save your work, quit SolidCraft and retry the update.	Отключите SolidCraft MCP в клиентах ИИ ({clients}). Сохраните работу, закройте SolidCraft и повторите обновление.
 @msg	{name} is running. Quit it, then try again.	Приложение {name} запущено. Закройте его и попробуйте снова.
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	Приложение {name} установлено из репозитория {repo} или из AUR ({pkg}). Обновите его командой {cmd} или sudo pacman -Syu
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	Приложение {name} установлено из репозитория {repo} или из AUR ({pkg}). Обновите его с помощью вашего помощника AUR (например: yay -S {pkg}) или командой sudo pacman -Syu

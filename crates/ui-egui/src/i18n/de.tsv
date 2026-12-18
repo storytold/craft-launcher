@@ -319,6 +319,8 @@ filter	Installed	Installiert
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} auf {version} aktualisiert (diese Version veröffentlicht keine Prüfsumme, daher wurde nur die Größe geprüft)
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} installiert: {version} (diese Version veröffentlicht keine Prüfsumme, daher wurde nur die Größe geprüft)
 @msg	{name} was removed	{name} wurde entfernt
+@msg	Disconnect SolidCraft MCP in your AI clients. Save your work, quit SolidCraft and retry the update.	Trenne die Verbindung zu SolidCraft MCP in deinen KI-Clients. Speichere deine Arbeit, beende SolidCraft und versuche das Update erneut.
+@msg	Disconnect SolidCraft MCP in your AI clients ({clients}). Save your work, quit SolidCraft and retry the update.	Trenne die Verbindung zu SolidCraft MCP in deinen KI-Clients ({clients}). Speichere deine Arbeit, beende SolidCraft und versuche das Update erneut.
 @msg	{name} is running. Quit it, then try again.	{name} läuft. Beende die App und versuche es erneut.
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} wurde aus dem Repository {repo} oder dem AUR installiert ({pkg}). Aktualisiere die App mit {cmd} oder sudo pacman -Syu
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} wurde aus dem Repository {repo} oder dem AUR installiert ({pkg}). Aktualisiere die App mit deinem AUR-Hilfsprogramm (zum Beispiel: yay -S {pkg}) oder sudo pacman -Syu

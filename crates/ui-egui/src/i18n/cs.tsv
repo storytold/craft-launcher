@@ -307,6 +307,8 @@ filter	Installed	Nainstalováno
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	Aplikace {name} byla aktualizována na verzi {version} (toto vydání neobsahuje kontrolní součet, ověřena byla pouze velikost)
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	Aplikace {name} byla nainstalována ve verzi {version} (toto vydání neobsahuje kontrolní součet, ověřena byla pouze velikost)
 @msg	{name} was removed	Aplikace {name} byla odebrána
+@msg	Disconnect SolidCraft MCP in your AI clients. Save your work, quit SolidCraft and retry the update.	Odpojte SolidCraft MCP v klientech AI. Uložte práci, ukončete SolidCraft a zkuste aktualizaci znovu.
+@msg	Disconnect SolidCraft MCP in your AI clients ({clients}). Save your work, quit SolidCraft and retry the update.	Odpojte SolidCraft MCP v klientech AI ({clients}). Uložte práci, ukončete SolidCraft a zkuste aktualizaci znovu.
 @msg	{name} is running. Quit it, then try again.	Aplikace {name} je spuštěná. Ukončete ji a zkuste to znovu.
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	Aplikace {name} byla nainstalována z repozitáře {repo} nebo z AUR ({pkg}). Aktualizujte ji příkazem {cmd} nebo sudo pacman -Syu
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	Aplikace {name} byla nainstalována z repozitáře {repo} nebo z AUR ({pkg}). Aktualizujte ji pomocí pomocníka AUR (například: yay -S {pkg}) nebo příkazem sudo pacman -Syu

@@ -260,6 +260,16 @@ pub struct PausedDownload {
     pub total: u64,
 }
 
+/// English fallback for non-UI consumers. Launcher translates these two @msg
+/// templates at display time, preserving the client names as a single argument.
+pub fn solidcraft_mcp_blocker(clients: &str) -> String {
+    if clients.is_empty() {
+        "Disconnect SolidCraft MCP in your AI clients. Save your work, quit SolidCraft and retry the update.".into()
+    } else {
+        format!("Disconnect SolidCraft MCP in your AI clients ({clients}). Save your work, quit SolidCraft and retry the update.")
+    }
+}
+
 /// The `JobFinished` error a paused job ends with (not a failure).
 pub const PAUSED: &str = "paused";
 /// What a job paused by a connection that keeps dropping says instead of plain [`PAUSED`]: the

@@ -33,6 +33,22 @@ use crate::manifest::Record;
 use crate::paths::Paths;
 use crate::process;
 
+#[cfg(windows)]
+mod solidcraft_mcp;
+
+fn running_update_blocker(app: &CraftApp, installed: &Path) -> Option<String> {
+    if !process::is_running(installed) {
+        return None;
+    }
+    #[cfg(windows)]
+    if app.id == "solidcraft"
+        && let Some(clients) = solidcraft_mcp::worker_clients(installed)
+    {
+        return Some(artcraft_launcher_core::protocol::solidcraft_mcp_blocker(&clients.join(", ")));
+    }
+    Some(format!("{} is running. Quit it, then try again.", app.name))
+}
+
 /// What an install needs from the backend.
 pub struct Job<'a> {
     pub http: &'a Http,
@@ -274,11 +290,10 @@ fn install_at_with_profile(
     let destination = destination(app, kind, existing, previous, job.install_locations)?;
     #[cfg(windows)]
     let destination = msi_update_folder(app, kind, existing, destination);
-    if let Some(inst) = existing
-        && inst.source.launcher_can_update()
-        && process::is_running(Path::new(&inst.location))
+    if let Some(inst) = existing.filter(|inst| inst.source.launcher_can_update())
+        && let Some(message) = running_update_blocker(app, Path::new(&inst.location))
     {
-        return Err(format!("{} is running. Quit it, then try again.", app.name));
+        return Err(message);
     }
     if kind == PackageKind::Flatpak
         && let Some(installed) = existing.filter(|installed| installed.source == InstallSource::Flatpak && installed.externally_managed)

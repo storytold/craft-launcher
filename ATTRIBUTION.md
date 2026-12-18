@@ -123,3 +123,7 @@ The design review fixture in `docs/mock-state.json` comes from the ArtCraft Laun
 | Path | Title | Author | Source | Licence |
 |---|---|---|---|---|
 | `crates/ui-egui/src/widgets.rs`, `glyph_shapes` | Tabler outline pin, converted to native line geometry with round caps and joins | Paweł Kuna | Shared `craft-ui-contract/icons/tabler/pin.svg` at craft-libs `de994d8ddfbd4cb78a1b05d690bd86e41c680ca4`; Tabler v3.50.0, commit `6904efd245391ad396df17654738f52f6da8c40e`, `icons/outline/pin.svg` | MIT; license file beside it, [`crates/ui-egui/src/LICENSE-tabler-icons.txt`](crates/ui-egui/src/LICENSE-tabler-icons.txt), and in `NOTICE` |
+
+## Windows process inspection
+
+The Windows update guard uses [sysinfo 0.39.6](https://github.com/GuillaumeGomez/sysinfo) by Guillaume Gomez (MIT) and its Windows dependency [ntapi 0.4.3](https://github.com/MSxDOS/ntapi) by MSxDOS (MIT option). See `NOTICE`.
