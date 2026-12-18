@@ -1095,16 +1095,147 @@ pub fn is_running(path: &Path) -> bool {
         cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
         run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let Some(p) = path.to_str() else { return false };
-        let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches. It never matches itself, and the pattern
-        // doesn't match the command line that carries it (flatpak-spawn's).
-        if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
-        } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
+        #[cfg(target_os = "linux")]
+        {
+            linux_is_running(path)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            pgrep_is_running(path)
         }
     }
+}
+
+/// Non-Linux Unix fallback: pgrep exits 0 when something matches. It never matches itself, and
+/// the pattern doesn't match the command line that carries it (flatpak-spawn's).
+#[cfg(not(target_os = "linux"))]
+fn pgrep_is_running(path: &Path) -> bool {
+    let Some(p) = path.to_str() else { return false };
+    let pattern = pgrep_pattern(p);
+    if in_sandbox() {
+        capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
+    } else {
+        capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
+    }
+}
+
+#[cfg(target_os = "linux")]
+enum ProcessVerdict {
+    Running,
+    NotRunning,
+    Unreadable,
+}
+
+/// On Linux `pgrep -f` finds every process whose command line mentions `path`, which includes
+/// headless MCP servers started from the app's own executable, sibling `-cli` helpers (their
+/// path has the app's path as a prefix), and programs that merely take the path as an argument.
+/// Inspect the candidates' `/proc` entries so only a real app process counts as running.
+#[cfg(target_os = "linux")]
+fn linux_is_running(path: &Path) -> bool {
+    let Some(p) = path.to_str() else { return false };
+    let pattern = pgrep_pattern(p);
+    // The pattern never matches itself, and doesn't match flatpak-spawn's command line.
+    let output = if in_sandbox() {
+        capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5))
+    } else {
+        capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5))
+    };
+    let Some(output) = output else { return false };
+    let target = std::fs::metadata(path).ok();
+    for pid in output.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok()) {
+        match linux_process_matches(pid, target.as_ref(), path) {
+            ProcessVerdict::Running => return true,
+            ProcessVerdict::Unreadable => return true,
+            ProcessVerdict::NotRunning => {}
+        }
+    }
+    false
+}
+
+/// Reads `/proc/<pid>/cmdline`; inside the Flatpak sandbox from the host's `/proc`, which is the
+/// process table `pgrep` on the host saw.
+#[cfg(target_os = "linux")]
+fn linux_proc_cmdline(pid: u32) -> Result<Vec<u8>, ProcessVerdict> {
+    let proc_path = format!("/proc/{pid}/cmdline");
+    if in_sandbox() {
+        return capture("flatpak-spawn", &["--host", "cat", &proc_path], Duration::from_secs(5))
+            .map(String::into_bytes)
+            .ok_or(ProcessVerdict::Unreadable);
+    }
+    match std::fs::read(proc_path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(ProcessVerdict::NotRunning),
+        Err(_) => Err(ProcessVerdict::Unreadable),
+    }
+}
+
+/// Whether `/proc/<pid>/exe` names `path`. Inside the Flatpak sandbox the host's `/proc` is read
+/// for the reason in [`linux_proc_cmdline`].
+#[cfg(target_os = "linux")]
+fn linux_exe_matches(pid: u32, target: Option<&std::fs::Metadata>, path: &Path) -> ProcessVerdict {
+    use std::os::unix::fs::MetadataExt;
+
+    let proc_exe = format!("/proc/{pid}/exe");
+    if in_sandbox() {
+        let Some(exe) = capture("flatpak-spawn", &["--host", "readlink", &proc_exe], Duration::from_secs(5)) else {
+            return ProcessVerdict::Unreadable;
+        };
+        let exe = exe.trim_end_matches(['\r', '\n']);
+        let expected = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        return if Path::new(exe) == expected { ProcessVerdict::Running } else { ProcessVerdict::NotRunning };
+    }
+    let exe = match std::fs::metadata(&proc_exe) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ProcessVerdict::NotRunning,
+        Err(_) => return ProcessVerdict::Unreadable,
+    };
+    let same_executable = match target {
+        Some(target) => exe.dev() == target.dev() && exe.ino() == target.ino(),
+        None => std::fs::read_link(proc_exe).is_ok_and(|exe| exe == path),
+    };
+    if same_executable { ProcessVerdict::Running } else { ProcessVerdict::NotRunning }
+}
+
+/// Whether one pgrep candidate is executing `path` with GUI arguments, rather than being a
+/// headless helper or a different program. Unreadable candidates stay conservative, as before.
+#[cfg(target_os = "linux")]
+fn linux_process_matches(pid: u32, target: Option<&std::fs::Metadata>, path: &Path) -> ProcessVerdict {
+    let cmdline = match linux_proc_cmdline(pid) {
+        Ok(bytes) if bytes.is_empty() => return ProcessVerdict::NotRunning,
+        Ok(bytes) => bytes,
+        Err(verdict) => return verdict,
+    };
+    let args = cmdline_args(&cmdline);
+    if args.is_empty() || headless_invocation(&args) {
+        return ProcessVerdict::NotRunning;
+    }
+    linux_exe_matches(pid, target, path)
+}
+
+/// Split `/proc/<pid>/cmdline` at its NUL separators, dropping the trailing empty field.
+#[cfg(target_os = "linux")]
+fn cmdline_args(bytes: &[u8]) -> Vec<String> {
+    let mut parts: Vec<&[u8]> = bytes.split(|b| *b == 0).collect();
+    if parts.last().is_some_and(|part| part.is_empty()) {
+        parts.pop();
+    }
+    parts.into_iter().map(|part| String::from_utf8_lossy(part).into_owned()).collect()
+}
+
+/// Whether arguments after the executable ask the app to run headlessly (its MCP/CLI server)
+/// instead of opening a window. Craft apps start their MCP server with `mcp`, sometimes behind
+/// `--cli` (SolidCraft's mounted binary), and must not block it from being replaced.
+#[cfg(target_os = "linux")]
+fn headless_invocation(args: &[String]) -> bool {
+    for arg in args.iter().skip(1) {
+        if matches!(arg.as_str(), "mcp" | "--mcp" | "--cli" | "--headless") {
+            return true;
+        }
+        if !arg.starts_with('-') {
+            return false;
+        }
+    }
+    false
 }
 
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
@@ -1161,9 +1292,15 @@ mod env_tests {
 #[cfg(unix)]
 mod tests {
     use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Child;
+    use std::sync::Mutex;
 
     use super::*;
+
+    /// Probe tests copy and exec temporary binaries; serialize them so a freshly written
+    /// executable is never started while another test is still touching it (ETXTBSY).
+    static PROBES: Mutex<()> = Mutex::new(());
 
     /// A program found through a relative `PATH` entry comes back as an absolute path, so it is
     /// still a launchable location once stored.
@@ -1186,9 +1323,10 @@ mod tests {
     struct RunningProbe(Child);
 
     impl RunningProbe {
-        fn start(path: &str) -> Self {
+        /// Starts a shell whose argument carries `arg` on its command line, staying alive on stdin.
+        fn shell(arg: &str) -> Self {
             let child = command("/bin/sh")
-                .args(["-c", "printf 'ready\\n'; read line", path])
+                .args(["-c", "printf 'ready\\n'; read line", arg])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -1200,6 +1338,23 @@ mod tests {
             assert_eq!(ready, "ready\n");
             probe
         }
+
+        /// Starts the executable at `path` with `args`, waiting until the child is exec'd so
+        /// `/proc/<pid>` already names the test executable rather than the test runner.
+        fn executable(path: &Path, args: &[&str], cwd: Option<&Path>) -> Self {
+            let mut cmd = command(path);
+            cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            if let Some(cwd) = cwd {
+                cmd.current_dir(cwd);
+            }
+            let child = cmd.spawn().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while std::fs::read_link(format!("/proc/{}/exe", child.id())).ok().as_deref() != Some(path) {
+                assert!(Instant::now() < deadline, "{} did not start", path.display());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Self(child)
+        }
     }
 
     impl Drop for RunningProbe {
@@ -1209,9 +1364,20 @@ mod tests {
         }
     }
 
+    /// Copies `source` to `path` with execute permission, as a stand-in for an installed app.
+    fn install_executable(path: &Path, source: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::copy(source, path).unwrap();
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+
     #[test]
     fn running_paths_are_matched_literally() {
-        let root = format!("/tmp/artcraft-launcher-process-{}", std::process::id());
+        let _serial = PROBES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
         for (actual, requested, expected) in [
             ("plain/PhotoCraft.app", "plain/PhotoCraft.app", true),
             ("Apps (work)/PhotoCraft.app", "Apps (work)/PhotoCraft.app", true),
@@ -1220,10 +1386,11 @@ mod tests {
             ("symbols/应用.^$*+?()[]{}|\\.app", "symbols/应用.^$*+?()[]{}|\\.app", true),
             ("dotless/WordCraft", "dotless/WordCraft", true),
         ] {
-            let actual = format!("{root}/{actual}");
-            let requested = format!("{root}/{requested}");
-            let _probe = RunningProbe::start(&actual);
-            assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
+            let actual = root.join(actual);
+            let requested = root.join(requested);
+            install_executable(&actual, "/bin/cat");
+            let _probe = RunningProbe::executable(&actual, &[], None);
+            assert_eq!(is_running(&requested), expected, "{}", requested.display());
         }
     }
 
@@ -1231,12 +1398,54 @@ mod tests {
     /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
     #[test]
     fn a_process_carrying_the_pattern_is_not_the_app() {
-        let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
+        let _serial = PROBES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
         for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
-            let path = format!("{root}/{path}");
-            let _spawner = RunningProbe::start(&pgrep_pattern(&path));
-            assert!(!is_running(Path::new(&path)), "{path}");
+            let path = dir.path().join(path);
+            let _spawner = RunningProbe::shell(&pgrep_pattern(path.to_str().unwrap()));
+            assert!(!is_running(&path), "{}", path.display());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_headless_mcp_server_does_not_count_as_the_app() {
+        let _serial = PROBES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("solidcraft.AppImage");
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        std::fs::write(work.join("mcp"), "read line\n").unwrap();
+        install_executable(&exe, "/bin/sh");
+        let server = RunningProbe::executable(&exe, &["mcp"], Some(&work));
+        assert!(!is_running(&exe), "the MCP server (`exe mcp`) is not an open app window");
+        let _window = RunningProbe::executable(&exe, &[], None);
+        assert!(is_running(&exe), "an open window in the same executable must still count");
+        drop(server);
+        drop(_window);
+        assert!(!is_running(&exe));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_sibling_cli_binary_with_the_apps_prefix_is_not_the_app() {
+        let _serial = PROBES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("photocraft");
+        let cli = dir.path().join("photocraft-cli");
+        install_executable(&cli, "/bin/cat");
+        let _probe = RunningProbe::executable(&cli, &[], None);
+        assert!(!is_running(&app), "a `-cli` helper is a different executable");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_merely_mentions_the_app_is_not_the_app() {
+        let _serial = PROBES.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("wordcraft");
+        let _probe = RunningProbe::shell(app.to_str().unwrap());
+        assert!(!is_running(&app), "mentioning the path on a command line is not running it");
     }
 }
 
