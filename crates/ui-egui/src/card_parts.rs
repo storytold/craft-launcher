@@ -270,9 +270,12 @@ pub(crate) fn card_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> 
 /// lay their cards out from this, so the two stay the same (Jeremy, 05/12: Apps is the standard).
 ///
 /// A card taller than its own height ([`Self::shaped`], Card height in `card_style`) uses the
-/// room: the icon and the name grow, the description takes more lines, and the publisher's line
-/// stays just above the buttons. A card about as tall as it is wide, or taller, is stacked: the
-/// icon on top and the text under it at the card's full width.
+/// room for text: the description takes more lines, and the publisher's line stays just above the
+/// buttons. A card about as tall as it is wide, or taller, is stacked: the icon on top and the
+/// text under it at the card's full width.
+///
+/// The icon and the name keep the size the Icon size setting gives them at every card height
+/// (Jeremy, 18/12/2026: the icon must not grow to fill the room).
 pub(crate) struct CardGeometry {
     pub rect: egui::Rect,
     /// The card inside its side padding: the action row and the right edge of the text.
@@ -286,11 +289,6 @@ pub(crate) struct CardGeometry {
 
 /// A card this tall for its width, or taller, is stacked.
 const STACK_FROM: f32 = 0.9;
-/// The room a stacked card keeps under its icon for the name, a few lines, the publisher's line
-/// and the buttons. The icon takes what is left, up to half the card's width.
-const STACK_REST: f32 = 250.0;
-/// Beside the text, the icon takes half the extra height, up to this share of the card's width.
-const SIDE_ICON_SHARE: f32 = 0.3;
 /// One line of a card's description, and the gap between two texts (the identity's spacing).
 const BLURB_LINE_H: f32 = 18.0;
 const TEXT_GAP: f32 = 8.0;
@@ -309,12 +307,7 @@ impl CardGeometry {
         let extra = (rect.height() - own_h).max(0.0);
         let stacked = extra > 0.0 && rect.height() >= STACK_FROM * rect.width();
         let content = rect.shrink2(vec2(20.0, 0.0));
-        let side = if stacked {
-            (rect.height() - STACK_REST).min(rect.width() * 0.5).max(rect.width() * SIDE_ICON_SHARE)
-        } else {
-            (icon_size + extra * 0.5).min(rect.width() * SIDE_ICON_SHARE)
-        };
-        let icon = egui::Rect::from_min_size(rect.min + vec2(24.0, 24.0), egui::Vec2::splat(side.max(icon_size)));
+        let icon = egui::Rect::from_min_size(rect.min + vec2(24.0, 24.0), egui::Vec2::splat(icon_size));
         let right = if corner_menu { 52.0 } else { 20.0 };
         let info = if stacked {
             egui::Rect::from_min_max(icon.left_bottom() + vec2(0.0, 16.0), rect.right_bottom() - vec2(20.0, 54.0))
@@ -331,11 +324,7 @@ impl CardGeometry {
 
     /// The size of the name on a card with this icon.
     pub(crate) fn name_size(&self) -> f32 {
-        match self.icon.width() {
-            width if width >= 104.0 && self.extra > 0.0 => 20.0,
-            width if width > 76.0 => 17.0,
-            _ => 16.0,
-        }
+        if self.icon.width() > 76.0 { 17.0 } else { 16.0 }
     }
 
     /// Where the publisher's line goes when the text above leaves it there: at its usual place
@@ -386,7 +375,7 @@ mod geometry_tests {
     #[test]
     fn a_taller_card_uses_its_room_at_every_height() {
         for width in [362.0, 440.0, 670.0] {
-            let (mut icon, mut rows) = (76.0, 1);
+            let mut rows = 1;
             for height in (168..=1200).step_by(8).map(|h| h as f32) {
                 let g = card(width, height);
                 assert!(g.rect.contains_rect(g.icon) && g.rect.contains_rect(g.info), "{width} by {height}");
@@ -396,10 +385,11 @@ mod geometry_tests {
                 assert!(g.blurb_rows() == 1 || g.info.top() + text <= g.meta(0.0).top(), "{width} by {height}");
                 // The publisher's line and the buttons never meet.
                 assert!(g.meta(0.0).bottom() <= g.actions(36.0).top(), "{width} by {height}");
-                icon = g.icon.width().max(icon);
+                // The icon keeps the size it was given, whatever the card's height.
+                assert_eq!(g.icon.size(), egui::Vec2::splat(76.0), "{width} by {height}");
                 rows = g.blurb_rows().max(rows);
             }
-            assert!(icon > 76.0 && rows > 1, "{width}: the icon and the text grew ({icon}, {rows})");
+            assert!(rows > 1, "{width}: the text grew ({rows})");
         }
     }
 

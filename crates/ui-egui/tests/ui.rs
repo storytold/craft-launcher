@@ -9092,6 +9092,7 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     let text = h.get_by_label(headline).rect();
     let photocraft = h.get_by_label("PhotoCraft details").rect();
     assert!(photocraft.contains_rect(text), "the headline is inside its card: {text:?} in {photocraft:?}");
+    let icon_before = h.get_by_label("PhotoCraft icon").rect().size();
 
     // Half way, the cards are square, and stay square when the window changes their width.
     h.state_mut().as_mut().unwrap().settings.card_shape_pct = 50;
@@ -9113,7 +9114,9 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     assert!(portrait.height() > portrait.width() * 1.5, "{portrait:?}");
     let photocraft = h.get_by_label("PhotoCraft details").rect();
     let icon = h.get_by_label("PhotoCraft icon").rect();
-    assert!(photocraft.contains_rect(icon) && icon.width() > 76.0, "the icon grew inside its card: {icon:?}");
+    // The icon does not grow to fill the room: it keeps the size Icon size gives it.
+    assert!(photocraft.contains_rect(icon), "the icon is inside its card: {icon:?} in {photocraft:?}");
+    assert!((icon.size() - icon_before).length() < 0.5, "the icon kept its size: {:?} from {icon_before:?}", icon.size());
     let text = h.get_by_label(headline).rect();
     assert!(photocraft.contains_rect(text) && text.top() >= icon.bottom(), "the text is under the icon: {text:?} under {icon:?}");
 }
