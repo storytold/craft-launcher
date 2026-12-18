@@ -182,3 +182,38 @@ fn a_copys_draft_outlives_the_theme_it_was_copied_from() {
         assert_eq!(ui.theme_layout_shown(), cards, "deleted here: {deleted_here}");
     }
 }
+
+/// The copy a failed Save as new left has no change of cards: it shows the cards saved with the
+/// theme it was copied from. That theme deleted, the copy still shows them, not the suite's.
+#[test]
+fn a_copys_draft_keeps_the_cards_saved_with_the_theme_it_was_copied_from() {
+    let (mut ui, id) = showing_own_theme();
+    let saved = ui.theme_layout_shown();
+    assert!(saved.card_minimal, "the theme was saved with cards of its own");
+    let original = ui.suite.theme(&id).expect("the saved theme");
+    let copy = crate::theme_draft::copy_named(&original, "Fern").expect("an id for the copy");
+    ui.suite.set_draft(Some(copy));
+
+    ui.suite.watch().request(craft_theme_store::Op::Delete(id));
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite);
+    assert_eq!(ui.theme_layout_shown(), saved);
+}
+
+/// The theme shown is deleted in another app while the launcher asks what to do with its unsaved
+/// changes. They went with it, so Save as new has nothing to save and adds no theme.
+#[test]
+fn save_as_new_from_the_ask_adds_nothing_once_the_changes_are_gone() {
+    let (mut ui, id) = showing_own_theme();
+    let shown = ui.suite.theme(&id).expect("the saved theme");
+    let red = craft_theme::Rgba([0xc0, 0x39, 0x2b, 0xff]);
+    ui.suite.set_draft(Some(crate::theme_draft::set_seed(&shown, craft_theme::edit::Seed::Accent, red).expect("a colour")));
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+
+    ui.suite.watch().request(craft_theme_store::Op::Delete(id));
+    settle(&mut ui);
+    assert!(!ui.theme_has_unsaved_changes());
+    assert!(ui.answer_theme_ask(Answer::SaveAsNew, Some(&shown)).is_err());
+    settle(&mut ui);
+    assert!(ui.suite.own_themes().is_empty());
+}

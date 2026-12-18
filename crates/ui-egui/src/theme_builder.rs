@@ -114,9 +114,11 @@ impl LauncherUi {
         self.own_theme_shown().is_none() && self.settings.theme_layout_is_overridden()
     }
 
-    /// Drops the unsaved cards and logo of a theme that was deleted.
-    pub(crate) fn forget_theme_layout_draft(&mut self) {
-        self.theme_build.layout = None;
+    /// The unsaved cards and logo once the theme shown was deleted: `kept` for a colour draft
+    /// that outlives it, else none. `kept` is a draft even where it matches the settings, which
+    /// are the deleted theme's until the next theme's are applied.
+    pub(crate) fn keep_theme_layout_draft(&mut self, kept: Option<ThemeLayout>) {
+        self.theme_build.layout = kept;
     }
 
     /// Drops every unsaved change: the theme shows as saved.
@@ -141,6 +143,11 @@ impl LauncherUi {
     /// frame ([`Self::apply_saved_theme`]).
     pub(crate) fn save_theme(&mut self, shown: &ThemeDef, as_new: bool) -> Result<(), String> {
         if as_new {
+            // Save as new needs a change. One can go while the question is open: the theme
+            // shown is deleted in another app, and its draft with it.
+            if !self.theme_has_unsaved_changes() {
+                return Err(tl!("There is nothing to save.").to_owned());
+            }
             return self.save_theme_as_new(shown);
         }
         if !self.theme_can_save() {
