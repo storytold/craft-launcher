@@ -277,7 +277,17 @@ impl LauncherUi {
         }
     }
 
-    fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+    /// Customize's save bar, for the theme as this frame's edits left it. Nothing on another page.
+    fn settings_save_bar(&mut self, ui: &mut Ui) {
+        if self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize {
+            let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
+            self.theme_save_bar(ui, shown.as_ref());
+        }
+    }
+
+    /// The cards beside a Settings page. `save_bar` puts Customize's save bar under them, where
+    /// the cards follow the page in one column; beside the page the bar is pinned under them.
+    fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host, save_bar: bool) {
         use Category::*;
         if self.settings_category == Appearance {
             // App icons has its own note first, then the same live preview as Theme and Layout:
@@ -287,11 +297,8 @@ impl LauncherUi {
                 ui.add_space(crate::density::block_gap(ui));
             }
             self.settings_appearance_cards(ui);
-            // Customize's save bar is under the preview, so it stays in reach while the page
-            // scrolls. It works on the theme as this frame's edits left it.
-            if self.settings_page == SubPage::Customize {
-                let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
-                self.theme_save_bar(ui, shown.as_ref());
+            if save_bar {
+                self.settings_save_bar(ui);
             }
             return;
         }
@@ -417,19 +424,38 @@ impl LauncherUi {
                         self.settings_category_body(ui, host);
                         if aside.is_none() {
                             ui.add_space(section_gap(ui));
-                            self.settings_context_cards(ui, host);
+                            self.settings_context_cards(ui, host, true);
                         }
                     });
                 });
                 if let Some(aside) = aside {
                     ui.vertical(|ui| {
                         ui.set_width(aside);
-                        sheet::fitted_scroll(ui, ("settings-context", self.settings_category as u8), height, BOTTOM_MARGIN, |ui| {
+                        // Customize's save bar is under the column and out of its scroll, so a
+                        // short window cannot put it out of sight. The column gives it the room
+                        // it took the frame before.
+                        let bar = egui::Id::unique("settings-context-save-bar");
+                        let pinned = self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize;
+                        let taken = if pinned { ui.data(|d| d.get_temp::<f32>(bar)).unwrap_or(0.0) } else { 0.0 };
+                        let room = (height - taken).max(80.0);
+                        sheet::fitted_scroll(ui, ("settings-context", self.settings_category as u8), room, BOTTOM_MARGIN, |ui| {
                             *ui.visuals_mut() = page.clone();
                             ui.set_width(sheet::scrolled_width(ui, aside));
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            self.settings_context_cards(ui, host);
+                            self.settings_context_cards(ui, host, false);
                         });
+                        if pinned {
+                            let top = ui.cursor().top();
+                            ui.scope(|ui| {
+                                *ui.visuals_mut() = page.clone();
+                                ui.set_width(sheet::scrolled_width(ui, aside));
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                self.settings_save_bar(ui);
+                            });
+                            let took = ui.cursor().top() - top;
+                            let took = if took > 0.0 { took + ui.spacing().item_spacing.y } else { 0.0 };
+                            ui.data_mut(|d| d.insert_temp(bar, took));
+                        }
                     });
                 }
             });
@@ -468,7 +494,7 @@ impl LauncherUi {
                     .data_mut(|d| d.insert_temp(egui::Id::unique(crate::settings_general::PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top()));
                 self.settings_category_body(ui, host);
                 ui.add_space(section_gap(ui));
-                self.settings_context_cards(ui, host);
+                self.settings_context_cards(ui, host, true);
             });
         }
         ui.set_min_height(height);

@@ -8739,6 +8739,19 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
+/// In a window too short for the Live preview and the save bar together, the bar keeps its
+/// place under the column, in view, and the preview scrolls above it.
+#[test]
+fn the_save_bar_stays_in_view_in_a_short_window() {
+    let mut h = theme_builder();
+    h.set_size(egui::vec2(1280.0, 700.0));
+    h.run_steps(4);
+    flip_switch(&mut h, "Compact cards");
+    h.run_steps(8);
+    let discard = h.get_by_role_and_label(egui::accesskit::Role::Button, "Discard").rect();
+    assert!(discard.top() > 0.0 && discard.bottom() < 700.0, "the save bar is out of the window: {discard:?}");
+}
+
 /// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
 /// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
 /// theme back. The save bar is there only while there is a draft, and on a built-in theme it has
