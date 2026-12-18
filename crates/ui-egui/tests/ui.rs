@@ -8850,6 +8850,12 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
         h.run_steps(2);
     }
     assert!(h.query_all_by_label("Moss green").next().is_some(), "the theme did not take the name as typed");
+    // Even in a short window a long draft name must leave the pinned actions reachable.
+    h.get_by_role_and_label(Role::TextInput, "Name").type_text(&" evergreen".repeat(20));
+    h.set_size(egui::vec2(1280.0, 700.0));
+    h.run_steps(8);
+    let save = h.get_by_role_and_label(Role::Button, "Save as new").rect();
+    assert!(save.top() > 0.0 && save.bottom() < 700.0, "a long name pushed Save out of reach: {save:?}");
     h.get_by_role_and_label(Role::Button, "Discard").scroll_to_me();
     h.run_steps(4);
     h.get_by_role_and_label(Role::Button, "Discard").click();
