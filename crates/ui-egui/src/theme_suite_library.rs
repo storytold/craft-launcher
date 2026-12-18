@@ -101,11 +101,15 @@ impl SuiteTheme {
                 if !self.client.save_theme(id, bytes, stamp) {
                     return Err(crate::i18n::t("A save is still on its way.").to_owned());
                 }
+                // The file the list holds now, not the one this save replaces: after a save the
+                // list has not caught up with, those differ, and the list's is the stale one.
+                self.before_save = self.stamp(&draft.id);
                 How::Replace
             }
             None => {
+                self.before_save = None;
                 let sent = format::parse(&bytes).ok().map(|parsed| Box::new(parsed.theme));
-                How::Import { request: self.client.watch().request(Op::Import { bytes, as_copy: true }), sent }
+                How::Import { request: self.client.watch().request(Op::Import { bytes, as_copy: true, show_in_apps: true }), sent }
             }
         };
         self.saving = Some(Saving { scope, draft_revision: self.draft_revision, how });
@@ -121,7 +125,7 @@ impl SuiteTheme {
             How::Import { request, sent } => {
                 let snapshot = self.client.snapshot();
                 match snapshot.result(request) {
-                    Some(Ok(OpOutput::Imported(id))) => Some(Ok((id.clone(), self.imported_stamp(id, sent.as_deref())))),
+                    Some(Ok(OpOutput::Imported { id, .. })) => Some(Ok((id.clone(), self.imported_stamp(id, sent.as_deref())))),
                     Some(Err(error)) => Some(Err(error.to_string())),
                     Some(Ok(_)) => Some(Err(lost())),
                     // Pushed out of the snapshot by newer results before this refresh.
@@ -151,7 +155,8 @@ impl SuiteTheme {
         self.draft_revision += 1;
         if saved.scope == Scope::AllApps {
             let id = Some(saved.id.clone());
-            self.client.change(SelectionChange { theme_light: id.clone(), theme_dark: id, ..SelectionChange::default() });
+            self.client
+                .change(craft_theme_store::Scope::Suite, SelectionChange { theme_light: id.clone(), theme_dark: id, ..SelectionChange::default() });
             // Not done yet: the suite's answer to the choice comes with a later sync.
             self.selecting = Some(saved);
         } else {
