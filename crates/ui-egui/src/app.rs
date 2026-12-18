@@ -633,10 +633,14 @@ impl LauncherUi {
 
     /// Follows the suite theme this machine shares with the other Craft apps (ThemeCraft's "Use in
     /// All Apps"), in place of the in-memory suite the launcher starts with. `wake` asks for a frame
-    /// when the suite changes.
+    /// when the suite changes. A Use in all apps choice the last run quit before hearing the answer
+    /// to is taken up again here.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_suite(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         self.suite.open(wake);
+        if let Some(id) = self.settings.suite_handoff.as_deref().and_then(|id| craft_theme::ThemeId::parse_user(id).ok()) {
+            self.suite.resume(id);
+        }
     }
 
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation

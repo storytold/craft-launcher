@@ -190,6 +190,33 @@ impl SuiteTheme {
         }
     }
 
+    /// The theme of a Use in all apps choice the suite has not answered yet, for the settings to
+    /// keep: a launcher that quits before the answer takes it up again with [`Self::resume`].
+    pub fn handoff(&self) -> Option<&ThemeId> {
+        self.selecting.as_ref().map(|saved| &saved.id).or(self.resuming.as_ref())
+    }
+
+    /// Takes up a Use in all apps choice of theme `id` that an earlier run sent and quit before
+    /// hearing the answer to. The suite's selection is that answer.
+    pub fn resume(&mut self, id: ThemeId) {
+        self.resuming = Some(id);
+    }
+
+    /// Settles a choice taken up from an earlier run, once the suite's selection is read. When it
+    /// shows the theme in both modes the suite took the choice, and the settings follow it as for
+    /// a save that just finished. Otherwise the choice was refused, or another app has chosen
+    /// since, and the settings stay as they are.
+    pub(super) fn settle_resume(&mut self) {
+        if !self.client.selection_read() {
+            return;
+        }
+        let Some(id) = self.resuming.take() else { return };
+        let chosen = &self.client.accepted().suite;
+        if chosen.theme_light.as_ref() == Some(&id) && chosen.theme_dark.as_ref() == Some(&id) {
+            self.unapplied = Some(Saved { id, scope: Scope::AllApps });
+        }
+    }
+
     /// The stamp of the file an import wrote as `id`: what the next save of the draft replaces.
     /// `None` when the library's file is no longer that one, because another app saved over it
     /// before this refresh: its stamp would let the next save replace that change, so the next

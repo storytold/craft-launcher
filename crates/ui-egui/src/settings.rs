@@ -134,6 +134,10 @@ pub struct Settings {
     /// The library theme the launcher shows on its own (`ThemeSource::Mine`): one saved from the
     /// Theme page's editor with Use in launcher. Its id in the suite library.
     pub own_theme: Option<String>,
+    /// A Use in all apps choice sent to the suite and not answered yet: the theme's id. Kept so a
+    /// launcher that quits before the answer follows the suite at its next start, if the suite
+    /// took the choice.
+    pub suite_handoff: Option<String>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -391,6 +395,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             theme_source: crate::theme_suite::ThemeSource::Suite,
             own_theme: None,
+            suite_handoff: None,
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,

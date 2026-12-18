@@ -143,17 +143,21 @@ impl LauncherUi {
 
     /// The settings follow a finished save: Use in launcher shows the theme here only, Use in all
     /// apps follows the suite, which now shows it. They follow a finished delete too
-    /// ([`Self::apply_deleted_theme`]).
+    /// ([`Self::apply_deleted_theme`]). A Use in all apps choice the suite has not answered yet is
+    /// kept in the settings, so a launcher that quits before the answer takes it up at its next
+    /// start ([`Self::open_suite`]) and does not stay on the theme it had before.
     pub(crate) fn apply_saved_theme(&mut self) {
         self.apply_deleted_theme();
-        let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
-        match scope {
-            Scope::Launcher => {
-                self.settings.own_theme = Some(id.as_str().to_owned());
-                self.settings.theme_source = ThemeSource::Mine;
+        if let Some(Saved { id, scope }) = self.suite.take_saved() {
+            match scope {
+                Scope::Launcher => {
+                    self.settings.own_theme = Some(id.as_str().to_owned());
+                    self.settings.theme_source = ThemeSource::Mine;
+                }
+                Scope::AllApps => self.settings.theme_source = ThemeSource::Suite,
             }
-            Scope::AllApps => self.settings.theme_source = ThemeSource::Suite,
         }
+        self.settings.suite_handoff = self.suite.handoff().map(|id| id.as_str().to_owned());
     }
 
     /// The ThemeCraft section under the Theme page's choices: the shown theme, the lite editor, and

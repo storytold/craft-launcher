@@ -403,3 +403,24 @@ fn text_reads_on_surfaces_pinned_far_apart() {
         }
     }
 }
+
+/// A launcher that quit before the suite answered a Use in all apps choice takes it up at its next
+/// start: the settings follow the suite when the suite shows that theme, and stay when it does not.
+#[test]
+fn a_choice_unanswered_at_quit_is_followed_at_the_next_start_only_if_the_suite_took_it() {
+    let wanted = wanted(ThemeSource::Mine);
+    let (mut suite, moss) = with_moss(&wanted);
+    suite.resume(moss.id.clone());
+    assert_eq!(suite.handoff(), Some(&moss.id), "the settings would drop the choice before its answer");
+    suite.refresh(&wanted);
+    assert_eq!(suite.take_saved(), None, "the settings followed a choice the suite does not show");
+    assert_eq!(suite.handoff(), None);
+
+    let base = suite.watch().snapshot().accepted.clone();
+    suite.watch().request(Op::Update { base, change: SelectionChange::pick_theme(&moss) });
+    suite.refresh(&wanted);
+    suite.resume(moss.id.clone());
+    suite.refresh(&wanted);
+    assert_eq!(suite.take_saved(), Some(Saved { id: moss.id, scope: Scope::AllApps }));
+    assert_eq!(suite.handoff(), None);
+}
