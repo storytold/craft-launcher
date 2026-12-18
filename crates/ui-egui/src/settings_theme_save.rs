@@ -100,6 +100,9 @@ impl LauncherUi {
             if save {
                 note(ui, tl!("Save changes this theme of yours. Save as new makes another."));
             }
+            if !self.suite.keeps_themes() {
+                note(ui, tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded."));
+            }
             for (text, ink) in error.map(|error| (error, t.bad)).into_iter().chain(notice) {
                 let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
                 live(ui, &line);

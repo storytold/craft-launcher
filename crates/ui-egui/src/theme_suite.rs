@@ -295,6 +295,9 @@ pub struct SuiteTheme {
     unapplied: Option<Saved>,
     /// A rename or delete on its way to the suite folder, and the last one's outcome.
     library: library::LibraryState,
+    /// Whether the library is a folder on this machine. An in-memory one (the web build) loses
+    /// its themes when the launcher closes or the page reloads.
+    kept: bool,
 }
 
 impl SuiteTheme {
@@ -313,6 +316,7 @@ impl SuiteTheme {
             notice: None,
             unapplied: None,
             library: library::LibraryState::default(),
+            kept: false,
         }
     }
 
@@ -334,6 +338,14 @@ impl SuiteTheme {
         self.resolved = None;
         self.saving = None;
         self.selecting = None;
+        self.kept = true;
+    }
+
+    /// Whether a saved theme outlives this run of the launcher: the library is the suite folder.
+    /// False in the web build, whose library is in memory: the Theme page then says that saved
+    /// themes are not kept, in place of showing a save as lasting.
+    pub fn keeps_themes(&self) -> bool {
+        self.kept
     }
 
     /// Takes the suite's news, then resolves again when the suite, `wanted` or the draft changed

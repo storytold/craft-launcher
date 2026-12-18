@@ -96,7 +96,13 @@ impl LauncherUi {
     /// The heading, then a row per theme of the user's own, or a line saying where they come from.
     pub(crate) fn settings_theme_library(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
-        section_heading(ui, tl!("Your themes"), tl!("Themes you save from the editor. Every Craft app lists them."));
+        // An in-memory library (the web build) reaches no other app and is gone on a reload.
+        let help = if self.suite.keeps_themes() {
+            tl!("Themes you save from the editor. Every Craft app lists them.")
+        } else {
+            tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded.")
+        };
+        section_heading(ui, tl!("Your themes"), help);
         let themes = self.suite.own_themes();
         let mut open = ui.data(|d| d.get_temp::<Open>(open_id()));
         // A row whose theme has gone (deleted in another app) closes.

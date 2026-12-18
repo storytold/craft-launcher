@@ -1044,6 +1044,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
 	Card or logo changes saved earlier still show. Restore defaults removes them.	Card or logo changes saved earlier still show. Restore defaults removes them.
 	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
 	Save your theme changes?	Save your theme changes?
 	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
 	Cards	Cards
