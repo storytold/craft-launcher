@@ -101,9 +101,11 @@ impl SuiteTheme {
                 if !self.client.save_theme(id, bytes, stamp) {
                     return Err(crate::i18n::t("A save is still on its way.").to_owned());
                 }
+                self.before_save = Some(stamp);
                 How::Replace
             }
             None => {
+                self.before_save = None;
                 let sent = format::parse(&bytes).ok().map(|parsed| Box::new(parsed.theme));
                 How::Import { request: self.client.watch().request(Op::Import { bytes, as_copy: true, show_in_apps: true }), sent }
             }

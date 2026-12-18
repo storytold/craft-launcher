@@ -207,3 +207,17 @@ fn roundness_reads_the_radius_as_drawn_with_the_launchers_offset() {
     assert!(read > stated, "the offset did not reach the slider ({stated} to {read})");
     assert_eq!(read, drawn.round(), "the slider and the launcher disagree");
 }
+
+/// Square radii with an offset on the launcher's own shape are not square corners: the launcher
+/// draws them round, so the roundness slider shows and reads what is drawn.
+#[test]
+fn square_radii_with_the_launchers_offset_are_not_square_corners() {
+    let Some(app) = launcher() else { panic!("no launcher id") };
+    let bare = ShapeSeed { radius: None, radius_offset: None, edge: None, knob: None, wells: None };
+    let mut theme = Corners::Square.apply(&own()).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!((Corners::of(&theme), roundness(&theme)), (Some(Corners::Square), None));
+    theme.apps.entry(app).or_default().shape =
+        Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(4.0), ..RadiusOffset::default() }), ..bare });
+    assert_ne!(Corners::of(&theme), Some(Corners::Square));
+    assert!(roundness(&theme).is_some_and(|read| read > 0.0), "the slider stays hidden");
+}

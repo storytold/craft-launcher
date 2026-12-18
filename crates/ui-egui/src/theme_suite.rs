@@ -284,6 +284,9 @@ pub struct SuiteTheme {
     /// A saved draft stays shown until the library theme it became is loaded, so the look does
     /// not fall back in between.
     held: Option<ThemeId>,
+    /// The stamp the library list held for the theme when its save was sent: the file the save
+    /// replaced. `None` for a save that added a theme.
+    before_save: Option<FileStamp>,
     saving: Option<library::Saving>,
     /// A Use in all apps save whose theme is in the library and whose theme choice is on its way
     /// to the suite: the save is done when that is answered.
@@ -307,6 +310,7 @@ impl SuiteTheme {
             draft_revision: 0,
             replaces: None,
             held: None,
+            before_save: None,
             saving: None,
             selecting: None,
             notice: None,
@@ -386,14 +390,15 @@ impl SuiteTheme {
         changed
     }
 
-    /// Whether the library list holds the saved theme `id` as the save wrote it. The list may still
-    /// hold the file from before the save (a listing that failed keeps the old one), and letting
-    /// the draft go then would show the old colours. A save with no stamp to compare (another app
-    /// saved over it since) is listed once the theme is there.
+    /// Whether the library list has moved on to the saved theme `id`. The list may still hold the
+    /// file the save replaced (a listing that failed keeps the old one), and letting the draft go
+    /// then would show the old colours. Any other file counts, the save's own or a later one from
+    /// another app: the library's theme is then the one to show. A theme the save added is listed
+    /// once it is there.
     fn saved_is_listed(&self, id: &ThemeId) -> bool {
-        match &self.replaces {
-            Some((saved, stamp)) if saved == id => self.stamp(id) == Some(*stamp),
-            _ => self.client.preview(id).is_some(),
+        match self.before_save {
+            Some(replaced) => self.stamp(id).is_some_and(|listed| listed != replaced),
+            None => self.client.preview(id).is_some(),
         }
     }
 

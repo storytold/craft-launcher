@@ -300,9 +300,11 @@ impl Corners {
     /// The preset `theme` draws, or `None` for radii set another way (in ThemeCraft). Radii set
     /// with the roundness slider ([`set_roundness`]) are Rounded.
     pub fn of(theme: &ThemeDef) -> Option<Self> {
+        if drawn_square(theme) {
+            return Some(Self::Square);
+        }
         let (radius, offset) = drawn_shape(theme).map_or((None, None), |shape| (shape.radius, shape.radius_offset));
         match (radius, offset) {
-            (Some(radius), _) if radius == square() => Some(Self::Square),
             (Some(radius), None) if uniform_radius(&radius).is_some() => Some(Self::Rounded),
             (None, None) => Some(Self::Rounded),
             (None, Some(offset)) if offset == RadiusOffset::default() => Some(Self::Rounded),
@@ -321,6 +323,13 @@ impl Corners {
         let out = set_shape(theme, ShapeValue::Radius(radius))?;
         set_shape(&out, ShapeValue::RadiusOffset(offset))
     }
+}
+
+/// Whether the launcher draws `theme` with square corners everywhere: every radius 0 and no offset
+/// that rounds one again (as ThemeCraft can add, on the theme or on the launcher's own shape).
+fn drawn_square(theme: &ThemeDef) -> bool {
+    drawn_shape(theme)
+        .is_some_and(|shape| shape.radius == Some(square()) && shape.radius_offset.is_none_or(|offset| offset == RadiusOffset::default()))
 }
 
 /// Square corners everywhere, switch and slider shapes included, as the launcher draws.
@@ -355,7 +364,7 @@ fn uniform_radius(set: &RadiusSeed) -> Option<f32> {
 /// and starts a draft nobody asked for.
 pub fn roundness(theme: &ThemeDef) -> Option<f32> {
     let on_slider = |radius: f32| radius.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round();
-    if drawn_shape(theme).and_then(|shape| shape.radius) == Some(square()) {
+    if drawn_square(theme) {
         return None;
     }
     // The radius as drawn, not as the file states it: a theme may set only some radii or add an
