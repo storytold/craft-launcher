@@ -45,6 +45,17 @@ fn leaving_id() -> egui::Id {
     egui::Id::unique("theme-library-leaving")
 }
 
+/// What a delete on its way does this frame, as `(settled, taken)`. `leaving` is the theme a
+/// delete was sent for from its row, `shown` the theme the launcher shows on its own. `settled`:
+/// the mark goes. `taken`: the delete took the theme, so the keyboard moves to the row shown in
+/// its place. A mark that went while the theme was still in the library never moves the keyboard
+/// afterwards: the next frame has no `leaving`.
+fn leaving_step(leaving: Option<&str>, in_library: bool, shown: Option<&str>, busy: bool) -> (bool, bool) {
+    let Some(id) = leaving else { return (false, false) };
+    let taken = !in_library;
+    (taken || shown != Some(id) || !busy, taken)
+}
+
 impl LauncherUi {
     /// Follows a delete, made here or in another Craft app: a launcher that showed the deleted
     /// theme on its own follows the suite again.
@@ -111,8 +122,9 @@ impl LauncherUi {
         // keyboard when the delete was refused (nothing is on its way), or when the person chose
         // another theme meanwhile: the keyboard stays where they put it.
         let leaving = ui.data(|d| d.get_temp::<String>(leaving_id()));
-        let taken = leaving.as_deref().is_some_and(|id| !themes.iter().any(|theme| theme.id.as_str() == id));
-        if leaving.is_some() && (taken || leaving != pick.own || !self.suite.library_busy()) {
+        let in_library = leaving.as_deref().is_some_and(|id| themes.iter().any(|theme| theme.id.as_str() == id));
+        let (settled, taken) = leaving_step(leaving.as_deref(), in_library, pick.own.as_deref(), self.suite.library_busy());
+        if settled {
             ui.data_mut(|d| d.remove::<String>(leaving_id()));
         }
         let Some(theme) = own.and_then(|id| themes.into_iter().find(|theme| theme.id == id)) else {
@@ -373,5 +385,37 @@ enum Done {
 fn open_target(open: &Open) -> &str {
     match open {
         Open::Rename { id, .. } | Open::Delete { id } => id,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leaving_step;
+
+    /// The frames of one delete: what is marked, then whether the keyboard moved.
+    fn frames(steps: &[(bool, Option<&str>, bool)]) -> Vec<bool> {
+        let mut leaving = Some("mine");
+        steps
+            .iter()
+            .map(|&(in_library, shown, busy)| {
+                let (settled, taken) = leaving_step(leaving, in_library, shown, busy);
+                if settled {
+                    leaving = None;
+                }
+                taken
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_theme_chosen_before_a_slow_delete_ends_keeps_the_keyboard() {
+        // Still on the deleted theme when the delete takes it: the keyboard moves, once.
+        assert_eq!(frames(&[(true, Some("mine"), true), (false, None, false), (false, None, false)]), [false, true, false]);
+        // Another theme chosen while the delete is on its way: the keyboard never moves, also
+        // when the delete takes the theme afterwards.
+        assert_eq!(frames(&[(true, Some("mine"), true), (true, Some("other"), true), (false, Some("other"), false)]), [false; 3]);
+        assert_eq!(frames(&[(true, None, true), (false, None, false)]), [false; 2], "a built-in chosen meanwhile");
+        // A refused delete leaves the theme in the library and moves nothing.
+        assert_eq!(frames(&[(true, Some("mine"), true), (true, Some("mine"), false), (true, Some("mine"), false)]), [false; 3]);
     }
 }
