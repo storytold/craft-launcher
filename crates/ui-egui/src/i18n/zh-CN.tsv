@@ -1051,5 +1051,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
 	Save your theme changes?	Save your theme changes?
 	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
+	{name} has changes that are not saved. Leaving without saving drops them.	{name} has changes that are not saved. Leaving without saving drops them.
 	Cards	Cards
 	The theme was not deleted: {error}	The theme was not deleted: {error}

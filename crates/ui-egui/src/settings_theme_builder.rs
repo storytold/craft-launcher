@@ -114,11 +114,10 @@ fn card_height_row(ui: &mut Ui, layout: &mut ThemeLayout) {
 }
 
 impl LauncherUi {
-    /// Appearance > Themes: the gallery. Choosing a tile with changes unsaved asks about them here.
+    /// Appearance > Themes: the gallery. Choosing a tile with changes unsaved asks about them
+    /// (`settings_categories` draws the question, on every page).
     pub(crate) fn settings_appearance_themes(&mut self, ui: &mut Ui, host: &mut dyn crate::app::Host) {
-        let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
         self.theme_gallery(ui, host);
-        self.theme_ask(ui, shown.as_ref());
     }
 
     /// Appearance > Customize: the builder's sections in order. Its save bar is under the Live

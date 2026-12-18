@@ -1,5 +1,5 @@
 //! Settings > Appearance > Theme: the builder's one save bar, and the question it asks when
-//! another theme is chosen with changes unsaved.
+//! another theme is chosen, or Appearance is left, with changes unsaved.
 //!
 //! The bar is a card under the Live preview, beside the builder's sections and not under them, so
 //! it stays in reach while the page scrolls (Jeremy, 18/12/2026). Beside the page it is pinned
@@ -26,7 +26,7 @@ use egui::{RichText, Ui};
 use crate::app::LauncherUi;
 use crate::settings_dialog::{NAME_HELP_GAP, context_card_under, note, scaled};
 use crate::theme::{self, Tokens};
-use crate::theme_builder::Answer;
+use crate::theme_builder::{Answer, Next};
 use crate::theme_suite::{Saved, Scope, ThemeSource};
 use crate::widgets::{self, Kind};
 
@@ -165,12 +165,18 @@ impl LauncherUi {
         act
     }
 
-    /// The question asked when another theme is chosen with changes unsaved: save them, as a new
-    /// theme or (a theme of the person's own) over it, discard them, or stay.
-    pub(crate) fn theme_ask(&mut self, ui: &mut Ui, shown: Option<&ThemeDef>) {
-        if self.theme_build.asking.is_none() {
-            return;
-        }
+    /// The question asked when another theme is chosen, or Appearance is left, with changes
+    /// unsaved: save them, as a new theme or (a theme of the person's own) over it, discard them,
+    /// or stay.
+    pub(crate) fn theme_ask(&mut self, ui: &mut Ui) {
+        let Some(next) = self.theme_build.asking.clone() else { return };
+        // The theme the saves work on.
+        let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
+        let shown = shown.as_ref();
+        let drops = match next {
+            Next::Theme(_) => tl!("{name} has changes that are not saved. Choosing another theme without saving drops them."),
+            Next::Leave(_) => tl!("{name} has changes that are not saved. Leaving without saving drops them."),
+        };
         let t = Tokens::get(ui.ctx());
         let name = self.theme_name_shown();
         let can_save = self.theme_can_save();
@@ -183,8 +189,7 @@ impl LauncherUi {
             ui.set_width(ASK_W.min(ui.ctx().content_rect().width() - 80.0));
             ui.label(widgets::heading(tl!("Save your theme changes?"), theme::DIALOG_TITLE, t.ink_strong));
             ui.add_space(6.0);
-            let text =
-                crate::i18n::fmt(tl!("{name} has changes that are not saved. Choosing another theme without saving drops them."), &[("name", &name)]);
+            let text = crate::i18n::fmt(drops, &[("name", &name)]);
             ui.add(egui::Label::new(RichText::new(text).color(t.muted)).wrap());
             ui.add_space(14.0);
             ui.horizontal_wrapped(|ui| {
