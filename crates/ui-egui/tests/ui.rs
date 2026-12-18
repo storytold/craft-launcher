@@ -8204,6 +8204,41 @@ fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     h.get_by_label("View");
 }
 
+/// Settings > Appearance > App icons: the list of apps scrolls inside the page's column, and in a
+/// short window the column scrolls too. Tab to the last app's button scrolls what has to move, so
+/// the button is whole in view and not under the edge of the list or of the page.
+#[test]
+fn tab_brings_the_last_app_icons_row_into_view() {
+    for height in [820.0, 560.0, 440.0] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1280.0, height));
+        h.run_steps(4);
+        open_settings_category(&mut h, "Appearance");
+        settings_menu_tile(&h, "App icons").expect("the App icons page").click();
+        h.run_steps(4);
+        let buttons: Vec<String> =
+            h.query_all_by_label_contains("Set icon · ").map(|node| node.accesskit_node().label().unwrap_or_default().to_string()).collect();
+        let (first, last) = (buttons.first().expect("a row").clone(), buttons.last().expect("a row").clone());
+        let top_before = h.get_by_label(&last).rect().top();
+        h.get_by_label(&first).focus();
+        h.run_steps(3);
+        for _ in 0..buttons.len() {
+            if focused_label(&h) == last {
+                break;
+            }
+            h.key_press(egui::Key::Tab);
+            h.run_steps(3);
+        }
+        assert_eq!(focused_label(&h), last, "height {height}: Tab reaches the last row");
+        assert!(h.get_by_label(&last).rect().top() < top_before, "height {height}: the last row started out of view");
+        // What can be pointed at is the part inside every scroll area's view: all of the button.
+        let focused = h.ctx.memory(|m| m.focused()).expect("a focused control");
+        let button = h.ctx.read_response(focused).expect("the focused button");
+        assert!(button.interact_rect.height() > button.rect.height() - 0.5, "height {height}: {:?} of {:?}", button.interact_rect, button.rect);
+        assert!(button.rect.top() >= 0.0 && button.rect.bottom() <= height, "height {height}: {:?}", button.rect);
+    }
+}
+
 #[test]
 fn settings_sidebar_scrolls_to_a_focused_category_in_a_short_window() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
