@@ -9048,3 +9048,60 @@ fn nightly_settings_button_opens_advanced_settings_category() {
     // Advanced shows the Developer builds (Nightly) section; Appearance does not.
     h.get_by_label("Turn off Nightly builds");
 }
+
+/// Settings > Appearance > Layout: Card height makes the cards of the Apps grid taller, and a
+/// Card gap of 0 has neighbouring cards share one edge, in a row and from row to row.
+#[test]
+fn card_height_and_gap_reshape_the_apps_grid() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 1000.0));
+    h.run_steps(4);
+    // The first card, and how far its nearest neighbours are to the right and below.
+    let grid = |h: &Harness<'_, Option<LauncherUi>>| {
+        // Every card with a details page is a button named "<app> details".
+        let cards: Vec<egui::Rect> = h.query_all_by_label_contains(" details").map(|card| card.rect()).collect();
+        let first = *cards.iter().min_by(|a, b| (a.top(), a.left()).partial_cmp(&(b.top(), b.left())).unwrap()).expect("cards");
+        let nearest = |gaps: Vec<f32>| gaps.into_iter().fold(f32::INFINITY, f32::min);
+        let right = nearest(
+            cards.iter().filter(|c| (c.top() - first.top()).abs() < 1.0 && c.left() > first.left()).map(|c| c.left() - first.right()).collect(),
+        );
+        let below = nearest(
+            cards.iter().filter(|c| (c.left() - first.left()).abs() < 1.0 && c.top() > first.top()).map(|c| c.top() - first.bottom()).collect(),
+        );
+        assert!(right.is_finite() && below.is_finite(), "the grid has a second column and a second row");
+        (first, right, below)
+    };
+    let (card, right, below) = grid(&h);
+    assert!(right > 1.0 && below > 1.0, "cards start apart: {right} {below}");
+
+    h.state_mut().as_mut().unwrap().settings.card_gap_pct = 0;
+    h.run_steps(4);
+    let (joined, right, below) = grid(&h);
+    assert!(right <= 0.0 && right > -2.0, "neighbours in a row share an edge: {right}");
+    assert!(below <= 0.0 && below > -2.0, "rows share an edge: {below}");
+    assert!(joined.width() >= card.width(), "the room the gaps took goes to the cards");
+
+    h.state_mut().as_mut().unwrap().settings.card_height_pct = 200;
+    h.run_steps(4);
+    let (tall, _, below) = grid(&h);
+    assert!(tall.height() > joined.height() * 1.5, "the cards are taller: {} from {}", tall.height(), joined.height());
+    assert!(below <= 0.0 && below > -2.0, "taller rows still share an edge: {below}");
+}
+
+/// The Layout page has the card controls, and its switch turns Color on hover on.
+#[test]
+fn the_layout_page_offers_the_card_options() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Layout");
+    for label in ["Card height", "Card gap"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, label);
+    }
+    assert!(!h.state().as_ref().unwrap().settings.card_colour_hover);
+    h.get_by_label("Color on hover").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Color on hover").click();
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().settings.card_colour_hover);
+}

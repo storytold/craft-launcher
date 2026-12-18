@@ -119,6 +119,14 @@ pub struct Settings {
     /// The gaps between buttons, cells and blocks, in percent of the density's own
     /// (`density::SPACING`). The launcher's own: suite themes carry no spacing yet.
     pub spacing_pct: u16,
+    /// How tall the cards of the Apps and Nightly grids are, in percent of their own height
+    /// (`card_style::HEIGHT`).
+    pub card_height_pct: u16,
+    /// The gap between those cards, in percent of the grid's own gap (`card_style::GAP`). At 0
+    /// the cards share their edges.
+    pub card_gap_pct: u16,
+    /// A card under the pointer takes its app's colour.
+    pub card_colour_hover: bool,
     /// How the ArtCraft logo is drawn in the header.
     pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
@@ -382,6 +390,9 @@ impl Default for Settings {
             icon_size: IconSize::Medium,
             compact_density: false,
             spacing_pct: 100,
+            card_height_pct: 100,
+            card_gap_pct: 100,
+            card_colour_hover: false,
             logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,

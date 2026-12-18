@@ -211,8 +211,28 @@ pub(crate) fn card_action_h(ui: &Ui) -> f32 {
 /// The height of every card in a grid, the same on the Apps and Nightly pages and for every
 /// row. It does not depend on what is installed: rows of different heights made the grid look
 /// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
-/// (Jeremy, 05/12). So every card shows one line of description and lays out the same.
+/// (Jeremy, 05/12). So every card shows the same lines of description and lays out the same.
+/// The Card height setting makes every card taller by the same amount (`card_style`).
 pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
+    crate::card_style::CardStyle::get(ui.ctx()).height(card_own_height(ui, icon_size))
+}
+
+/// How many lines of description a card of the Apps and Nightly grids shows: one, and more
+/// where the Card height setting gives the card room.
+pub(crate) fn card_blurb_rows(ui: &Ui, icon_size: crate::settings::IconSize) -> usize {
+    crate::card_style::CardStyle::get(ui.ctx()).blurb_rows(card_own_height(ui, icon_size))
+}
+
+/// The space to add between two rows of cards of the Apps and Nightly grids, after the gap egui
+/// puts there itself. Negative where the Card gap setting joins the rows.
+pub(crate) fn card_row_space(ui: &Ui) -> f32 {
+    let gap = crate::card_style::CardStyle::get(ui.ctx()).gap(CARD_ROW_GAP);
+    let own = ui.spacing().item_spacing.y;
+    if gap < 0.0 { gap - own } else { (gap - own).max(0.0) }
+}
+
+/// A card's height at a Card height of 100 %.
+fn card_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
     use crate::settings::IconSize;
     let height = match icon_size {
         IconSize::Large => 196.0,

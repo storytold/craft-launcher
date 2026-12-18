@@ -1405,6 +1405,7 @@ impl LauncherUi {
             self.applied_theme = Some(look);
         }
         crate::density::apply(ui, self.settings.compact_density, self.settings.spacing_pct);
+        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of(&self.settings));
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();

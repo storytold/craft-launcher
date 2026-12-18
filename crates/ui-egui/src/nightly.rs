@@ -1071,7 +1071,7 @@ impl LauncherUi {
             // rectangles come from the shared card geometry, so the two pages' cards line up
             // (Jeremy, 05/12: Apps is the standard).
             let width = ui.available_width();
-            let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size);
+            let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size).for_cards(ui.ctx());
             let (columns, card_width) = layout.columns(width);
             let mut rows = visible.chunks(columns).peekable();
             while let Some(row) = rows.next() {
@@ -1087,7 +1087,7 @@ impl LauncherUi {
                     self.nightly_card(&mut card, entry, enabled, now, layout.icon, false);
                 }
                 if rows.peek().is_some() {
-                    ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+                    ui.add_space(crate::card_parts::card_row_space(ui));
                 }
             }
             ui.add_space(24.0);
@@ -1279,13 +1279,17 @@ impl LauncherUi {
         ui.allocate_rect(rect, egui::Sense::hover());
         let geometry = CardGeometry::new(rect, icon_size, true);
         // The same surface as an Apps card: its edge lights on hover.
-        crate::card_parts::surface(ui, rect, crate::card_parts::hover(ui, rect, ("nightly-card-hover", entry.app.id)), false);
+        let lit = crate::card_parts::hover(ui, rect, ("nightly-card-hover", entry.app.id));
+        crate::card_parts::surface(ui, rect, lit, false);
+        // As on an Apps card: Color on hover puts the app's colour over the surface.
+        let style = crate::card_style::CardStyle::get(ui.ctx());
+        style.paint_hover(ui, rect, tokens.app_ink(entry.app), lit);
         // The same drag mark as an Apps card (`card_order`).
         self.order_mark(ui, crate::card_order::card_mark_zone(rect), entry.app.id, entry.app.name);
         let part = |ui: &mut Ui, salt: &'static str, rect: egui::Rect, layout: Layout| {
             ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout))
         };
-        let mut icon = part(ui, "icon", geometry.icon, Layout::top_down(Align::Min));
+        let mut icon = part(ui, "icon", style.icon(geometry.icon, lit), Layout::top_down(Align::Min));
         crate::icons::nightly_icon(&mut icon, entry.app.id, entry.app.name, icon_size);
 
         let installed = footer.installed;
@@ -1306,9 +1310,10 @@ impl LauncherUi {
             }
         });
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), entry.app.id, entry.app.tagline);
-        // As on an Apps card: one line of description, and the publisher's line at one place on
-        // every card, so every card has the same height and spacing (`card_row_height`).
-        crate::card_parts::blurb(&mut identity, tagline, tokens.muted, 1);
+        // As on an Apps card: the same lines of description, and the publisher's line at one place
+        // on every card, so every card has the same height and spacing (`card_row_height`).
+        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size);
+        crate::card_parts::blurb(&mut identity, tagline, tokens.muted, rows);
         let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
         let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
         meta.spacing_mut().interact_size.y = 0.0;

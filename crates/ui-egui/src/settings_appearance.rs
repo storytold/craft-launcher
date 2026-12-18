@@ -1,8 +1,8 @@
 //! Settings > Appearance, in three pages (`settings_nav`): Theme (mode, palette and logo, then the
 //! ThemeCraft editor and the user's saved themes, one column that scrolls), Layout (density,
-//! spacing, text size, icon size, grouping the apps not installed) and App icons (the custom app
-//! icons). The live preview is beside Theme and Layout (`settings_theme_preview`);
-//! App icons has a card of its own.
+//! spacing, text size, icon size, card height, gap and hover, grouping the apps not installed) and
+//! App icons (the custom app icons). The live preview is beside Theme and Layout
+//! (`settings_theme_preview`); App icons has a card of its own.
 //!
 //! Invariant: every value is written live to `settings`, so the preview and the window behind
 //! follow each click.
@@ -216,6 +216,27 @@ impl LauncherUi {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
                 widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, 3); 3]);
             });
+            setting_row(
+                ui,
+                tl!("Card height"),
+                tl!("How tall cards are in Apps and Nightly. Taller cards show more of the description."),
+                |ui, label| {
+                    let pct = &mut self.settings.card_height_pct;
+                    ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
+                    crate::slider::slider(ui, pct, crate::card_style::HEIGHT, 10.0, CONTROL_W - SPACING_VALUE_W, label);
+                },
+            );
+            setting_row(ui, tl!("Card gap"), tl!("Room between cards in Apps and Nightly. At 0% the cards share their edges."), |ui, label| {
+                let pct = &mut self.settings.card_gap_pct;
+                ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
+                crate::slider::slider(ui, pct, crate::card_style::GAP, 10.0, CONTROL_W - SPACING_VALUE_W, label);
+            });
+            switch_row(
+                ui,
+                &mut self.settings.card_colour_hover,
+                tl!("Color on hover"),
+                tl!("A card under the pointer takes its app's color in Apps and Nightly."),
+            );
             switch_row(
                 ui,
                 &mut self.settings.group_not_installed,
