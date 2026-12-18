@@ -14,6 +14,7 @@ use craft_theme::{ColorTokens, Rgba, contrast_ratio, ensure_contrast};
 use egui::Color32;
 
 use crate::theme::{Palette, Tokens};
+use crate::theme_shape::Shape;
 
 /// A suite colour as the launcher paints it: opaque, over `on`.
 fn paint(c: Rgba, on: Rgba) -> Color32 {
@@ -64,7 +65,8 @@ pub(crate) const MAP: [&str; 30] = [
 /// The launcher tokens of one appearance from the suite colours `c`. `tuned` is the launcher's own
 /// palette in this appearance when the theme is one of its own (in Standard contrast): its values
 /// stand in for the tokens the suite has no name for. `skin` is the palette that fills the rest.
-pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: Palette) -> Tokens {
+/// `shape` is the theme's corners and edge.
+pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: Palette, shape: Shape) -> Tokens {
     let panel = c.surface.panel;
     let p = |color: Rgba| paint(color, panel);
     let (bg, sunken, surface, control, popover) =
@@ -100,6 +102,7 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
     let t = Tokens {
         palette: skin,
         dark,
+        shape,
         bg,
         sunken,
         ink,

@@ -449,7 +449,7 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
-        let suite = crate::theme_suite::SuiteTheme::memory(crate::theme_suite::Wanted::of(&settings));
+        let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings));
         theme::set_palette(ctx, suite.look().palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
@@ -1383,7 +1383,8 @@ impl LauncherUi {
             self.fonts_ready = false;
         }
         // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
-        self.suite.refresh(crate::theme_suite::Wanted::of(&self.settings));
+        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        self.apply_saved_theme();
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();
@@ -1403,7 +1404,7 @@ impl LauncherUi {
             self.framework.set_look(self.suite.look());
             self.applied_theme = Some(look);
         }
-        crate::density::apply(ui, self.settings.compact_density);
+        crate::density::apply(ui, self.settings.compact_density, self.settings.spacing_pct);
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();
@@ -1455,7 +1456,7 @@ impl LauncherUi {
             } else {
                 Drawn::Page(self.page)
             };
-            let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
+            let width = if settings_page { crate::settings_shell::rail(layout.rail) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             if !settings_page && !self.nightly.active && (self.page == Page::Apps || (self.page == Page::Extensions && !self.flags.extensions)) {
                 self.set_page(Page::Apps);

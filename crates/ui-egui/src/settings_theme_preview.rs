@@ -1,0 +1,167 @@
+//! Settings > Appearance: the Live preview beside Theme and Layout, a parts sheet:
+//! the header with its logo, a sample app card on the cards colour, then one of each part
+//! the theme editor changes (buttons, a field, a switch, a menu and the four status colours), all
+//! in the colours, corners and edge the window shows, the editor's draft included.
+//!
+//! Invariants: the parts are the launcher's own widgets and boxes, so they draw as the pages do.
+//! The sample card's buttons lead to the app's real card; the other parts act only on the preview
+//! itself (the switch, the field) or not at all (the sample buttons, the menu picture), and say so.
+//! It draws real values only (the installed version, the chosen sizes) and invents no state.
+
+use craft_theme::Mode;
+use egui::{RichText, Ui, vec2};
+
+use crate::app::LauncherUi;
+use crate::settings_dialog::{context_card, scaled};
+use crate::theme::Tokens;
+use crate::widgets::{self, Kind};
+
+/// The preview's own state: its switch and its field. Kept between frames, never saved.
+#[derive(Clone, Default)]
+struct Sample {
+    on: bool,
+    text: String,
+}
+
+fn sample_id() -> egui::Id {
+    egui::Id::unique("appearance-preview-sample")
+}
+
+/// The header as the window draws it: the logo, as chosen, on the header's own colour.
+fn header(ui: &mut Ui, logo: crate::brand::LogoStyle, t: &Tokens) {
+    let frame = egui::Frame::new().fill(t.top_bar).stroke(t.hairline()).corner_radius(crate::theme_shape::radius(t.shape.panel)).inner_margin(10);
+    frame.show(ui, |ui| {
+        let size = crate::brand::size(logo, false);
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::brand::MARK), egui::Sense::hover());
+        let rect = egui::Rect::from_min_size(egui::pos2(row.left(), row.center().y - size.y / 2.0), size);
+        crate::brand::paint(ui, logo, false, rect, t);
+    });
+}
+
+/// A menu as a popup draws it, its second row under the pointer. A picture: it takes no input.
+fn menu_picture(ui: &mut Ui, t: &Tokens) {
+    let rows = [tl!("Open"), tl!("Update"), tl!("Uninstall")];
+    let frame = egui::Frame::new()
+        .fill(t.popover)
+        .stroke(egui::Stroke::new(1.0, t.border_popover))
+        .corner_radius(crate::theme_shape::radius(t.shape.surface))
+        .inner_margin(4);
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, row) in rows.into_iter().enumerate() {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::density::control_h(ui) - 6.0), egui::Sense::hover());
+            if i == 1 {
+                ui.painter().rect_filled(rect, crate::theme_shape::corner(t.shape.control, rect), t.menu_item_hover);
+            }
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            ui.painter().text(rect.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, row, font, t.ink);
+        }
+    });
+}
+
+impl LauncherUi {
+    /// The card beside Theme and Layout: the parts sheet. The ThemeCraft editor is on the Theme
+    /// page itself ([`crate::settings_theme_editor`]).
+    pub(crate) fn settings_appearance_cards(&mut self, ui: &mut Ui) {
+        context_card(ui, tl!("Live preview"), 0.0, |ui| {
+            let t = Tokens::get(ui.ctx());
+            self.preview_caption(ui, &t);
+            ui.add_space(10.0);
+            header(ui, self.settings.logo, &t);
+            ui.add_space(8.0);
+            self.preview_card(ui, &t);
+            ui.add_space(crate::density::block_gap(ui));
+            // No closing paragraph: the caption above says what the parts show, and the card ends
+            // at its last part so it fits a 900-point window without a few points of scroll.
+            self.preview_parts(ui, &t);
+        });
+    }
+
+    /// The choices the preview shows: mode, density, text size and icon size.
+    fn preview_caption(&self, ui: &mut Ui, t: &Tokens) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label(RichText::new(self.settings.theme.label()).size(scaled(ui, 12.0)).color(t.accent_ink));
+            let rest = format!(
+                " · {} · {}% · {}",
+                if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
+                self.settings.text_scale_pct.unwrap_or(100),
+                crate::settings_appearance::icon_size_label(self.settings.icon_size)
+            );
+            ui.label(RichText::new(rest).size(scaled(ui, 12.0)).color(t.muted));
+        });
+    }
+
+    /// A sample app card on the cards colour. Its buttons lead to the app's own card, where the
+    /// real actions are.
+    fn preview_card(&mut self, ui: &mut Ui, t: &Tokens) {
+        let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") else { return };
+        // Half the catalogue's icon for this setting: the sample is a small card.
+        let icon = crate::catalog_layout::CatalogLayout::new(1280.0, self.settings.icon_size).icon / 2.0;
+        let version = self.entry(app.id).and_then(|entry| entry.installed_label());
+        let mut open = false;
+        let card = crate::boxes::surface(t).inner_margin(14).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
+                    ui.add(image.fit_to_exact_size(vec2(icon, icon)));
+                }
+                ui.vertical(|ui| {
+                    widgets::wordmark(ui, app, 16.0);
+                    if let Some(version) = version {
+                        ui.label(RichText::new(version).size(scaled(ui, 12.0)).color(t.muted));
+                    }
+                });
+            });
+            ui.add_space(crate::density::block_gap(ui));
+            ui.add(egui::Label::new(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline)).truncate());
+            ui.add_space(crate::density::block_gap(ui));
+            ui.horizontal(|ui| {
+                let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
+                let tip = tl!("App details");
+                open |= widgets::button(ui, tl!("Open"), Kind::Secondary, width).on_hover_text(tip).clicked();
+                open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
+            });
+        });
+        crate::boxes::bevel(ui, card.response.rect);
+        if open {
+            self.dialog = None;
+            self.detail_catalog_navigation = false;
+            self.detail = Some(app.id.to_owned());
+        }
+    }
+
+    /// One of each part the editor changes, on the page's own colour.
+    fn preview_parts(&self, ui: &mut Ui, t: &Tokens) {
+        let mut sample = ui.data(|d| d.get_temp::<Sample>(sample_id())).unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
+            let tip = tl!("A sample of this button style. It does nothing.");
+            for (label, kind) in [(tl!("Primary"), Kind::Primary), (tl!("Secondary"), Kind::Secondary), (tl!("Danger"), Kind::Danger)] {
+                widgets::button(ui, label, kind, 0.0).on_hover_text(tip);
+            }
+        });
+        ui.add_space(crate::density::block_gap(ui));
+        let field = ui.label(RichText::new(tl!("Field")).size(scaled(ui, 12.0)).color(t.muted));
+        ui.add(egui::TextEdit::singleline(&mut sample.text).hint_text(tl!("Search apps")).desired_width(f32::INFINITY)).labelled_by(field.id);
+        crate::settings_general::switch_row(ui, &mut sample.on, tl!("Switch"), "");
+        ui.add_space(crate::density::block_gap(ui));
+        menu_picture(ui, t);
+        ui.add_space(crate::density::block_gap(ui));
+        let mode = if t.dark { Mode::Dark } else { Mode::Light };
+        let shown =
+            self.suite.draft().cloned().or_else(|| self.suite.look().themes[usize::from(ui.ctx().theme() == egui::Theme::Dark)].as_deref().cloned());
+        let info = shown.and_then(|theme| crate::theme_draft::drawn_color(&theme, mode, "status.info.fg")).map(|c| {
+            let [r, g, b, _] = c.0;
+            egui::Color32::from_rgb(r, g, b)
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (label, color) in [(tl!("Success"), Some(t.good)), (tl!("Warning"), Some(t.warn)), (tl!("Error"), Some(t.bad)), (tl!("Info"), info)] {
+                if let Some(color) = color {
+                    widgets::badge(ui, label, color);
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(sample_id(), sample));
+    }
+}

@@ -1668,8 +1668,11 @@ fn a_narrow_settings_row_keeps_its_control_clear_of_its_label() {
         .expect("the install-format chooser is on screen")
         .rect();
     assert!(!label.intersects(combo), "the label {label:?} overlaps its combo box {combo:?}");
+    // On one row the name and its help line are centred on the control, so the control's height
+    // spans the name; stacked, the control is under them.
+    let one_row = combo.top() <= label.center().y && combo.bottom() >= label.center().y;
     assert!(
-        (label.center().y - combo.center().y).abs() < 2.0 && combo.left() >= label.right() + 4.0 || combo.top() >= label.bottom() + 4.0,
+        one_row && combo.left() >= label.right() + 4.0 || combo.top() >= label.bottom() + 4.0,
         "the label {label:?} and its combo box {combo:?} must keep a clear gap, on one row or stacked"
     );
 }
@@ -7705,12 +7708,10 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag, and hides
-    // the ThemeCraft "Open Extensions" button.
+    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the Theme picker needs no flag");
-    assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
 }
 
 #[test]
@@ -7774,12 +7775,6 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Add a community app");
     h.get_by_label("Open Extensions");
 
-    // Open Settings from Nightly: the Appearance CTA must return to Stable Extensions.
-    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
-    h.run_steps(4);
-    h.get_by_label("Nightly").click();
-    h.run_steps(4);
-    h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
     // Wide Settings shows API & Local Models, Extensions, and the Theme dropdown in Appearance. MCP
     // connections has its own flag (`AI-MCP`), which the backend reports with the agents state.
     h.get_by_label("Settings").click();
@@ -7794,10 +7789,6 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Appearance").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme");
-    h.get_by_label("Open Extensions").click();
-    h.run_steps(4);
-    assert_eq!(h.state().as_ref().unwrap().page(), artcraft_launcher_ui_egui::Page::Extensions);
-    assert!(h.query_by_label("Nightly settings").is_none(), "the Nightly page must no longer be active");
 }
 
 #[test]
@@ -8739,6 +8730,108 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     h.run_steps(4);
     assert!(settings_menu_tile(&h, "Layout").is_none(), "Enter opens Storage");
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
+}
+
+/// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
+/// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
+/// theme back. The save buttons show once there is an edit.
+#[test]
+fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
+    let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
+    let (before, source) = (accent(&h), h.state().as_ref().unwrap().settings.theme_source);
+    let shown = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.query_by_role_and_label(Role::Button, label).is_some();
+    assert!(!shown(&h, "Use in launcher") && !shown(&h, "Use in all apps"), "nothing to save before an edit");
+    h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Accent").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("#2a9d4b");
+    h.run_steps(4);
+    assert_ne!(accent(&h), before, "the typed accent shows at once");
+    h.get_by_label("Unsaved changes");
+    assert!(!off(&h, "Use in launcher") && !off(&h, "Use in all apps"), "an edit can be saved");
+    // The draft shows in place of any theme picked, so the picker waits for it and says why.
+    let picker_off = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::ComboBox, "Theme").accesskit_node().is_disabled();
+    assert!(picker_off(&h), "the Theme picker must not seem to work while a draft hides its choice");
+    h.get_by_label("Save or discard your theme changes below to pick another theme.");
+    assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
+    // The first edit adds the Name row above the colours; the field keeps the keyboard.
+    let first = accent(&h);
+    h.key_press(egui::Key::Backspace);
+    h.key_press(egui::Key::Backspace);
+    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("ff");
+    h.run_steps(4);
+    assert_ne!(accent(&h), first, "a second colour typed in the same field shows too");
+    // A name of two words: the space typed before the second word stays.
+    h.get_by_role_and_label(Role::TextInput, "Name").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Name").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    for typed in ["Moss ", "green"] {
+        h.get_by_role_and_label(Role::TextInput, "Name").type_text(typed);
+        h.run_steps(2);
+    }
+    assert!(h.query_all_by_label("Moss green").next().is_some(), "the theme did not take the name as typed");
+    h.get_by_role_and_label(Role::Button, "Discard").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Discard").click();
+    h.run_steps(4);
+    assert_eq!(accent(&h), before, "Discard shows the theme as it was");
+    assert!(h.query_by_label("Unsaved changes").is_none());
+    assert!(!picker_off(&h), "with the draft gone, the Theme picker works again");
+}
+
+/// Every Settings page has the same shell, so the side menu stays where it is from page to page,
+/// on a wide window too. The Theme page once widened the shell for two columns, and the menu
+/// jumped left whenever it opened (a page may scroll, the shell does not widen).
+#[test]
+fn the_settings_menu_stays_put_from_page_to_page() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(2000.0, 1104.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let menu = |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "General").expect("the General tile").rect();
+    let on_theme = menu(&h);
+    for page in ["Layout", "App icons", "Updates", "Advanced"] {
+        settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} tile")).click();
+        h.run_steps(4);
+        let moved = menu(&h);
+        assert!((moved.left() - on_theme.left()).abs() < 0.5, "the menu moved between Theme and {page}: {on_theme:?} {moved:?}");
+    }
+}
+
+/// The Settings side menu is one joined list while corners are square. Rounded corners part its
+/// buttons, so they never touch, and Spacing widens the gap.
+#[test]
+fn rounded_corners_part_the_settings_side_menu_by_the_spacing() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 1000.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let gap = |h: &Harness<'_, Option<LauncherUi>>| {
+        let (general, updates) = (h.get_by_role_and_label(Role::Button, "General").rect(), h.get_by_role_and_label(Role::Button, "Updates").rect());
+        updates.top() - general.bottom()
+    };
+    assert!(gap(&h).abs() < 0.5, "square corners keep the joined list: {}", gap(&h));
+    h.get_by_role_and_label(Role::Button, "Rounded").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Rounded").click();
+    h.run_steps(4);
+    h.get_by_label("Unsaved changes");
+    let rounded = gap(&h);
+    assert!(rounded >= 1.0, "rounded buttons touch: {rounded}");
+    h.state_mut().as_mut().unwrap().settings.spacing_pct = 200;
+    h.run_steps(4);
+    assert!(gap(&h) > rounded, "Spacing did not widen the menu's gaps: {rounded} to {}", gap(&h));
 }
 
 /// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density

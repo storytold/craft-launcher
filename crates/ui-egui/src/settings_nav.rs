@@ -9,6 +9,9 @@
 //! - Every button's id comes from its category or page, not from its place in the menu: opening
 //!   another category takes the pages away, and the focus must stay on the button pressed.
 //! - A narrow dialog, whose categories wrap as a row of buttons, shows the pages as a second row.
+//! - With square corners the menu is one joined list. With rounded corners joined buttons would
+//!   touch, so they stand apart by [`nav_gap`], which follows Spacing, and an open category's
+//!   pages sit in a rounded box of their own.
 
 use egui::{Ui, vec2};
 
@@ -45,6 +48,18 @@ const PAGE_INDENT: f32 = 14.0;
 /// How far the guide, and the open page's stretch of it, stop short of the rows around them.
 const GUIDE_INSET: f32 = 6.0;
 
+/// Whether the theme rounds the menu's buttons, so they cannot share their edges.
+fn rounded(t: &Tokens) -> bool {
+    t.shape.control > 0.0
+}
+
+/// The gap between the side menu's buttons: none while corners are square, so the menu reads as
+/// one joined list; with rounded corners the density's gap between widgets, which Spacing widens
+/// or narrows.
+pub(crate) fn nav_gap(ui: &Ui) -> f32 {
+    if rounded(&Tokens::get(ui.ctx())) { crate::density::Density::get(ui.ctx()).item_spacing.y } else { 0.0 }
+}
+
 /// A category's tile: framed, and filled while it is open or hovered.
 fn category_tile(ui: &mut Ui, section: Category, size: egui::Vec2, active: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
@@ -58,7 +73,7 @@ fn category_tile(ui: &mut Ui, section: Category, size: egui::Vec2, active: bool)
     } else {
         t.sunken
     };
-    ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, crate::theme_shape::corner(t.shape.control, rect), fill, t.hairline(), egui::StrokeKind::Inside);
     let (text_pos, align) = if size.x >= WIDE_TILE {
         (rect.left_center() + vec2(TEXT_INSET, 0.0), egui::Align2::LEFT_CENTER)
     } else {
@@ -72,22 +87,23 @@ fn category_tile(ui: &mut Ui, section: Category, size: egui::Vec2, active: bool)
 
 /// A page under its open category, quieter than the category: smaller text and no frame of its
 /// own (Jeremy, 15/12). In the side menu it stays inside the menu's block, on the menu's fill
-/// between its two edges with no rule between pages, so the pages read as one group under their
-/// category; `settings_page_buttons` draws the guide they hang on. In the narrow dialog's second
-/// row it is plain text, and the open page takes the house mark for a choice, an accent rule
-/// along its bottom. Hovering lifts its text to full ink.
-fn page_row(ui: &mut Ui, page: SubPage, size: egui::Vec2, active: bool, in_menu: bool) -> egui::Response {
+/// between its two edges with no rule between pages (`joined`; with rounded corners the group's
+/// box is drawn once instead), so the pages read as one group under their category;
+/// `settings_page_buttons` draws the guide they hang on. In the narrow dialog's second row it is
+/// plain text, and the open page takes the house mark for a choice, an accent rule along its
+/// bottom. Hovering lifts its text to full ink.
+fn page_row(ui: &mut Ui, page: SubPage, size: egui::Vec2, active: bool, in_menu: bool, joined: bool) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let label = page.label();
     let (_, rect) = ui.allocate_space(size);
     let response = ui.interact(rect, egui::Id::unique(("settings-nav-page", page as u8)), egui::Sense::click());
     let painter = ui.painter();
-    if in_menu {
+    if in_menu && joined {
         let edge = t.hairline();
         painter.rect_filled(rect, 0.0, t.sunken);
         painter.vline(rect.left() + edge.width / 2.0, rect.y_range(), edge);
         painter.vline(rect.right() - edge.width / 2.0, rect.y_range(), edge);
-    } else if active {
+    } else if !in_menu && active {
         painter.rect_filled(rect.with_min_y(rect.bottom() - 2.0), 0.0, t.accent);
     }
     let (text_pos, align) = if in_menu {
@@ -158,7 +174,8 @@ impl LauncherUi {
         }
         if active {
             let t = Tokens::get(ui.ctx());
-            ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
+            let corner = crate::theme_shape::corner(t.shape.control, response.rect);
+            crate::theme_shape::paint_underline(ui.painter(), response.rect, corner, t.accent);
         }
         if response.clicked() {
             self.open_settings_category(section);
@@ -167,9 +184,13 @@ impl LauncherUi {
 
     /// The open category's pages. In the side menu they are rows of `size` that hang on a
     /// hairline guide running down from the category's name, with the open page's stretch of it
-    /// in the accent colour, and the group ends on the menu's rule. `fit` is the narrow dialog's
-    /// second row instead, each page as wide as its text. Nothing for a category of one page.
+    /// in the accent colour, and the group ends on the menu's rule, or with rounded corners sits in
+    /// a rounded box of its own. `fit` is the narrow dialog's second row instead, each page as wide
+    /// as its text. Nothing for a category of one page.
     pub(crate) fn settings_page_buttons(&mut self, ui: &mut Ui, size: egui::Vec2, fit: bool) {
+        let apart = !fit && rounded(&Tokens::get(ui.ctx()));
+        // The rounded group's box, painted behind its rows once their size is known.
+        let backdrop = apart.then(|| ui.painter().add(egui::Shape::Noop));
         let mut rows = Vec::new();
         for page in self.settings_pages(self.settings_category) {
             let size = if fit {
@@ -179,7 +200,7 @@ impl LauncherUi {
                 size
             };
             let open = self.settings_page == page;
-            let response = page_row(ui, page, size, open, !fit);
+            let response = page_row(ui, page, size, open, !fit, !apart);
             if response.clicked() {
                 self.settings_page = page;
             }
@@ -197,6 +218,15 @@ impl LauncherUi {
             let mark = egui::Rect::from_x_y_ranges(x..=x + 2.0, open.top() + GUIDE_INSET..=open.bottom() - GUIDE_INSET);
             painter.rect_filled(mark, 0.0, t.accent);
         }
-        painter.hline(first.x_range(), last.bottom() - t.hairline().width / 2.0, t.hairline());
+        match backdrop {
+            Some(backdrop) => {
+                let group = first.union(*last);
+                let corner = crate::theme_shape::corner(t.shape.control, group);
+                painter.set(backdrop, egui::epaint::RectShape::new(group, corner, t.sunken, t.hairline(), egui::StrokeKind::Inside));
+            }
+            None => {
+                painter.hline(first.x_range(), last.bottom() - t.hairline().width / 2.0, t.hairline());
+            }
+        }
     }
 }
