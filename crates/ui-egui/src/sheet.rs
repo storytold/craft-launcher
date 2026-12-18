@@ -114,10 +114,23 @@ pub(crate) fn scrolled_width(ui: &Ui, column: f32) -> f32 {
     (column - ui.spacing().scroll.allocated_width()).max(0.0)
 }
 
-/// A column that scrolls up and down in `height`, and takes up to `spare` more under it before it
-/// offers a scroll bar: content that is over by less than the margin left under the column fits
-/// in that margin, so no bar comes for a scroll of a few points (Jeremy, 18/12/2026). The content's
+// A column a little over its view gets one of two answers. They are different things:
+//
+// - Fitting changes a size, so the content is whole in its view and there is nothing left to
+//   scroll: [`end_space`], the spare room of [`fitted_scroll`], `settings_general::fitted_row`.
+// - Hiding the bar changes no size ([`scroll_hiding_small_bar`]). The content is still over its
+//   view and still scrolls, by the wheel, a drag and keyboard focus. Only the bar is not drawn.
+//
+// A column that fits must not also count as one that hides its bar, and a column that hides its
+// bar must keep every way to scroll: its last control is out of view until it does.
+
+/// A column that scrolls up and down in `height`, and fits content that is a little over it:
+/// it takes up to `spare` more under it, so content over by less than the margin left under the
+/// column is shown whole in that margin and does not scroll (Jeremy, 18/12/2026). The content's
 /// height is known from the frame before, so the column settles one frame after a change.
+///
+/// Content over by more than `spare` is not fitted. The column keeps `height` and scrolls, as
+/// [`scroll_hiding_small_bar`] shows it.
 pub(crate) fn fitted_scroll<R>(
     ui: &mut Ui,
     salt: impl std::hash::Hash + std::fmt::Debug + Copy,
@@ -129,7 +142,7 @@ pub(crate) fn fitted_scroll<R>(
     let content = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     // Half a point of slack: a height that only rounding puts over the room is not an overflow.
     let room = if content > height && content <= height + spare + 0.5 { height + spare } else { height };
-    let out = quiet_scroll_area(ui, egui::ScrollArea::vertical().max_height(room), salt, |ui| {
+    let out = scroll_hiding_small_bar(ui, egui::ScrollArea::vertical().max_height(room), salt, |ui| {
         page_start(ui);
         add_contents(ui)
     });
@@ -137,15 +150,17 @@ pub(crate) fn fitted_scroll<R>(
     out
 }
 
-/// The most a column may be over its view and still show no scroll bar ([`quiet_scroll_area`]):
-/// under half a row of a list.
+/// The most a column may be over its view and still show no scroll bar
+/// ([`scroll_hiding_small_bar`]): under half a row of a list.
 const SMALL_OVERFLOW: f32 = 24.0;
 
 /// Shows `scroll`, an up-and-down column named by `salt`, with no scroll bar while its content
-/// is over the view by [`SMALL_OVERFLOW`] or less. Content that is real, and a little too tall,
-/// has to scroll: the wheel, a drag and the keyboard still move it, but a bar for a few points
-/// of travel is noise (Jeremy, 18/12/2026). The overflow is the frame before's.
-pub(crate) fn quiet_scroll_area<R>(
+/// is over the view by [`SMALL_OVERFLOW`] or less. This hides the bar and nothing else: no size
+/// changes, so the content is still over its view and has to scroll. The wheel and a drag move
+/// it, and a control that takes keyboard focus is scrolled into view ([`follow_focus`]), but a
+/// bar for a few points of travel is noise (Jeremy, 18/12/2026). The overflow is the frame
+/// before's.
+pub(crate) fn scroll_hiding_small_bar<R>(
     ui: &mut Ui,
     scroll: egui::ScrollArea,
     salt: impl std::hash::Hash + std::fmt::Debug + Copy,
@@ -155,9 +170,35 @@ pub(crate) fn quiet_scroll_area<R>(
     let over = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
     let small = over > 0.0 && over <= SMALL_OVERFLOW;
     let bar = if small { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::default() };
-    let out = scroll.id_salt(salt).scroll_bar_visibility(bar).show(ui, add_contents);
+    let focus = ui.scope_id().with(("scroll-focus", salt));
+    let out = scroll.id_salt(salt).scroll_bar_visibility(bar).show(ui, |ui| {
+        let inner = add_contents(ui);
+        follow_focus(ui, focus);
+        inner
+    });
     ui.data_mut(|d| d.insert_temp(id, out.content_size.y - out.inner_rect.height()));
     out
+}
+
+/// Scrolls the column `ui` is the content of so that the control keyboard focus has just moved
+/// to is in view. Call it last inside the scroll area. egui moves focus on Tab but does not
+/// scroll to it, so a control under the view's edge took focus unseen, and with the bar hidden
+/// nothing showed there was more. It acts once, when focus changes, so the wheel is free to move
+/// the column away from a focused control. `id` keeps the focus of the frame before.
+fn follow_focus(ui: &Ui, id: egui::Id) {
+    let focused = ui.memory(|m| m.focused());
+    let before = ui.data(|d| d.get_temp::<Option<egui::Id>>(id)).flatten();
+    ui.data_mut(|d| d.insert_temp(id, focused));
+    if focused == before {
+        return;
+    }
+    let Some(control) = focused.and_then(|focused| ui.ctx().read_response(focused)) else {
+        return;
+    };
+    // Only a control of this column: one in another column, or in a popup over it, is not ours.
+    if control.layer_id == ui.layer_id() && ui.min_rect().intersects(control.rect) {
+        ui.scroll_to_rect(control.rect, None);
+    }
 }
 
 /// Where the scrolled page being drawn starts, how tall its view is, and the frame it was noted in.
@@ -247,5 +288,71 @@ mod tests {
         assert!(overflow(0.0) <= 0.0);
         assert!(overflow(8.0) <= 0.0, "a few points over must not scroll: {}", overflow(8.0));
         assert!(overflow(60.0) > 12.0, "content well over the room scrolls: {}", overflow(60.0));
+    }
+
+    /// How far the last control of a column is out of the column's view, after `act`: nothing
+    /// where it is whole in the view. The column is 200 tall with 12 to spare, its content is
+    /// over it by `over`, and the last control is the last 20 points of the content.
+    fn last_control_hidden(over: f32, act: impl FnOnce(&mut egui_kittest::Harness<'_>)) -> f32 {
+        let seen = Rc::new(Cell::new((egui::Rect::NOTHING, egui::Rect::NOTHING)));
+        let out = seen.clone();
+        let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+            let scroll = super::fitted_scroll(ui, "column", 200.0, 12.0, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let control = egui::vec2(60.0, 20.0);
+                ui.add_sized(control, egui::Button::new("First"));
+                ui.allocate_space(egui::vec2(60.0, 160.0 + over));
+                ui.add_sized(control, egui::Button::new("Last")).rect
+            });
+            out.set((scroll.inner, scroll.inner_rect));
+        });
+        harness.run_steps(3);
+        act(&mut harness);
+        harness.run_steps(30);
+        let (last, view) = seen.get();
+        (view.top() - last.top()).max(last.bottom() - view.bottom()).max(0.0)
+    }
+
+    /// Content over the column by 20: more than the spare room, so it is not fitted, and little
+    /// enough that the bar is hidden.
+    const BAR_HIDDEN: f32 = 20.0;
+    /// Content over the column by far more: it scrolls with its bar.
+    const BAR_SHOWN: f32 = 300.0;
+
+    /// Hiding the bar is not fitting: a column over by more than its spare room still has its
+    /// last control out of view, and the wheel brings it in, with the bar hidden and with it shown.
+    #[test]
+    fn the_wheel_reaches_the_last_control_with_the_bar_hidden_or_shown() {
+        let wheel = |harness: &mut egui_kittest::Harness<'_>| {
+            harness.hover_at(egui::pos2(30.0, 100.0));
+            harness.run_steps(1);
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -600.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Wheel,
+            });
+        };
+        for over in [BAR_HIDDEN, BAR_SHOWN] {
+            assert!(last_control_hidden(over, |_| {}) > 0.0, "over by {over}: the last control starts out of view");
+            let hidden = last_control_hidden(over, wheel);
+            assert!(hidden <= 0.5, "over by {over}: the wheel must bring the last control into view: {hidden} hidden");
+        }
+    }
+
+    /// Tab to the last control scrolls it into view, with the bar hidden and with it shown: focus
+    /// must not go to a control the column does not show.
+    #[test]
+    fn keyboard_focus_brings_the_last_control_into_view() {
+        let tab_to_last = |harness: &mut egui_kittest::Harness<'_>| {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(1);
+            harness.key_press(egui::Key::Tab);
+        };
+        for over in [BAR_HIDDEN, BAR_SHOWN] {
+            let hidden = last_control_hidden(over, tab_to_last);
+            assert!(hidden <= 0.5, "over by {over}: the focused last control must be in view: {hidden} hidden");
+        }
     }
 }

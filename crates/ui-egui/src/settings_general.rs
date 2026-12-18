@@ -82,9 +82,9 @@ pub(crate) fn card_scroll(ui: &mut Ui, id: &str, max_height: f32, rows: impl FnO
     let mut reach = ui.available_rect_before_wrap();
     reach.max.x += f32::from(ROWS_CARD_SIDE) - 4.0;
     let mut list = ui.new_child(egui::UiBuilder::new().id_salt((id, "reach")).max_rect(reach));
-    // No bar for a list that is over by a few points (`sheet::quiet_scroll_area`).
+    // No bar for a list that is over by a few points (`sheet::scroll_hiding_small_bar`).
     let scroll = egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(max_height);
-    crate::sheet::quiet_scroll_area(&mut list, scroll, id, |ui| {
+    crate::sheet::scroll_hiding_small_bar(&mut list, scroll, id, |ui| {
         ui.set_width(rows_width);
         rows(ui);
     });
