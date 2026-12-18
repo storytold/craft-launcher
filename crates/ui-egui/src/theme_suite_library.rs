@@ -175,8 +175,8 @@ impl SuiteTheme {
     }
 
     /// Takes the suite's answer to the theme choice a Use in all apps save sent, once it has
-    /// arrived. Refused or failed, the theme stays in the library and stays a draft, so Use in all
-    /// apps can be chosen again, and the settings do not follow a choice that was not made.
+    /// arrived. Refused or failed, the theme stays in the library and stays a draft, and the
+    /// settings do not follow a choice that was not made.
     pub(super) fn settle_selection(&mut self) {
         if self.client.is_pending() {
             return;
@@ -184,7 +184,7 @@ impl SuiteTheme {
         let Some(saved) = self.selecting.take() else { return };
         let refused = if self.client.conflict().is_some() {
             Some(t(
-                "Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.",
+                "Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.",
             ))
         } else {
             self.client.failure().map(|(_, error)| {

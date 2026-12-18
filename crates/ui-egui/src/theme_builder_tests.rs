@@ -120,13 +120,12 @@ fn showing_own_theme() -> (LauncherUi, ThemeId) {
 fn a_theme_another_app_deletes_stops_being_shown() {
     let (mut ui, id) = showing_own_theme();
     let own_cards = ui.theme_layout_shown();
-    ui.draft_theme_layout(ThemeLayout { logo: LogoStyle::Mark, ..own_cards });
 
     ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
     settle(&mut ui);
     assert_eq!(ui.theme_pick(), ThemePick::built_in(ThemeSource::Suite));
     assert_eq!((ui.settings.theme_source, ui.settings.own_theme.as_deref()), (ThemeSource::Suite, None));
-    assert!(!ui.theme_has_unsaved_changes(), "its unsaved logo went with it");
+    assert!(!ui.theme_has_unsaved_changes() && !ui.theme_was_deleted_elsewhere(), "nothing was unsaved");
     assert_ne!(ui.theme_layout_shown(), own_cards, "the deleted theme's cards are not Match suite's");
     assert!(!ui.settings.theme_layouts.contains_key(id.as_str()));
 
@@ -200,22 +199,55 @@ fn a_copys_draft_keeps_the_cards_saved_with_the_theme_it_was_copied_from() {
     assert_eq!(ui.theme_layout_shown(), saved);
 }
 
-/// The theme shown is deleted in another app while the launcher asks what to do with its unsaved
-/// changes. They went with it, so Save as new has nothing to save and adds no theme.
+/// Nobody here asked for another app's delete, so it drops no unsaved change of the theme shown:
+/// colours, cards and logo stay a draft over Match suite, and Save as new makes a theme of them.
+/// The question about them, open at the time, closes: it named the theme that is gone.
 #[test]
-fn save_as_new_from_the_ask_adds_nothing_once_the_changes_are_gone() {
-    let (mut ui, id) = showing_own_theme();
-    let shown = ui.suite.theme(&id).expect("the saved theme");
-    let red = craft_theme::Rgba([0xc0, 0x39, 0x2b, 0xff]);
-    ui.suite.set_draft(Some(crate::theme_draft::set_seed(&shown, craft_theme::edit::Seed::Accent, red).expect("a colour")));
-    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+fn unsaved_changes_outlive_a_theme_another_app_deletes() {
+    for with_colours in [false, true] {
+        let (mut ui, id) = showing_own_theme();
+        let saved = ui.suite.theme(&id).expect("the saved theme");
+        if with_colours {
+            let red = craft_theme::Rgba([0xc0, 0x39, 0x2b, 0xff]);
+            ui.suite.set_draft(Some(crate::theme_draft::set_seed(&saved, craft_theme::edit::Seed::Accent, red).expect("a colour")));
+        }
+        let cards = ThemeLayout { logo: LogoStyle::Mark, ..ui.theme_layout_shown() };
+        ui.draft_theme_layout(cards);
+        let colours = ui.suite.draft().cloned();
+        ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+        assert!(ui.theme_build.asking.is_some());
 
-    ui.suite.watch().request(craft_theme_store::Op::Delete(id));
-    settle(&mut ui);
-    assert!(!ui.theme_has_unsaved_changes());
-    assert!(ui.answer_theme_ask(Answer::SaveAsNew, Some(&shown)).is_err());
-    settle(&mut ui);
-    assert!(ui.suite.own_themes().is_empty());
+        ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
+        settle(&mut ui);
+        assert_eq!((ui.settings.theme_source, ui.settings.own_theme.as_deref()), (ThemeSource::Suite, None), "colours: {with_colours}");
+        assert!(ui.theme_build.asking.is_none(), "colours: {with_colours}");
+        assert!(ui.theme_has_unsaved_changes() && ui.theme_was_deleted_elsewhere(), "colours: {with_colours}");
+        assert_eq!(ui.suite.draft(), colours.as_ref(), "colours: {with_colours}");
+        assert_eq!(ui.theme_layout_shown(), cards, "colours: {with_colours}");
+
+        let shown = ui.theme_to_edit(true).expect("the theme shown");
+        assert_eq!(ui.save_theme(&shown, true), Ok(()));
+        settle(&mut ui);
+        let new = ui.settings.own_theme.clone().expect("the new theme");
+        assert_eq!(ui.suite.own_themes().len(), 1, "colours: {with_colours}");
+        assert_eq!(ui.settings.theme_layouts.get(&new), Some(&cards), "colours: {with_colours}");
+        assert!(!ui.theme_has_unsaved_changes() && !ui.theme_was_deleted_elsewhere(), "colours: {with_colours}");
+    }
+}
+
+/// A save from the question that is refused keeps the question, which shows the reason, and the
+/// changes: the save bar that would show it is on another page.
+#[test]
+fn a_refused_save_from_the_ask_keeps_the_question() {
+    let (mut ui, shown) = launcher();
+    draft(&mut ui, &shown);
+    let legacy = ThemePick::built_in(ThemeSource::Legacy);
+    ui.pick_theme(legacy.clone());
+    // A built-in theme is showing: Save has nothing it may write.
+    assert!(ui.answer_theme_ask(Answer::Save, Some(&shown)).is_err());
+    assert_eq!(ui.theme_build.asking, Some(legacy));
+    assert!(ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings.theme_source, ThemeSource::ArtCraft);
 }
 
 /// A launcher on the ArtCraft theme with a layout an older launcher saved for it, and that layout.
