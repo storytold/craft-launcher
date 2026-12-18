@@ -311,6 +311,18 @@ impl CardGeometry {
         self.info.top() >= self.icon.bottom()
     }
 
+    /// Where the name and the texts under it go, and how they are laid out. A card that shows
+    /// only its name (`CardStyle::minimal`) has it beside the icon and centred on it (Jeremy,
+    /// 18/12/2026); a stacked card keeps the name under the icon.
+    pub(crate) fn identity(&self, minimal: bool) -> (egui::Rect, egui::Layout) {
+        if minimal && !self.stacked() {
+            let beside = egui::Rect::from_x_y_ranges(self.info.x_range(), self.icon.y_range());
+            (beside, egui::Layout::left_to_right(egui::Align::Center))
+        } else {
+            (self.info, egui::Layout::top_down(egui::Align::Min))
+        }
+    }
+
     /// The size of the name on a card with this icon.
     pub(crate) fn name_size(&self) -> f32 {
         if self.icon.width() > 76.0 { 17.0 } else { 16.0 }

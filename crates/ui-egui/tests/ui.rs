@@ -9154,6 +9154,59 @@ fn the_layout_page_offers_the_card_options() {
     assert!(parts_top(&h) > tall, "the second card moved away with Card gap");
 }
 
+/// Compact cards gives minimal cards on Apps: the icon, the name and the buttons stay, the
+/// description and the publisher's line go. Off brings them back.
+#[test]
+fn compact_cards_show_only_icon_name_and_buttons() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").expect("PhotoCraft").tagline;
+    let texts = |h: &Harness<'_, Option<LauncherUi>>| (h.query_all_by_label(tagline).count(), h.query_all_by_label_contains("By ArtCraft").count());
+    let (taglines, bylines) = texts(&h);
+    assert!(taglines > 0 && bylines > 0, "cards show their description and publisher");
+    let buttons = h.query_all_by_role(egui::accesskit::Role::Button).count();
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    assert_eq!(texts(&h), (0, 0), "minimal cards show neither");
+    h.get_by_label("PhotoCraft icon");
+    h.get_by_label("PhotoCraft details");
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::Button).count(), buttons, "every button is still there");
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = false;
+    h.run_steps(4);
+    assert_eq!(texts(&h), (taglines, bylines));
+}
+
+/// A Compact card has its name centred on the icon beside it (Nightly's own test is in
+/// `nightly.rs`). A card with its description has the name at the top of the icon, above the
+/// icon's centre.
+#[test]
+fn a_compact_cards_name_is_centred_on_its_icon() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    // How far the name's centre is under the icon's, for the name that is beside `icon`.
+    let offset = |h: &Harness<'_, Option<LauncherUi>>, icon: &str| {
+        let icon = h.get_by_label(icon).rect();
+        let name = h
+            .query_all_by_label("PhotoCraft")
+            .map(|name| name.rect())
+            .find(|name| name.left() >= icon.right() && name.left() < icon.right() + 40.0 && name.intersects(icon.expand2(egui::vec2(400.0, 0.0))))
+            .expect("the name beside the icon");
+        (name.center().y - icon.center().y, name.height(), icon.height())
+    };
+    let (full, _, _) = offset(&h, "PhotoCraft icon");
+    assert!(full < -4.0, "with a description the name is above the icon's centre: {full}");
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    let (compact, name_h, icon_h) = offset(&h, "PhotoCraft icon");
+    assert!(compact.abs() <= 1.5, "the name is centred on the icon: {compact}");
+    assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
+}
+
 /// A theme chosen brings its card layout, and Restore defaults on the Layout page puts the three
 /// card options back to that theme's own.
 #[test]

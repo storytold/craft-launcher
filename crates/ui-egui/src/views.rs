@@ -1445,72 +1445,79 @@ impl LauncherUi {
         let icon = ui.interact(icon_rect, ui.scope_id().with(("card-icon", id)), Sense::hover());
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, fmt(tl!("{name} icon"), &[("name", app.name)])));
 
-        let info = geometry.info;
-        let mut identity =
-            ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(egui::Layout::top_down(egui::Align::Min)));
+        // A minimal card has its name centred on the icon (`CardGeometry::identity`).
+        let (info, layout) = geometry.identity(style.minimal);
+        let mut identity = ui.new_child(egui::UiBuilder::new().id_salt(("identity", id)).max_rect(info).layout(layout));
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
-        widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
+        if style.minimal {
+            // One line, cut short: a name that ran on would leave the card or cover the "…" button.
+            let name = widgets::wordmark_text(&identity, app, geometry.name_size(), in_colour);
+            identity.add(egui::Label::new(name).selectable(false).truncate());
+        } else {
+            widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
+        }
         // The same lines of description and the publisher's line at one place on every card,
         // installed or not, so every card has the same height and spacing (`card_row_height`).
-        crate::card_parts::description(&mut identity, app, t.muted, geometry.blurb_rows());
-        let byline = crate::card_parts::byline(app.publisher, &t);
-        let meta_rect = geometry.meta(identity.min_rect().bottom());
-        let mut meta = ui.new_child(
-            egui::UiBuilder::new().id_salt(("card-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        meta.spacing_mut().interact_size.y = 0.0;
-        meta.add(egui::Label::new(byline).selectable(false).truncate());
-        if entry.installed.is_some() {
-            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if entry.installed_without_stable_release() {
-                    ui.small(tl!("No stable release"));
-                } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
-                    if let Some(newer) = self.out_of_reach(&entry) {
-                        let style = ui.style().clone();
-                        let mut job = egui::text::LayoutJob::default();
-                        RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
-                            &mut job,
-                            &style,
-                            egui::FontSelection::Default,
-                            egui::Align::Center,
-                        );
-                        RichText::new(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)]))).size(12.0).color(t.muted).append_to(
-                            &mut job,
-                            &style,
-                            egui::FontSelection::Default,
-                            egui::Align::Center,
-                        );
-                        let resp = ui.label(job);
-                        if let Some(tip) = out_of_reach_tip(Some(newer)) {
-                            resp.on_hover_text(tip);
+        // A minimal card (`CardStyle::minimal`) stops at the name: no description, no publisher's line.
+        if !style.minimal {
+            crate::card_parts::description(&mut identity, app, t.muted, geometry.blurb_rows());
+            let byline = crate::card_parts::byline(app.publisher, &t);
+            let meta_rect = geometry.meta(identity.min_rect().bottom());
+            let mut meta = ui.new_child(
+                egui::UiBuilder::new().id_salt(("card-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            meta.spacing_mut().interact_size.y = 0.0;
+            meta.add(egui::Label::new(byline).selectable(false).truncate());
+            if entry.installed.is_some() {
+                meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if entry.installed_without_stable_release() {
+                        ui.small(tl!("No stable release"));
+                    } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
+                        if let Some(newer) = self.out_of_reach(&entry) {
+                            let style = ui.style().clone();
+                            let mut job = egui::text::LayoutJob::default();
+                            RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
+                                &mut job,
+                                &style,
+                                egui::FontSelection::Default,
+                                egui::Align::Center,
+                            );
+                            RichText::new(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])))
+                                .size(12.0)
+                                .color(t.muted)
+                                .append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
+                            let resp = ui.label(job);
+                            if let Some(tip) = out_of_reach_tip(Some(newer)) {
+                                resp.on_hover_text(tip);
+                            }
+                        } else {
+                            crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
                         }
-                    } else {
-                        crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
                     }
-                }
-                self.version_lock(ui, id);
-            });
-        } else if self.pinned_version(id).is_some() {
-            // A version chosen for an app not installed yet: on the right, where an installed
-            // card shows its version.
-            let behind = self.behind_latest(&entry);
-            let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
-            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let spans: Vec<_> =
-                    version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
-                let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
-                if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
-                    r.on_hover_text(tip);
-                }
-                self.version_lock(ui, id);
-            });
-        } else if let Some(latest) = entry.latest_label() {
-            // Not installed: the version Install would fetch, written like an installed card's
-            // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
-            meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
-            });
+                    self.version_lock(ui, id);
+                });
+            } else if self.pinned_version(id).is_some() {
+                // A version chosen for an app not installed yet: on the right, where an installed
+                // card shows its version.
+                let behind = self.behind_latest(&entry);
+                let version = crate::card_parts::strip_version(&entry, &status, behind.as_deref());
+                meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let spans: Vec<_> =
+                        version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
+                    let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
+                    if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
+                        r.on_hover_text(tip);
+                    }
+                    self.version_lock(ui, id);
+                });
+            } else if let Some(latest) = entry.latest_label() {
+                // Not installed: the version Install would fetch, written like an installed card's
+                // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
+                meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
+                });
+            }
         }
         let transfer = entry.job.is_some() || entry.paused.is_some();
         if !transfer {

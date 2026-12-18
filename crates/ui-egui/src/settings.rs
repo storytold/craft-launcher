@@ -127,6 +127,8 @@ pub struct Settings {
     pub card_gap_pct: u16,
     /// A card under the pointer takes its app's colour.
     pub card_colour_hover: bool,
+    /// Cards show only the icon, the name and the buttons (`CardStyle::minimal`).
+    pub card_minimal: bool,
     /// How the ArtCraft logo is drawn in the header.
     pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
@@ -399,6 +401,7 @@ impl Default for Settings {
             card_shape_pct: 0,
             card_gap_pct: 100,
             card_colour_hover: false,
+            card_minimal: false,
             logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,

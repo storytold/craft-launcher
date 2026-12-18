@@ -45,10 +45,16 @@ pub struct CardStyle {
     pub shape_pct: u16,
     pub gap_pct: u16,
     pub colour_hover: bool,
+    /// Minimal cards: only the icon, the name and the buttons, with no description and no
+    /// publisher or version line (the Compact cards switch; Jeremy, 18/12/2026, from a request
+    /// for a view "where you only see the logos, buttons and app name"). The table and the
+    /// details page still give the rest. It is its own switch, not Density's Compact: Compact
+    /// keeps every text and only tightens the room around it.
+    pub minimal: bool,
 }
 
 impl CardStyle {
-    pub const DEFAULT: Self = Self { shape_pct: 0, gap_pct: 100, colour_hover: false };
+    pub const DEFAULT: Self = Self { shape_pct: 0, gap_pct: 100, colour_hover: false, minimal: false };
 
     /// The style `settings` asks for, each value inside its range.
     pub fn of(settings: &Settings) -> Self {
@@ -56,6 +62,7 @@ impl CardStyle {
             shape_pct: settings.card_shape_pct.min(*SHAPE.end()),
             gap_pct: settings.card_gap_pct.clamp(*GAP.start(), *GAP.end()),
             colour_hover: settings.card_colour_hover,
+            minimal: settings.card_minimal,
         }
     }
 
@@ -187,6 +194,12 @@ mod tests {
     fn saved_values_outside_the_ranges_are_brought_inside() {
         let style = CardStyle::of(&Settings { card_shape_pct: 9000, card_gap_pct: 9000, ..Default::default() });
         assert!(SHAPE.contains(&style.shape_pct) && GAP.contains(&style.gap_pct));
+    }
+
+    #[test]
+    fn minimal_cards_are_their_own_switch_and_not_density() {
+        assert!(CardStyle::of(&Settings { card_minimal: true, ..Default::default() }).minimal);
+        assert!(!CardStyle::of(&Settings { compact_density: true, ..Default::default() }).minimal);
     }
 
     #[test]
