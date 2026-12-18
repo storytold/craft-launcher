@@ -6,7 +6,8 @@
 //! read than a theme can hold, counted on the open file itself and not on a size asked for
 //! beforehand; the suite's theme store then parses and checks it, so nothing here trusts what it
 //! holds. A file is written beside the one the person named and then put in its place, so a write
-//! that fails leaves what was there whole. Nothing else is written.
+//! that fails leaves what was there whole, and it has the mode of any file the person saves, so
+//! whoever it is shared with can read it. Nothing else is written.
 
 use std::io::Read;
 use std::path::Path;
@@ -31,7 +32,7 @@ pub fn save(name: &str, bytes: &[u8]) -> Result<bool, String> {
 /// Puts `bytes` at `target` as a whole new file. A file already there is replaced only once the
 /// new one is complete, never written into, so a write that fails leaves it as it was.
 fn write(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    artcraft_launcher_native::paths::write_atomic(target, bytes)
+    artcraft_launcher_native::paths::write_atomic_shared(target, bytes)
 }
 
 /// The file's bytes, refused when it holds more than a theme can.
@@ -51,12 +52,25 @@ fn read_limited(source: impl Read) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The most characters of a theme's name a file name takes: well inside what a file system
+/// allows for a name, whatever the letters.
+const NAME_MAX: usize = 60;
+
 /// A file name for theme `name`: its letters, digits, spaces, hyphens and underscores, so a name
-/// cannot carry a path or a character a file system refuses.
+/// cannot carry a path or a character a file system refuses. A long name is cut, and a name
+/// Windows keeps for a device (CON, NUL, COM1) is not used alone. The person can change the name
+/// in the dialog: this is the one offered.
 fn file_name(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).collect();
+    let kept: String = name.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(NAME_MAX).collect();
     let kept = kept.trim();
-    format!("{}.json", if kept.is_empty() { "theme" } else { kept })
+    let upper = kept.to_uppercase();
+    let numbered = |port: &str| upper.strip_prefix(port).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
+    let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT");
+    match kept {
+        "" => "theme.json".to_owned(),
+        _ if device => format!("theme {kept}.json"),
+        _ => format!("{kept}.json"),
+    }
 }
 
 #[cfg(test)]
@@ -73,6 +87,33 @@ mod tests {
             assert!(file.ends_with(".json") && file.len() > ".json".len(), "{name:?} gave {file:?}");
         }
         assert_eq!(file_name("Moss green 2"), "Moss green 2.json");
+    }
+
+    #[test]
+    fn a_device_name_or_a_long_name_is_not_offered_as_the_file_name() {
+        for name in ["CON", "nul", "Com1", "LPT9", " aux "] {
+            let file = file_name(name);
+            let stem = file.strip_suffix(".json").unwrap();
+            assert!(stem.len() > name.trim().len() && stem.ends_with(name.trim()), "{name:?} gave {file:?}");
+        }
+        assert_eq!(file_name("Console"), "Console.json");
+        assert_eq!(file_name("COM10"), "COM10.json");
+        let long = "é".repeat(400);
+        assert!(file_name(&long).len() < 255, "a file system takes a name of 255 bytes");
+    }
+
+    /// An exported file is for other people: it has the mode of a file saved the usual way, not
+    /// the owner-only mode of the temporary file it was written as.
+    #[cfg(unix)]
+    #[test]
+    fn an_exported_file_has_the_mode_of_any_saved_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (usual, exported) = (dir.path().join("usual.json"), dir.path().join("Moss.json"));
+        std::fs::write(&usual, b"{}").unwrap();
+        write(&exported, b"{}").unwrap();
+        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&exported), mode(&usual));
     }
 
     #[test]
