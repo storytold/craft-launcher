@@ -102,3 +102,58 @@ fn deleting_the_theme_shown_drops_its_unsaved_cards_and_logo() {
     assert!(!ui.theme_has_unsaved_changes());
     assert_eq!(ui.theme_layout_shown(), ThemeLayout::MODERN, "Match suite shows its own cards and logo");
 }
+
+/// A launcher showing a theme of the person's own, saved with cards of its own.
+fn showing_own_theme() -> (LauncherUi, ThemeId) {
+    let (mut ui, shown) = launcher();
+    draft(&mut ui, &shown);
+    assert_eq!(ui.save_theme(&shown, true), Ok(()));
+    settle(&mut ui);
+    let id = ThemeId::parse_user(ui.settings.own_theme.as_deref().expect("the saved theme")).expect("a library id");
+    assert_eq!(ui.theme_pick(), ThemePick::own(&id));
+    (ui, id)
+}
+
+/// Another Craft app deleting the theme shown sends the launcher no answer. The launcher still
+/// follows the suite again, with the suite's cards and logo, and the picker works from there.
+#[test]
+fn a_theme_another_app_deletes_stops_being_shown() {
+    let (mut ui, id) = showing_own_theme();
+    let own_cards = ui.theme_layout_shown();
+    ui.draft_theme_layout(ThemeLayout { logo: LogoStyle::Mark, ..own_cards });
+
+    ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
+    settle(&mut ui);
+    assert_eq!(ui.theme_pick(), ThemePick::built_in(ThemeSource::Suite));
+    assert_eq!((ui.settings.theme_source, ui.settings.own_theme.as_deref()), (ThemeSource::Suite, None));
+    assert!(!ui.theme_has_unsaved_changes(), "its unsaved logo went with it");
+    assert_ne!(ui.theme_layout_shown(), own_cards, "the deleted theme's cards are not Match suite's");
+    assert!(!ui.settings.theme_layouts.contains_key(id.as_str()));
+
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Suite));
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite, "Match suite can be chosen again");
+    assert_ne!(ui.theme_layout_shown(), own_cards);
+}
+
+/// A theme deleted while the launcher was closed is not shown at the next start either.
+#[test]
+fn a_theme_gone_before_the_launcher_opened_is_not_shown() {
+    let settings = Settings { language: "en".into(), theme_source: ThemeSource::Mine, own_theme: Some("user.gone".into()), ..Settings::default() };
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    settle(&mut ui);
+    assert_eq!((ui.settings.theme_source, ui.settings.own_theme.as_deref()), (ThemeSource::Suite, None));
+}
+
+/// A theme the launcher does not show on its own but still names is forgotten too, so choosing
+/// it later cannot bring the deleted theme's cards back.
+#[test]
+fn a_deleted_theme_not_shown_is_forgotten_and_the_choice_stays() {
+    let (mut ui, id) = showing_own_theme();
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+    ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
+    settle(&mut ui);
+    assert_eq!((ui.settings.theme_source, ui.settings.own_theme.as_deref()), (ThemeSource::Legacy, None));
+    assert!(!ui.settings.theme_layouts.contains_key(id.as_str()));
+}

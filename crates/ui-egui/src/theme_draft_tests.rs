@@ -163,3 +163,29 @@ fn how_round_moves_every_part_together() {
         }
     }
 }
+
+/// A theme whose buttons have a radius of their own goes square all over, buttons too, in the
+/// launcher and in every other app.
+#[test]
+fn square_corners_square_the_buttons_too() {
+    for theme in [own(), suite_default_for_the_launcher()] {
+        let round = set_shape(&theme, ShapeValue::ButtonRadius(Some(10.0))).unwrap_or_else(|error| panic!("{error}"));
+        let square = Corners::Square.apply(&round).unwrap_or_else(|error| panic!("{error}"));
+        for app in [launcher(), None] {
+            let [before, after] =
+                [&round, &square].map(|theme| craft_theme::resolve(theme, standard(Mode::Dark), app.as_ref()).tokens.shape.radius.button);
+            assert!(before > after && after == 0.0, "{app:?}: buttons went from {before} to {after}");
+        }
+    }
+}
+
+/// A radius set outside the slider's range, as ThemeCraft can, reads inside it: drawing the slider
+/// then moves nothing, so opening the editor starts no draft.
+#[test]
+fn a_radius_outside_the_sliders_range_reads_inside_it() {
+    for radius in [1.0, 6.5, 32.0] {
+        let theme = set_shape(&own(), ShapeValue::Radius(Some(uniform(radius)))).unwrap_or_else(|error| panic!("{error}"));
+        let read = roundness(&theme).unwrap_or_else(|| panic!("{radius}: no roundness"));
+        assert!(ROUNDNESS.contains(&read) && read.fract() == 0.0, "{radius} reads as {read}");
+    }
+}

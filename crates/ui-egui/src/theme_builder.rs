@@ -243,6 +243,8 @@ impl LauncherUi {
     /// ask. They follow a finished delete too ([`Self::apply_deleted_theme`]). Called once a frame.
     pub(crate) fn apply_saved_theme(&mut self) {
         self.apply_deleted_theme();
+        // A pending suite choice must survive a quit, including when running in the tray.
+        self.settings.suite_handoff = self.suite.handoff().map(|id| id.as_str().to_owned());
         if matches!(self.suite.notice(), Some(Err(_))) {
             self.theme_build.submitted = None;
             // The save failed: the changes stay, and so does the theme they are of.

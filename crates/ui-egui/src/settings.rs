@@ -140,6 +140,10 @@ pub struct Settings {
     pub sort: SortKey,
     pub sort_descending: bool,
     pub theme: ThemeChoice,
+    /// A Use in all apps choice sent to the suite and not answered yet: the theme's id. Kept so a
+    /// launcher that quits before the answer follows the suite at its next start, if the suite
+    /// took the choice.
+    pub suite_handoff: Option<String>,
     /// Where the colours come from: the suite theme (ThemeCraft), or one of the launcher's own.
     pub theme_source: crate::theme_suite::ThemeSource,
     /// The library theme the launcher shows on its own (`ThemeSource::Mine`): one saved from the
@@ -423,6 +427,7 @@ impl Default for Settings {
             sort: SortKey::Suite,
             sort_descending: false,
             theme: ThemeChoice::System,
+            suite_handoff: None,
             theme_source: crate::theme_suite::ThemeSource::Suite,
             own_theme: None,
             theme_layouts: BTreeMap::new(),
