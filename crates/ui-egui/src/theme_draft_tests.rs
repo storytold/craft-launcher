@@ -13,12 +13,12 @@ fn own() -> ThemeDef {
 /// The suite colour each seed shows most plainly.
 fn family_token(seed: Seed) -> ColorToken {
     let path = match seed {
-        Seed::Accent => "accent.solid",
+        Seed::Accent => "accent.indicator",
         Seed::Neutral => "surface.background",
-        Seed::Good => "status.good.fg",
-        Seed::Warn => "status.warn.fg",
-        Seed::Bad => "status.bad.fg",
-        Seed::Info => "status.info.fg",
+        Seed::Good => "status.good.text",
+        Seed::Warn => "status.warn.text",
+        Seed::Bad => "status.bad.text",
+        Seed::Info => "status.info.text",
     };
     ColorToken::from_path(path).unwrap_or_else(|| panic!("{path} is not a suite token"))
 }
@@ -169,7 +169,8 @@ fn how_round_moves_every_part_together() {
 #[test]
 fn square_corners_square_the_buttons_too() {
     for theme in [own(), suite_default_for_the_launcher()] {
-        let round = set_shape(&theme, ShapeValue::ButtonRadius(Some(10.0))).unwrap_or_else(|error| panic!("{error}"));
+        let round = set_shape(&theme, ShapeValue::Radius(Some(RadiusSeed { button: Some(10.0), ..RadiusSeed::default() })))
+            .unwrap_or_else(|error| panic!("{error}"));
         let square = Corners::Square.apply(&round).unwrap_or_else(|error| panic!("{error}"));
         for app in [launcher(), None] {
             let [before, after] =

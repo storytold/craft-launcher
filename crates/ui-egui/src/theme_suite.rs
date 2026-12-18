@@ -346,18 +346,17 @@ impl SuiteTheme {
         }
         self.settle_selection();
         self.settle_library();
-        self.client.set_app_theme(wanted.own_theme().cloned().map(ThemePair::same));
         // While a Use in all apps choice is on its way the draft stays, loaded or not: a refusal
         // needs it to try again with, and the Theme picker stays off until the choice is answered,
         // so that answer cannot land on a theme picked after it was sent.
-        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.client.has_theme(id)) {
+        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.client.preview(id).is_some()) {
             self.held = None;
             self.draft = None;
             self.replaces = None;
             self.draft_revision += 1;
         }
-        // The launcher's own library theme, just picked, keeps the current look until it loads.
-        if self.draft.is_none() && wanted.own_theme().is_some_and(|id| self.client.is_loading(id)) {
+        // The launcher's own library theme keeps the current look until the library has been listed.
+        if self.draft.is_none() && wanted.own_theme().is_some() && !self.client.snapshot().listed {
             return false;
         }
         // The generation of the snapshot resolved from, not the watch's: the watch may have a newer
@@ -368,7 +367,12 @@ impl SuiteTheme {
         }
         self.resolved = Some(key);
         let client = &self.client;
-        let look = resolve(wanted, &client.shown(), self.draft.as_ref(), &|id| client.theme(id));
+        // `preview` and not `theme`: the launcher's own choice is in its settings, not in the suite's
+        // selection, so the suite loads it only as a library theme it lists.
+        // shortcut: such a theme follows a change when the library is listed again (a save from any
+        // Craft app), not a file edited by hand; move the choice into the suite's selection
+        // (`Scope::App`) to have it watched.
+        let look = resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), self.draft.as_ref(), &|id| client.preview(id));
         // The themes too: the craft-ui pages read suite tokens the launcher has none for.
         let changed = look.dark != self.look.dark
             || look.light != self.look.light
