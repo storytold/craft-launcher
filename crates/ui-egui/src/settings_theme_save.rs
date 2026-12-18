@@ -1,14 +1,21 @@
 //! Settings > Appearance > Theme: the builder's one save bar, and the question it asks when
 //! another theme is chosen with changes unsaved.
 //!
-//! The bar is a card under the builder's sections: the theme's name and whether it has unsaved
-//! changes, what Save can do for this theme, how the last save went, then Restore defaults,
-//! Discard, Save as new and Save.
+//! The bar is a card under the builder's sections, drawn only while it has something to say or
+//! do (Jeremy, 18/12/2026: idle, it repeated the Themes gallery). With unsaved changes it shows the
+//! theme's name, "Unsaved changes", then Discard and Save as new, and Save too on a theme of the
+//! person's own. Restore defaults is there, alone if nothing is unsaved, only while a built-in
+//! theme shows a layout an older launcher saved for it. After a save the bar stays as one line
+//! that says how it went, with no buttons.
 //!
 //! Invariants: nothing is written before a click on Save or Save as new, here or in the question.
-//! Save is off for a built-in theme, and the bar says so in words, not only by the button. The
-//! status is announced as it changes. The question takes the keyboard to Cancel when it opens,
-//! and Escape answers Cancel without closing Settings behind it.
+//! A built-in theme has no Save button, in the bar or the question. No button is drawn that can
+//! never be pressed in the state shown; one is off only while a save is in flight. The status and
+//! the save's outcome are announced as they change. The question takes the keyboard to Cancel
+//! when it opens, and Escape answers Cancel without closing Settings behind it.
+//!
+//! shortcut: when Discard or a save takes the bar away, the keyboard's place goes with its button
+//! and nothing says "No changes". Give the focus a place to land if people report it.
 
 use craft_theme::ThemeDef;
 use egui::{RichText, Ui};
@@ -62,47 +69,63 @@ impl LauncherUi {
             Some(Err(error)) => Some((error.clone(), t.bad)),
             None => None,
         };
+        let restorable = self.theme_can_restore();
+        let draft = unsaved || saving;
+        if !draft && !restorable && error.is_none() && notice.is_none() {
+            return;
+        }
+        // Save is drawn only where it can write. It stays, off, while a save is in flight, so the
+        // row does not jump.
+        let save = !built_in && (self.theme_can_save() || saving);
         let mut act = None;
         rows_card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
             ui.add_space(ROW_PAD);
+            // Announced as it changes: the keyboard is on the control that changed it.
+            let live = |ui: &Ui, said: &egui::Response| {
+                ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            };
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&name);
-                let state = if saving {
-                    tl!("Saving…")
-                } else if unsaved {
-                    tl!("Unsaved changes")
-                } else {
-                    tl!("No changes")
-                };
-                let ink = if unsaved { t.accent_ink } else { t.muted };
-                let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
-                // Announced as it changes: the keyboard is on the control that changed it.
-                ui.ctx().accesskit_node_builder(state.id, |node| node.set_live(egui::accesskit::Live::Polite));
-            });
-            if built_in {
-                note(ui, tl!("Built-in themes cannot be changed. Save as new makes a theme of your own."));
-                if self.settings.theme_layout_is_overridden() {
-                    note(ui, tl!("Card or logo changes saved earlier still show. Restore defaults removes them."));
+                if draft {
+                    let state = if saving { tl!("Saving…") } else { tl!("Unsaved changes") };
+                    let ink = if unsaved { t.accent_ink } else { t.muted };
+                    let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
+                    live(ui, &state);
                 }
-            } else {
+            });
+            if restorable {
+                note(ui, tl!("Card or logo changes saved earlier still show. Restore defaults removes them."));
+            }
+            if save {
                 note(ui, tl!("Save changes this theme of yours. Save as new makes another."));
             }
             for (text, ink) in error.map(|error| (error, t.bad)).into_iter().chain(notice) {
-                ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+                let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+                live(ui, &line);
             }
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                let mut button = |ui: &mut Ui, on: bool, label: &str, kind: Kind, does: Act| {
-                    if ui.add_enabled_ui(on, |ui| widgets::button(ui, label, kind, 0.0)).inner.clicked() {
-                        act = Some(does);
+            if draft || restorable {
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    let mut button = |ui: &mut Ui, on: bool, label: &str, kind: Kind, does: Act| {
+                        if ui.add_enabled_ui(on, |ui| widgets::button(ui, label, kind, 0.0)).inner.clicked() {
+                            act = Some(does);
+                        }
+                    };
+                    if restorable {
+                        button(ui, !saving, tl!("Restore defaults"), Kind::Secondary, Act::Restore);
                     }
-                };
-                button(ui, self.theme_can_restore() && !saving, tl!("Restore defaults"), Kind::Secondary, Act::Restore);
-                button(ui, unsaved && !saving, tl!("Discard"), Kind::Secondary, Act::Discard);
-                button(ui, shown.is_some() && !saving, tl!("Save as new"), Kind::Secondary, Act::Save { as_new: true });
-                button(ui, self.theme_can_save(), tl!("Save"), Kind::Primary, Act::Save { as_new: false });
-            });
+                    if draft {
+                        button(ui, !saving, tl!("Discard"), Kind::Secondary, Act::Discard);
+                        // The one way to keep a change to a built-in theme, so it leads there.
+                        let kind = if save { Kind::Secondary } else { Kind::Primary };
+                        button(ui, shown.is_some() && !saving, tl!("Save as new"), kind, Act::Save { as_new: true });
+                    }
+                    if save {
+                        button(ui, self.theme_can_save(), tl!("Save"), Kind::Primary, Act::Save { as_new: false });
+                    }
+                });
+            }
             ui.add_space(ROW_PAD);
         });
         let done = match act {

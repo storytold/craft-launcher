@@ -8740,7 +8740,8 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
 
 /// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
 /// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
-/// theme back. On a built-in theme Save stays off and Save as new comes on.
+/// theme back. The save bar is there only while there is a draft, and on a built-in theme it has
+/// no Save: Save as new and Discard are the two buttons.
 #[test]
 fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     use egui::accesskit::Role;
@@ -8751,8 +8752,8 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
     let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
     let (before, source) = (accent(&h), h.state().as_ref().unwrap().settings.theme_source);
-    h.get_by_label("No changes");
-    assert!(off(&h, "Save") && off(&h, "Discard"), "nothing to save or drop before an edit");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "no save bar before an edit");
+    assert!(h.query_by_label("No changes").is_none() && h.query_by_label("Unsaved changes").is_none());
     h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
     h.run_steps(4);
     h.get_by_role_and_label(Role::TextInput, "Accent").click();
@@ -8762,7 +8763,7 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     h.run_steps(4);
     assert_ne!(accent(&h), before, "the typed accent shows at once");
     h.get_by_label("Unsaved changes");
-    assert!(off(&h, "Save"), "a built-in theme is never saved over");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "a built-in theme is never saved over");
     assert!(!off(&h, "Save as new") && !off(&h, "Discard"), "an edit can be saved as a new theme, or dropped");
     assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
     // The first edit adds the Name row above the colours; the field keeps the keyboard.
@@ -8789,7 +8790,7 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     h.run_steps(4);
     assert_eq!(accent(&h), before, "Discard shows the theme as it was");
     assert!(h.query_by_label("Unsaved changes").is_none());
-    h.get_by_label("No changes");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "the bar goes with the draft");
 }
 
 /// Every Settings page has the same shell, so the side menu stays where it is from page to page,
@@ -9270,36 +9271,53 @@ fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
     names.remove(0)
 }
 
-/// A theme chosen brings its card layout, and Restore defaults in the save bar puts the whole
-/// theme back: a layout an older launcher saved for a built-in theme, and unsaved changes.
+/// The save bar's buttons on the Customize page, in the order drawn. None of them is there while
+/// the bar is not.
+fn save_bar_buttons(h: &Harness<'_, Option<LauncherUi>>) -> Vec<&'static str> {
+    let there = |label: &&str| h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some();
+    ["Restore defaults", "Discard", "Save as new", "Save"].into_iter().filter(there).collect()
+}
+
+/// A theme chosen brings its card layout. Restore defaults is in the save bar only while a
+/// built-in theme shows a layout an older launcher saved for it: alone with nothing unsaved,
+/// beside Discard and Save as new with a draft. It puts the whole theme back, the draft too.
 #[test]
 fn restore_defaults_puts_the_theme_back_to_its_own() {
     use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
     let mut h = theme_builder();
-    let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| {
-        h.get_by_role_and_label(egui::accesskit::Role::Button, label).accesskit_node().is_disabled()
-    };
     let saved = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
     let own = saved(&h);
-    assert!(off(&h, "Restore defaults"), "nothing to restore on a theme as it came");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "nothing to restore on a theme as it came");
     // As a launcher before the builder left it: the cards changed for a built-in theme.
-    let settings = &mut h.state_mut().as_mut().unwrap().settings;
-    (settings.card_shape_pct, settings.card_gap_pct, settings.card_colour_hover) = (50, 0, true);
-    h.run_steps(4);
+    let older = |h: &mut Harness<'_, Option<LauncherUi>>| {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        (settings.card_shape_pct, settings.card_gap_pct, settings.card_colour_hover) = (50, 0, true);
+        h.run_steps(4);
+    };
+    older(&mut h);
     assert_eq!(saved(&h).card_gap_pct, 0, "what was saved before still shows");
+    assert_eq!(save_bar_buttons(&h), ["Restore defaults"], "with no draft, Restore defaults is alone");
+    assert!(h.query_by_label("Unsaved changes").is_none());
     click_button(&mut h, "Restore defaults");
     assert_eq!(saved(&h), own);
+    assert_eq!(save_bar_buttons(&h), [""; 0], "restored, the bar has nothing left to offer");
 
-    // Another theme has other cards, and Restore defaults drops an unsaved change to them.
+    // With a draft on top, Restore defaults drops the draft as well.
+    older(&mut h);
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.state().as_ref().unwrap().theme_layout_shown().card_minimal);
+    assert_eq!(save_bar_buttons(&h), ["Restore defaults", "Discard", "Save as new"]);
+    click_button(&mut h, "Restore defaults");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown(), saved(&h)), (own, own));
+    assert!(!ui.theme_has_unsaved_changes());
+
+    // Another theme has other cards. A draft alone is Discard's to drop, not Restore defaults'.
     click_button(&mut h, "Legacy · Theme");
     let classic = saved(&h);
     assert_ne!(classic, own, "the theme brought its own card layout");
     flip_switch(&mut h, "Compact cards");
-    assert!(h.state().as_ref().unwrap().theme_layout_shown().card_minimal);
-    click_button(&mut h, "Restore defaults");
-    let ui = h.state().as_ref().unwrap();
-    assert_eq!((ui.theme_layout_shown(), saved(&h)), (classic, classic));
-    assert!(!ui.theme_has_unsaved_changes());
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"]);
 }
 
 /// One draft covers everything a theme owns: a colour, a card option and the logo change together
@@ -9338,9 +9356,10 @@ fn one_draft_covers_the_colours_the_cards_and_the_logo() {
     assert_eq!(ui.settings, settings);
 }
 
-/// A built-in theme is never saved over: with a change on one, Save is off, and Save as new makes
-/// a theme of the person's own that carries the draft. The built-in keeps its own layout. Save
-/// then writes the person's own theme, and makes no further theme.
+/// A built-in theme is never saved over: with a change on one, the bar has no Save, and Save as
+/// new makes a theme of the person's own that carries the draft. The built-in keeps its own
+/// layout. On the person's own theme a change brings Save, Save as new and Discard, and Save
+/// writes that theme and makes no further one.
 #[test]
 fn a_built_in_theme_is_never_saved_over() {
     use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
@@ -9353,9 +9372,10 @@ fn a_built_in_theme_is_never_saved_over() {
         click_button(&mut h, tile);
         flip_switch(&mut h, "Compact cards");
         h.get_by_label("Unsaved changes");
-        assert!(off(&h, "Save"), "{tile}: Save must be off on a built-in theme");
+        assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "{tile}: no Save on a built-in theme");
         assert!(!off(&h, "Save as new"), "{tile}");
         click_button(&mut h, "Discard");
+        assert_eq!(save_bar_buttons(&h), [""; 0], "{tile}: no draft, no bar");
     }
     click_button(&mut h, "ArtCraft · Theme");
     let built_in = saved(&h);
@@ -9378,8 +9398,9 @@ fn a_built_in_theme_is_never_saved_over() {
 
     // On a theme of the person's own Save is on once there is a change, and saves over it.
     appearance_page(&mut h, "Customize");
-    assert!(off(&h, "Save"), "nothing to save yet");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "nothing to save yet");
     flip_switch(&mut h, "Color on hover");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new", "Save"], "a theme of the person's own can be saved over");
     assert!(!off(&h, "Save"));
     click_button(&mut h, "Save");
     let ui = h.state().as_ref().unwrap();

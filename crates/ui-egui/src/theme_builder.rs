@@ -103,10 +103,11 @@ impl LauncherUi {
         self.theme_has_unsaved_changes() && !self.suite.is_saving() && self.suite.draft().is_none_or(|draft| draft.id == own)
     }
 
-    /// Whether Restore defaults has anything to put back.
+    /// Whether Restore defaults has anything to put back: a built-in theme is showing with a
+    /// layout an older launcher saved for it. Unsaved changes are Discard's, and a theme of the
+    /// person's own has no defaults but what it was saved with.
     pub fn theme_can_restore(&self) -> bool {
-        let own_changed = self.own_theme_shown().is_some() && ThemeLayout::of(&self.settings) != ThemeLayout::default();
-        self.theme_has_unsaved_changes() || self.settings.theme_layout_is_overridden() || own_changed
+        self.own_theme_shown().is_none() && self.settings.theme_layout_is_overridden()
     }
 
     /// Drops every unsaved change: the theme shows as saved.
@@ -115,15 +116,12 @@ impl LauncherUi {
         self.theme_build.layout = None;
     }
 
-    /// The whole theme back to its defaults. A built-in theme goes back to its own colours, cards
-    /// and logo, and the layout an older launcher saved for it is forgotten. A theme of the
-    /// person's own keeps its saved colours, the only ones it has, and its cards and logo go back
-    /// to the design system's as a change to save.
+    /// A built-in theme back to its defaults: its own colours, cards and logo, with the layout an
+    /// older launcher saved for it forgotten and any unsaved change dropped. A theme of the
+    /// person's own is left as it is ([`Self::theme_can_restore`]).
     pub(crate) fn restore_theme_defaults(&mut self) {
-        self.discard_theme_changes();
-        if self.own_theme_shown().is_some() {
-            self.draft_theme_layout(ThemeLayout::default());
-        } else {
+        if self.theme_can_restore() {
+            self.discard_theme_changes();
             self.settings.restore_theme_layout();
         }
     }
