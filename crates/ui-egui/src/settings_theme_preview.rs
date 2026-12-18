@@ -7,6 +7,10 @@
 //! The sample card's buttons lead to the app's real card; the other parts act only on the preview
 //! itself (the switch, the field) or not at all (the sample buttons, the menu picture), and say so.
 //! It draws real values only (the installed version, the chosen sizes) and invents no state.
+//! The sample card follows the card options of Layout (`card_style`): it has the shape the cards
+//! of Apps have now (up to [`SAMPLE_TALLEST`]), its description has the lines a card of that
+//! height shows, the top of a second card sits below it at the chosen gap,
+//! and it takes the app's colour under the pointer when Color on hover is on.
 
 use craft_theme::Mode;
 use egui::{RichText, Ui, vec2};
@@ -15,6 +19,9 @@ use crate::app::LauncherUi;
 use crate::settings_dialog::{context_card, scaled};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
+
+/// The tallest the sample card gets, as a share of its width: the tallest shape Card height offers.
+const SAMPLE_TALLEST: f32 = 1.25;
 
 /// The preview's own state: its switch and its field. Kept between frames, never saved.
 #[derive(Clone, Default)]
@@ -60,6 +67,24 @@ fn menu_picture(ui: &mut Ui, t: &Tokens) {
     });
 }
 
+/// The top of a second card under the sample card, at the gap Card gap gives two rows of cards:
+/// apart, or on the sample card's own edge at 0 %. A picture: it takes no input.
+fn next_card_top(ui: &mut Ui, style: crate::card_style::CardStyle, t: &Tokens) {
+    const SHOWN: f32 = 14.0;
+    let gap = style.gap(crate::card_parts::CARD_ROW_GAP);
+    ui.add_space(gap - ui.spacing().item_spacing.y);
+    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), SHOWN), egui::Sense::hover());
+    // The rest of the card is cut off below the strip, so its bottom edge is never drawn.
+    let card = strip.with_max_y(strip.bottom() + 2.0 * t.shape.panel + SHOWN);
+    ui.painter().with_clip_rect(strip.intersect(ui.clip_rect())).rect(
+        card,
+        crate::theme_shape::corner(t.shape.panel, card),
+        t.surface,
+        t.hairline(),
+        egui::StrokeKind::Inside,
+    );
+}
+
 impl LauncherUi {
     /// The card beside Theme and Layout: the parts sheet. The ThemeCraft editor is on the Theme
     /// page itself ([`crate::settings_theme_editor`]).
@@ -100,12 +125,27 @@ impl LauncherUi {
         // Half the catalogue's icon for this setting: the sample is a small card.
         let icon = crate::catalog_layout::CatalogLayout::new(1280.0, self.settings.icon_size).icon / 2.0;
         let version = self.entry(app.id).and_then(|entry| entry.installed_label());
+        let style = crate::card_style::CardStyle::get(ui.ctx());
+        // The shape and the lines of description of a card on the Apps page, as wide as it is now.
+        let real_w = crate::catalog_layout::CatalogLayout::card_width(ui.ctx(), self.settings.icon_size);
+        let real_h = crate::card_parts::card_row_height(ui, self.settings.icon_size, real_w);
+        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size, real_h);
+        const MARGIN: f32 = 14.0;
+        let shape_h = ui.available_width() * (real_h / real_w.max(1.0)).min(SAMPLE_TALLEST) - 2.0 * MARGIN;
+        // Where the card was last frame says whether the pointer is over it now.
+        let place = ui.scope_id().with("preview-card");
+        let lit = ui.data(|d| d.get_temp::<egui::Rect>(place)).map_or(0.0, |rect| crate::card_parts::hover(ui, rect, "preview-card"));
         let mut open = false;
-        let card = crate::boxes::surface(t).inner_margin(14).show(ui, |ui| {
+        let mut under = None;
+        let card = crate::boxes::surface(t).inner_margin(MARGIN).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let top = ui.cursor().top();
+            // The hover colour goes here, over the surface and under the content.
+            under = Some(ui.painter().add(egui::Shape::Noop));
             ui.horizontal(|ui| {
                 if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
-                    ui.add(image.fit_to_exact_size(vec2(icon, icon)));
+                    let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), egui::Sense::hover());
+                    image.paint_at(ui, style.icon(slot, lit));
                 }
                 ui.vertical(|ui| {
                     widgets::wordmark(ui, app, 16.0);
@@ -115,8 +155,13 @@ impl LauncherUi {
                 });
             });
             ui.add_space(crate::density::block_gap(ui));
-            ui.add(egui::Label::new(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline)).truncate());
-            ui.add_space(crate::density::block_gap(ui));
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                crate::card_parts::description(ui, app, t.ink, rows);
+            });
+            // The buttons sit at the bottom of the card's shape, as a card's action row does.
+            let spare = top + shape_h - ui.cursor().top() - crate::density::control_h(ui);
+            ui.add_space(spare.max(crate::density::block_gap(ui)));
             ui.horizontal(|ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
                 let tip = tl!("App details");
@@ -124,7 +169,13 @@ impl LauncherUi {
                 open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
             });
         });
-        crate::boxes::bevel(ui, card.response.rect);
+        let rect = card.response.rect;
+        ui.data_mut(|d| d.insert_temp(place, rect));
+        if let Some(under) = under {
+            ui.painter().set(under, style.hover_shapes(t, rect, t.app_ink(app), lit));
+        }
+        crate::boxes::bevel(ui, rect);
+        next_card_top(ui, style, t);
         if open {
             self.dialog = None;
             self.detail_catalog_navigation = false;

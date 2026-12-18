@@ -1340,7 +1340,7 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1367,7 +1367,7 @@ impl LauncherUi {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
@@ -1452,8 +1452,8 @@ impl LauncherUi {
         widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
         // The same lines of description and the publisher's line at one place on every card,
         // installed or not, so every card has the same height and spacing (`card_row_height`).
-        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size);
-        crate::card_parts::blurb(&mut identity, tr_ctx(current(), app.id, app.tagline), t.muted, rows);
+        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size, rect.height());
+        crate::card_parts::description(&mut identity, app, t.muted, rows);
         let byline = crate::card_parts::byline(app.publisher, &t);
         let meta_rect = geometry.meta(identity.min_rect().bottom());
         let mut meta = ui.new_child(

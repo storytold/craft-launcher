@@ -114,6 +114,21 @@ pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     ui.add(egui::Label::new(job).selectable(false));
 }
 
+/// An app card's description in `rows` lines (`card_blurb_rows`): the tagline, and on a card
+/// with room for more, the headline of the app's details page under it. An app without a details
+/// page gives its tagline all the lines. So the text follows the card as Card height changes.
+pub(crate) fn description(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, color: Color32, rows: usize) {
+    let lang = crate::i18n::current();
+    let tagline = crate::i18n::tr_ctx(lang, app.id, app.tagline);
+    match artcraft_launcher_core::details::AppDetails::by_id(app.id).filter(|_| rows > 1) {
+        Some(details) => {
+            blurb(ui, tagline, color, 1);
+            blurb(ui, crate::i18n::tr_ctx(lang, details.id, details.headline), color, rows - 1);
+        }
+        None => blurb(ui, tagline, color, rows),
+    }
+}
+
 #[cfg(test)]
 mod count_tests {
     use super::compact_count;
@@ -212,15 +227,16 @@ pub(crate) fn card_action_h(ui: &Ui) -> f32 {
 /// row. It does not depend on what is installed: rows of different heights made the grid look
 /// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
 /// (Jeremy, 05/12). So every card shows the same lines of description and lays out the same.
-/// The Card height setting makes every card taller by the same amount (`card_style`).
-pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
-    crate::card_style::CardStyle::get(ui.ctx()).height(card_own_height(ui, icon_size))
+/// The Card height setting makes every card taller by the same amount, or gives every card one
+/// shape for its width `card_w` (`card_style`).
+pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, card_w: f32) -> f32 {
+    crate::card_style::CardStyle::get(ui.ctx()).height(card_own_height(ui, icon_size), card_w)
 }
 
-/// How many lines of description a card of the Apps and Nightly grids shows: one, and more
-/// where the Card height setting gives the card room.
-pub(crate) fn card_blurb_rows(ui: &Ui, icon_size: crate::settings::IconSize) -> usize {
-    crate::card_style::CardStyle::get(ui.ctx()).blurb_rows(card_own_height(ui, icon_size))
+/// How many lines of description a card of the Apps and Nightly grids shows when it is `card_h`
+/// tall: one, and more where the Card height setting gives the card room.
+pub(crate) fn card_blurb_rows(ui: &Ui, icon_size: crate::settings::IconSize, card_h: f32) -> usize {
+    crate::card_style::CardStyle::blurb_rows(card_own_height(ui, icon_size), card_h)
 }
 
 /// The space to add between two rows of cards of the Apps and Nightly grids, after the gap egui
@@ -231,8 +247,9 @@ pub(crate) fn card_row_space(ui: &Ui) -> f32 {
     if gap < 0.0 { gap - own } else { (gap - own).max(0.0) }
 }
 
-/// A card's height at a Card height of 100 %.
-fn card_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
+/// A card's own height: what it is at a Card height of 100 %. Cards outside the Apps and Nightly
+/// grids that take an app card's height use this, so the Card height setting leaves them alone.
+pub(crate) fn card_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
     use crate::settings::IconSize;
     let height = match icon_size {
         IconSize::Large => 196.0,

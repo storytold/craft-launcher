@@ -1075,7 +1075,7 @@ impl LauncherUi {
             let (columns, card_width) = layout.columns(width);
             let mut rows = visible.chunks(columns).peekable();
             while let Some(row) = rows.next() {
-                let height = crate::card_parts::card_row_height(ui, self.settings.icon_size);
+                let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_width);
                 let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 for (column, entry) in row.iter().enumerate() {
                     let min = area.min + egui::vec2(column as f32 * (card_width + layout.gap), 0.0);
@@ -1309,11 +1309,10 @@ impl LauncherUi {
                 crate::widgets::badge(ui, tl!("Nightly only"), tokens.accent_ink);
             }
         });
-        let tagline = crate::i18n::tr_ctx(crate::i18n::current(), entry.app.id, entry.app.tagline);
         // As on an Apps card: the same lines of description, and the publisher's line at one place
         // on every card, so every card has the same height and spacing (`card_row_height`).
-        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size);
-        crate::card_parts::blurb(&mut identity, tagline, tokens.muted, rows);
+        let rows = crate::card_parts::card_blurb_rows(ui, self.settings.icon_size, rect.height());
+        crate::card_parts::description(&mut identity, entry.app, tokens.muted, rows);
         let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
         let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
         meta.spacing_mut().interact_size.y = 0.0;

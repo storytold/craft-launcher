@@ -14,6 +14,25 @@ use crate::theme::Tokens;
 /// The thumb's width to its height.
 const THUMB_ASPECT: f32 = 0.55;
 
+/// Marks under the track of the slider `response` drew, at `values` of its `range`: the places the
+/// slider snaps to. Paint only: the slider keeps its value and name for assistive technology.
+pub(crate) fn paint_marks(ui: &Ui, response: &Response, range: RangeInclusive<f64>, values: impl IntoIterator<Item = f64>) {
+    let t = Tokens::get(ui.ctx());
+    let (low, high) = (*range.start(), *range.end());
+    if high <= low {
+        return;
+    }
+    // As in `slider`: the native slider insets each end by half the thumb's width.
+    let thumb_y = response.rect.height() / 2.5;
+    let thumb_x = thumb_y * THUMB_ASPECT;
+    let (left, right) = (response.rect.left() + thumb_x, response.rect.right() - thumb_x);
+    let top = response.rect.center().y + thumb_y + 1.0;
+    for value in values {
+        let x = egui::lerp(left..=right, (((value - low) / (high - low)) as f32).clamp(0.0, 1.0)).round();
+        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x - 0.5, top), egui::vec2(1.0, 3.0)), 0.0, t.muted);
+    }
+}
+
 /// A slider `width` wide over `range`, moving `step` at a time, named by the label `label`.
 pub(crate) fn slider<N: Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusive<N>, step: f64, width: f32, label: egui::Id) -> Response {
     let t = Tokens::get(ui.ctx());

@@ -22,6 +22,8 @@ use crate::widgets::{self, Cell, Kind};
 const ICON_ROW_H: f32 = 56.0;
 /// The room a slider's value takes beside it ("200%").
 const SPACING_VALUE_W: f32 = 48.0;
+/// What Card height moves by, in percent points.
+const HEIGHT_STEP: u16 = 5;
 /// A logo tile's height, the height of the name under its logo, and the gap between tiles.
 const LOGO_TILE_H: f32 = 84.0;
 const LOGO_NAME_H: f32 = 28.0;
@@ -216,16 +218,7 @@ impl LauncherUi {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
                 widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, 3); 3]);
             });
-            setting_row(
-                ui,
-                tl!("Card height"),
-                tl!("How tall cards are in Apps and Nightly. Taller cards show more of the description."),
-                |ui, label| {
-                    let pct = &mut self.settings.card_height_pct;
-                    ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
-                    crate::slider::slider(ui, pct, crate::card_style::HEIGHT, 10.0, CONTROL_W - SPACING_VALUE_W, label);
-                },
-            );
+            self.card_height_row(ui);
             setting_row(ui, tl!("Card gap"), tl!("Room between cards in Apps and Nightly. At 0% the cards share their edges."), |ui, label| {
                 let pct = &mut self.settings.card_gap_pct;
                 ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
@@ -247,6 +240,47 @@ impl LauncherUi {
         if self.settings.text_scale_pct != previous_scale {
             self.apply_text_scale(ui.ctx());
         }
+    }
+
+    /// Card height: a percentage, or one of the shapes the slider snaps to (`card_style`). The
+    /// marks under the track are the shapes in reach for the cards as wide as they are now. On a
+    /// shape, the value and the helper name it, and the cards keep it at any window size.
+    fn card_height_row(&mut self, ui: &mut Ui) {
+        use crate::card_style::{self, CardRatio};
+        let base = crate::card_parts::card_own_height(ui, self.settings.icon_size);
+        let width = crate::catalog_layout::CatalogLayout::card_width(ui.ctx(), self.settings.icon_size);
+        let stops = card_style::stops(base, width);
+        let locked = card_style::CardStyle::of(&self.settings).ratio;
+        // The thumb stays beside the shape's mark, which moves as the window changes the cards'
+        // width. The percentage is kept on the slider's step: the slider rounds a value between
+        // steps by itself, and that would read as a change nobody made. The shape, not the
+        // percentage, gives a locked card its exact height.
+        if let Some(&(_, at)) = stops.iter().find(|(ratio, _)| Some(*ratio) == locked) {
+            self.settings.card_height_pct = (at + HEIGHT_STEP / 2) / HEIGHT_STEP * HEIGHT_STEP;
+        }
+        let helper = match locked {
+            Some(CardRatio::SQUARE) => tl!("Square cards (1:1). They keep this shape at any window size.").to_owned(),
+            Some(ratio) => {
+                crate::i18n::fmt(tl!("Cards are {ratio}, width to height. They keep this shape at any window size."), &[("ratio", &ratio.label())])
+            }
+            None => tl!("How tall cards are in Apps and Nightly. The marks are fixed shapes, such as square.").to_owned(),
+        };
+        setting_row(ui, tl!("Card height"), &helper, |ui, label| {
+            let value = locked.map_or_else(|| format!("{}%", self.settings.card_height_pct), CardRatio::label);
+            ui.label(RichText::new(value).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
+            let mut pct = self.settings.card_height_pct;
+            let slider = crate::slider::slider(ui, &mut pct, card_style::HEIGHT, f64::from(HEIGHT_STEP), CONTROL_W - SPACING_VALUE_W, label);
+            let range = f64::from(*card_style::HEIGHT.start())..=f64::from(*card_style::HEIGHT.end());
+            crate::slider::paint_marks(ui, &slider, range, stops.iter().map(|(_, at)| f64::from(*at)));
+            if pct != self.settings.card_height_pct {
+                // The pointer stays on a shape while it is near the mark, on the frame it lets go
+                // too (the slider still follows it then, and is no longer dragged). A key press
+                // from a shape always leaves it, or the arrow keys could never step off.
+                let skip = locked.filter(|_| slider.interact_pointer_pos().is_none());
+                self.settings.card_ratio = card_style::snap(pct, &stops, skip).map(|(ratio, _)| ratio);
+                self.settings.card_height_pct = pct;
+            }
+        });
     }
 
     /// Puts each custom icon on its app's shortcuts once, while "Update app shortcuts" is on. An

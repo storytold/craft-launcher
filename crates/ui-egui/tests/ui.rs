@@ -9073,6 +9073,8 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     };
     let (card, right, below) = grid(&h);
     assert!(right > 1.0 && below > 1.0, "cards start apart: {right} {below}");
+    let headline = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft details").headline;
+    assert!(h.query_by_label(headline).is_none(), "a card of the usual height shows its tagline only");
 
     h.state_mut().as_mut().unwrap().settings.card_gap_pct = 0;
     h.run_steps(4);
@@ -9086,6 +9088,63 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     let (tall, _, below) = grid(&h);
     assert!(tall.height() > joined.height() * 1.5, "the cards are taller: {} from {}", tall.height(), joined.height());
     assert!(below <= 0.0 && below > -2.0, "taller rows still share an edge: {below}");
+    // The text follows the card: the room is used for the app's headline, inside the card.
+    let text = h.get_by_label(headline).rect();
+    let photocraft = h.get_by_label("PhotoCraft details").rect();
+    assert!(photocraft.contains_rect(text), "the headline is inside its card: {text:?} in {photocraft:?}");
+
+    // Locked to a shape, the cards keep it when the window changes their width.
+    use artcraft_launcher_ui_egui::card_style::CardRatio;
+    h.state_mut().as_mut().unwrap().settings.card_ratio = Some(CardRatio::SQUARE);
+    let mut widths = Vec::new();
+    for window in [1440.0, 1280.0] {
+        h.set_size(egui::vec2(window, 1000.0));
+        h.run_steps(4);
+        let (square, _, _) = grid(&h);
+        assert!((square.width() - square.height()).abs() <= 1.0, "square at {window}: {square:?}");
+        widths.push(square.width());
+    }
+    assert!((widths[0] - widths[1]).abs() > 1.0, "the two windows give cards of different widths");
+}
+
+/// Dragging Card height near a shape's mark locks the cards to it: the row names the shape, and
+/// the arrow keys step off it again.
+#[test]
+fn card_height_snaps_to_a_shape_and_the_arrow_keys_leave_it() {
+    use artcraft_launcher_ui_egui::card_style::{self, CardRatio};
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Layout");
+    let slider = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Card height");
+    slider.scroll_to_me();
+    h.run_steps(4);
+    // Drag along the track until a shape takes the slider: some shape is in reach.
+    let track = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Card height").rect();
+    let mut locked = None;
+    for step in 2..60 {
+        let at = egui::pos2(egui::lerp(track.left()..=track.right(), step as f32 / 60.0), track.center().y);
+        h.hover_at(at);
+        h.run_steps(2);
+        h.drag_at(at);
+        h.run_steps(2);
+        h.drop_at(at);
+        h.run_steps(2);
+        locked = h.state().as_ref().unwrap().settings.card_ratio;
+        if locked.is_some() {
+            break;
+        }
+    }
+    let ratio: CardRatio = locked.expect("a press near a mark takes its shape");
+    assert!(card_style::RATIOS.contains(&ratio));
+    h.get_all_by_label(&ratio.label()).next().expect("the row shows the shape in place of a percentage");
+    let on_shape = h.state().as_ref().unwrap().settings.card_height_pct;
+    h.get_by_role_and_label(egui::accesskit::Role::Slider, "Card height").focus();
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let settings = &h.state().as_ref().unwrap().settings;
+    assert_eq!(settings.card_ratio, None, "an arrow key steps off the shape");
+    assert!(settings.card_height_pct > on_shape);
 }
 
 /// The Layout page has the card controls, and its switch turns Color on hover on.
@@ -9104,4 +9163,16 @@ fn the_layout_page_offers_the_card_options() {
     h.get_by_label("Color on hover").click();
     h.run_steps(4);
     assert!(h.state().as_ref().unwrap().settings.card_colour_hover);
+
+    // The live preview's sample card follows: a taller card pushes the parts under it down, and a
+    // wider gap pushes them further.
+    let parts_top = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_label("Primary").rect().top();
+    let usual = parts_top(&h);
+    h.state_mut().as_mut().unwrap().settings.card_height_pct = 200;
+    h.run_steps(4);
+    let tall = parts_top(&h);
+    assert!(tall > usual, "the sample card grew with Card height: {usual} to {tall}");
+    h.state_mut().as_mut().unwrap().settings.card_gap_pct = 200;
+    h.run_steps(4);
+    assert!(parts_top(&h) > tall, "the second card moved away with Card gap");
 }
