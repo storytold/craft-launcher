@@ -52,12 +52,13 @@ pub enum LibraryDone {
     Deleted(ThemeId),
 }
 
-/// A rename or delete sent to the suite folder: its request and the theme, and for a rename the
-/// name and the stamp of the file it replaces.
+/// A rename or delete sent to the suite folder: its request and the theme. For a rename, the name
+/// and the stamp of the file it replaces. For a delete, the draft's revision when it was sent: a
+/// later one has edits made since, which the delete was not asked to drop.
 #[derive(Clone, Debug)]
 enum Pending {
     Rename(u64, ThemeId, String, FileStamp),
-    Delete(u64, ThemeId),
+    Delete(u64, ThemeId, u64),
 }
 
 /// The library changes' state in [`SuiteTheme`].
@@ -311,7 +312,7 @@ impl SuiteTheme {
         }
         self.ready_for_change()?;
         let request = self.client.watch().request(Op::Delete(id.clone()));
-        self.library.pending = Some(Pending::Delete(request, id.clone()));
+        self.library.pending = Some(Pending::Delete(request, id.clone(), self.draft_revision));
         self.library.notice = None;
         Ok(())
     }
@@ -319,7 +320,7 @@ impl SuiteTheme {
     /// Takes the answer to the rename or delete in flight, if it has arrived.
     pub(super) fn settle_library(&mut self) {
         let Some(pending) = self.library.pending.clone() else { return };
-        let (Pending::Rename(request, id, ..) | Pending::Delete(request, id)) = pending.clone();
+        let (Pending::Rename(request, id, ..) | Pending::Delete(request, id, _)) = pending.clone();
         let snapshot = Arc::clone(self.client.snapshot());
         let answer = match snapshot.result(request) {
             Some(Ok(output)) => Ok(output),
@@ -345,8 +346,10 @@ impl SuiteTheme {
                 }
                 Ok(LibraryDone::Renamed(id))
             }
-            (Pending::Delete(..), Ok(_)) => {
-                if self.draft.as_ref().is_some_and(|draft| draft.id == id) {
+            (Pending::Delete(_, _, draft_revision), Ok(_)) => {
+                // The draft the delete was confirmed with goes with its theme. One edited while
+                // the delete was on its way stays: saved, it goes in as a new theme.
+                if self.draft_revision == draft_revision && self.draft.as_ref().is_some_and(|draft| draft.id == id) {
                     self.set_draft(None);
                 }
                 self.library.deleted = Some(id.clone());

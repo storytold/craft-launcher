@@ -1383,8 +1383,15 @@ impl LauncherUi {
             self.fonts_ready = false;
         }
         // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
-        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        let wanted = crate::theme_suite::Wanted::of(&self.settings);
+        self.suite.refresh(&wanted);
         self.apply_saved_theme();
+        // A finished save or delete changed the theme the settings ask for: this frame draws it,
+        // not the one before, which would stay on screen until the next input.
+        let now = crate::theme_suite::Wanted::of(&self.settings);
+        if now != wanted {
+            self.suite.refresh(&now);
+        }
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();

@@ -327,6 +327,23 @@ fn a_refused_delete_keeps_the_draft() {
     assert!(suite.draft().is_none(), "the draft outlived its deleted theme");
 }
 
+/// A draft edited while the delete of its theme is on its way was not what the delete was
+/// confirmed with: it stays, and saved it goes in as a new theme.
+#[test]
+fn an_edit_made_before_the_deletes_answer_stays_a_draft() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    suite.set_draft(Some(ThemeDef { name: "Edited".into(), ..moss.clone() }));
+    assert_eq!(suite.delete(&moss.id), Ok(()), "sent");
+    suite.set_draft(Some(ThemeDef { name: "Edited again".into(), ..moss.clone() }));
+    settle_library(&mut suite, &wanted);
+    assert!(!suite.in_library(&moss.id), "still in the library");
+    assert_eq!(suite.draft().map(|draft| draft.name.as_str()), Some("Edited again"), "the delete took an edit made after it");
+    assert_eq!(suite.save(Scope::Launcher), Ok(()));
+    suite.refresh(&wanted);
+    assert!(suite.take_saved().is_some_and(|saved| suite.in_library(&saved.id)), "the kept draft could not be saved");
+}
+
 /// A change to a suite colour the launcher has no token for still reaches the craft-ui pages.
 #[test]
 fn a_change_outside_the_launchers_own_tokens_is_still_a_new_look() {
