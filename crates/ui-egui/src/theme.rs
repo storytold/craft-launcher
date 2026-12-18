@@ -170,62 +170,32 @@ impl Tokens {
     pub const DARK: Self = Self::for_appearance(true);
     pub const LIGHT: Self = Self::for_appearance(false);
 
-    /// Keep light and dark values for each token together so the palettes stay in sync.
+    /// Use the original paper, ink and hairlines for resting surfaces. The current
+    /// controls keep their distinct hover, press, selection and overlay colours.
     const fn for_appearance(dark: bool) -> Self {
         Self {
             palette: Palette::ArtCraft,
-            dark,
-            bg: appearance_color(dark, 0x121316, 0xf2f1ee),
-            sunken: appearance_color(dark, 0x0c0d0f, 0xeae9e5),
-            ink: appearance_color(dark, 0xf2f1ee, 0x161619),
-            ink_strong: appearance_color(dark, 0xffffff, 0x101014),
-            muted: appearance_color(dark, 0xaaa9a7, 0x575755),
-            faint: appearance_color(dark, 0x91918f, 0x61615f),
-            line: appearance_color(dark, 0x393a3c, 0xcfcec9),
-            line_strong: appearance_color(dark, 0x6d6e70, 0x81817e),
-            table_divider: appearance_color(dark, 0x343537, 0xd7d6d1),
-            table_header: appearance_color(dark, 0x1b1c1e, 0xeae9e5),
-            table_action: appearance_color(dark, 0x17181b, 0xfcfbf8),
-            table_action_border: appearance_color(dark, 0x6d6e70, 0x81817e),
             table_update: appearance_color(dark, 0x1a2433, 0xe9f1ff),
             table_update_border: appearance_color(dark, 0x6f8fbd, 0x5476a8),
-            table_outline: appearance_color(dark, 0x393a3c, 0xcfcec9),
-            context_surface: appearance_color(dark, 0x17181b, 0xfcfbf8),
             action_menu: appearance_color(dark, 0x202124, 0xfcfbf8),
-            // A slightly deeper blue keeps the consent action’s white label at AA contrast.
-            consent_action: appearance_color(dark, 0x1659c4, 0x1659c4),
-            accent: appearance_color(dark, 0x2d81ff, 0x1c65d6),
-            accent_ink: appearance_color(dark, 0x74aaff, 0x1659c4),
-            invert_bg: appearance_color(dark, 0xffffff, 0x101014),
-            invert_fg: appearance_color(dark, 0x0b0b0c, 0xf2f1ee),
-            surface: appearance_color(dark, 0x17181b, 0xfcfbf8),
-            top_bar: appearance_color(dark, 0x121316, 0xf2f1ee),
-            control: appearance_color(dark, 0x202124, 0xf5f4f0),
             popover: appearance_color(dark, 0x1c1d20, 0xfcfbf8),
             hover: appearance_color(dark, 0x292a2c, 0xe4e3df),
             hover_border: appearance_color(dark, 0x90918f, 0x60605e),
             pressed: appearance_color(dark, 0x101113, 0xdddcd7),
-            focus: appearance_color(dark, 0x74aaff, 0x1659c4),
             selected: appearance_color(dark, 0x2a2b2d, 0xe4e3df),
             segment_selected: appearance_color(dark, 0x2a2b2d, 0xe4e3df),
-            border_top_bar_edge: appearance_color(dark, 0x393a3c, 0xcfcec9),
-            border_nav: appearance_color(dark, 0x393a3c, 0xcfcec9),
             border_popover: appearance_color(dark, 0x545558, 0xbdbcb7),
             table_row_hover: appearance_color(dark, 0x202124, 0xefefeb),
             menu_item_hover: appearance_color(dark, 0x292a2c, 0xe4e3df),
             surface_button_hover: appearance_color(dark, 0x202124, 0xefefeb),
-            toggle_track_on: appearance_color(dark, 0x2d81ff, 0x1c65d6),
-            toggle_track_off: appearance_color(dark, 0x393a3c, 0xcfcec9),
-            toggle_knob: appearance_color(dark, 0xf2f1ee, 0xffffff),
+            toggle_track_off: appearance_color(dark, 0x333436, 0xcecdcb),
             card_hover_border: appearance_color(dark, 0x797a7b, 0x777772),
-            transfer_active: appearance_color(dark, 0x74aaff, 0x1659c4),
             transfer_paused: appearance_color(dark, 0x91918f, 0x61615f),
             transfer_interrupted: appearance_color(dark, 0xf58f99, 0xb42335),
             danger_hover: appearance_color(dark, 0x2a181c, 0xfdf2f3),
             danger_border: appearance_color(dark, 0x6b2e37, 0xe5b4bc),
-            good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
-            warn: appearance_color(dark, 0xffc14d, 0x8a5800),
             bad: appearance_color(dark, 0xf58f99, 0xb42335),
+            ..crate::theme_legacy::tokens(dark)
         }
     }
 

@@ -1948,6 +1948,11 @@ fn updates_stand_out_beside_open() {
                         .unwrap_or_else(|| panic!("no fill for {label}"))
                 };
                 let open = fill(KEEP_PHOTOCRAFT);
+                let page = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).bg;
+                assert_eq!(open, page, "{source:?} {theme:?} {view:?}: Open shares the page colour");
+                if view == ViewMode::Grid {
+                    assert_eq!(fill("PhotoCraft details"), page, "{source:?} {theme:?}: cards share the page colour");
+                }
                 for label in ["Update to 0.5.0", "Update all (2)"] {
                     let ratio = contrast(fill(label), open);
                     assert!(ratio >= 3.0, "{source:?} {theme:?} {view:?}: {label} against Open is {ratio:.2}:1");

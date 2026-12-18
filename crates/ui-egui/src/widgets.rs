@@ -840,7 +840,7 @@ fn paint_cell<T: PartialEq + Copy>(
     let (fill, ink) = match (on, hovered) {
         (true, _) => (t.invert_bg, t.invert_fg),
         (false, true) => (t.hover, t.ink_strong),
-        (false, false) => (t.sunken, t.muted),
+        (false, false) => (t.bg, t.muted),
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
     if on && underline {
