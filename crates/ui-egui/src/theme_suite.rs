@@ -22,7 +22,7 @@ use craft_theme::{
     AppDefaults, AppId, AppOverrides, ComponentSet, Contrast, Mode, ModeChoice, Size, SuiteChoice, SystemAppearance, TextSize, ThemeDef, ThemeId,
     ThemePair, format, resolve_selection,
 };
-use craft_theme_store::{FileStamp, SuiteClient};
+use craft_theme_store::{FileKind, FileStamp, Problem, SuiteClient};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{Palette, Tokens};
@@ -349,14 +349,14 @@ impl SuiteTheme {
         // While a Use in all apps choice is on its way the draft stays, loaded or not: a refusal
         // needs it to try again with, and the Theme picker stays off until the choice is answered,
         // so that answer cannot land on a theme picked after it was sent.
-        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.client.preview(id).is_some()) {
+        if self.selecting.is_none() && self.held.as_ref().is_some_and(|id| self.saved_is_listed(id)) {
             self.held = None;
             self.draft = None;
             self.replaces = None;
             self.draft_revision += 1;
         }
         // The launcher's own library theme keeps the current look until the library has been listed.
-        if self.draft.is_none() && wanted.own_theme().is_some() && !self.client.snapshot().listed {
+        if self.draft.is_none() && wanted.own_theme().is_some() && self.listing_pending() {
             return false;
         }
         // The generation of the snapshot resolved from, not the watch's: the watch may have a newer
@@ -384,6 +384,24 @@ impl SuiteTheme {
             self.revision += 1;
         }
         changed
+    }
+
+    /// Whether the library list holds the saved theme `id` as the save wrote it. The list may still
+    /// hold the file from before the save (a listing that failed keeps the old one), and letting
+    /// the draft go then would show the old colours. A save with no stamp to compare (another app
+    /// saved over it since) is listed once the theme is there.
+    fn saved_is_listed(&self, id: &ThemeId) -> bool {
+        match &self.replaces {
+            Some((saved, stamp)) if saved == id => self.stamp(id) == Some(*stamp),
+            _ => self.client.preview(id).is_some(),
+        }
+    }
+
+    /// True until the library has been listed once or the suite has said it cannot list it. A
+    /// folder that cannot be read is an answer too: the look then resolves without the library.
+    fn listing_pending(&self) -> bool {
+        let unreadable = |problem: &Problem| matches!(problem, Problem::LibraryUnreadable { kind: FileKind::Theme, .. });
+        !self.client.snapshot().listed && !self.client.problems().iter().any(unreadable)
     }
 
     pub fn look(&self) -> &Look {

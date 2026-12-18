@@ -190,3 +190,20 @@ fn a_radius_outside_the_sliders_range_reads_inside_it() {
         assert!(ROUNDNESS.contains(&read) && read.fract() == 0.0, "{radius} reads as {read}");
     }
 }
+
+/// The roundness slider reads the control radius the launcher draws, not the one the file states:
+/// an offset on the launcher's own shape (as ThemeCraft can set) is part of it.
+#[test]
+fn roundness_reads_the_radius_as_drawn_with_the_launchers_offset() {
+    let Some(app) = launcher() else { panic!("no launcher id") };
+    let bare = ShapeSeed { radius: None, radius_offset: None, edge: None, knob: None, wells: None };
+    let mut theme = own();
+    theme.shape = Some(ShapeSeed { radius: Some(RadiusSeed { control: Some(6.0), ..RadiusSeed::default() }), ..bare });
+    let stated = roundness(&theme).unwrap_or_else(|| panic!("no roundness"));
+    theme.apps.entry(app.clone()).or_default().shape =
+        Some(ShapeSeed { radius_offset: Some(RadiusOffset { control: Some(4.0), ..RadiusOffset::default() }), ..bare });
+    let drawn = craft_theme::resolve(&theme, standard(Mode::Dark), Some(&app)).tokens.shape.radius.control;
+    let read = roundness(&theme).unwrap_or_else(|| panic!("no roundness"));
+    assert!(read > stated, "the offset did not reach the slider ({stated} to {read})");
+    assert_eq!(read, drawn.round(), "the slider and the launcher disagree");
+}

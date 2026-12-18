@@ -355,16 +355,11 @@ fn uniform_radius(set: &RadiusSeed) -> Option<f32> {
 /// and starts a draft nobody asked for.
 pub fn roundness(theme: &ThemeDef) -> Option<f32> {
     let on_slider = |radius: f32| radius.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round();
-    let shape = drawn_shape(theme);
-    if let Some(radius) = shape.and_then(|shape| shape.radius) {
-        if radius == square() {
-            return None;
-        }
-        // A theme that sets only some radii (in ThemeCraft) reads as the control radius it draws.
-        if let Some(set) = uniform_radius(&radius).or(radius.control) {
-            return Some(on_slider(set));
-        }
+    if drawn_shape(theme).and_then(|shape| shape.radius) == Some(square()) {
+        return None;
     }
+    // The radius as drawn, not as the file states it: a theme may set only some radii or add an
+    // offset to them (in ThemeCraft), and the launcher's shape lies over the theme's.
     let drawn = craft_theme::resolve(theme, standard(Mode::Dark), launcher().as_ref()).tokens.shape.radius.control;
     Some(on_slider(drawn))
 }
