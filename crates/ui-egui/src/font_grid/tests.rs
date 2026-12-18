@@ -300,3 +300,30 @@ fn a_document_font_is_not_an_installed_library_family() {
     assert_eq!(grid.families.len(), 1);
     assert!(!grid.families[0].installed, "an embedded document font must not make the library offer it as installed");
 }
+
+#[test]
+fn noninstalled_exact_name_does_not_shadow_installed_alias() {
+    use craft_font_manager::craft_font_catalog::{Limits, Os, Source};
+    use craft_font_manager::store::NoStore;
+    let root = std::env::temp_dir().join(format!("font-grid-shadowed-alias-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("nova.ttf"), family_name_fixture("NovaMono")).unwrap();
+    let catalog = Arc::new(
+        Catalog::new(craft_font_manager::FontEnv { os: Os::None, font_store: Some(root.clone()), ..Default::default() }).with_font_service(false),
+    );
+    catalog.rescan();
+    let index = Arc::new(craft_font_manager::index::bundled().unwrap());
+    let families = load::families(&index).into_iter().filter(|f| f.family == "Nova Mono").collect();
+    let mut grid = FontGrid { initialized: true, index: Some(index), families, ..Default::default() };
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
+    for (source, name) in [(Source::App, "Nova Mono"), (Source::Document, "Nova Mono"), (Source::Document, "NovaMono")] {
+        catalog.add_bytes(family_name_fixture(name), source, &Limits::default()).unwrap();
+        assert_eq!(catalog.family("Nova Mono").as_deref(), Some(name));
+        grid.refresh(&catalog, &store);
+        assert!(grid.families.iter().any(|f| f.family == "Nova Mono" && f.installed), "noninstalled exact name shadows the installed alias");
+        assert_eq!(grid.families.len(), 1, "duplicate installed alias");
+        catalog.remove_added(source);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
