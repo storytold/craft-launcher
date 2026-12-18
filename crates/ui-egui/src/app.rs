@@ -1389,6 +1389,10 @@ impl LauncherUi {
         if host.title_bar() == TitleBar::MacOs && ctx.input_mut(|i| i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::M)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
+        // Cmd+, opens Settings on macOS; elsewhere the same shortcut is Ctrl+,.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+            self.dialog = Some(Dialog::Settings);
+        }
         // `effective_lang` only picks a CJK language once the system's font has loaded; install
         // that face now, and draw nothing until the context has switched to it.
         let lang = effective_lang(&self.settings.language);
@@ -2727,6 +2731,37 @@ mod tests {
         let launcher = h.state().as_ref().expect("harness state");
         assert!(launcher.dialog.is_none(), "a result leaves Settings");
         assert!(launcher.detail.is_some(), "Enter opens the selected app");
+    }
+
+    #[test]
+    /// Cmd+, (Ctrl+, elsewhere) opens the Settings page from the app list.
+    fn cmd_comma_opens_settings() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(Recorder { sent });
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            );
+        h.run_steps(2);
+        assert!(h.state().as_ref().expect("harness state").dialog.is_none(), "starts on the app list");
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        h.run_steps(2);
+        assert!(matches!(h.state().as_ref().expect("harness state").dialog, Some(Dialog::Settings)), "Cmd+, opens Settings");
     }
 
     #[test]
