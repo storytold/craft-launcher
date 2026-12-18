@@ -1,12 +1,8 @@
-//! The shape of type and controls. It is the same in every theme: a theme (Settings > Appearance >
-//! Theme, or the suite theme chosen in ThemeCraft) changes only the colours.
-//!
-//! Buttons use tracked Geist Mono capitals where they fit the Figtree layout. Widgets read the
-//! [`Skin`] from their [`Tokens`] (`t.skin()`), so type and button style stay in one place. Sizes
-//! and gaps come from the Density setting (`density.rs`).
+//! Shared type and control measurements. ArtCraft Classic changes the painted lettering
+//! where it fits. All themes keep the Figtree layout, density and text scale.
 
-// shortcut: one skin for every theme, because the suite theme format has no keys for type or button
-// style yet. Build it from the resolved theme once storytold/craft-libs#9114 adds them.
+// shortcut: the suite format has no keys for type or button style yet. Read them from the
+// resolved theme once storytold/craft-libs#9114 adds them.
 
 use egui::{Color32, FontFamily};
 
@@ -33,6 +29,16 @@ pub const HUD_SIZE: f32 = 11.0;
 
 /// Letter spacing of the original ArtCraft action labels, in points.
 pub(crate) const BUTTON_SPACING: f32 = HUD_SIZE * 0.12;
+
+impl Tokens {
+    pub(crate) fn hud_family(&self) -> FontFamily {
+        if self.is_classic() { crate::theme::mono() } else { crate::theme::semibold() }
+    }
+
+    pub(crate) fn tag_family(&self) -> FontFamily {
+        if self.is_classic() { crate::theme::mono_bold() } else { crate::theme::bold() }
+    }
+}
 
 impl Skin {
     pub const LAUNCHER: Self =

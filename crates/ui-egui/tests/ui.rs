@@ -1907,6 +1907,14 @@ fn update_badge_and_caps_fit_the_existing_card_and_keep_accessible_names() {
     let card = h.get_by_label("EffectCraft details").rect();
     let menu = h.get_by_label("More actions for EffectCraft").rect();
     let update = h.get_by_label("Update to 0.6.0").rect();
+    assert!(painted_text_in(&h, update, "Update to 0.6.0"));
+    assert!(!painted_text_in(&h, card, "UPDATE AVAILABLE"));
+
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Classic;
+    h.run_steps(6);
+    assert_eq!(h.get_by_label("EffectCraft details").rect(), card);
+    assert_eq!(h.get_by_label("Update to 0.6.0").rect(), update);
+    assert_eq!(h.get_by_label("More actions for EffectCraft").rect(), menu);
     assert!(painted_text_in(&h, update, "UPDATE TO 0.6.0"));
     assert!(painted_text_in(&h, h.get_by_label("Update all (2)").rect(), "UPDATE ALL"));
     assert!(painted_text_in(&h, h.get_by_label("Apps").rect(), "APPS"));
@@ -1933,7 +1941,7 @@ fn updates_stand_out_beside_open() {
         for view in [ViewMode::Grid, ViewMode::Table] {
             let (mut h, _) = harness(view, theme, true);
             h.run_steps(8);
-            for source in [ThemeSource::ArtCraft, ThemeSource::Legacy] {
+            for source in ThemeSource::ALL {
                 h.state_mut().as_mut().unwrap().settings.theme_source = source;
                 h.run_steps(4);
                 let fill = |label: &str| {
@@ -1948,7 +1956,16 @@ fn updates_stand_out_beside_open() {
                         .unwrap_or_else(|| panic!("no fill for {label}"))
                 };
                 let open = fill(KEEP_PHOTOCRAFT);
-                let page = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).bg;
+                let tokens = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+                if source != ThemeSource::Classic {
+                    assert_eq!(fill("Update all (2)"), tokens.control);
+                    let (action, update) =
+                        if view == ViewMode::Grid { (tokens.surface, tokens.control) } else { (tokens.table_action, tokens.table_update) };
+                    assert_eq!(open, action);
+                    assert_eq!(fill("Update to 0.5.0"), update);
+                    continue;
+                }
+                let page = tokens.bg;
                 assert_eq!(open, page, "{source:?} {theme:?} {view:?}: Open shares the page colour");
                 if view == ViewMode::Grid {
                     assert_eq!(fill("PhotoCraft details"), page, "{source:?} {theme:?}: cards share the page colour");
@@ -2152,23 +2169,27 @@ fn installed_versions_share_their_apps_colour_in_cards_and_rows() {
         for (view, version) in [(ViewMode::Grid, "Current Version · 0.4.1"), (ViewMode::Table, "0.4.1 → 0.5.0")] {
             let (mut h, _) = harness(view, theme, true);
             h.run_steps(8);
-            let colour = |label: &str, part: &str| {
-                h.output()
-                    .shapes
-                    .iter()
-                    .find_map(|s| {
-                        let egui::Shape::Text(text) = &s.shape else { return None };
-                        let job = &text.galley.job;
-                        if job.text != label {
-                            return None;
-                        }
-                        let format = job.format_at_byte(label.find(part)?.into());
-                        Some(text.override_text_color.unwrap_or(format.color))
-                    })
-                    .unwrap_or_else(|| panic!("missing {part} in {label}"))
-            };
-            assert_eq!(colour(version, "0.4.1"), colour("PhotoCraft", "Craft"), "{view:?} {theme:?}");
-            assert_ne!(colour(version, "0.4.1"), colour("PhotoCraft", "Photo"));
+            for source in artcraft_launcher_ui_egui::theme_suite::ThemeSource::ALL {
+                h.state_mut().as_mut().unwrap().settings.theme_source = source;
+                h.run_steps(4);
+                let colour = |label: &str, part: &str| {
+                    h.output()
+                        .shapes
+                        .iter()
+                        .find_map(|s| {
+                            let egui::Shape::Text(text) = &s.shape else { return None };
+                            let job = &text.galley.job;
+                            if job.text != label {
+                                return None;
+                            }
+                            let format = job.format_at_byte(label.find(part)?.into());
+                            Some(text.override_text_color.unwrap_or(format.color))
+                        })
+                        .unwrap_or_else(|| panic!("missing {part} in {label}"))
+                };
+                assert_eq!(colour(version, "0.4.1"), colour("PhotoCraft", "Craft"), "{view:?} {theme:?}");
+                assert_ne!(colour(version, "0.4.1"), colour("PhotoCraft", "Photo"));
+            }
         }
     }
 }
@@ -7811,12 +7832,40 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag, and hides
+    // Appearance offers the Theme picker without the flag and hides
     // the ThemeCraft "Open Extensions" button.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the Theme picker needs no flag");
     assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
+}
+
+#[test]
+fn appearance_theme_picker_switches_classic_on_and_off_live() {
+    use artcraft_launcher_ui_egui::theme::{Palette, Tokens};
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 900.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Appearance");
+    let original = Tokens::get(&h.ctx);
+    assert_eq!(h.state().as_ref().unwrap().settings.theme_source, ThemeSource::Suite);
+    for (source, palette) in [
+        (ThemeSource::Classic, Palette::Classic),
+        (ThemeSource::Legacy, Palette::Legacy),
+        (ThemeSource::Classic, Palette::Classic),
+        (ThemeSource::Suite, Palette::ArtCraft),
+    ] {
+        h.get_by_role_and_label(Role::ComboBox, "Theme").click();
+        h.run_steps(4);
+        h.get_by_label(source.label()).click();
+        h.run_steps(6);
+        assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source);
+        assert_eq!(Tokens::get(&h.ctx).palette, palette);
+        h.check_accessibility();
+    }
+    assert_eq!(Tokens::get(&h.ctx), original);
 }
 
 #[test]

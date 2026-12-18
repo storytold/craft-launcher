@@ -1,5 +1,5 @@
 //! The bundled faces. Figtree keeps the metrics of headings, controls and body text.
-//! Archivo draws app wordmarks, and Geist Mono draws the small uppercase labels.
+//! In ArtCraft Classic, Archivo draws app wordmarks, and Geist Mono draws the small uppercase labels.
 //!
 //! Invariant: the faces fill every family in [`FAMILIES`], so no widget asks for a family that is
 //! not installed. Switching palettes never swaps out the font stack.

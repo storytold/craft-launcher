@@ -385,7 +385,8 @@ impl LauncherUi {
                         ui.vertical(|ui| {
                             widgets::wordmark(ui, app, 16.0);
                             if let Some(version) = version {
-                                ui.label(RichText::new(version).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+                                let ink = if t.is_classic() { t.app_ink(app) } else { t.muted };
+                                ui.label(RichText::new(version).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
                             }
                         });
                     });
@@ -397,7 +398,7 @@ impl LauncherUi {
                         let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
                         let tip = tl!("App details");
                         open |= widgets::button(ui, tl!("Open"), Kind::Secondary, width).on_hover_text(tip).clicked();
-                        open |= widgets::button(ui, tl!("Update"), Kind::Update, width).on_hover_text(tip).clicked();
+                        open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
                     });
                 });
             });

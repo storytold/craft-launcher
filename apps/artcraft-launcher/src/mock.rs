@@ -91,6 +91,8 @@ struct Agents {
 #[serde(rename_all = "camelCase")]
 struct Appearance {
     mode: ThemeChoice,
+    #[serde(default)]
+    theme: artcraft_launcher_ui_egui::theme_suite::ThemeSource,
     icon_size: artcraft_launcher_ui_egui::settings::IconSize,
     density: String,
     text_scale_pct: u16,
@@ -481,6 +483,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
     let mut settings = Settings {
         language: "en".into(),
         theme: prefs.appearance.mode,
+        theme_source: prefs.appearance.theme,
         icon_size: prefs.appearance.icon_size,
         compact_density: prefs.appearance.density == "Compact",
         text_scale_pct: Some(prefs.appearance.text_scale_pct),

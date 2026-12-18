@@ -1,0 +1,115 @@
+{
+  "schema": "craft-design-theme",
+  "schema_version": 1,
+  "id": "artcraft-launcher.classic",
+  "name": "ArtCraft Classic",
+  "version": 1,
+  "about": "The launcher's paper and ink palette with blue accents and square controls.",
+  "variants": "both",
+  "contrast_intent": "standard",
+  "seeds": {
+    "neutral": "#121316",
+    "accent": "#2d81ff",
+    "status": {
+      "good": "#3fd6b8",
+      "warn": "#ffc14d",
+      "bad": "#f58f99",
+      "info": "#2d81ff"
+    }
+  },
+  "shape": {
+    "radius": {
+      "control": 0,
+      "surface": 0,
+      "window": 0,
+      "panel": 0,
+      "button": 0,
+      "pill": 0
+    },
+    "edge": "flat"
+  },
+  "dark": {
+    "seeds": {
+      "neutral": "#121316",
+      "accent": "#2d81ff",
+      "status": {
+        "good": "#3fd6b8",
+        "warn": "#ffc14d",
+        "bad": "#f58f99",
+        "info": "#2d81ff"
+      }
+    },
+    "surface.background": "#121316",
+    "surface.sunken": "#060607",
+    "surface.panel": "#121316",
+    "surface.chrome": "#121316",
+    "surface.control": "#121316",
+    "surface.raised": "#1c1d20",
+    "surface.knob": "#f2f1ee",
+    "surface.inverse": "#ffffff",
+    "text.normal": "#f2f1ee",
+    "text.muted": "#989898",
+    "text.faint": "#7d7d7d",
+    "text.on_inverse": "#0b0b0c",
+    "line.border": "#333436",
+    "line.control_edge": "#6c6c6c",
+    "line.divider": "#333436",
+    "line.outline": "#90918f",
+    "line.focus": "#74aaff",
+    "accent.solid": "#2d81ff",
+    "accent.text": "#74aaff",
+    "accent.strong": "#1659c4",
+    "accent.soft": "#1a2433",
+    "accent.border": "#6f8fbd",
+    "state.hover": "#292a2c",
+    "state.pressed": "#101113",
+    "state.selected": "#2a2b2d",
+    "status.good.fg": "#3fd6b8",
+    "status.warn.fg": "#ffc14d",
+    "status.bad.fg": "#f58f99",
+    "status.bad.bg": "#2a181c",
+    "status.bad.border": "#6b2e37"
+  },
+  "light": {
+    "seeds": {
+      "neutral": "#f2f1ee",
+      "accent": "#2d81ff",
+      "status": {
+        "good": "#0a7563",
+        "warn": "#8a5800",
+        "bad": "#b42335",
+        "info": "#1c65d6"
+      }
+    },
+    "surface.background": "#f2f1ee",
+    "surface.sunken": "#e9e8e4",
+    "surface.panel": "#f2f1ee",
+    "surface.chrome": "#f2f1ee",
+    "surface.control": "#f2f1ee",
+    "surface.raised": "#fcfbf8",
+    "surface.knob": "#ffffff",
+    "surface.inverse": "#101014",
+    "text.normal": "#101014",
+    "text.muted": "#666667",
+    "text.faint": "#696869",
+    "text.on_inverse": "#f2f1ee",
+    "line.border": "#cecdcb",
+    "line.control_edge": "#989797",
+    "line.divider": "#cecdcb",
+    "line.outline": "#60605e",
+    "line.focus": "#1659c4",
+    "accent.solid": "#2d81ff",
+    "accent.text": "#1659c4",
+    "accent.strong": "#1659c4",
+    "accent.soft": "#e9f1ff",
+    "accent.border": "#5476a8",
+    "state.hover": "#e4e3df",
+    "state.pressed": "#dddcd7",
+    "state.selected": "#e4e3df",
+    "status.good.fg": "#0a7563",
+    "status.warn.fg": "#8a5800",
+    "status.bad.fg": "#b42335",
+    "status.bad.bg": "#fdf2f3",
+    "status.bad.border": "#e5b4bc"
+  }
+}

@@ -1457,7 +1457,11 @@ impl LauncherUi {
         identity.spacing_mut().item_spacing.y = 8.0;
         identity.spacing_mut().interact_size.y = 0.0;
         let name = widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
-        if menu && status == AppStatus::UpdateAvailable && matches!(self.primary_action(&entry, &status), Primary::Update(_) | Primary::Retry(..)) {
+        if t.is_classic()
+            && menu
+            && status == AppStatus::UpdateAvailable
+            && matches!(self.primary_action(&entry, &status), Primary::Update(_) | Primary::Retry(..))
+        {
             // Use only the spare part of the title line. The update action remains visible
             // when a long name or translation leaves no room for the extra status.
             let text = tl!("Update available");
@@ -1820,7 +1824,7 @@ impl LauncherUi {
                                                     ui,
                                                     text,
                                                     &update,
-                                                    Kind::Update,
+                                                    Kind::TableUpdate,
                                                     vec2(update_w, crate::density::table_control_h(ui)),
                                                 );
                                                 if self.size_hint(response, &entry).clicked() {

@@ -1,8 +1,6 @@
-//! Launcher colours and square controls. The colours come from the suite theme
-//! ([`crate::theme_suite`], built by [`crate::theme_map`]); the launcher's own two palettes are the
-//! tables here and in [`crate::theme_legacy`], which its theme files reproduce. A theme changes only
-//! colours: type and control shape ([`crate::skin`]) and fonts ([`crate::theme_faces`]) are the
-//! same in every theme.
+//! Launcher palettes and controls. The suite theme supplies colours via [`crate::theme_map`].
+//! ArtCraft Classic also opts into the original lettering and update emphasis. All themes share
+//! the same layout measurements.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
@@ -33,8 +31,7 @@ impl ThemeChoice {
     }
 }
 
-/// One of the launcher's own palettes: its colours, when its theme shows. Type and button style
-/// ([`Skin`]) are the same in every palette.
+/// A built-in launcher theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Palette {
     /// The launcher design system palette.
@@ -42,15 +39,18 @@ pub enum Palette {
     ArtCraft,
     /// The colours before the design system, matching getartcraft.com ([`crate::theme_legacy`]).
     Legacy,
+    /// The original colours and lettering on the current layout.
+    Classic,
 }
 
 impl Palette {
-    pub const ALL: [Self; 2] = [Self::ArtCraft, Self::Legacy];
+    pub const ALL: [Self; 3] = [Self::ArtCraft, Self::Legacy, Self::Classic];
 
-    /// The name in the Theme picker. "ArtCraft" is the brand and is not translated.
+    /// The Theme picker keeps branded theme names in their original form.
     pub fn label(self) -> &'static str {
         match self {
             Self::ArtCraft => "ArtCraft",
+            Self::Classic => "ArtCraft Classic",
             Self::Legacy => crate::i18n::t("Legacy"),
         }
     }
@@ -170,11 +170,70 @@ impl Tokens {
     pub const DARK: Self = Self::for_appearance(true);
     pub const LIGHT: Self = Self::for_appearance(false);
 
-    /// Use the original paper, ink and hairlines for resting surfaces. The current
-    /// controls keep their distinct hover, press, selection and overlay colours.
+    /// Keep light and dark values for each token together so the palettes stay in sync.
     const fn for_appearance(dark: bool) -> Self {
         Self {
             palette: Palette::ArtCraft,
+            dark,
+            bg: appearance_color(dark, 0x0d0e11, 0xf5f6f8),
+            sunken: appearance_color(dark, 0x161920, 0xf7f8fa),
+            ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            ink_strong: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
+            muted: appearance_color(dark, 0xa0a3ac, 0x5b5f69),
+            faint: appearance_color(dark, 0x6e7380, 0x7b818e),
+            line: appearance_color(dark, 0x2b3039, 0xd3d8e2),
+            line_strong: appearance_color(dark, 0x404957, 0xc9d0dd),
+            table_divider: appearance_color(dark, 0x222630, 0xe7ebf1),
+            table_header: appearance_color(dark, 0x181b22, 0xf7f8fa),
+            table_action: appearance_color(dark, 0x181b22, 0xffffff),
+            table_action_border: appearance_color(dark, 0x333947, 0xcfd5e0),
+            table_update: appearance_color(dark, 0x1c2130, 0xf2f5fc),
+            table_update_border: appearance_color(dark, 0x3f4c6e, 0xb8c6e8),
+            table_outline: appearance_color(dark, 0x2b3039, 0xd6dbe4),
+            context_surface: appearance_color(dark, 0x111318, 0xfafbfc),
+            action_menu: appearance_color(dark, 0x1c1e24, 0xffffff),
+            // A slightly deeper blue keeps the consent action’s white label at AA contrast.
+            consent_action: appearance_color(dark, 0x4f5eff, 0x3b55e6),
+            accent: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            accent_ink: appearance_color(dark, 0x8ea2ff, 0x2a44b8),
+            invert_bg: appearance_color(dark, 0xffffff, 0x101014),
+            invert_fg: appearance_color(dark, 0x0b0b0c, 0xf2f1ee),
+            surface: appearance_color(dark, 0x14161b, 0xffffff),
+            top_bar: appearance_color(dark, 0x111216, 0xffffff),
+            control: appearance_color(dark, 0x1b1f27, 0xf7f8fa),
+            popover: appearance_color(dark, 0x151820, 0xffffff),
+            hover: appearance_color(dark, 0x222733, 0xeef1f6),
+            hover_border: appearance_color(dark, 0x525d70, 0xaeb7c8),
+            pressed: appearance_color(dark, 0x161922, 0xe4e8f0),
+            focus: appearance_color(dark, 0x8ea2ff, 0x3b55e6),
+            selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            segment_selected: appearance_color(dark, 0x1e222d, 0xffffff),
+            border_top_bar_edge: appearance_color(dark, 0x292e37, 0xe1e5ec),
+            border_nav: appearance_color(dark, 0x303641, 0xd4d9e2),
+            border_popover: appearance_color(dark, 0x363e4d, 0xc2cad8),
+            table_row_hover: appearance_color(dark, 0x181b22, 0xf8f9fb),
+            menu_item_hover: appearance_color(dark, 0x1f2430, 0xf0f3f8),
+            surface_button_hover: appearance_color(dark, 0x1b1f27, 0xf5f7fa),
+            toggle_track_on: appearance_color(dark, 0x5468ff, 0x3b55e6),
+            toggle_track_off: appearance_color(dark, 0x2b3039, 0xcfd5e0),
+            toggle_knob: appearance_color(dark, 0xf2f3f5, 0xffffff),
+            card_hover_border: appearance_color(dark, 0x3a4252, 0xb8c1d1),
+            transfer_active: appearance_color(dark, 0x8ea2ff, 0x4c5fe6),
+            transfer_paused: appearance_color(dark, 0x818894, 0x818894),
+            transfer_interrupted: appearance_color(dark, 0xf58f99, 0xb42335),
+            danger_hover: appearance_color(dark, 0x2a181c, 0xfdf2f3),
+            danger_border: appearance_color(dark, 0x6b2e37, 0xe5b4bc),
+            good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
+            warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
+            bad: appearance_color(dark, 0xf58f99, 0xb42335),
+        }
+    }
+
+    /// Use the original paper, ink and hairlines for resting surfaces. The current
+    /// controls keep their distinct hover, press, selection and overlay colours.
+    const fn classic(dark: bool) -> Self {
+        Self {
+            palette: Palette::Classic,
             table_update: appearance_color(dark, 0x1a2433, 0xe9f1ff),
             table_update_border: appearance_color(dark, 0x6f8fbd, 0x5476a8),
             action_menu: appearance_color(dark, 0x202124, 0xfcfbf8),
@@ -204,6 +263,7 @@ impl Tokens {
         match palette {
             Palette::ArtCraft => Self::for_appearance(dark),
             Palette::Legacy => crate::theme_legacy::tokens(dark),
+            Palette::Classic => Self::classic(dark),
         }
     }
 
@@ -217,7 +277,11 @@ impl Tokens {
         }
     }
 
-    /// How type and controls are shaped: the same in every palette ([`Skin`]).
+    pub(crate) fn is_classic(&self) -> bool {
+        self.palette == Palette::Classic
+    }
+
+    /// All themes measure controls in the same proportional face.
     pub const fn skin(&self) -> Skin {
         Skin::LAUNCHER
     }
@@ -351,7 +415,7 @@ fn apply_tokens(ctx: &egui::Context, choice: ThemeChoice, palette: Palette, dark
         // Keep egui's default delay so scanning many pin/grip squares does not flash tips.
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
-            (TextStyle::Heading, FontId::new(24.0, bold())),
+            (TextStyle::Heading, FontId::new(24.0, display())),
             (TextStyle::Body, FontId::new(skin.body_size, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(skin.egui_button_size, skin.egui_button_family())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
