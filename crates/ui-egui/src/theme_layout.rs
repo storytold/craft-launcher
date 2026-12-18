@@ -1,5 +1,8 @@
 //! What a theme carries besides its colours and shape: the card layout (Card height, Card gap,
-//! Color on hover, Compact cards) and the header's logo style. They are one group
+//! Color on hover, Compact cards), the header's logo style, and the launcher's own Spacing
+//! (Jeremy, 18/12/2026: it read as a theme choice, so it is the theme's). Icon size is not here:
+//! the Apps toolbar's View button sets it with one click, so it is the person's view, the same
+//! for every theme. They are one group
 //! ([`ThemeLayout`]): choosing a theme applies that theme's group, and the Theme page's builder
 //! changes it as part of its one draft (`theme_builder`).
 //!
@@ -13,7 +16,7 @@
 //!
 //! Invariants:
 //! - The live values in `Settings` (`card_shape_pct`, `card_gap_pct`, `card_colour_hover`,
-//!   `card_minimal`, `logo`) are the saved group of the theme that is showing. Nothing writes them
+//!   `card_minimal`, `logo`, `spacing_pct`) are the saved group of the theme that is showing. Nothing writes them
 //!   as a control is touched: an unsaved change lives in the builder's draft.
 //! - A built-in theme (Match suite and the launcher's own) is never given a new entry in the map.
 //!   An entry a launcher before the builder saved for one still applies, until Restore defaults
@@ -21,8 +24,8 @@
 //!   [`Settings::save_theme_layout`]).
 //! - A theme of the person's own has an entry from its first save. Without one (made in
 //!   ThemeCraft) it has the design system's layout.
-//! - Settings saved before themes carried a layout, or before Compact cards joined the group, keep
-//!   the values the person chose.
+//! - Settings saved before themes carried a layout, or before Compact cards and Spacing joined
+//!   the group, keep the values the person chose.
 
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +43,8 @@ pub struct ThemeLayout {
     /// Compact cards. Absent in entries saved before it joined the group: off.
     pub card_minimal: bool,
     pub logo: LogoStyle,
+    /// Spacing (`density::SPACING`). Absent in entries saved before it joined the group: 100.
+    pub spacing_pct: u16,
 }
 
 impl Default for ThemeLayout {
@@ -50,7 +55,8 @@ impl Default for ThemeLayout {
 }
 
 impl ThemeLayout {
-    pub const MODERN: Self = Self { card_shape_pct: 0, card_gap_pct: 100, card_colour_hover: false, card_minimal: false, logo: LogoStyle::AccentA };
+    pub const MODERN: Self =
+        Self { card_shape_pct: 0, card_gap_pct: 100, card_colour_hover: false, card_minimal: false, logo: LogoStyle::AccentA, spacing_pct: 100 };
     /// The card grid the launcher had before the design system: square cards that share their
     /// edges and light up in the app's colour (Jeremy, 18/12/2026).
     pub const CLASSIC: Self = Self { card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
@@ -72,6 +78,7 @@ impl ThemeLayout {
             card_colour_hover: settings.card_colour_hover,
             card_minimal: settings.card_minimal,
             logo: settings.logo,
+            spacing_pct: settings.spacing_pct,
         }
     }
 
@@ -81,6 +88,7 @@ impl ThemeLayout {
         settings.card_colour_hover = self.card_colour_hover;
         settings.card_minimal = self.card_minimal;
         settings.logo = self.logo;
+        settings.spacing_pct = self.spacing_pct;
     }
 }
 
@@ -98,6 +106,17 @@ fn key_of(source: ThemeSource, own: Option<&str>) -> String {
 impl Settings {
     fn layout_key(&self) -> String {
         key_of(self.theme_source, self.own_theme.as_deref())
+    }
+
+    /// The saved group of the theme `own` (a library id) or the built-in `source`, showing or
+    /// not: the one kept for it, else its built-in one, else the design system's.
+    pub fn theme_layout_of(&self, source: ThemeSource, own: Option<&str>) -> ThemeLayout {
+        let key = key_of(source, own);
+        if self.layout_theme.as_deref() == Some(key.as_str()) {
+            return ThemeLayout::of(self);
+        }
+        let built_in = if own.is_some() && source == ThemeSource::Mine { None } else { ThemeLayout::built_in(source) };
+        self.theme_layouts.get(&key).copied().or(built_in).unwrap_or_default()
     }
 
     /// The built-in layout of the theme that is showing. `None` for a theme of the person's own.
@@ -125,6 +144,21 @@ impl Settings {
                 }
             }
             self.card_minimal_by_theme = true;
+        }
+        if !self.spacing_by_theme {
+            // Spacing was one choice for every theme. A choice the person made stays, for each
+            // theme known.
+            let spacing_pct = self.spacing_pct;
+            if spacing_pct != ThemeLayout::MODERN.spacing_pct {
+                for source in ThemeSource::ALL {
+                    let own = ThemeLayout::built_in(source).unwrap_or_default();
+                    self.theme_layouts.entry(key_of(source, None)).or_insert(own);
+                }
+                for layout in self.theme_layouts.values_mut() {
+                    layout.spacing_pct = spacing_pct;
+                }
+            }
+            self.spacing_by_theme = true;
         }
         let key = self.layout_key();
         if self.layout_theme.as_deref() == Some(key.as_str()) {
@@ -280,12 +314,38 @@ mod tests {
         pick(&mut s, ThemeSource::Mine);
         assert_eq!((s.card_shape_pct, s.card_minimal, s.logo), (25, true, LogoStyle::Mark));
         // Off, nothing is saved for any theme, and an entry without the key is off.
+        // (Spacing at its default saves nothing either.)
         let off = r#"{"theme_source":"Mine","own_theme":"user.mine","layout_theme":"suite",
             "theme_layouts":{"user.mine":{"card_shape_pct":25,"card_gap_pct":100,"card_colour_hover":false,"logo":"Mark"}}}"#;
         let mut s: Settings = serde_json::from_str(off).unwrap();
         s.sync_theme_layout();
         assert_eq!((s.card_shape_pct, s.card_minimal), (25, false));
         assert_eq!(s.theme_layouts.len(), 1);
+    }
+
+    /// Spacing was one choice for every theme before it joined the group. A choice the person
+    /// made stays on every theme known, and each theme can then have its own. Icon size is not a
+    /// theme's: it stays as it is whatever theme is chosen.
+    #[test]
+    fn spacing_saved_as_one_choice_stays_on_every_theme() {
+        use crate::settings::IconSize;
+        let old = r#"{"theme_source":"ArtCraft","layout_theme":"artcraft","spacing_pct":140,"icon_size":"Large","card_minimal_by_theme":true}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        s.sync_theme_layout();
+        assert_eq!(s.spacing_pct, 140);
+        pick(&mut s, ThemeSource::Legacy);
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout { spacing_pct: 140, ..ThemeLayout::CLASSIC });
+        // A theme of the person's own saved with another spacing keeps it, and the others keep theirs.
+        s.show_saved_theme("user.mine", ThemeLayout { spacing_pct: 60, ..ThemeLayout::MODERN });
+        s.sync_theme_layout();
+        assert_eq!(s.spacing_pct, 60);
+        assert_eq!(s.theme_layout_of(ThemeSource::ArtCraft, None).spacing_pct, 140, "a theme not showing is read without choosing it");
+        pick(&mut s, ThemeSource::ArtCraft);
+        assert_eq!((s.spacing_pct, s.icon_size), (140, IconSize::Large), "the icon size followed no theme");
+        // An untouched spacing saves nothing.
+        let mut plain = on(ThemeSource::ArtCraft);
+        plain.sync_theme_layout();
+        assert!(plain.theme_layouts.is_empty());
     }
 
     /// A theme of the person's own keeps the layout it was saved with, a built-in's old layout

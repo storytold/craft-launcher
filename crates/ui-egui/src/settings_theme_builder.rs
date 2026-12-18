@@ -1,13 +1,14 @@
 //! Settings > Appearance, the two pages a theme is chosen and made on, beside the Live preview
 //! (Jeremy, 18/12/2026: pick a theme on a page of its own, then edit or create one).
-//! - Themes, the gallery: the theme tiles and Mode (`settings_theme_tiles`), a way on to
-//!   Customize, and the person's saved themes (`settings_theme_library`).
-//! - Customize: Colors and shape (the ThemeCraft lite editor, `settings_theme_editor`), Cards and
-//!   Logo (here), and the save bar (`settings_theme_save`).
+//! - Themes, the gallery: the theme tiles in their groups (`settings_theme_tiles`), and under the
+//!   tiles the chosen theme's row of actions (`settings_theme_library`).
+//! - Customize: Colors and shape (the ThemeCraft lite editor, `settings_theme_editor`), Cards,
+//!   Spacing and Logo (here), and the save bar (`settings_theme_save`).
 //!
 //! Invariants: every control on Customize changes the builder's draft only (`theme_builder`): the
 //! window and the preview follow each click, and nothing is saved before the save bar's Save or
-//! Save as new. The cards and the logo are the theme's, so they are here and not on Options.
+//! Save as new. The cards, the spacing and the logo are the theme's, so they are here and not on
+//! Display.
 
 use egui::{RichText, Ui, vec2};
 
@@ -20,7 +21,7 @@ use crate::theme_layout::ThemeLayout;
 use crate::widgets;
 
 /// The room a slider's value takes beside it ("200%").
-pub(crate) const SLIDER_VALUE_W: f32 = 48.0;
+const SLIDER_VALUE_W: f32 = 48.0;
 /// A logo tile's height, the height of the name under a tile's picture, and the gap between tiles.
 const LOGO_TILE_H: f32 = 84.0;
 const TILE_NAME_H: f32 = 28.0;
@@ -113,12 +114,10 @@ fn card_height_row(ui: &mut Ui, layout: &mut ThemeLayout) {
 }
 
 impl LauncherUi {
-    /// Appearance > Themes: the gallery, the way on to Customize, then the person's saved themes.
-    /// Choosing a tile with changes unsaved asks about them here.
-    pub(crate) fn settings_appearance_themes(&mut self, ui: &mut Ui) {
+    /// Appearance > Themes: the gallery. Choosing a tile with changes unsaved asks about them here.
+    pub(crate) fn settings_appearance_themes(&mut self, ui: &mut Ui, host: &mut dyn crate::app::Host) {
         let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
-        self.theme_start_from(ui);
-        self.settings_theme_library(ui);
+        self.theme_gallery(ui, host);
         self.theme_ask(ui, shown.as_ref());
     }
 
@@ -130,6 +129,8 @@ impl LauncherUi {
         self.settings_theme_editor(ui, shown.as_ref());
         section_heading(ui, tl!("Cards"), tl!("In Apps and Nightly"));
         self.theme_cards(ui);
+        section_heading(ui, tl!("Spacing"), tl!("In the whole launcher"));
+        self.theme_spacing(ui);
         section_heading(ui, tl!("Logo"), tl!("The ArtCraft logo in the header."));
         self.theme_logo(ui);
         ui.add_space(section_gap(ui));
@@ -158,6 +159,19 @@ impl LauncherUi {
                 tl!("Compact cards"),
                 tl!("Cards in Apps and Nightly show only the icon, the name and the buttons."),
             );
+        });
+        self.draft_theme_layout(layout);
+    }
+
+    /// The theme's spacing: the room between the launcher's parts.
+    fn theme_spacing(&mut self, ui: &mut Ui) {
+        let mut layout = self.theme_layout_shown();
+        rows_card(ui, |ui| {
+            setting_row(ui, tl!("Spacing"), tl!("Room between buttons, cells and sections."), |ui, label| {
+                let pct = &mut layout.spacing_pct;
+                percent(ui, *pct);
+                crate::slider::slider(ui, pct, crate::density::SPACING, 10.0, CONTROL_W - SLIDER_VALUE_W, label);
+            });
         });
         self.draft_theme_layout(layout);
     }

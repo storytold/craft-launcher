@@ -111,6 +111,21 @@ pub trait Host {
     fn export_settings(&mut self) -> Result<bool, String> {
         Err("not supported here".into())
     }
+    /// Whether the shell can read and write theme files the person picks, for Settings >
+    /// Appearance > Themes (Add theme from file, Export). False on the web.
+    fn theme_files_supported(&self) -> bool {
+        false
+    }
+    /// Asks for a theme file and returns its bytes. `Ok(None)` when the person cancels. The suite's
+    /// theme store checks the bytes; the shell only refuses a file too large to be a theme.
+    fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+        Err("not supported here".into())
+    }
+    /// Asks where to save theme `name`'s file and writes `bytes` there. `Ok(false)` when the
+    /// person cancels.
+    fn save_theme_file(&mut self, _name: &str, _bytes: &[u8]) -> Result<bool, String> {
+        Err("not supported here".into())
+    }
     /// The saved AI connections, for Settings > AI connections. `None` where the shell cannot read
     /// them (the web build). Asked while Settings draws, so it must be quick.
     fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
@@ -1388,6 +1403,7 @@ impl LauncherUi {
         // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
         self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
         self.apply_saved_theme();
+        self.save_exported_theme(host);
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();
@@ -1407,11 +1423,13 @@ impl LauncherUi {
             self.framework.set_look(self.suite.look());
             self.applied_theme = Some(look);
         }
-        crate::density::apply(ui, self.settings.compact_density, self.settings.spacing_pct);
-        // Before the card style and the header read them: a theme just chosen brings its own.
+        // Before the spacing, the card style and the header read them: a theme just chosen
+        // brings its own.
         self.settings.sync_theme_layout();
-        // The Theme page's draft shows in the whole window until it is saved or dropped.
-        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&self.theme_layout_shown()));
+        // The Customize page's draft shows in the whole window until it is saved or dropped.
+        let shown = self.theme_layout_shown();
+        crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
+        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();

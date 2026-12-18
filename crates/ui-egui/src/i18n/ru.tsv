@@ -668,7 +668,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
-	Follow the system or choose a mode.	Follow the system or choose a mode.
 	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
 	Logo	Logo
 	The ArtCraft logo in the header.	The ArtCraft logo in the header.
@@ -766,7 +765,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Up to date · checked {ago}	Up to date · checked {ago}
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
 	Group apps not installed	Group apps not installed
 	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
 	Layout	Layout
@@ -1032,7 +1030,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
 	Spacing	Spacing
-	Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet.	Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet.
 	Card height	Card height
 	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
 	Square cards (1:1). They stay square at any window size.	Square cards (1:1). They stay square at any window size.
@@ -1047,9 +1044,28 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
 	Restore defaults	Restore defaults
 	Customize	Customize
-	Options	Options
+	Display	Display
+	Add a theme	Add a theme
+	Add theme from file	Add theme from file
+	Added to the themes of every Craft app.	Added to the themes of every Craft app.
+	Built-in	Built-in
+	Built-in. Customize it, then Save as new makes a theme of your own.	Built-in. Customize it, then Save as new makes a theme of your own.
+	Export	Export
+	Follow the system or choose a mode. The same for every theme.	Follow the system or choose a mode. The same for every theme.
+	In the whole launcher	In the whole launcher
+	Installed themes	Installed themes
+	It is checked, then added as a theme of its own in every Craft app.	It is checked, then added as a theme of its own in every Craft app.
+	None yet. Add a theme file someone shared with you.	None yet. Add a theme file someone shared with you.
+	Room between buttons, cells and sections.	Room between buttons, cells and sections.
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.
+	That file is too large to be a theme.	That file is too large to be a theme.
+	The theme file was not saved: {error}	The theme file was not saved: {error}
+	Theme file saved.	Theme file saved.
+	Themes added from a file someone shared.	Themes added from a file someone shared.
+	The theme was not added: {error}	The theme was not added: {error}
+	The theme was not exported: {error}	The theme was not exported: {error}
 	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
-	Change this theme's colors, cards and logo, or make a theme of your own from it.	Change this theme's colors, cards and logo, or make a theme of your own from it.
 	Colors and shape	Colors and shape
 	In Apps and Nightly	In Apps and Nightly
 	No changes	No changes

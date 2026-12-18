@@ -19,6 +19,7 @@ mod spaces;
 mod storage_info;
 #[cfg(target_os = "linux")]
 mod system_theme;
+mod theme_files;
 mod tray;
 
 use std::path::{Path, PathBuf};
@@ -935,6 +936,18 @@ impl Host for DesktopHost {
     fn export_settings(&mut self) -> Result<bool, String> {
         let settings = settings_file::path(APP_ID).ok_or("the settings file is unavailable")?;
         runtime_info::export_settings(&settings)
+    }
+
+    fn theme_files_supported(&self) -> bool {
+        true
+    }
+
+    fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+        theme_files::open()
+    }
+
+    fn save_theme_file(&mut self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+        theme_files::save(name, bytes)
     }
 
     fn storage(&mut self, apps: &[artcraft_launcher_ui_egui::StorageApp], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {

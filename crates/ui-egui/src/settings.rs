@@ -117,7 +117,8 @@ pub struct Settings {
     pub icon_size: IconSize,
     pub compact_density: bool,
     /// The gaps between buttons, cells and blocks, in percent of the density's own
-    /// (`density::SPACING`). The launcher's own: suite themes carry no spacing yet.
+    /// (`density::SPACING`). The launcher's own, kept with the theme (`theme_layout`): suite
+    /// themes carry no spacing yet.
     pub spacing_pct: u16,
     /// The shape of the cards of the Apps and Nightly grids (`card_style::SHAPE`): 0 their own
     /// shape, 50 square, 100 their own shape turned on its side.
@@ -153,6 +154,13 @@ pub struct Settings {
     /// Compact cards is kept by theme (`theme_layout`). False in settings saved while it was one
     /// switch for every theme, until the first sync has given it to each theme.
     pub card_minimal_by_theme: bool,
+    /// Spacing is kept by theme (`theme_layout`). False in settings saved while it was one
+    /// choice for every theme, until the first sync has given it to each theme.
+    pub spacing_by_theme: bool,
+    /// The library themes this launcher added from a theme file (Themes > Installed), by id. The
+    /// suite library does not record where a theme came from, so one added in another Craft app
+    /// is not here.
+    pub installed_themes: std::collections::BTreeSet<String>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -417,6 +425,8 @@ impl Default for Settings {
             theme_layouts: BTreeMap::new(),
             layout_theme: None,
             card_minimal_by_theme: false,
+            spacing_by_theme: false,
+            installed_themes: std::collections::BTreeSet::new(),
             language: "auto".to_string(),
             close_to_tray: true,
             show_on_current_desktop: true,

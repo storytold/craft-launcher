@@ -1,8 +1,12 @@
-//! Settings > Appearance > Theme: the user's own themes in the suite library, one row each, to
-//! rename or delete ([`crate::theme_suite::library`]). Every Craft app shares the library, so a
-//! delete asks first, in the row, and a theme every app shows cannot be deleted from here.
+//! Settings > Appearance > Themes: the chosen theme's row of actions, under the tiles of its group
+//! (`settings_theme_tiles`). A built-in theme has Customize. A library theme has Customize, Export
+//! (where the shell can save a file), Rename and Delete ([`crate::theme_suite::library`]). Every
+//! Craft app shares the library, so a delete asks first, in the row, and a theme every app shows
+//! cannot be deleted from here.
 //!
-//! Invariants: nothing is written before a rename's Save or a delete's second Delete. Opening a
+//! Invariants: nothing is written before a rename's Save or a delete's second Delete. Export
+//! writes only the file the person names in the system's dialog, once the suite has read the
+//! theme's file. Opening a
 //! rename or a confirm moves the keyboard into it, and closing it moves the keyboard back to the
 //! button that opened it, so the keyboard never loses its place.
 
@@ -10,8 +14,8 @@ use craft_theme::ThemeId;
 use egui::{RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
-use crate::settings_dialog::{note, row_scaled, scaled, section_heading};
-use crate::settings_general::{row_divider, rows_card};
+use crate::settings_dialog::{row_scaled, scaled};
+use crate::settings_general::row_divider;
 use crate::theme::Tokens;
 use crate::theme_suite::ThemeSource;
 use crate::theme_suite::library::{LibraryDone, OwnTheme};
@@ -36,10 +40,15 @@ fn open_id() -> egui::Id {
 
 impl LauncherUi {
     /// Follows a finished delete: a launcher that showed the deleted theme on its own follows the
-    /// suite again.
+    /// suite again. Follows a finished add too: the theme is listed as installed, and chosen.
     pub(crate) fn apply_deleted_theme(&mut self) {
+        if let Some(id) = self.suite.take_added() {
+            self.settings.installed_themes.insert(id.as_str().to_owned());
+            self.pick_theme(crate::theme_builder::ThemePick::own(&id));
+        }
         let Some(id) = self.suite.take_deleted() else { return };
         self.settings.forget_theme_layout(id.as_str());
+        self.settings.installed_themes.remove(id.as_str());
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
             if self.settings.theme_source == ThemeSource::Mine {
@@ -48,49 +57,39 @@ impl LauncherUi {
         }
     }
 
-    /// The heading, then a row per theme of the user's own, or a line saying where they come from.
-    pub(crate) fn settings_theme_library(&mut self, ui: &mut Ui) {
-        let t = Tokens::get(ui.ctx());
-        section_heading(ui, tl!("Your themes"), tl!("Themes you save from the editor. Every Craft app lists them."));
-        let themes = self.suite.own_themes();
-        let mut open = ui.data(|d| d.get_temp::<Open>(open_id()));
-        // A row whose theme has gone (deleted in another app) closes.
-        if open.as_ref().is_some_and(|o| !themes.iter().any(|theme| theme.id.as_str() == open_target(o))) {
-            open = None;
+    /// Saves a theme file the suite has read for Export, where the person chooses.
+    pub(crate) fn save_exported_theme(&mut self, host: &mut dyn crate::app::Host) {
+        let Some((name, bytes)) = self.suite.take_exported() else { return };
+        match host.save_theme_file(&name, &bytes) {
+            Ok(true) => self.toast(tl!("Theme file saved."), false),
+            Ok(false) => {}
+            Err(error) => self.toast(crate::i18n::fmt(tl!("The theme file was not saved: {error}"), &[("error", &error)]), true),
         }
+    }
+
+    /// The chosen theme's row. `files`: the shell can save a theme file, so Export is offered.
+    pub(crate) fn theme_actions(&mut self, ui: &mut Ui, files: bool) {
+        let t = Tokens::get(ui.ctx());
+        let pick = self.theme_pick();
+        let own = pick.own.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
+        let Some(theme) = own.and_then(|id| self.suite.own_themes().into_iter().find(|theme| theme.id == id)) else {
+            self.built_in_actions(ui, &t);
+            return;
+        };
+        // A rename or confirm left open on another theme closes.
+        let mut open = ui.data(|d| d.get_temp::<Open>(open_id())).filter(|open| open_target(open) == theme.id.as_str());
         let busy = self.suite.library_busy() || self.suite.is_saving();
-        let mut action = None;
-        rows_card(ui, |ui| {
-            if themes.is_empty() {
-                ui.add_space(12.0);
-                note(ui, tl!("None yet. Save as new makes a theme of your own here."));
-                ui.add_space(12.0);
-            }
-            for theme in &themes {
-                if let Some(next) = self.library_row(ui, theme, &mut open, busy, &t) {
-                    action = Some(next);
-                }
-            }
-        });
-        if let Some((id, done)) = action {
-            // A refusal shows in the notice line under the rows.
+        if let Some((id, done)) = self.library_row(ui, &theme, &mut open, busy, files, &t) {
+            // A refusal shows in the notice line under the groups.
             let _shown_below = match done {
                 Done::Rename(name) => self.suite.rename(&id, &name),
                 Done::Delete => self.suite.delete(&id),
+                Done::Export => self.suite.export(&id),
+                Done::Customize => {
+                    self.settings_page = crate::settings_nav::SubPage::Customize;
+                    Ok(())
+                }
             };
-        }
-        // Announced as it changes: the keyboard is on the row, not on this line.
-        let (text, ink) = match self.suite.library_notice() {
-            Some(Err(error)) => (error.clone(), t.bad),
-            Some(Ok(LibraryDone::Deleted(_))) => (tl!("Deleted from your themes in every Craft app.").to_owned(), t.muted),
-            Some(Ok(LibraryDone::Renamed(_))) => (tl!("Renamed in every Craft app.").to_owned(), t.muted),
-            None if busy => (tl!("Saving…").to_owned(), t.muted),
-            None => (String::new(), t.muted),
-        };
-        if !text.is_empty() {
-            ui.add_space(crate::density::block_gap(ui));
-            let notice = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
-            ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
         ui.data_mut(|d| match open {
             Some(open) => {
@@ -100,9 +99,53 @@ impl LauncherUi {
         });
     }
 
-    /// One theme: its name and where it shows, and Rename and Delete, or the rename field or the
+    /// A built-in theme's row: its name, what Customize does with it, and Customize.
+    fn built_in_actions(&mut self, ui: &mut Ui, t: &Tokens) {
+        let name = self.theme_name_shown();
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_scaled(ui, ROW_H)), egui::Sense::hover());
+        let mut line =
+            ui.new_child(egui::UiBuilder::new().id_salt("built-in-theme").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let state = if self.theme_has_unsaved_changes() {
+            tl!("This theme has unsaved changes. Save or discard them in Customize.")
+        } else {
+            tl!("Built-in. Customize it, then Save as new makes a theme of your own.")
+        };
+        names(&mut line, &name, state, t.muted, rect.width() - BUTTON_W - 24.0);
+        line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Named for the theme: the side menu has a Customize of its own.
+            let label = format!("{} · {name}", tl!("Customize"));
+            if widgets::labelled_button(ui, tl!("Customize"), &label, Kind::Secondary, BUTTON_W).clicked() {
+                self.settings_page = crate::settings_nav::SubPage::Customize;
+            }
+        });
+        row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
+    }
+
+    /// The line under the groups: what the last rename, delete or add did, or why it was refused.
+    pub(crate) fn theme_library_notice(&self, ui: &mut Ui) {
+        let t = Tokens::get(ui.ctx());
+        let busy = self.suite.library_busy();
+        // Announced as it changes: the keyboard is on the row, not on this line.
+        let (text, ink) = match self.suite.library_notice() {
+            Some(Err(error)) => (error.clone(), t.bad),
+            Some(Ok(LibraryDone::Deleted(_))) => (tl!("Deleted from your themes in every Craft app.").to_owned(), t.muted),
+            Some(Ok(LibraryDone::Renamed(_))) => (tl!("Renamed in every Craft app.").to_owned(), t.muted),
+            Some(Ok(LibraryDone::Added(_))) => (tl!("Added to the themes of every Craft app.").to_owned(), t.muted),
+            // The toast says where the file went.
+            Some(Ok(LibraryDone::Exported(_))) => (String::new(), t.muted),
+            None if busy => (tl!("Saving…").to_owned(), t.muted),
+            None => (String::new(), t.muted),
+        };
+        if !text.is_empty() {
+            ui.add_space(crate::density::block_gap(ui));
+            let notice = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+            ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        }
+    }
+
+    /// A library theme: its name and where it shows, and its buttons, or the rename field or the
     /// delete confirm when one is open. Returns what the person chose to do.
-    fn library_row(&self, ui: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, t: &Tokens) -> Option<(ThemeId, Done)> {
+    fn library_row(&self, ui: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, files: bool, t: &Tokens) -> Option<(ThemeId, Done)> {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_scaled(ui, ROW_H)), egui::Sense::hover());
         let mut line =
             ui.new_child(egui::UiBuilder::new().id_salt(theme.id.as_str()).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -154,30 +197,30 @@ impl LauncherUi {
                     give_focus(&line, id, Target::Delete);
                 }
             }
-            None => self.library_names(&mut line, theme, open, busy, t),
+            None => done = self.library_names(&mut line, theme, open, busy, files, t).map(|done| (theme.id.clone(), done)),
         }
         row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
         done
     }
 
-    /// A row at rest: the theme's name and where it shows, Rename and Delete. Delete is off for a
-    /// theme every app shows, and says why.
-    fn library_names(&self, line: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, t: &Tokens) {
+    /// A row at rest: the theme's name and where it shows, then Customize, Export, Rename and
+    /// Delete. Delete is off for a theme every app shows, and says why. Returns Customize or
+    /// Export when one was pressed.
+    fn library_names(&self, line: &mut Ui, theme: &OwnTheme, open: &mut Option<Open>, busy: bool, files: bool, t: &Tokens) -> Option<Done> {
         let id = theme.id.as_str();
         let everywhere = self.suite.suite_shows(&theme.id);
         let here = self.settings.theme_source == ThemeSource::Mine && self.settings.own_theme.as_deref() == Some(id);
-        line.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add_space(10.0);
-            // The name is the author's, not translated.
-            ui.strong(&theme.name);
-            let state = match (everywhere, here) {
-                (true, _) => tl!("Shown in every Craft app"),
-                (false, true) => tl!("Shown in the launcher"),
-                (false, false) => tl!("Saved"),
-            };
-            ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(if everywhere || here { t.accent_ink } else { t.muted }));
-        });
+        let state = match (self.theme_has_unsaved_changes(), everywhere, here) {
+            (true, ..) => tl!("This theme has unsaved changes. Save or discard them in Customize."),
+            (false, true, _) => tl!("Shown in every Craft app"),
+            (false, false, true) => tl!("Shown in the launcher"),
+            (false, false, false) => tl!("Saved"),
+        };
+        let buttons = if files { 4.0 } else { 3.0 };
+        let room = line.available_width() - buttons * (BUTTON_W + line.spacing().item_spacing.x) - 12.0;
+        // The name is the author's, not translated.
+        names(line, &theme.name, state, if everywhere || here { t.accent_ink } else { t.muted }, room);
+        let mut done = None;
         line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let label = format!("{} · {}", tl!("Delete"), theme.name);
             let delete =
@@ -195,8 +238,32 @@ impl LauncherUi {
                 *open = Some(Open::Rename { id: id.to_owned(), name: theme.name.clone() });
                 give_focus(ui, id, Target::Field);
             }
+            if files {
+                let label = format!("{} · {}", tl!("Export"), theme.name);
+                let export = ui.add_enabled_ui(!busy, |ui| widgets::labelled_button(ui, tl!("Export"), &label, Kind::Secondary, BUTTON_W)).inner;
+                if export.on_hover_text(tl!("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.")).clicked() {
+                    done = Some(Done::Export);
+                }
+            }
+            // Named for the theme: the side menu has a Customize of its own.
+            let label = format!("{} · {}", tl!("Customize"), theme.name);
+            if widgets::labelled_button(ui, tl!("Customize"), &label, Kind::Secondary, BUTTON_W).clicked() {
+                done = Some(Done::Customize);
+            }
         });
+        done
     }
+}
+
+/// A row's two lines of text, cut short at `room`: the theme's name, and its state under it.
+fn names(line: &mut Ui, name: &str, state: &str, ink: egui::Color32, room: f32) {
+    line.vertical(|ui| {
+        ui.set_max_width(room.max(80.0));
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+        ui.add(egui::Label::new(RichText::new(state).size(scaled(ui, 12.0)).color(ink)).truncate());
+    });
 }
 
 /// Where the keyboard goes next in a row: into a rename or confirm as it opens, back to its
@@ -231,6 +298,8 @@ fn take_focus(ui: &Ui, id: &str, target: Target, response: &egui::Response) {
 enum Done {
     Rename(String),
     Delete,
+    Export,
+    Customize,
 }
 
 /// The theme an open rename or confirm belongs to.

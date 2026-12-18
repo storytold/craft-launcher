@@ -173,6 +173,13 @@ impl LauncherUi {
         let mut login_failure = None;
         rows_card(ui, |ui| {
             self.language_row(ui);
+            // How Apps is arranged, not how it looks: here, not in Appearance (Jeremy, 18/12/2026).
+            switch_row(
+                ui,
+                &mut self.settings.group_not_installed,
+                tl!("Group apps not installed"),
+                tl!("Lists apps you have not installed in their own section at the bottom of Apps."),
+            );
             if self.caps.manage_apps {
                 if host.has_tray() {
                     switch_row(

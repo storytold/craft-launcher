@@ -1,5 +1,5 @@
 //! The Settings side menu: a button per category, and under a category with pages of its own
-//! (Appearance: Themes, Customize, Options, App icons) those pages, shown like a dropdown while the category
+//! (Appearance: Themes, Customize, Display, App icons) those pages, shown like a dropdown while the category
 //! is open (Jeremy, 15/12: Appearance had grown too long for one page).
 //!
 //! Invariants:
@@ -27,8 +27,8 @@ pub(crate) enum SubPage {
     Themes,
     /// Edit the theme picked, or make one from it.
     Customize,
-    /// The launcher-wide choices that are no theme's.
-    Options,
+    /// The choices that are the same for every theme: mode, density, text size, icon size.
+    Display,
     AppIcons,
 }
 
@@ -37,7 +37,7 @@ impl SubPage {
         match self {
             Self::Themes => tl!("Themes"),
             Self::Customize => tl!("Customize"),
-            Self::Options => tl!("Options"),
+            Self::Display => tl!("Display"),
             Self::AppIcons => tl!("App icons"),
         }
     }
@@ -136,7 +136,7 @@ impl LauncherUi {
     /// The pages `category` opens into, in menu order; empty for a category of one page.
     pub(crate) fn settings_pages(&self, category: Category) -> Vec<SubPage> {
         match category {
-            Category::Appearance => [SubPage::Themes, SubPage::Customize, SubPage::Options, SubPage::AppIcons]
+            Category::Appearance => [SubPage::Themes, SubPage::Customize, SubPage::Display, SubPage::AppIcons]
                 .into_iter()
                 .filter(|page| *page != SubPage::AppIcons || self.caps.manage_apps)
                 .collect(),
