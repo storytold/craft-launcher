@@ -148,13 +148,24 @@ impl CatalogPage {
         self.apart.clear();
         for entry in &featured.items {
             let Some(id) = entry.project.public_id() else { continue };
-            let named = |listing: &Listing| listing.details.public_id.as_deref() == Some(id);
+            let described = match &entry.project {
+                FeaturedProject::Listing(listing) => Some(listing.as_ref()),
+                FeaturedProject::Named { .. } => None,
+            };
+            // The same project by craft.ing's id, or by its publisher and name in the address: the
+            // details dialog finds a listing by those two, so two listings must never share them.
+            let named = |held: &Listing| {
+                held.details.public_id.as_deref() == Some(id)
+                    || described.is_some_and(|listing| listing.path_slug == held.path_slug && listing.namespace.handle == held.namespace.handle)
+            };
             let listing = if let Some(held) = self.items.iter_mut().find(|listing| named(listing)) {
                 held
-            } else if let FeaturedProject::Listing(listing) = &entry.project
-                && !self.apart.iter().any(named)
-            {
-                self.apart.push(listing.as_ref().clone());
+            } else if let Some(at) = self.apart.iter().position(named) {
+                // Featured twice: the one listing held apart takes this entry's cover too.
+                let Some(held) = self.apart.get_mut(at) else { continue };
+                held
+            } else if let Some(listing) = described {
+                self.apart.push(listing.clone());
                 let Some(added) = self.apart.last_mut() else { continue };
                 added
             } else {
@@ -360,6 +371,23 @@ mod tests {
         saved.items.append(&mut page(&["far"]).items);
         saved.apply_featured(&featured);
         assert!(saved.apart.is_empty() && saved.items[1].details.featured, "once the catalog has it, it is held once");
+
+        // Featured twice, the cover named only the second time: the one listing held apart has it.
+        let bare = format!(r#"{{"thumbnail_url":null,"project":{}}}"#, listing("far"));
+        let twice = Featured::parse(format!(r#"{{"items":[{bare},{far}]}}"#).as_bytes()).unwrap();
+        let mut held = page(&["near"]);
+        held.apply_featured(&twice);
+        assert_eq!(ids(&held.apart), ["far"]);
+        assert!(held.apart[0].cover_url().is_some(), "a later entry's cover is not lost");
+
+        // The catalog's copy has no id, as an older catalog sends it: it is the same listing by
+        // its publisher and its name in the address, so the featured one is not held beside it.
+        let mut held: CatalogPage = serde_json::from_str(
+            r#"{"items":[{"name":"far","summary":"","namespace":{"handle":"studio","display_name":""},"path_slug":"far"}],"total":1}"#,
+        )
+        .unwrap();
+        held.apply_featured(&featured);
+        assert!(held.apart.is_empty() && held.items[0].details.featured && held.items[0].cover_url().is_some());
     }
 
     #[test]

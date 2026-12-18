@@ -26,8 +26,18 @@ pub(crate) fn load(path: &Path) -> Option<CatalogPage> {
 }
 
 /// Serialised on the caller's thread so the caller keeps its catalog; write with [`Saves`].
+///
+/// The featured listings held apart are an extra: when they take the copy over the cap, the
+/// catalog's own listings are kept without them, and the featured list brings them back.
 pub(crate) fn encode(catalog: &CatalogPage) -> Option<Vec<u8>> {
-    serde_json::to_vec(catalog).ok().filter(|bytes| bytes.len() <= MAX_BYTES)
+    let fits = |bytes: &Vec<u8>| bytes.len() <= MAX_BYTES;
+    serde_json::to_vec(catalog).ok().filter(fits).or_else(|| {
+        if catalog.apart.is_empty() {
+            return None;
+        }
+        let own = CatalogPage { items: catalog.items.clone(), next_offset: catalog.next_offset, total: catalog.total, apart: Vec::new() };
+        serde_json::to_vec(&own).ok().filter(fits)
+    })
 }
 
 fn write(path: &Path, bytes: &[u8]) {
@@ -113,6 +123,19 @@ mod tests {
         assert_eq!((item.details.kind.as_str(), item.details.featured, item.details.review_count), ("plugin", true, 3));
         assert_eq!(item.compatibility[0].host, "PhotoCraft");
         assert_eq!(saved.total, Some(1));
+    }
+
+    #[test]
+    fn featured_listings_too_large_to_keep_do_not_cost_the_catalog_its_copy() {
+        let mut catalog: CatalogPage = serde_json::from_str(PAGE).unwrap();
+        let mut far = catalog.items[0].clone();
+        far.details.description = Some("a".repeat(MAX_BYTES));
+        catalog.apart.push(far);
+        let kept: CatalogPage = serde_json::from_slice(&encode(&catalog).expect("the catalog's own listings fit")).unwrap();
+        assert_eq!((kept.items.len(), kept.apart.len(), kept.total), (1, 0, Some(1)));
+        // Its own listings over the cap are still no copy.
+        catalog.items[0].details.description = Some("a".repeat(MAX_BYTES));
+        assert!(encode(&catalog).is_none());
     }
 
     #[test]
