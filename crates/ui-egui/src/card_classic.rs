@@ -114,7 +114,12 @@ impl LauncherUi {
         let side = crate::density::control_h(&actions).max(action_h);
         let main = (footer.width() - 2.0 * (side + 8.0)).max(0.0);
         self.primary_button(&mut actions, entry, id, status, main, Place::Card);
-        self.pin_toggle_button(&mut actions, entry);
+        // A hidden app is not pinned, as on a Modern card: its place stays empty so the row keeps its widths.
+        if self.settings.hidden.contains(id) {
+            actions.add_space(side);
+        } else {
+            self.pin_toggle_button(&mut actions, entry);
+        }
         actions.spacing_mut().button_padding = egui::Vec2::splat(4.0);
         // The repository link is in the strip, so the menu leaves the links out.
         self.menu_sized(&mut actions, entry, status, false, true, action_h);

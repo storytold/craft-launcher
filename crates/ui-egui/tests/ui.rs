@@ -3072,17 +3072,26 @@ fn pin_toggle_button_pins_and_unpins() {
 #[test]
 /// Hidden apps do not show a pin toggle (Pin to top stays out of their menu too).
 fn hidden_app_has_no_pin_toggle_button() {
-    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.run_steps(6);
-    h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
-    h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
-    assert!(h.query_by_label("Pin PhotoCraft to top").is_none());
-    assert!(h.query_by_label("Unpin PhotoCraft").is_none());
-    h.get_by_label("More actions for PhotoCraft").click();
-    h.run_steps(3);
-    assert!(h.query_by_label("Pin to top").is_none());
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    // A Classic card has Pin in its row of actions, a Modern one in its menu: neither offers it.
+    for look in [CardLook::Modern, CardLook::Classic] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1280.0, 1000.0));
+        h.state_mut().as_mut().unwrap().settings.card_look = look;
+        h.run_steps(6);
+        if look == CardLook::Classic {
+            h.get_by_label("Pin PhotoCraft to top");
+        }
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
+        h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
+        assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "{look:?}");
+        assert!(h.query_by_label("Unpin PhotoCraft").is_none(), "{look:?}");
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Pin to top").is_none(), "{look:?}");
+    }
 }
 
 #[test]
