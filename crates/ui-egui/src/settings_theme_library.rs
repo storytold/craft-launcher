@@ -39,6 +39,7 @@ impl LauncherUi {
     /// suite again.
     pub(crate) fn apply_deleted_theme(&mut self) {
         let Some(id) = self.suite.take_deleted() else { return };
+        self.settings.forget_theme_layout(id.as_str());
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
             if self.settings.theme_source == ThemeSource::Mine {

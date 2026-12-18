@@ -1019,5 +1019,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Room between cards in Apps and Nightly. At 0% the cards share their edges.
 	Color on hover	Color on hover
 	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
+	Card layout	Card layout
+	Each theme keeps its own card height, card gap, color on hover and logo. This puts the three card options back to this theme's own.	Each theme keeps its own card height, card gap, color on hover and logo. This puts the three card options back to this theme's own.
+	Restore defaults	Restore defaults
 	Cards	Cards
 	The theme was not deleted: {error}	The theme was not deleted: {error}

@@ -87,6 +87,7 @@ pub mod theme;
 mod theme_draft;
 mod theme_faces;
 mod theme_fonts;
+pub mod theme_layout;
 mod theme_legacy;
 mod theme_map;
 mod theme_shape;
