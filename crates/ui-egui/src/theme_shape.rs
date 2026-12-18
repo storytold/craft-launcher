@@ -59,7 +59,7 @@ impl Shape {
         };
         let bevel = match shape.edge {
             Edge::Flat => None,
-            Edge::Bevel { light, dark, width } => Some(Bevel { light: color(light), dark: color(dark), width }),
+            Edge::Bevel { light, dark, width, .. } => Some(Bevel { light: color(light), dark: color(dark), width }),
         };
         Self { sm: r.sm, control: r.control, button: r.button, surface: r.surface, panel: r.panel, window: r.window, pill: r.pill, bevel }
     }

@@ -21,7 +21,7 @@ use std::ops::RangeInclusive;
 use craft_theme::edit::{self, Edit, Seed, ShapeValue};
 use craft_theme::format::FormatErrors;
 use craft_theme::{
-    AppId, Appearance, ColorToken, Contrast, EdgeSeed, Mode, Pins, RadiusOffset, RadiusSet, Rgba, ShapeSeed, Size, TextSize, ThemeDef, ThemeId,
+    AppId, Appearance, ColorToken, Contrast, EdgeSeed, Mode, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize, ThemeDef, ThemeId,
 };
 
 /// The seeds the editor shows, in its order: the two that shape the whole theme, then the four
@@ -142,7 +142,12 @@ fn standard(mode: Mode) -> Appearance {
 
 /// The shape the launcher draws `theme` with: its own, when the theme gives it one, else the theme's.
 fn drawn_shape(theme: &ThemeDef) -> Option<ShapeSeed> {
-    launcher().and_then(|app| theme.apps.get(&app)).and_then(|own| own.shape).or(theme.shape)
+    let own = launcher().and_then(|app| theme.apps.get(&app)).and_then(|own| own.shape);
+    // An app's shape lies over the theme's key by key, as the suite resolves it.
+    match (own, theme.shape) {
+        (Some(own), Some(base)) => Some(own.over(base)),
+        (own, base) => own.or(base),
+    }
 }
 
 /// `theme` with `value` on its shape, which the other apps draw, and on the launcher's own shape
@@ -238,11 +243,11 @@ pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, F
 fn exact_token(seed: Seed) -> Option<ColorToken> {
     ColorToken::from_path(match seed {
         Seed::Neutral => "surface.background",
-        Seed::Accent => "accent.solid",
-        Seed::Good => "status.good.fg",
-        Seed::Warn => "status.warn.fg",
-        Seed::Bad => "status.bad.fg",
-        Seed::Info => "status.info.fg",
+        Seed::Accent => "accent.indicator",
+        Seed::Good => "status.good.text",
+        Seed::Warn => "status.warn.text",
+        Seed::Bad => "status.bad.text",
+        Seed::Info => "status.info.text",
     })
 }
 
@@ -295,9 +300,11 @@ impl Corners {
     /// The preset `theme` draws, or `None` for radii set another way (in ThemeCraft). Radii set
     /// with the roundness slider ([`set_roundness`]) are Rounded.
     pub fn of(theme: &ThemeDef) -> Option<Self> {
+        if drawn_square(theme) {
+            return Some(Self::Square);
+        }
         let (radius, offset) = drawn_shape(theme).map_or((None, None), |shape| (shape.radius, shape.radius_offset));
         match (radius, offset) {
-            (Some(radius), _) if radius == square() => Some(Self::Square),
             (Some(radius), None) if uniform_radius(&radius).is_some() => Some(Self::Rounded),
             (None, None) => Some(Self::Rounded),
             (None, Some(offset)) if offset == RadiusOffset::default() => Some(Self::Rounded),
@@ -311,16 +318,25 @@ impl Corners {
             Self::Square => (Some(square()), None),
             Self::Rounded => (None, None),
         };
+        // The radii are set whole, the button's among them: one of its own would keep buttons round
+        // under Square.
         let out = set_shape(theme, ShapeValue::Radius(radius))?;
-        let out = set_shape(&out, ShapeValue::RadiusOffset(offset))?;
-        // A button radius of its own would keep buttons round under Square.
-        set_shape(&out, ShapeValue::ButtonRadius(None))
+        set_shape(&out, ShapeValue::RadiusOffset(offset))
     }
 }
 
+/// Whether the launcher draws `theme` with square corners everywhere: every radius 0 and no offset
+/// that rounds one again (as ThemeCraft can add, on the theme or on the launcher's own shape).
+fn drawn_square(theme: &ThemeDef) -> bool {
+    // An offset of 0 or less leaves a radius of 0 at 0: the suite never draws below 0.
+    let rounds = |offset: RadiusOffset| [offset.control, offset.surface, offset.window, offset.panel].iter().flatten().any(|&by| by > 0.0);
+    drawn_shape(theme).is_some_and(|shape| shape.radius == Some(square()) && !shape.radius_offset.is_some_and(rounds))
+}
+
 /// Square corners everywhere, switch and slider shapes included, as the launcher draws.
-fn square() -> RadiusSet {
-    RadiusSet { sm: 0.0, control: 0.0, surface: 0.0, window: 0.0, panel: 0.0, button: 0.0, pill: 0.0 }
+fn square() -> RadiusSeed {
+    let zero = Some(0.0);
+    RadiusSeed { control: zero, surface: zero, window: zero, panel: zero, button: zero, pill: zero }
 }
 
 /// The roundness slider's range: one radius, in points, that every element takes. A Comfortable
@@ -331,15 +347,16 @@ pub const ROUNDNESS: RangeInclusive<f32> = 2.0..=24.0;
 /// A pill's radius in a theme file ("full").
 const FULL: f32 = 999.0;
 
-/// One radius for every element; switches stay pills. `sm` is not stored: the suite derives it.
-fn uniform(radius: f32) -> RadiusSet {
-    RadiusSet { sm: 0.0, control: radius, surface: radius, window: radius, panel: radius, button: radius, pill: FULL }
+/// One radius for every element; switches stay pills.
+fn uniform(radius: f32) -> RadiusSeed {
+    let all = Some(radius);
+    RadiusSeed { control: all, surface: all, window: all, panel: all, button: all, pill: Some(FULL) }
 }
 
 /// The radius of a set the roundness slider made, if `set` is one.
-fn uniform_radius(set: &RadiusSet) -> Option<f32> {
-    let r = set.control;
-    (r > 0.0 && [set.surface, set.window, set.panel, set.button].iter().all(|&other| other == r)).then_some(r)
+fn uniform_radius(set: &RadiusSeed) -> Option<f32> {
+    let r = set.control.filter(|&r| r > 0.0)?;
+    [set.surface, set.window, set.panel, set.button].iter().all(|&other| other == Some(r)).then_some(r)
 }
 
 /// Where the roundness slider stands for `theme`: the radius it set, or the control radius the
@@ -348,10 +365,11 @@ fn uniform_radius(set: &RadiusSet) -> Option<f32> {
 /// and starts a draft nobody asked for.
 pub fn roundness(theme: &ThemeDef) -> Option<f32> {
     let on_slider = |radius: f32| radius.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round();
-    let shape = drawn_shape(theme);
-    if let Some(radius) = shape.and_then(|shape| shape.radius) {
-        return uniform_radius(&radius).or_else(|| (radius != square()).then_some(radius.control)).map(on_slider);
+    if drawn_square(theme) {
+        return None;
     }
+    // The radius as drawn, not as the file states it: a theme may set only some radii or add an
+    // offset to them (in ThemeCraft), and the launcher's shape lies over the theme's.
     let drawn = craft_theme::resolve(theme, standard(Mode::Dark), launcher().as_ref()).tokens.shape.radius.control;
     Some(on_slider(drawn))
 }
@@ -361,8 +379,7 @@ pub fn roundness(theme: &ThemeDef) -> Option<f32> {
 pub fn set_roundness(theme: &ThemeDef, radius: f32) -> Result<ThemeDef, FormatErrors> {
     let radius = radius.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round();
     let out = set_shape(theme, ShapeValue::Radius(Some(uniform(radius))))?;
-    let out = set_shape(&out, ShapeValue::RadiusOffset(None))?;
-    set_shape(&out, ShapeValue::ButtonRadius(None))
+    set_shape(&out, ShapeValue::RadiusOffset(None))
 }
 
 /// The edge of controls and panels: flat, or a one-pixel two-tone bevel.
