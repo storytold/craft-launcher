@@ -1,10 +1,11 @@
 //! Settings > Appearance > Theme: the builder's one save bar, and the question it asks when
 //! another theme is chosen with changes unsaved.
 //!
-//! The bar is a card under the builder's sections, drawn only while it has something to say or
-//! do (Jeremy, 18/12/2026: idle, it repeated the Themes gallery). With unsaved changes it shows the
-//! theme's name, "Unsaved changes", then Discard and Save as new, and Save too on a theme of the
-//! person's own. Restore defaults is there, alone if nothing is unsaved, only while a built-in
+//! The bar is a card under the Live preview, beside the builder's sections and not under them, so
+//! it stays in reach while the page scrolls (Jeremy, 18/12/2026). It is drawn only while it has
+//! something to say or do (Jeremy, 18/12/2026: idle, it repeated the Themes gallery). With unsaved
+//! changes it shows the theme's name, "Unsaved changes", then Discard and Save as new, and Save
+//! too on a theme of the person's own. Restore defaults is there, alone if nothing is unsaved, only while a built-in
 //! theme shows a layout an older launcher saved for it. After a save the bar stays as one line
 //! that says how it went, with no buttons.
 //!
@@ -21,8 +22,7 @@ use craft_theme::ThemeDef;
 use egui::{RichText, Ui};
 
 use crate::app::LauncherUi;
-use crate::settings_dialog::{NAME_HELP_GAP, ROW_PAD, note, scaled, section_gap};
-use crate::settings_general::rows_card;
+use crate::settings_dialog::{NAME_HELP_GAP, context_card, note, scaled};
 use crate::theme::{self, Tokens};
 use crate::theme_builder::Answer;
 use crate::theme_suite::{Saved, Scope, ThemeSource};
@@ -74,29 +74,26 @@ impl LauncherUi {
         if !draft && !restorable && error.is_none() && notice.is_none() {
             return;
         }
-        // The gap comes with the bar: left under the last section alone, it made the page scroll
-        // by its own height.
-        ui.add_space(section_gap(ui));
+        // The gap comes with the bar: left under the preview alone, it made the column scroll by
+        // its own height.
+        ui.add_space(crate::density::block_gap(ui));
         // Save is drawn only where it can write. It stays, off, while a save is in flight, so the
         // row does not jump.
         let save = !built_in && (self.theme_can_save() || saving);
         let mut act = None;
-        rows_card(ui, |ui| {
+        // The column's own card, as the preview above it, under the theme's name.
+        context_card(ui, &name, 0.0, |ui| {
             ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
-            ui.add_space(ROW_PAD);
             // Announced as it changes: the keyboard is on the control that changed it.
             let live = |ui: &Ui, said: &egui::Response| {
                 ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
             };
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&name);
-                if draft {
-                    let state = if saving { tl!("Saving…") } else { tl!("Unsaved changes") };
-                    let ink = if unsaved { t.accent_ink } else { t.muted };
-                    let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
-                    live(ui, &state);
-                }
-            });
+            if draft {
+                let state = if saving { tl!("Saving…") } else { tl!("Unsaved changes") };
+                let ink = if unsaved { t.accent_ink } else { t.muted };
+                let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
+                live(ui, &state);
+            }
             if restorable {
                 note(ui, tl!("Card or logo changes saved earlier still show. Restore defaults removes them."));
             }
@@ -129,7 +126,6 @@ impl LauncherUi {
                     }
                 });
             }
-            ui.add_space(ROW_PAD);
         });
         let done = match act {
             None => return,

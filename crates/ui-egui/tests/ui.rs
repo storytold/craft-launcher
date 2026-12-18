@@ -8766,6 +8766,10 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     h.get_by_label("Unsaved changes");
     assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "a built-in theme is never saved over");
     assert!(!off(&h, "Save as new") && !off(&h, "Discard"), "an edit can be saved as a new theme, or dropped");
+    // The bar is in the column beside the page, under the preview, so it does not scroll away.
+    let (discard, preview) = (h.get_by_role_and_label(Role::Button, "Discard").rect(), h.get_by_label("Live preview").rect());
+    let field = h.get_by_role_and_label(Role::TextInput, "Accent").rect();
+    assert!(discard.left() > field.right() && discard.top() > preview.bottom(), "the save bar is not under the Live preview: {discard:?}");
     assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
     // The first edit adds the Name row above the colours; the field keeps the keyboard.
     let first = accent(&h);

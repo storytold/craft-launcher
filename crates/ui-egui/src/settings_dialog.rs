@@ -211,8 +211,8 @@ pub(crate) fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
 }
 
-/// The card in the context column beside a Settings page, under its title. It is the column's
-/// only card, so nothing follows it: a gap after it made the column scroll with nothing more to show.
+/// A card in the context column beside a Settings page, under its title. No gap follows it: after
+/// the column's last card, one made the column scroll with nothing more to show.
 pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
     let card = crate::boxes::context(&t).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
@@ -278,6 +278,12 @@ impl LauncherUi {
                 ui.add_space(crate::density::block_gap(ui));
             }
             self.settings_appearance_cards(ui);
+            // Customize's save bar is under the preview, so it stays in reach while the page
+            // scrolls. It works on the theme as this frame's edits left it.
+            if self.settings_page == SubPage::Customize {
+                let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
+                self.theme_save_bar(ui, shown.as_ref());
+            }
             return;
         }
         if self.settings_category == Agents {
