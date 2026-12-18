@@ -63,7 +63,7 @@ impl LauncherUi {
         rows_card(ui, |ui| {
             if themes.is_empty() {
                 ui.add_space(12.0);
-                note(ui, tl!("None yet. Use in launcher or Use in all apps saves a theme here."));
+                note(ui, tl!("None yet. Save as new makes a theme of your own here."));
                 ui.add_space(12.0);
             }
             for theme in &themes {

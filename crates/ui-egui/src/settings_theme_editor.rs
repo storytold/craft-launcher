@@ -1,27 +1,25 @@
-//! Settings > Appearance > Theme: the ThemeCraft card, a lite editor over the theme the launcher
-//! shows. It edits the accent and base colours, the header, button and card colours, the four
-//! status colours, whether the colours show exactly as picked, the corners and how round they are,
-//! and the edge. Each change shows in the whole window at once, corners and edge included
-//! ([`crate::theme_shape`]). It saves the result as a theme in the suite library, where ThemeCraft
-//! opens it for everything else ([`crate::theme_draft`], [`crate::theme_suite::SuiteTheme::save`]).
-//! It shows no contrast scores: ThemeCraft has those. It is a section of the Theme page in a card
-//! like every other, and its save buttons show only while there is a draft.
+//! Settings > Appearance > Theme, "Colors and shape": the ThemeCraft lite editor over the theme
+//! the launcher shows. It edits the accent and base colours, the header, button and card colours,
+//! the four status colours, whether the colours show exactly as picked, the corners and how round
+//! they are, and the edge. Each change shows in the whole window at once, corners and edge included
+//! ([`crate::theme_shape`]), as part of the builder's one draft (`theme_builder`). The save bar
+//! saves it as a theme in the suite library, where ThemeCraft opens it for everything else
+//! ([`crate::theme_draft`], `settings_theme_save`). It shows no contrast scores: ThemeCraft has
+//! those.
 //!
 //! Invariants: a theme that is not in the user's library (a built-in, the launcher's own) is copied
-//! at the first edit, never changed. Nothing is written to the suite folder before Use in launcher
-//! or Use in all apps.
+//! at the first edit, never changed. Nothing here writes to the suite folder.
 
 use craft_theme::format::FormatErrors;
 use craft_theme::{Mode, Rgba, ThemeDef};
 use egui::{Color32, RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
-use crate::settings_dialog::{CONTROL_W, NAME_HELP_GAP, note, scaled, section_heading, setting_row, stacked_row};
-use crate::settings_general::{row_divider, rows_card};
+use crate::settings_dialog::{CONTROL_W, scaled, setting_row, stacked_row};
+use crate::settings_general::rows_card;
 use crate::theme::Tokens;
 use crate::theme_draft::{Corners, Edges, SWATCHES, Swatch};
-use crate::theme_suite::{Saved, Scope, ThemeSource};
-use crate::widgets::{self, Cell, Kind};
+use crate::widgets::{self, Cell};
 
 /// The room the roundness value takes beside its slider ("24 pt").
 const ROUND_VALUE_W: f32 = 48.0;
@@ -44,8 +42,8 @@ fn rgba(color: Color32) -> Rgba {
     Rgba(color.to_srgba_unmultiplied())
 }
 
-/// Where the editor keeps its last error between frames.
-fn error_id() -> egui::Id {
+/// Where the editor and the save bar keep the last refusal between frames.
+pub(crate) fn error_id() -> egui::Id {
     egui::Id::unique("theme-editor-error")
 }
 
@@ -106,7 +104,7 @@ fn hex_field(ui: &mut Ui, swatch: Swatch, current: Rgba, label: egui::Id) -> Opt
 impl LauncherUi {
     /// The theme the editor works on: the draft, or the theme shown in the launcher's mode (`dark`),
     /// which is not `Tokens::dark` for a theme of one variant.
-    fn theme_to_edit(&self, dark: bool) -> Option<ThemeDef> {
+    pub(crate) fn theme_to_edit(&self, dark: bool) -> Option<ThemeDef> {
         if let Some(draft) = self.suite.draft() {
             return Some(draft.clone());
         }
@@ -141,35 +139,19 @@ impl LauncherUi {
         }
     }
 
-    /// The settings follow a finished save: Use in launcher shows the theme here only, Use in all
-    /// apps follows the suite, which now shows it. They follow a finished delete too
-    /// ([`Self::apply_deleted_theme`]).
-    pub(crate) fn apply_saved_theme(&mut self) {
-        self.apply_deleted_theme();
-        let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
-        match scope {
-            Scope::Launcher => {
-                self.settings.own_theme = Some(id.as_str().to_owned());
-                self.settings.theme_source = ThemeSource::Mine;
-            }
-            Scope::AllApps => self.settings.theme_source = ThemeSource::Suite,
-        }
-    }
-
-    /// The ThemeCraft section under the Theme page's choices: the shown theme, the lite editor, and
-    /// the buttons that save the draft or drop it.
-    pub(crate) fn settings_theme_editor(&mut self, ui: &mut Ui) {
-        section_heading(ui, "ThemeCraft", "");
+    /// The editor's card: the Name while there is a draft of the colours, then the colours, the
+    /// corners and the edges. `shown` is the theme it works on.
+    pub(crate) fn settings_theme_editor(&mut self, ui: &mut Ui, shown: Option<&ThemeDef>) {
         let t = Tokens::get(ui.ctx());
         let mode = if t.dark { Mode::Dark } else { Mode::Light };
-        let Some(shown) = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark) else {
+        let Some(shown) = shown.cloned() else {
             rows_card(ui, |ui| {
                 stacked_row(ui, tl!("Theme"), tl!("The theme shown has no file to edit. Choose another theme above."), 10.0, |_, _| {})
             });
             return;
         };
         rows_card(ui, |ui| {
-            self.theme_editor_header(ui, &shown, &t);
+            self.theme_name_row(ui, &shown);
             let mut picked = None;
             stacked_row(
                 ui,
@@ -254,26 +236,13 @@ impl LauncherUi {
             if edges != Edges::of(&shown) {
                 self.edit_theme(ui, &shown, |theme| edges.apply(theme));
             }
-            self.theme_editor_actions(ui, &t);
         });
     }
 
-    /// The theme's name and colours as the launcher draws them, with whether it has unsaved edits
-    /// or how to start, then its Name while there is a draft.
-    fn theme_editor_header(&mut self, ui: &mut Ui, shown: &ThemeDef, t: &Tokens) {
+    /// The theme's Name, while there is a draft of its colours or shape to name. A theme that is
+    /// not the person's own was copied for the draft, and this names the copy.
+    fn theme_name_row(&mut self, ui: &mut Ui, shown: &ThemeDef) {
         let drafting = self.suite.draft().is_some();
-        let status = if drafting {
-            tl!("Unsaved changes")
-        } else {
-            tl!("Change a color, the corners or the edges to start. A theme that is not yours is copied first.")
-        };
-        // The name is the author's, not translated.
-        stacked_row(ui, &shown.name, status, 10.0, |ui, _| {
-            for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {
-                let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
-                ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
-            }
-        });
         if drafting {
             setting_row(ui, tl!("Name"), "", |ui, label| {
                 // The text as typed, kept while the field has the keyboard: the theme takes it
@@ -292,65 +261,6 @@ impl LauncherUi {
                     self.edit_theme(ui, shown, |theme| {
                         craft_theme::edit::apply(theme, &craft_theme::edit::Edit::SetMeta(craft_theme::edit::Meta::Name(name)))
                     });
-                }
-            });
-        }
-    }
-
-    /// The last row of the card: how the last save went, and while there is a draft the buttons
-    /// that save it or drop it. Not drawn when there is nothing to say or do.
-    fn theme_editor_actions(&mut self, ui: &mut Ui, t: &Tokens) {
-        let drafting = self.suite.draft().is_some();
-        let saving = self.suite.is_saving();
-        let error = ui.data(|d| d.get_temp::<String>(error_id()));
-        let notice = match self.suite.notice() {
-            Some(Ok(Saved { scope: Scope::Launcher, .. })) => {
-                Some((tl!("Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.").to_owned(), t.muted))
-            }
-            Some(Ok(Saved { scope: Scope::AllApps, .. })) => Some((tl!("Saved to your themes and shown in every Craft app.").to_owned(), t.muted)),
-            Some(Err(error)) => Some((error.clone(), t.bad)),
-            None => None,
-        };
-        if !drafting && !saving && error.is_none() && notice.is_none() {
-            return;
-        }
-        let start = ui.cursor().top();
-        let mut scope = None;
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
-            ui.add_space(12.0);
-            for (text, ink) in error.map(|error| (error, t.bad)).into_iter().chain(notice) {
-                ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
-            }
-            if saving {
-                note(ui, tl!("Saving…"));
-            }
-            if drafting || saving {
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(drafting && !saving, |ui| {
-                        if widgets::button(ui, tl!("Use in launcher"), Kind::Primary, 0.0).clicked() {
-                            scope = Some(Scope::Launcher);
-                        }
-                        if widgets::button(ui, tl!("Use in all apps"), Kind::Secondary, 0.0).clicked() {
-                            scope = Some(Scope::AllApps);
-                        }
-                        if widgets::button(ui, tl!("Discard"), Kind::Secondary, 0.0).clicked() {
-                            self.suite.set_draft(None);
-                            ui.data_mut(|d| d.remove::<String>(error_id()));
-                        }
-                    });
-                });
-            }
-            ui.add_space(12.0);
-        });
-        row_divider(ui, ui.max_rect().x_range(), start, ui.cursor().top());
-        if let Some(scope) = scope {
-            let saved = self.suite.save(scope);
-            ui.data_mut(|d| match saved {
-                Ok(()) => d.remove::<String>(error_id()),
-                Err(error) => {
-                    d.insert_temp(error_id(), error);
                 }
             });
         }

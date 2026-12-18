@@ -954,11 +954,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Edges	Edges
 	Flat, or a fine bevel on controls and cards.	Flat, or a fine bevel on controls and cards.
 	Unsaved changes	Unsaved changes
-	Change a color, the corners or the edges to start. A theme that is not yours is copied first.	Change a color, the corners or the edges to start. A theme that is not yours is copied first.
 	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
 	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
-	Use in launcher	Use in launcher
-	Use in all apps	Use in all apps
 	Discard	Discard
 	Saving…	Saving…
 	Accent	Accent
@@ -980,7 +977,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
 	Your themes	Your themes
 	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
-	None yet. Use in launcher or Use in all apps saves a theme here.	None yet. Use in launcher or Use in all apps saves a theme here.
+	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
 	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
 	Renamed in every Craft app.	Renamed in every Craft app.
 	New name for {name}	New name for {name}
@@ -991,7 +988,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Saved	Saved
 	Every Craft app shows this theme. Choose another in ThemeCraft first.	Every Craft app shows this theme. Choose another in ThemeCraft first.
 	Rename	Rename
-	Save or discard your theme changes below to pick another theme.	Save or discard your theme changes below to pick another theme.
 	A sample of this button style. It does nothing.	A sample of this button style. It does nothing.
 	Primary	Primary
 	Secondary	Secondary
@@ -1021,8 +1017,16 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
 	Compact cards	Compact cards
 	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
-	Card layout	Card layout
-	Each theme keeps its own card height, card gap, color on hover and logo. This puts the three card options back to this theme's own.	Each theme keeps its own card height, card gap, color on hover and logo. This puts the three card options back to this theme's own.
 	Restore defaults	Restore defaults
+	Start from	Start from
+	Colors and shape	Colors and shape
+	In Apps and Nightly	In Apps and Nightly
+	No changes	No changes
+	Save as new	Save as new
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
+	Card or logo changes saved earlier still show. Restore defaults removes them.	Card or logo changes saved earlier still show. Restore defaults removes them.
+	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
+	Save your theme changes?	Save your theme changes?
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
 	Cards	Cards
 	The theme was not deleted: {error}	The theme was not deleted: {error}

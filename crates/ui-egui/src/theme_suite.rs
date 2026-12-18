@@ -8,11 +8,12 @@
 //!   With nothing chosen in the suite, the launcher shows its own ArtCraft theme.
 //! - Mode, Density and Text size stay the launcher's settings: Density resolves as the suite Size and
 //!   Text size as the suite text size.
-//! - The Theme page's editor ([`crate::theme_draft`]) previews a draft here before it is saved.
+//! - The Theme page's builder (`theme_builder`, [`crate::theme_draft`]) previews a draft here before
+//!   it is saved.
 //! - The Theme page lists the user's library themes, to rename or delete ([`library`]).
 //!
 //! Invariant: the suite folder is written only through [`SuiteTheme::save`], [`SuiteTheme::rename`]
-//! and [`SuiteTheme::delete`], at the user's word (Use in launcher, Use in all apps, Rename,
+//! and [`SuiteTheme::delete`], at the user's word (Save, Save as new, Rename,
 //! Delete after its confirm): a new library theme, a save over a library theme the user owns, the
 //! suite's theme choice, and a library theme removed. A built-in theme is never written.
 
@@ -373,6 +374,19 @@ impl SuiteTheme {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Goes up by one with every change in the suite folder: a theme saved, renamed or deleted, or
+    /// another choice made in any Craft app.
+    pub fn generation(&self) -> u64 {
+        self.client.watch().generation()
+    }
+
+    /// The look `wanted` would give, without the draft: what a tile of the Theme page shows for a
+    /// theme that is not the one chosen. Any theme the suite knows resolves, loaded or not.
+    pub fn preview_look(&self, wanted: &Wanted) -> Look {
+        let client = &self.client;
+        resolve(wanted, &client.shown(), None, &|id| client.preview(id))
     }
 
     /// Any theme the suite knows, for a name or a preview.

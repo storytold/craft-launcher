@@ -339,6 +339,8 @@ pub struct LauncherUi {
     applied_theme: Option<(theme::ThemeChoice, u64)>,
     /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
     pub(crate) suite: crate::theme_suite::SuiteTheme,
+    /// The Theme page's builder: its unsaved card layout and logo, and what it is asking.
+    pub(crate) theme_build: crate::theme_builder::ThemeBuild,
     /// The OS asks for fewer animations: what the host last said, and the context's time to ask
     /// it again at.
     pub(crate) reduce_motion: bool,
@@ -516,6 +518,7 @@ impl LauncherUi {
             started: false,
             applied_theme: None,
             suite,
+            theme_build: crate::theme_builder::ThemeBuild::default(),
             reduce_motion: false,
             motion_recheck: 0.0,
             applied_motion: None,
@@ -1407,7 +1410,8 @@ impl LauncherUi {
         crate::density::apply(ui, self.settings.compact_density, self.settings.spacing_pct);
         // Before the card style and the header read them: a theme just chosen brings its own.
         self.settings.sync_theme_layout();
-        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of(&self.settings));
+        // The Theme page's draft shows in the whole window until it is saved or dropped.
+        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&self.theme_layout_shown()));
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();

@@ -1,0 +1,247 @@
+//! The Theme page's builder (Settings > Appearance > Theme): one draft for everything a theme owns,
+//! and the rules for saving it. The page draws it (`settings_theme_builder`, `settings_theme_tiles`,
+//! `settings_theme_save`); this module is its state and what each button does.
+//!
+//! One draft has two parts: the colours and shape, a theme file the suite previews
+//! ([`crate::theme_suite::SuiteTheme::draft`], `theme_draft`), and the card layout and logo
+//! ([`ThemeBuild`], `theme_layout`). They are saved, discarded and restored together.
+//!
+//! Invariants:
+//! - Nothing is saved as a control is touched. The draft shows in the window and the preview
+//!   ([`LauncherUi::theme_layout_shown`]) until Save, Save as new, Discard or Restore defaults.
+//! - A built-in theme (Match suite, the launcher's own) is never saved over: Save is for a theme
+//!   in the person's library only, and Save as new makes one ([`LauncherUi::theme_can_save`]).
+//! - The suite folder is written only by the saves `theme_suite` already has: a new library theme,
+//!   or a save over a library theme the person owns. A change to the cards or the logo alone
+//!   writes the launcher's settings only.
+//! - Choosing another theme with unsaved changes asks first ([`ThemeBuild::asking`]); it never
+//!   drops or saves them unasked.
+
+use craft_theme::{ThemeDef, ThemeId};
+
+use crate::app::LauncherUi;
+use crate::theme_layout::ThemeLayout;
+use crate::theme_suite::{Saved, Scope, ThemeSource};
+
+/// A choice on the Theme page: a built-in source, or a library theme of the person's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemePick {
+    pub source: ThemeSource,
+    /// The library id, for [`ThemeSource::Mine`].
+    pub own: Option<String>,
+}
+
+impl ThemePick {
+    pub fn built_in(source: ThemeSource) -> Self {
+        Self { source, own: None }
+    }
+
+    pub fn own(id: &ThemeId) -> Self {
+        Self { source: ThemeSource::Mine, own: Some(id.as_str().to_owned()) }
+    }
+}
+
+/// What the person answered when asked about unsaved changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Save,
+    SaveAsNew,
+    Discard,
+    Cancel,
+}
+
+/// The builder's own state, beside the suite's colour draft.
+#[derive(Default)]
+pub(crate) struct ThemeBuild {
+    /// The card layout and logo as changed and not yet saved. `None` while they are as saved.
+    layout: Option<ThemeLayout>,
+    /// The theme chosen while there were unsaved changes: the page asks what to do with them.
+    pub(crate) asking: Option<ThemePick>,
+    /// The theme to show once the save in flight has finished (Save or Save as new in the ask).
+    then: Option<ThemePick>,
+    /// The tiles' colours, kept until the suite or the mode changes (`settings_theme_tiles`).
+    pub(crate) swatches: Option<crate::settings_theme_tiles::Swatches>,
+}
+
+impl LauncherUi {
+    /// The card layout and logo the window draws: the builder's draft, else the saved ones of the
+    /// theme that is showing.
+    pub fn theme_layout_shown(&self) -> ThemeLayout {
+        self.theme_build.layout.unwrap_or_else(|| ThemeLayout::of(&self.settings))
+    }
+
+    /// Takes `layout` as the draft. Put back as saved, there is no draft again.
+    pub(crate) fn draft_theme_layout(&mut self, layout: ThemeLayout) {
+        self.theme_build.layout = (layout != ThemeLayout::of(&self.settings)).then_some(layout);
+    }
+
+    /// Whether the colours, the shape, the cards or the logo have a change that is not saved.
+    pub fn theme_has_unsaved_changes(&self) -> bool {
+        self.suite.draft().is_some() || self.theme_build.layout.is_some()
+    }
+
+    /// The library theme of the person's own that is showing, if one is.
+    fn own_theme_shown(&self) -> Option<ThemeId> {
+        let id = self.settings.own_theme.as_deref().filter(|_| self.settings.theme_source == ThemeSource::Mine)?;
+        ThemeId::parse_user(id).ok().filter(|id| self.suite.in_library(id))
+    }
+
+    /// The choice that is showing. A theme of the person's own that has gone from the library
+    /// shows as Match suite, which is what the launcher then draws.
+    pub fn theme_pick(&self) -> ThemePick {
+        match (self.settings.theme_source, self.own_theme_shown()) {
+            (ThemeSource::Mine, Some(id)) => ThemePick::own(&id),
+            (ThemeSource::Mine, None) => ThemePick::built_in(ThemeSource::Suite),
+            (source, _) => ThemePick::built_in(source),
+        }
+    }
+
+    /// Whether Save may write: the theme showing is the person's own, and the colour draft, if
+    /// there is one, is of that theme (not a copy a failed Save as new left behind).
+    pub fn theme_can_save(&self) -> bool {
+        let Some(own) = self.own_theme_shown() else { return false };
+        self.theme_has_unsaved_changes() && !self.suite.is_saving() && self.suite.draft().is_none_or(|draft| draft.id == own)
+    }
+
+    /// Whether Restore defaults has anything to put back.
+    pub fn theme_can_restore(&self) -> bool {
+        let own_changed = self.own_theme_shown().is_some() && ThemeLayout::of(&self.settings) != ThemeLayout::default();
+        self.theme_has_unsaved_changes() || self.settings.theme_layout_is_overridden() || own_changed
+    }
+
+    /// Drops every unsaved change: the theme shows as saved.
+    pub(crate) fn discard_theme_changes(&mut self) {
+        self.suite.set_draft(None);
+        self.theme_build.layout = None;
+    }
+
+    /// The whole theme back to its defaults. A built-in theme goes back to its own colours, cards
+    /// and logo, and the layout an older launcher saved for it is forgotten. A theme of the
+    /// person's own keeps its saved colours, the only ones it has, and its cards and logo go back
+    /// to the design system's as a change to save.
+    pub(crate) fn restore_theme_defaults(&mut self) {
+        self.discard_theme_changes();
+        if self.own_theme_shown().is_some() {
+            self.draft_theme_layout(ThemeLayout::default());
+        } else {
+            self.settings.restore_theme_layout();
+        }
+    }
+
+    /// Saves the draft. `as_new` makes a library theme of the person's own from it, whatever theme
+    /// is showing; without it the person's own theme that is showing is saved over. `shown` is
+    /// the theme the editor works on. The suite's answer to a save of colours arrives with a later
+    /// frame ([`Self::apply_saved_theme`]).
+    pub(crate) fn save_theme(&mut self, shown: &ThemeDef, as_new: bool) -> Result<(), String> {
+        if as_new {
+            return self.save_theme_as_new(shown);
+        }
+        if !self.theme_can_save() {
+            return Err(tl!("Built-in themes cannot be changed. Save as new makes a theme of your own.").to_owned());
+        }
+        if self.suite.draft().is_some() {
+            return self.suite.save(Scope::Launcher);
+        }
+        // The cards or the logo alone: the theme's file stays as it is.
+        if let Some(id) = self.own_theme_shown() {
+            let layout = self.theme_layout_shown();
+            self.settings.save_theme_layout(id.as_str(), layout);
+            self.theme_build.layout = None;
+            self.show_theme_asked_for();
+        }
+        Ok(())
+    }
+
+    fn save_theme_as_new(&mut self, shown: &ThemeDef) -> Result<(), String> {
+        let before = self.suite.draft().cloned();
+        let base = before.clone().unwrap_or_else(|| shown.clone());
+        let in_library = self.suite.in_library(&base.id);
+        // A draft of a built-in theme is a copy with an id of its own already (`edit_theme`).
+        let theme = if in_library || before.is_none() {
+            // A name typed for the draft is the new theme's. Else it is named as a copy.
+            let renamed = in_library && self.suite.theme(&base.id).is_some_and(|saved| saved.name != base.name);
+            let name = if renamed { base.name.clone() } else { crate::i18n::fmt(tl!("{name} copy"), &[("name", &base.name)]) };
+            crate::theme_draft::copy_named(&base, &self.suite.free_name(&name)).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
+        } else {
+            base
+        };
+        self.suite.set_draft(Some(theme));
+        let sent = self.suite.save(Scope::Launcher);
+        if sent.is_err() {
+            self.suite.set_draft(before);
+        }
+        sent
+    }
+
+    /// Chooses `pick` on the Theme page. With unsaved changes it asks first.
+    pub(crate) fn pick_theme(&mut self, pick: ThemePick) {
+        if pick == self.theme_pick() {
+            return;
+        }
+        if self.theme_has_unsaved_changes() {
+            self.theme_build.asking = Some(pick);
+        } else {
+            self.show_theme(pick);
+        }
+    }
+
+    /// What to do with the unsaved changes before the theme asked for is shown. Cancel keeps both
+    /// the changes and the theme. A failed save keeps them too, and says why.
+    pub(crate) fn answer_theme_ask(&mut self, answer: Answer, shown: Option<&ThemeDef>) -> Result<(), String> {
+        let Some(pick) = self.theme_build.asking.take() else { return Ok(()) };
+        match answer {
+            Answer::Cancel => Ok(()),
+            Answer::Discard => {
+                self.show_theme(pick);
+                Ok(())
+            }
+            Answer::Save | Answer::SaveAsNew => {
+                let Some(shown) = shown else { return Err(tl!("There is nothing to save.").to_owned()) };
+                self.theme_build.then = Some(pick);
+                let saved = self.save_theme(shown, answer == Answer::SaveAsNew);
+                if saved.is_err() {
+                    self.theme_build.then = None;
+                }
+                saved
+            }
+        }
+    }
+
+    /// Shows `pick`, with nothing unsaved left over.
+    fn show_theme(&mut self, pick: ThemePick) {
+        // A saved draft stays shown until its theme loads, which a theme no longer chosen never
+        // does: dropped here, it cannot hide the theme picked.
+        self.discard_theme_changes();
+        self.settings.theme_source = pick.source;
+        if let Some(own) = pick.own {
+            self.settings.own_theme = Some(own);
+        }
+    }
+
+    fn show_theme_asked_for(&mut self) {
+        if let Some(pick) = self.theme_build.then.take() {
+            self.show_theme(pick);
+        }
+    }
+
+    /// The settings follow a finished save: the saved theme is shown in the launcher with the
+    /// card layout and logo of the draft, then the theme asked for, if the save came from the
+    /// ask. They follow a finished delete too ([`Self::apply_deleted_theme`]). Called once a frame.
+    pub(crate) fn apply_saved_theme(&mut self) {
+        self.apply_deleted_theme();
+        if matches!(self.suite.notice(), Some(Err(_))) {
+            // The save failed: the changes stay, and so does the theme they are of.
+            self.theme_build.then = None;
+        }
+        let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
+        match scope {
+            Scope::Launcher => {
+                let layout = self.theme_layout_shown();
+                self.settings.show_saved_theme(id.as_str(), layout);
+                self.theme_build.layout = None;
+            }
+            Scope::AllApps => self.settings.theme_source = ThemeSource::Suite,
+        }
+        self.show_theme_asked_for();
+    }
+}

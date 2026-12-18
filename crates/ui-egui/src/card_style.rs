@@ -1,4 +1,4 @@
-//! Card options (Settings > Appearance > Layout): the shape of the cards of the Apps and Nightly
+//! Card options (Settings > Appearance > Theme, Cards): the shape of the cards of the Apps and Nightly
 //! grids, how far apart they sit, and whether a card takes its app's colour under the pointer.
 //! Together they bring back the card grid the launcher had before the design system: tall cards
 //! that share their edges and light up in the app's colour.
@@ -58,11 +58,17 @@ impl CardStyle {
 
     /// The style `settings` asks for, each value inside its range.
     pub fn of(settings: &Settings) -> Self {
+        Self::of_layout(&crate::theme_layout::ThemeLayout::of(settings))
+    }
+
+    /// The style of a theme's card layout, each value inside its range: the saved one, or the
+    /// Theme page's draft while it has one.
+    pub fn of_layout(layout: &crate::theme_layout::ThemeLayout) -> Self {
         Self {
-            shape_pct: settings.card_shape_pct.min(*SHAPE.end()),
-            gap_pct: settings.card_gap_pct.clamp(*GAP.start(), *GAP.end()),
-            colour_hover: settings.card_colour_hover,
-            minimal: settings.card_minimal,
+            shape_pct: layout.card_shape_pct.min(*SHAPE.end()),
+            gap_pct: layout.card_gap_pct.clamp(*GAP.start(), *GAP.end()),
+            colour_hover: layout.card_colour_hover,
+            minimal: layout.card_minimal,
         }
     }
 
