@@ -57,6 +57,20 @@ pub(crate) fn fill_height(ui: &Ui, comfortable: f32) -> f32 {
     if room >= comfortable / 2.0 { room.floor() } else { comfortable }
 }
 
+/// The most each row of a list gives up so that the rows fit the list ([`fitted_row`]).
+const ROW_GIVE: f32 = 2.0;
+
+/// The height for each of `rows` rows of a list `height` tall. It is `row`, or a little less
+/// where the rows together are over the list by [`ROW_GIVE`] a row or less: the rows then fit, so
+/// the list does not scroll by a few points with its last row cut (Jeremy, 18/12/2026, App icons).
+/// A list that is over by more scrolls with its rows at their full height.
+pub(crate) fn fitted_row(row: f32, rows: usize, height: f32) -> f32 {
+    let count = rows as f32;
+    let over = row * count - height;
+    // A point kept back: each row's edges are rounded to the pixel grid as it is laid out.
+    if over > 0.0 && over <= ROW_GIVE * count { (height - 1.0) / count } else { row }
+}
+
 /// Where the Settings page keeps how far it is scrolled, in points, for [`fill_height`].
 pub(crate) const PAGE_SCROLL: &str = "settings-page-scroll";
 
@@ -317,6 +331,18 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::{LIST_FOOT, PAGE_SCROLL, fact, fill_height, switch_row};
+
+    /// Rows that are over their list by a little are made to fit it. Rows that fit already, and
+    /// rows that are over by a lot, keep their height.
+    #[test]
+    fn rows_a_little_over_their_list_are_made_to_fit() {
+        let row = 56.0;
+        let fitted = super::fitted_row(row, 17, 17.0 * row - 10.0);
+        assert!(fitted < row && fitted * 17.0 <= 17.0 * row - 10.0, "{fitted}");
+        assert_eq!(super::fitted_row(row, 17, 17.0 * row + 40.0), row, "rows that fit keep their height");
+        assert_eq!(super::fitted_row(row, 17, 5.0 * row), row, "a long list scrolls at full height");
+        assert_eq!(super::fitted_row(row, 0, 100.0), row, "no rows");
+    }
 
     /// What `fill_height` answers for a list that starts `above` points down a page `page_h`
     /// tall, with the page scrolled by `scrolled`.

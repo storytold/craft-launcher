@@ -192,16 +192,21 @@ impl LauncherUi {
                 self.settings.update_app_shortcuts = on;
             }
             let height = fill_height(ui, ICON_ROWS_SHOWN * crate::settings_dialog::row_scaled(ui, ICON_ROW_H));
+            // The same apps the Apps page lists: not ones hidden there, and not ones that only
+            // have a Nightly build (they have no card to show the icon on).
+            let listed = |this: &Self, entry: &crate::model::AppEntry| {
+                entry.app.kind == artcraft_launcher_core::catalog::AppKind::Official && this.in_filter(entry, crate::settings::Filter::All)
+            };
+            let rows = self.entries.iter().filter(|entry| listed(self, entry)).count();
+            // Rows that are over the list by a few points give them up, so the last one is whole.
+            let row_h = crate::settings_general::fitted_row(crate::settings_dialog::row_scaled(ui, ICON_ROW_H), rows, height);
             card_scroll(ui, "custom-app-icons", height, |ui| {
                 for entry in &self.entries {
                     let app = entry.app;
-                    // The same apps the Apps page lists: not ones hidden there, and not ones that
-                    // only have a Nightly build (they have no card to show the icon on).
-                    if app.kind != artcraft_launcher_core::catalog::AppKind::Official || !self.in_filter(entry, crate::settings::Filter::All) {
+                    if !listed(self, entry) {
                         continue;
                     }
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), crate::settings_dialog::row_scaled(ui, ICON_ROW_H)), egui::Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::hover());
                     let mut line =
                         ui.new_child(egui::UiBuilder::new().id_salt(app.id).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
                     if let Some(image) = crate::icons::app_image(line.ctx(), app.id, true) {
