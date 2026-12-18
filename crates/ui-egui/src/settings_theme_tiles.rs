@@ -1,6 +1,6 @@
-//! Settings > Appearance > Theme, "Start from": the themes to build on as a grid of tiles (Match
-//! suite, the launcher's own themes, then the person's own library themes), each with a strip of
-//! its colours over its name, and the Mode row under them.
+//! Settings > Appearance > Themes, the gallery: the themes as a grid of tiles (Match suite, the
+//! launcher's own themes, then the person's own library themes), each with a strip of its colours
+//! over its name, then the Mode row and the way on to Customize.
 //!
 //! Invariants: a tile only chooses ([`LauncherUi::pick_theme`], which asks first when there are
 //! unsaved changes); it writes nothing to the suite folder. The colours are the ones the launcher
@@ -16,7 +16,7 @@ use crate::settings_theme_builder::choice_tile;
 use crate::theme::{ThemeChoice, Tokens};
 use crate::theme_builder::ThemePick;
 use crate::theme_suite::{ThemeSource, Wanted};
-use crate::widgets::{self, Cell};
+use crate::widgets::{self, Cell, Kind};
 
 /// A tile's height, and the gap between tiles.
 const TILE_H: f32 = 64.0;
@@ -63,7 +63,7 @@ impl LauncherUi {
         self.theme_build.swatches.as_ref().map(|kept| kept.of.iter().map(|(_, colours)| *colours).collect()).unwrap_or_default()
     }
 
-    /// The first card of the Theme page: the theme tiles, then Mode.
+    /// The first card of the Themes page: the theme tiles, Mode, then Customize.
     pub(crate) fn theme_start_from(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
         let tiles = self.theme_tiles();
@@ -71,8 +71,10 @@ impl LauncherUi {
         let chosen = self.theme_pick();
         let mut picked = None;
         let mut mode = self.settings.theme;
+        let mut customize = false;
+        let name = self.theme_name_shown();
         rows_card(ui, |ui| {
-            stacked_row(ui, tl!("Start from"), tl!("Match suite follows the theme chosen in ThemeCraft."), 10.0, |ui, _| {
+            stacked_row(ui, tl!("Theme"), tl!("Match suite follows the theme chosen in ThemeCraft."), 10.0, |ui, _| {
                 let width = ui.available_width();
                 let columns = if width < 420.0 { 2.0 } else { 3.0 };
                 ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
@@ -99,8 +101,21 @@ impl LauncherUi {
             setting_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
                 widgets::cells_filled(ui, &mut mode, &modes, &[crate::settings_dialog::choice(ui, 3); 3]);
             });
+            let help = if self.theme_has_unsaved_changes() {
+                tl!("This theme has unsaved changes. Save or discard them in Customize.")
+            } else {
+                tl!("Change this theme's colors, cards and logo, or make a theme of your own from it.")
+            };
+            setting_row(ui, &name, help, |ui, _| {
+                // Named for the theme: the side menu has a Customize of its own.
+                let label = format!("{} · {name}", tl!("Customize"));
+                customize = widgets::labelled_button(ui, tl!("Customize"), &label, Kind::Secondary, 0.0).clicked();
+            });
         });
         self.settings.theme = mode;
+        if customize {
+            self.settings_page = crate::settings_nav::SubPage::Customize;
+        }
         if let Some(pick) = picked {
             self.pick_theme(pick);
         }

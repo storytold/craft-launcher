@@ -1,11 +1,13 @@
-//! Settings > Appearance > Theme: the theme builder, one column from top to bottom beside the
-//! Live preview. Start from (`settings_theme_tiles`), Colors and shape (the ThemeCraft lite
-//! editor, `settings_theme_editor`), Cards and Logo (here), the save bar (`settings_theme_save`),
-//! then the person's saved themes (`settings_theme_library`).
+//! Settings > Appearance, the two pages a theme is chosen and made on, beside the Live preview
+//! (Jeremy, 18/12/2026: pick a theme on a page of its own, then edit or create one).
+//! - Themes, the gallery: the theme tiles and Mode (`settings_theme_tiles`), a way on to
+//!   Customize, and the person's saved themes (`settings_theme_library`).
+//! - Customize: Colors and shape (the ThemeCraft lite editor, `settings_theme_editor`), Cards and
+//!   Logo (here), and the save bar (`settings_theme_save`).
 //!
-//! Invariants: every control here changes the builder's draft only (`theme_builder`): the window
-//! and the preview follow each click, and nothing is saved before the save bar's Save or Save as
-//! new. The cards and the logo are the theme's, so they are here and not on the Layout page.
+//! Invariants: every control on Customize changes the builder's draft only (`theme_builder`): the
+//! window and the preview follow each click, and nothing is saved before the save bar's Save or
+//! Save as new. The cards and the logo are the theme's, so they are here and not on Options.
 
 use egui::{RichText, Ui, vec2};
 
@@ -111,12 +113,20 @@ fn card_height_row(ui: &mut Ui, layout: &mut ThemeLayout) {
 }
 
 impl LauncherUi {
-    /// Appearance > Theme: the builder's sections in order, then the person's saved themes.
-    pub(crate) fn settings_appearance_theme(&mut self, ui: &mut Ui) {
-        // The theme the editor and the saves work on, as it is before this frame's edits.
+    /// Appearance > Themes: the gallery, the way on to Customize, then the person's saved themes.
+    /// Choosing a tile with changes unsaved asks about them here.
+    pub(crate) fn settings_appearance_themes(&mut self, ui: &mut Ui) {
         let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
         self.theme_start_from(ui);
-        section_heading(ui, tl!("Colors and shape"), "ThemeCraft");
+        self.settings_theme_library(ui);
+        self.theme_ask(ui, shown.as_ref());
+    }
+
+    /// Appearance > Customize: the builder's sections in order, then its save bar.
+    pub(crate) fn settings_appearance_customize(&mut self, ui: &mut Ui) {
+        // The theme the editor and the saves work on, as it is before this frame's edits.
+        let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
+        // No heading above the first card, as on every Settings page.
         self.settings_theme_editor(ui, shown.as_ref());
         section_heading(ui, tl!("Cards"), tl!("In Apps and Nightly"));
         self.theme_cards(ui);
@@ -124,8 +134,6 @@ impl LauncherUi {
         self.theme_logo(ui);
         ui.add_space(section_gap(ui));
         self.theme_save_bar(ui, shown.as_ref());
-        self.settings_theme_library(ui);
-        self.theme_ask(ui, shown.as_ref());
     }
 
     /// The theme's cards: their height, their gap, the colour under the pointer and Compact cards.

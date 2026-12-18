@@ -35,7 +35,7 @@ enum Act {
 impl LauncherUi {
     /// The name the bar and the question show: the draft's, the person's own theme's, or the
     /// built-in choice's.
-    fn theme_name_shown(&self) -> String {
+    pub(crate) fn theme_name_shown(&self) -> String {
         if let Some(draft) = self.suite.draft() {
             return draft.name.clone();
         }
