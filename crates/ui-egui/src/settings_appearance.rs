@@ -1,8 +1,8 @@
 //! Settings > Appearance, in three pages (`settings_nav`): Theme (mode, palette and logo, then the
 //! ThemeCraft editor and the user's saved themes, one column that scrolls), Layout (density,
 //! spacing, text size, icon size, card height, gap and hover, grouping the apps not installed) and
-//! App icons (the custom app icons). The live preview is beside Theme and Layout
-//! (`settings_theme_preview`); App icons has a card of its own.
+//! App icons (the custom app icons). The live preview is beside all three
+//! (`settings_theme_preview`); App icons has a note card of its own above it.
 //!
 //! Invariant: every value is written live to `settings`, so the preview and the window behind
 //! follow each click.
@@ -315,8 +315,7 @@ impl LauncherUi {
         done
     }
 
-    /// The card beside App icons: which apps take a custom icon. The live preview is about the
-    /// theme and the sizes, so it stays with Theme and Layout.
+    /// The card beside App icons, above the live preview: which apps take a custom icon.
     pub(crate) fn settings_app_icons_card(&mut self, ui: &mut Ui) {
         context_card(ui, tl!("Custom app icons"), 0.0, |ui| {
             note(ui, tl!("ArtCraft apps only · Community apps keep their own icons"));

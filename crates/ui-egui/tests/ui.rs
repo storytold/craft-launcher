@@ -9073,8 +9073,9 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     };
     let (card, right, below) = grid(&h);
     assert!(right > 1.0 && below > 1.0, "cards start apart: {right} {below}");
-    let headline = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft details").headline;
-    assert!(h.query_by_label(headline).is_none(), "a card of the usual height shows its tagline only");
+    let details = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft details");
+    let about = details.paragraphs().next().expect("PhotoCraft has a paragraph about it");
+    assert!(h.query_by_label(about).is_none(), "a card of the usual height shows its tagline only");
 
     h.state_mut().as_mut().unwrap().settings.card_gap_pct = 0;
     h.run_steps(4);
@@ -9088,10 +9089,12 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     let (tall, _, below) = grid(&h);
     assert!(tall.height() > joined.height() * 1.3, "the cards are taller: {} from {}", tall.height(), joined.height());
     assert!(below <= 0.0 && below > -2.0, "taller rows still share an edge: {below}");
-    // The text follows the card: the room is used for the app's headline, inside the card.
-    let text = h.get_by_label(headline).rect();
+    // The text follows the card: the room is used for the paragraph about the app, inside the
+    // card, and the details page's headline stays on that page.
+    let text = h.get_by_label(about).rect();
     let photocraft = h.get_by_label("PhotoCraft details").rect();
-    assert!(photocraft.contains_rect(text), "the headline is inside its card: {text:?} in {photocraft:?}");
+    assert!(photocraft.contains_rect(text), "the paragraph is inside its card: {text:?} in {photocraft:?}");
+    assert!(h.query_by_label(details.headline).is_none(), "a card shows two texts, not three");
     let icon_before = h.get_by_label("PhotoCraft icon").rect().size();
 
     // Half way, the cards are square, and stay square when the window changes their width.
@@ -9117,7 +9120,7 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     // The icon does not grow to fill the room: it keeps the size Icon size gives it.
     assert!(photocraft.contains_rect(icon), "the icon is inside its card: {icon:?} in {photocraft:?}");
     assert!((icon.size() - icon_before).length() < 0.5, "the icon kept its size: {:?} from {icon_before:?}", icon.size());
-    let text = h.get_by_label(headline).rect();
+    let text = h.get_by_label(about).rect();
     assert!(photocraft.contains_rect(text) && text.top() >= icon.bottom(), "the text is under the icon: {text:?} under {icon:?}");
 }
 

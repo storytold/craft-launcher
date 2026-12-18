@@ -1,4 +1,4 @@
-//! Settings > Appearance: the Live preview beside Theme and Layout, a parts sheet:
+//! Settings > Appearance: the Live preview beside Theme, Layout and App icons, a parts sheet:
 //! the header with its logo, a sample app card on the cards colour, then one of each part
 //! the theme editor changes (buttons, a field, a switch, a menu and the four status colours), all
 //! in the colours, corners and edge the window shows, the editor's draft included.
@@ -87,7 +87,7 @@ fn next_card_top(ui: &mut Ui, style: crate::card_style::CardStyle, t: &Tokens) {
 }
 
 impl LauncherUi {
-    /// The card beside Theme and Layout: the parts sheet. The ThemeCraft editor is on the Theme
+    /// The card beside Theme, Layout and App icons: the parts sheet. The ThemeCraft editor is on the Theme
     /// page itself ([`crate::settings_theme_editor`]).
     pub(crate) fn settings_appearance_cards(&mut self, ui: &mut Ui) {
         context_card(ui, tl!("Live preview"), 0.0, |ui| {

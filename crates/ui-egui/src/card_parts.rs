@@ -114,10 +114,11 @@ pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     ui.add(egui::Label::new(job).selectable(false));
 }
 
-/// An app card's description in `rows` lines ([`CardGeometry::blurb_rows`]): the tagline, then,
-/// on a card with room for more, the headline of the app's details page and the first paragraph
-/// about the app. An app without a details page gives its tagline all the lines. So the text
-/// fills the card as Card height makes it taller.
+/// An app card's description in `rows` lines ([`CardGeometry::blurb_rows`]): the tagline as a
+/// subheading, then, on a card with room for more, the first paragraph about the app from its
+/// details page. Two texts and no more: the details page's headline stays on that page, because
+/// three stacked texts read as a jumble (Jeremy, 18/12/2026). An app without a details page gives
+/// its tagline all the lines.
 pub(crate) fn description(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, color: Color32, rows: usize) {
     let lang = crate::i18n::current();
     let tagline = crate::i18n::tr_ctx(lang, app.id, app.tagline);
@@ -126,22 +127,10 @@ pub(crate) fn description(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, c
         return;
     };
     blurb(ui, tagline, color, 1);
-    let mut left = rows - 1;
-    let headline = crate::i18n::tr_ctx(lang, details.id, details.headline);
-    // Some headlines only repeat the tagline: the room goes to the paragraph then.
-    if headline.trim_end_matches('.') != tagline.trim_end_matches('.') {
-        let lines = left.min(HEADLINE_ROWS);
-        blurb(ui, headline, color, lines);
-        // The next text costs its gap, about half a line: count it as a line so it always fits.
-        left = left.saturating_sub(lines + 1);
-    }
-    if let Some(about) = details.paragraphs().next().filter(|_| left > 0) {
-        blurb(ui, crate::i18n::tr_ctx(lang, details.id, about), color, left);
+    if let Some(about) = details.paragraphs().next() {
+        blurb(ui, crate::i18n::tr_ctx(lang, details.id, about), color, rows - 1);
     }
 }
-
-/// The most lines a card gives its app's headline before the paragraph about the app.
-const HEADLINE_ROWS: usize = 2;
 
 #[cfg(test)]
 mod count_tests {
