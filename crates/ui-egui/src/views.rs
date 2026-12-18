@@ -229,6 +229,12 @@ fn header_pages_width(ui: &Ui, choices: &[(Option<Page>, widgets::Cell<'static>)
         .sum()
 }
 
+fn search_shortcut_hint(ctx: &egui::Context) -> String {
+    let keys = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+    // egui's default formatter requires every modifier glyph, but this hint only needs ⌘.
+    if ctx.os() == egui::os::OperatingSystem::Mac { keys.format(&egui::ModifierNames::SYMBOLS, true) } else { ctx.format_shortcut(&keys) }
+}
+
 impl LauncherUi {
     /// The header bar; with a custom or macOS title bar it is also the window's title bar.
     /// Returns whether global search fit inline in the header (false means the caller renders
@@ -576,11 +582,10 @@ impl LauncherUi {
                 .paint_at(ui, egui::Rect::from_center_size(egui::pos2(field.rect.left() + 16.0, field.rect.center().y), vec2(14.0, 14.0)));
         }
         if show_shortcut {
-            let shortcut = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K));
             ui.painter().text(
                 field.rect.right_center() - vec2(10.0, 0.0),
                 egui::Align2::RIGHT_CENTER,
-                shortcut,
+                search_shortcut_hint(ui.ctx()),
                 egui::FontId::new(11.0, theme::medium()),
                 t.muted,
             );
