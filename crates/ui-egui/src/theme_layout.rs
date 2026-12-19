@@ -238,6 +238,16 @@ impl Settings {
             // Card style did not exist then, so it is the theme's own.
             self.card_look = self.built_in_theme_layout().unwrap_or_default().card_look;
             let kept = self.layout_key(true);
+            // With no layout saved for that theme yet, the values were one choice for the whole
+            // launcher (0.21.0 had no theme choice), so the theme that shows in its place has
+            // them too: a logo chosen then is still in the header. A layout saved for the theme
+            // is that theme's alone.
+            if kept != key && !self.theme_layouts.contains_key(&kept) {
+                let shown = self.theme_source.shown_for(self.own_theme.is_some(), follows_suite);
+                let card_look = ThemeLayout::built_in(shown).unwrap_or_default().card_look;
+                let layout = ThemeLayout { card_look, ..ThemeLayout::of(self) };
+                self.theme_layouts.entry(key.clone()).or_insert(layout);
+            }
             self.theme_layouts.insert(kept.clone(), ThemeLayout::of(self));
             kept
         });
@@ -354,17 +364,35 @@ mod tests {
         assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN);
     }
 
-    /// Values chosen before themes carried a layout are those of the theme the settings hold.
-    /// Without the ThemeCraft sync flag Match suite shows as Modern, and its values are still
-    /// kept as Match suite's: Modern does not take them, and they are back with the flag.
+    /// Values chosen before themes carried a layout were one choice for the whole launcher, so
+    /// they stay in view. Without the ThemeCraft sync flag Match suite shows as Modern, which
+    /// takes them, and they are also kept as Match suite's, for the day the flag is on.
     #[test]
-    fn values_chosen_before_stay_match_suites_while_it_shows_as_modern() {
+    fn values_chosen_before_themes_stay_in_view_and_stay_match_suites() {
         let mut s: Settings = serde_json::from_str(r#"{"card_gap_pct":60}"#).unwrap();
         s.sync_theme_layout(false);
-        assert_eq!((s.theme_source, ThemeLayout::of(&s)), (ThemeSource::Suite, ThemeLayout::MODERN));
-        assert!(!s.theme_layouts.contains_key("artcraft"));
+        assert_eq!((s.theme_source, s.card_gap_pct), (ThemeSource::Suite, 60));
+        assert_eq!(s.theme_layouts.get("suite").map(|kept| kept.card_gap_pct), Some(60));
         s.sync_theme_layout(true);
         assert_eq!(s.card_gap_pct, 60);
+    }
+
+    /// 0.21.0 kept the logo as one Appearance setting and had no theme choice. That logo is
+    /// still in the header after the update with the ThemeCraft sync flag off, after the
+    /// settings are written and read again, and with the flag on.
+    #[test]
+    fn a_logo_chosen_in_0_21_0_survives_the_update() {
+        let chosen = crate::brand::LogoStyle::Mark;
+        let old = serde_json::to_string(&serde_json::json!({ "logo": chosen })).unwrap();
+        let mut s: Settings = serde_json::from_str(&old).unwrap();
+        assert_ne!(ThemeLayout::MODERN.logo, chosen, "the test needs a logo that is not Modern's own");
+        s.sync_theme_layout(false);
+        assert_eq!(s.logo, chosen, "with the flag off");
+        let mut again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        again.sync_theme_layout(false);
+        assert_eq!(again.logo, chosen, "after a round trip");
+        again.sync_theme_layout(true);
+        assert_eq!(again.logo, chosen, "with the flag on");
     }
 
     /// The 0.21.1 candidates stored a content-sized height for the built-in Classic theme. That
