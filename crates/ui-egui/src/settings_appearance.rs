@@ -1,11 +1,13 @@
-//! Settings > Appearance, in three pages (`settings_nav`): Theme (the theme builder,
-//! `settings_theme_builder`), Layout (the launcher-wide choices: density, spacing, text size, icon
-//! size, grouping the apps not installed) and App icons (the custom app icons). The live preview
-//! is beside all three (`settings_theme_preview`); App icons has a note card of its own above it.
+//! Settings > Appearance, the two pages that are no theme's (`settings_nav`): Display (the
+//! choices that are the same for every theme: mode, density, text size, icon size) and App icons
+//! (the custom app icons). The live preview is beside them (`settings_theme_preview`); App icons
+//! has a note card of its own above it. Themes and Customize are in `settings_theme_tiles` and
+//! `settings_theme_builder`.
 //!
 //! Invariant: every value here is written live to `settings`, so the preview and the window behind
-//! follow each click. What a theme owns (its cards and its logo) is not here: it goes through the
-//! Theme page's draft.
+//! follow each click. What a theme owns (its cards, its logo, its spacing) is not here: it goes
+//! through the Customize page's draft. Density and Text size resolve as the suite's Size and text
+//! size, which themes do not carry (storytold/craft-libs#9114).
 
 use egui::{RichText, Ui, vec2};
 
@@ -13,7 +15,7 @@ use crate::app::{Host, LauncherUi};
 use crate::settings::IconSize;
 use crate::settings_dialog::{CONTROL_W, context_card, note, setting_row};
 use crate::settings_general::{card_scroll, fill_height, row_divider, rows_card, switch_row};
-use crate::settings_theme_builder::SLIDER_VALUE_W;
+use crate::theme::ThemeChoice;
 use crate::theme::Tokens;
 use crate::widgets::{self, Cell, Kind};
 
@@ -68,10 +70,15 @@ fn cell(label: &str) -> Cell<'_> {
 }
 
 impl LauncherUi {
-    /// Appearance > Layout: how much room controls, text and icons take, and how Apps is grouped.
-    pub(crate) fn settings_appearance_layout(&mut self, ui: &mut Ui) {
+    /// Appearance > Display: the mode, and how much room controls, text and icons take. The same
+    /// for every theme.
+    pub(crate) fn settings_appearance_display(&mut self, ui: &mut Ui) {
         let previous_scale = self.settings.text_scale_pct;
         rows_card(ui, |ui| {
+            let modes = ThemeChoice::ALL.map(|c| (c, cell(c.label())));
+            setting_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode. The same for every theme."), |ui, _| {
+                widgets::cells_filled(ui, &mut self.settings.theme, &modes, &[crate::settings_dialog::choice(ui, 3); 3]);
+            });
             setting_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
                 let options = [(true, cell(tl!("Compact"))), (false, cell(tl!("Comfortable")))];
                 let previous = self.settings.compact_density;
@@ -82,16 +89,6 @@ impl LauncherUi {
                     ui.ctx().request_discard("the density changed");
                 }
             });
-            setting_row(
-                ui,
-                tl!("Spacing"),
-                tl!("Room between buttons, cells and sections. The launcher keeps it: themes do not carry spacing yet."),
-                |ui, label| {
-                    let pct = &mut self.settings.spacing_pct;
-                    ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
-                    crate::slider::slider(ui, pct, crate::density::SPACING, 10.0, CONTROL_W - SLIDER_VALUE_W, label);
-                },
-            );
             setting_row(ui, tl!("Text size"), tl!("Scales text only. Controls and icons stay the same size."), |ui, label| {
                 let mut pct = self.settings.text_scale_pct.unwrap_or(100);
                 crate::settings_dialog::picker(ui, "appearance-text-scale", format!("{pct}%"), CONTROL_W, label, |ui| {
@@ -103,15 +100,14 @@ impl LauncherUi {
                     self.settings.text_scale_pct = Some(pct);
                 }
             });
-            setting_row(ui, tl!("Icon size"), tl!("Sets app icon size on cards in Apps and Nightly."), |ui, _| {
-                let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
-                widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, 3); 3]);
-            });
-            switch_row(
+            setting_row(
                 ui,
-                &mut self.settings.group_not_installed,
-                tl!("Group apps not installed"),
-                tl!("Lists apps you have not installed in their own section at the bottom of Apps."),
+                tl!("Icon size"),
+                tl!("Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too."),
+                |ui, _| {
+                    let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
+                    widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, 3); 3]);
+                },
             );
         });
         if self.settings.text_scale_pct != previous_scale {

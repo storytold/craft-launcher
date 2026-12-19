@@ -117,7 +117,8 @@ pub struct Settings {
     pub icon_size: IconSize,
     pub compact_density: bool,
     /// The gaps between buttons, cells and blocks, in percent of the density's own
-    /// (`density::SPACING`). The launcher's own: suite themes carry no spacing yet.
+    /// (`density::SPACING`). The launcher's own, kept with the theme (`theme_layout`): suite
+    /// themes carry no spacing yet.
     pub spacing_pct: u16,
     /// The shape of the cards of the Apps and Nightly grids (`card_style::SHAPE`): 0 their own
     /// shape, 50 square, 100 their own shape turned on its side.
@@ -157,11 +158,21 @@ pub struct Settings {
     /// Compact cards is kept by theme (`theme_layout`). False in settings saved while it was one
     /// switch for every theme, until the first sync has given it to each theme.
     pub card_minimal_by_theme: bool,
+    /// Spacing is kept by theme (`theme_layout`). False in settings saved while it was one
+    /// choice for every theme, until the first sync has given it to each theme.
+    pub spacing_by_theme: bool,
+    /// The library themes this launcher added from a theme file (Themes > Installed), by id. The
+    /// suite library does not record where a theme came from, so one added in another Craft app
+    /// is not here.
+    pub installed_themes: std::collections::BTreeSet<String>,
     /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
     /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
     // shortcut: kept for good, since the settings cannot list the library to give each theme an
     // entry. Drop it once theme files carry the card keys (`theme_layout`'s own shortcut).
     pub card_minimal_before_themes: bool,
+    /// The Spacing chosen, as one choice for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it.
+    pub spacing_before_themes: Option<u16>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -427,7 +438,10 @@ impl Default for Settings {
             theme_layouts: BTreeMap::new(),
             layout_theme: None,
             card_minimal_by_theme: false,
+            spacing_by_theme: false,
+            installed_themes: std::collections::BTreeSet::new(),
             card_minimal_before_themes: false,
+            spacing_before_themes: None,
             language: "auto".to_string(),
             close_to_tray: false,
             show_on_current_desktop: true,

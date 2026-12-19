@@ -98,7 +98,7 @@ impl LauncherUi {
                 }
             });
             if restorable {
-                note(ui, tl!("Card or logo changes saved earlier still show. Restore defaults removes them."));
+                note(ui, tl!("Card, spacing or logo changes saved earlier still show. Restore defaults removes them."));
             }
             if save {
                 note(ui, tl!("Save changes this theme of yours. Save as new makes another."));

@@ -8806,7 +8806,7 @@ fn compact_density_makes_table_controls_and_rows_shorter() {
 }
 
 /// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Themes,
-/// Customize, Options, App icons) show under it and it reports itself expanded. It opens on Theme, each page
+/// Customize, Display, App icons) show under it and it reports itself expanded. It opens on Theme, each page
 /// shows only its own rows, and opening it again after another category starts on Theme again.
 #[test]
 fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
@@ -8817,18 +8817,19 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     let expanded =
         |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
     assert_eq!(expanded(&h), Some(true), "open, Appearance reports its pages shown");
-    let (mode, density, icons) = ("Follow the system or choose a mode.", "Comfortable gives controls more room.", "Custom app icons");
+    // A text only the Themes page has, one only Display has, and one only App icons has.
+    let (mode, density, icons) = ("Match suite follows the theme chosen in ThemeCraft.", "Comfortable gives controls more room.", "Custom app icons");
     let tile = settings_menu_tile(&h, "Themes").expect("the Themes page").rect();
     assert!(tile.top() > settings_menu_tile(&h, "Appearance").unwrap().rect().bottom() - 0.5, "the pages hang under Appearance");
     assert!(h.query_by_label(mode).is_some() && h.query_by_label(density).is_none(), "Appearance opens on Theme");
-    for (page, shown, hidden) in [("Options", density, mode), ("App icons", icons, density)] {
+    for (page, shown, hidden) in [("Display", density, mode), ("App icons", icons, density)] {
         settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} page")).click();
         h.run_steps(4);
         assert!(h.query_by_label(shown).is_some() && h.query_by_label(hidden).is_none(), "{page} shows its own rows only");
     }
     settings_menu_tile(&h, "Updates").expect("Updates").click();
     h.run_steps(4);
-    assert!(settings_menu_tile(&h, "Options").is_none(), "closed, Appearance shows no pages");
+    assert!(settings_menu_tile(&h, "Display").is_none(), "closed, Appearance shows no pages");
     assert_eq!(expanded(&h), Some(false));
     settings_menu_tile(&h, "Appearance").expect("Appearance").click();
     h.run_steps(4);
@@ -8836,20 +8837,20 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     // By keyboard: the pages are the focus stops right after their category, and Enter opens one.
     settings_menu_tile(&h, "Appearance").expect("Appearance").focus();
     h.run_steps(2);
-    for page in ["Themes", "Customize", "Options"] {
+    for page in ["Themes", "Customize", "Display"] {
         h.key_press(egui::Key::Tab);
         h.run_steps(2);
         assert!(settings_menu_tile(&h, page).is_some_and(|tile| tile.is_focused()), "Tab reaches {page}");
     }
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Options");
+    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Display");
     // Opening a category below takes the pages away above it. It keeps the focus all the same.
     settings_menu_tile(&h, "Storage").expect("Storage").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(settings_menu_tile(&h, "Options").is_none(), "Enter opens Storage");
+    assert!(settings_menu_tile(&h, "Display").is_none(), "Enter opens Storage");
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
@@ -8919,7 +8920,7 @@ fn the_settings_menu_stays_put_from_page_to_page() {
     open_settings_category(&mut h, "Appearance");
     let menu = |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "General").expect("the General tile").rect();
     let on_theme = menu(&h);
-    for page in ["Customize", "Options", "App icons", "Updates", "Advanced"] {
+    for page in ["Customize", "Display", "App icons", "Updates", "Advanced"] {
         settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} tile")).click();
         h.run_steps(4);
         let moved = menu(&h);
@@ -8960,7 +8961,7 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Options");
+    open_settings_page(&mut h, "Appearance", "Display");
     let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
     let comfortable = height(&h, "Compact");
     h.get_by_label("Compact").click();
@@ -8983,13 +8984,15 @@ fn appearance_controls_never_cover_their_rows_text() {
     open_settings_category(&mut h, "Appearance");
     // The help under each row's name, the widest part of the row's text, page by page.
     let pages: [(&str, &[&str]); 2] = [
-        ("Themes", &["Follow the system or choose a mode.", "Match suite follows the theme chosen in ThemeCraft."]),
+        // The chosen theme's row of actions: its state line beside its Customize button.
+        ("Themes", &["Built-in. Customize it, then Save as new makes a theme of your own."]),
         (
-            "Options",
+            "Display",
             &[
+                "Follow the system or choose a mode. The same for every theme.",
                 "Comfortable gives controls more room.",
                 "Scales text only. Controls and icons stay the same size.",
-                "Sets app icon size on cards in Apps and Nightly.",
+                "Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.",
             ],
         ),
     ];
@@ -9028,7 +9031,7 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Options");
+    open_settings_page(&mut h, "Appearance", "Display");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -9059,7 +9062,7 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     let (mut h, _) = folder_harness(picked);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(8);
-    open_settings_page(&mut h, "Appearance", "Options");
+    open_settings_page(&mut h, "Appearance", "Display");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -9093,7 +9096,7 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Options");
+    open_settings_page(&mut h, "Appearance", "Display");
     let comfortable = h.get_by_label("Compact").rect().height();
     h.get_by_label("Compact").click();
     for _ in 0..4 {
@@ -9114,7 +9117,7 @@ fn escape_in_settings_dropdown_closes_only_the_dropdown() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Options");
+    open_settings_page(&mut h, "Appearance", "Display");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
     h.run_steps(4);
     h.get_by_label("125%");
@@ -9243,7 +9246,7 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     assert!(photocraft.contains_rect(text) && text.top() >= icon.bottom(), "the text is under the icon: {text:?} under {icon:?}");
 }
 
-/// The card controls are on the Customize page, with the theme they belong to, and not on Options.
+/// The card controls are on the Customize page, with the theme they belong to, and not on Display.
 /// The live preview's sample card follows them.
 #[test]
 fn the_theme_page_offers_the_card_options() {
@@ -9276,13 +9279,19 @@ fn the_theme_page_offers_the_card_options() {
     assert!(!ui.settings.card_colour_hover, "the click saved nothing");
     assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).colour_hover, "the window draws the draft");
 
-    open_settings_page(&mut h, "Appearance", "Options");
-    for label in ["Card height", "Card gap", "Color on hover", "Compact cards", "Restore defaults"] {
-        assert!(h.query_by_label(label).is_none(), "Options keeps only launcher-wide settings, not {label}");
+    // Spacing is the theme's too: on Customize, through the same draft.
+    h.get_by_role_and_label(egui::accesskit::Role::Slider, "Spacing");
+    open_settings_page(&mut h, "Appearance", "Display");
+    for label in ["Card height", "Card gap", "Color on hover", "Compact cards", "Restore defaults", "Spacing", "Group apps not installed"] {
+        assert!(h.query_by_label(label).is_none(), "Display keeps only what is the same for every theme, not {label}");
     }
-    for label in ["Density", "Spacing", "Text size", "Icon size", "Group apps not installed"] {
+    for label in ["Mode", "Density", "Text size", "Icon size"] {
         h.get_by_label(label);
     }
+    // How Apps is grouped is behaviour, not look: it is on General.
+    settings_menu_tile(&h, "General").expect("General").click();
+    h.run_steps(4);
+    h.get_by_label("Group apps not installed");
 }
 
 /// Compact cards gives minimal cards on Apps: the icon, the name and the buttons stay, the
@@ -9336,6 +9345,120 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
     let (compact, name_h, icon_h) = offset(&h, "PhotoCraft icon");
     assert!(compact.abs() <= 1.5, "the name is centred on the icon: {compact}");
     assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
+}
+
+/// The Themes page is a gallery in three groups. A theme of the person's own is exported to a
+/// file the shell saves, and a theme file is added as a theme of its own under Installed, chosen
+/// at once. A file that is no theme adds nothing.
+#[test]
+fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    #[derive(Default)]
+    struct Files {
+        saved: Vec<(String, Vec<u8>)>,
+        open: Option<Vec<u8>>,
+    }
+    struct FileHost(Rc<RefCell<Files>>);
+    impl Host for FileHost {
+        fn theme_files_supported(&self) -> bool {
+            true
+        }
+        fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.0.borrow_mut().open.take())
+        }
+        fn save_theme_file(&mut self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+            self.0.borrow_mut().saved.push((name.to_owned(), bytes.to_vec()));
+            Ok(true)
+        }
+    }
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let files = Rc::new(RefCell::new(Files::default()));
+    let mut backend = Some(Fake {
+        events: vec![],
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    });
+    let mut host = FileHost(files.clone());
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 1400.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Themes");
+    let top = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().top();
+    assert!(top(&h, "Built-in") < top(&h, "Your themes") && top(&h, "Your themes") < top(&h, "Installed themes"), "three groups, in order");
+    h.get_by_label("None yet. Add a theme file someone shared with you.");
+    let press = |h: &mut Harness<'_, Option<LauncherUi>>, label: &str| {
+        h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run_steps(8);
+    };
+
+    // A theme of the person's own, made from a built-in: its tile is under Your themes, and its
+    // row of actions is with it.
+    click_button(&mut h, "ArtCraft · Theme");
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Save as new");
+    let tile = copy_tile(&mut h);
+    let name = tile.strip_suffix(" · Theme").expect("a tile's name").to_owned();
+    let at = top(&h, &tile);
+    assert!(at > top(&h, "Your themes") && at < top(&h, "Installed themes"), "a theme made here is one of Your themes");
+
+    h.get_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.");
+    press(&mut h, &format!("Export · {name}"));
+    let bytes = {
+        let files = files.borrow();
+        assert_eq!(files.saved.len(), 1, "one file was saved");
+        assert_eq!(files.saved[0].0, name);
+        assert!(!files.saved[0].1.is_empty());
+        files.saved[0].1.clone()
+    };
+
+    // Deleted (Delete asks first, in the row), it is in no group.
+    press(&mut h, &format!("Delete · {name}"));
+    press(&mut h, &format!("Delete · {name}"));
+    assert!(h.query_by_label(&tile).is_none(), "the theme was deleted");
+    // The keyboard was on the deleted theme's row: Customize of the row now shown has it.
+    let customize = h.get_all_by_label_contains("Customize · ").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    assert!(customize.accesskit_node().is_focused(), "the keyboard is not lost with the row");
+    // What an exported file leaves behind was in view under the row, and is gone with Export.
+    assert!(h.query_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.").is_none());
+    assert!(h.state().as_ref().unwrap().settings.installed_themes.is_empty());
+
+    // Its file added back: a theme under Installed, chosen, and listed as installed.
+    files.borrow_mut().open = Some(bytes);
+    press(&mut h, "Add theme from file");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.theme_source, ThemeSource::Mine, "the added theme is chosen");
+    let id = ui.settings.own_theme.clone().expect("the added theme's id");
+    assert_eq!(ui.settings.installed_themes.iter().collect::<Vec<_>>(), [&id]);
+    assert!(top(&h, &tile) > top(&h, "Installed themes"), "a theme added from a file is under Installed");
+    h.get_by_label("Added to the themes of every Craft app.");
+
+    // A file that is no theme is refused: nothing is added, and the line under the groups says why.
+    files.borrow_mut().open = Some(b"not a theme".to_vec());
+    press(&mut h, "Add theme from file");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.installed_themes.len(), 1);
+    assert!(h.query_by_label("Added to the themes of every Craft app.").is_none(), "the refusal replaced the line");
+
+    // The chosen theme's Customize opens the Customize page.
+    press(&mut h, &format!("Customize · {name}"));
+    h.get_by_role_and_label(Role::Slider, "Card height");
 }
 
 /// Opens `page` of Appearance, if it is not the one open.

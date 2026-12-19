@@ -1,11 +1,14 @@
-//! Writes to the suite library from the Theme page: the editor's save ([`SuiteTheme::save`]), and
-//! the user's own themes listed to rename or delete ([`SuiteTheme::own_themes`]).
+//! Writes to the suite library from the Themes page: the editor's save ([`SuiteTheme::save`]), the
+//! user's own themes listed to rename or delete ([`SuiteTheme::own_themes`]), a theme file added
+//! from someone else ([`SuiteTheme::add_file`]) and a theme's file read to share
+//! ([`SuiteTheme::export`]).
 //!
 //! A child of `theme_suite`, so the suite client stays private to the two.
 //!
 //! Invariants: only library themes (`user.` ids) are listed, renamed or deleted; built-ins never
 //! are. A theme the suite selection shows is not deleted, since every Craft app shows it (the
-//! store refuses it too). One rename or delete at a time, and none while a save is on its way;
+//! store refuses it too). A file is added as a copy, so it never replaces a theme, and the store
+//! checks it: nothing here trusts its bytes. One rename, delete, add or export at a time, and none while a save is on its way;
 //! each answer arrives with a later [`SuiteTheme::refresh`]. A save over a library theme carries
 //! the stamp of the file the draft started from, never a stamp read after another app could have
 //! changed it. Use in all apps is done only when the suite has taken the theme choice too.
@@ -50,15 +53,31 @@ pub struct OwnTheme {
 pub enum LibraryDone {
     Renamed(ThemeId),
     Deleted(ThemeId),
+    /// A theme file was added, under this id.
+    Added(ThemeId),
+    /// A theme's file was read, to be saved where the person chooses.
+    Exported(ThemeId),
 }
 
-/// A rename or delete sent to the suite folder: its request and the theme. For a rename, the name
-/// and the stamp of the file it replaces. For a delete, the draft's revision when it was sent: a
-/// later one has edits made since, which the delete was not asked to drop.
+/// The largest theme file [`SuiteTheme::add_file`] takes. Theme files are a few kilobytes.
+pub const THEME_FILE_MAX: usize = 1024 * 1024;
+
+/// A rename or delete sent to the suite folder: its request and the theme, and for a rename the
+/// name and the stamp of the file it replaces.
 #[derive(Clone, Debug)]
 enum Pending {
     Rename(u64, ThemeId, String, FileStamp),
     Delete(u64, ThemeId, u64),
+    Add(u64),
+    Export(u64, ThemeId),
+}
+
+impl Pending {
+    fn request(&self) -> u64 {
+        match self {
+            Self::Rename(request, ..) | Self::Delete(request, ..) | Self::Add(request) | Self::Export(request, _) => *request,
+        }
+    }
 }
 
 /// The library changes' state in [`SuiteTheme`].
@@ -68,6 +87,10 @@ pub(super) struct LibraryState {
     notice: Option<Result<LibraryDone, String>>,
     /// A finished delete the settings have not taken yet ([`SuiteTheme::take_deleted`]).
     deleted: Option<ThemeId>,
+    /// A finished add the settings have not taken yet ([`SuiteTheme::take_added`]).
+    added: Option<ThemeId>,
+    /// A theme file read and not yet saved by the host ([`SuiteTheme::take_exported`]).
+    exported: Option<(String, Arc<[u8]>)>,
 }
 
 fn t(text: &'static str) -> String {
@@ -306,6 +329,52 @@ impl SuiteTheme {
         self.library.deleted.take()
     }
 
+    /// A finished add, once: the settings then list the theme as installed.
+    pub fn take_added(&mut self) -> Option<ThemeId> {
+        self.library.added.take()
+    }
+
+    /// A theme's name and its file, once, for the host to save where the person chooses.
+    pub fn take_exported(&mut self) -> Option<(String, Arc<[u8]>)> {
+        self.library.exported.take()
+    }
+
+    /// Adds the theme file `bytes` to the library as a theme of its own, for every Craft app. The
+    /// store parses and checks the file; one it refuses is not added, and the notice says why.
+    pub fn add_file(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let result = self.request_add(bytes);
+        self.noted(result)
+    }
+
+    fn request_add(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        if bytes.len() > THEME_FILE_MAX {
+            return Err(t("That file is too large to be a theme."));
+        }
+        self.ready_for_change()?;
+        let request = self.client.watch().request(Op::Import { bytes: Arc::from(bytes), as_copy: true, show_in_apps: true });
+        self.library.pending = Some(Pending::Add(request));
+        self.library.notice = None;
+        Ok(())
+    }
+
+    /// Reads library theme `id`'s file, to share. The answer arrives with a later
+    /// [`Self::refresh`] ([`Self::take_exported`]).
+    pub fn export(&mut self, id: &ThemeId) -> Result<(), String> {
+        let result = self.request_export(id);
+        self.noted(result)
+    }
+
+    fn request_export(&mut self, id: &ThemeId) -> Result<(), String> {
+        if id.is_builtin() || !self.in_library(id) {
+            return Err(t("That theme is no longer in your themes."));
+        }
+        self.ready_for_change()?;
+        let request = self.client.watch().request(Op::Export(id.clone()));
+        self.library.pending = Some(Pending::Export(request, id.clone()));
+        self.library.notice = None;
+        Ok(())
+    }
+
     fn ready_for_change(&self) -> Result<(), String> {
         if self.library.pending.is_some() || self.is_saving() {
             return Err(t("A change is still on its way."));
@@ -374,19 +443,21 @@ impl SuiteTheme {
     /// Takes the answer to the rename or delete in flight, if it has arrived.
     pub(super) fn settle_library(&mut self) {
         let Some(pending) = self.library.pending.clone() else { return };
-        let (Pending::Rename(request, id, ..) | Pending::Delete(request, id, _)) = pending.clone();
+        let request = pending.request();
         let snapshot = Arc::clone(self.client.snapshot());
+        // Pushed out of the snapshot by newer results before this refresh: the change may have
+        // been made all the same.
+        let lost = snapshot.result(request).is_none();
         let answer = match snapshot.result(request) {
             Some(Ok(output)) => Ok(output),
             Some(Err(error)) => Err(error.to_string()),
-            // Pushed out of the snapshot by newer results before this refresh.
             None if snapshot.results.first().is_some_and(|(first, _)| *first > request) => Err(t("The suite folder did not answer. Try again.")),
             None => return,
         };
         self.library.pending = None;
         let failed = |text: &'static str, error: String| crate::i18n::fmt(crate::i18n::t(text), &[("error", &error)]);
         self.library.notice = Some(match (pending, answer) {
-            (Pending::Rename(_, _, name, replaced), Ok(output)) => {
+            (Pending::Rename(_, id, name, replaced), Ok(output)) => {
                 if let Some(draft) = self.draft.as_mut().filter(|draft| draft.id == id) {
                     draft.name = name;
                 }
@@ -400,7 +471,7 @@ impl SuiteTheme {
                 }
                 Ok(LibraryDone::Renamed(id))
             }
-            (Pending::Delete(_, _, draft_revision), Ok(_)) => {
+            (Pending::Delete(_, id, draft_revision), Ok(_)) => {
                 // The draft the delete was confirmed with goes with its theme. One edited while
                 // the delete was on its way stays: saved, it goes in as a new theme.
                 if self.draft_revision == draft_revision && self.draft.as_ref().is_some_and(|draft| draft.id == id) {
@@ -409,8 +480,24 @@ impl SuiteTheme {
                 self.library.deleted = Some(id.clone());
                 Ok(LibraryDone::Deleted(id))
             }
+            (Pending::Add(_), Ok(OpOutput::Imported { id, .. })) => {
+                self.library.added = Some(id.clone());
+                Ok(LibraryDone::Added(id.clone()))
+            }
+            (Pending::Export(_, id), Ok(OpOutput::Exported(bytes))) => {
+                let name = snapshot.index.iter().find(|entry| entry.id == id).map_or_else(|| id.as_str().to_owned(), |entry| entry.name.clone());
+                self.library.exported = Some((name, Arc::clone(bytes)));
+                Ok(LibraryDone::Exported(id))
+            }
+            (Pending::Add(_) | Pending::Export(..), Ok(_)) => Err(t("The suite folder did not answer. Try again.")),
+            // The answer was lost, not the file: adding it again could make a second copy.
+            (Pending::Add(_), Err(_)) if lost => {
+                Err(t("The suite folder did not answer. The theme may be in your themes already: look before adding the file again."))
+            }
             (Pending::Rename(..), Err(error)) => Err(failed("The theme was not renamed: {error}", error)),
             (Pending::Delete(..), Err(error)) => Err(failed("The theme was not deleted: {error}", error)),
+            (Pending::Add(_), Err(error)) => Err(failed("The theme was not added: {error}", error)),
+            (Pending::Export(..), Err(error)) => Err(failed("The theme was not exported: {error}", error)),
         });
     }
 }
