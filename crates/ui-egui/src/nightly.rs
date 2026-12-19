@@ -1037,7 +1037,8 @@ impl LauncherUi {
             }
             if visible.is_empty() && enabled && self.nightly.backend.is_some() {
                 let state = &self.nightly;
-                let failed = state.scheduling_error.is_some() || entries.iter().any(|e| matches!(e.latest, Some(LatestRelease::Failed(_))));
+                let failed = state.scheduling_error.is_some()
+                    || entries.iter().any(|e| matches!(e.latest, Some(LatestRelease::Failed(_))) && !state.is_hidden_uncatalogued(e, now));
                 let message = if state.checking {
                     tl!("Looking for developer builds…")
                 } else if !failed && state.catalog_has_fresh_entry(now) {
@@ -4051,6 +4052,12 @@ mod polish_tests {
         }
         assert!(harness.query_by_label("Check details").is_none(), "hidden unreleased apps must not trigger Check details");
         harness.get_by_label("Checked just now");
+
+        // If the last visible build is withdrawn, the verified catalog is still healthy.
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        state.entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap().latest = Some(LatestRelease::None);
+        harness.run_steps(4);
+        harness.get_by_label("No developer builds are available right now.");
     }
 
     #[test]
