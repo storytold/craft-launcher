@@ -541,6 +541,54 @@ mod tests {
     }
 
     #[test]
+    fn mac_install_of_a_new_app_ignores_a_running_sibling() {
+        use crate::install::macos::{Expect, check_and_swap};
+        use artcraft_launcher_core::{InstallSource, Installed};
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let app = solidcraft();
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("new.app");
+        let destination = dir.path().join("SolidCraft.app");
+        let sibling = dir.path().join("SolidCraft.app.backup");
+        std::fs::write(&staged, b"new fixture bytes").unwrap();
+        let found = Installed {
+            version: None,
+            source: InstallSource::MacApp,
+            location: staged.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let expect = Expect { team: app.mac_team, version: None };
+        // Nothing is installed at the destination yet; a process runs from a sibling whose path
+        // starts with the destination's.
+        let mut sibling_process = Command::new("/bin/sh")
+            .args(["-c", "printf 'ready\\n'; read line", sibling.to_str().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(sibling_process.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+        let result = check_and_swap(app, &staged, &destination, &found, &expect, |program, args, _| {
+            Ok(success(if program == SPCTL && args == ["--status"] {
+                "assessments enabled".into()
+            } else if program == SPCTL {
+                accepted()
+            } else {
+                String::new()
+            }))
+        });
+        let _ = sibling_process.kill();
+        let _ = sibling_process.wait();
+        result.unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new fixture bytes");
+        assert!(!staged.exists());
+    }
+
+    #[test]
     fn disabled_assessments_allow_only_the_verified_staged_copy_to_swap() {
         use crate::install::macos::{Expect, check_and_swap};
         use artcraft_launcher_core::{InstallSource, Installed};
