@@ -6,8 +6,12 @@
 //! a height or a margin here ([`control_h`], [`row_h`], [`box_margin`], ...), so one choice
 //! changes buttons, rows, Settings, dialogs, cards and tables together.
 //!
-//! Invariants: every Compact value is smaller than (or equal to) its Comfortable value, and a
-//! context that was never given a density is Comfortable.
+//! Spacing (Settings > Appearance > Layout) widens or narrows the gaps of either density: between
+//! widgets, between blocks, and inside boxes ([`Density::spaced`]). It is the launcher's own
+//! setting: suite theme files have no spacing key yet.
+//!
+//! Invariants: every Compact value is smaller than (or equal to) its Comfortable value at the same
+//! spacing, and a context that was never given a density is Comfortable at 100 % spacing.
 
 use egui::{Context, Margin, Ui, Vec2, vec2};
 
@@ -66,6 +70,20 @@ impl Density {
         if compact { Self::COMPACT } else { Self::COMFORTABLE }
     }
 
+    /// This density with its gaps at `percent` of their size: between widgets, between blocks of
+    /// content, and inside boxes. Heights and button padding stay, so controls keep their size.
+    pub fn spaced(self, percent: u16) -> Self {
+        let f = f32::from(percent.clamp(*SPACING.start(), *SPACING.end())) / 100.0;
+        let side = |m: i8| (f32::from(m) * f).round().clamp(0.0, 127.0) as i8;
+        let m = self.box_margin;
+        Self {
+            item_spacing: (self.item_spacing * f).round(),
+            box_margin: Margin { left: side(m.left), right: side(m.right), top: side(m.top), bottom: side(m.bottom) },
+            block_gap: (self.block_gap * f).round(),
+            ..self
+        }
+    }
+
     /// The density of this context: Comfortable until [`set`] says otherwise.
     pub fn get(ctx: &Context) -> Self {
         ctx.data(|data| data.get_temp(id())).unwrap_or(Self::COMFORTABLE)
@@ -77,14 +95,18 @@ impl Density {
     }
 }
 
+/// The Spacing setting's range, in percent of each density's own gaps.
+pub const SPACING: std::ops::RangeInclusive<u16> = 50..=200;
+
 fn id() -> egui::Id {
     egui::Id::unique("launcher-density")
 }
 
-/// Makes `compact` the density of `ctx`: stores it for [`Density::get`] and writes its spacing
-/// into every style. Cheap to call each frame: it does nothing when the density is unchanged.
-pub fn set(ctx: &Context, compact: bool) {
-    let density = Density::of(compact);
+/// Makes `compact` the density of `ctx`, its gaps at `spacing` percent: stores it for
+/// [`Density::get`] and writes its spacing into every style. Cheap to call each frame: it does
+/// nothing when the density is unchanged.
+pub fn set(ctx: &Context, compact: bool, spacing: u16) {
+    let density = Density::of(compact).spaced(spacing);
     if ctx.data(|data| data.get_temp::<Density>(id())) == Some(density) {
         return;
     }
@@ -96,9 +118,9 @@ pub fn set(ctx: &Context, compact: bool) {
 /// density changed and its children copy that style, so the spacing is written into `ui` too
 /// whenever `ui` does not have it: the controls that read the style and the ones that ask this
 /// module are the same density in every pass.
-pub fn apply(ui: &mut Ui, compact: bool) {
-    let density = Density::of(compact);
-    set(ui.ctx(), compact);
+pub fn apply(ui: &mut Ui, compact: bool, spacing: u16) {
+    let density = Density::of(compact).spaced(spacing);
+    set(ui.ctx(), compact, spacing);
     if !has_spacing(ui.style(), &density) {
         style_spacing(ui.style_mut(), &density);
     }
@@ -171,21 +193,21 @@ mod tests {
     fn a_context_is_comfortable_until_set_and_its_styles_follow() {
         let ctx = Context::default();
         assert_eq!(Density::get(&ctx), Density::COMFORTABLE);
-        set(&ctx, false);
+        set(&ctx, false, 100);
         let comfortable = ctx.style_of(egui::Theme::Dark).spacing.interact_size.y;
-        set(&ctx, true);
+        set(&ctx, true, 100);
         assert_eq!(Density::get(&ctx), Density::COMPACT);
         assert!(ctx.style_of(egui::Theme::Dark).spacing.interact_size.y < comfortable);
-        set(&ctx, false);
+        set(&ctx, false, 100);
         assert_eq!(ctx.style_of(egui::Theme::Dark).spacing.interact_size.y, comfortable);
     }
 
     #[test]
     fn a_change_reaches_the_ui_of_the_pass_it_happens_in() {
         egui::__run_test_ui(|ui| {
-            apply(ui, false);
+            apply(ui, false, 100);
             let comfortable = ui.spacing().interact_size.y;
-            apply(ui, true);
+            apply(ui, true, 100);
             assert!(ui.spacing().interact_size.y < comfortable, "the Ui drawn in this pass is Compact already");
             assert!(ui.new_child(egui::UiBuilder::new()).spacing().interact_size.y < comfortable, "and so are its children");
         });
@@ -194,12 +216,27 @@ mod tests {
     #[test]
     fn a_ui_made_before_the_context_changed_follows_it() {
         egui::__run_test_ui(|ui| {
-            apply(ui, false);
+            apply(ui, false, 100);
             let comfortable = ui.spacing().interact_size.y;
             // The context is Compact already, the Ui is not: `apply` still has the Ui to write.
-            set(ui.ctx(), true);
-            apply(ui, true);
+            set(ui.ctx(), true, 100);
+            apply(ui, true, 100);
             assert!(ui.spacing().interact_size.y < comfortable);
         });
+    }
+
+    /// More spacing widens every gap and leaves control heights alone, at either density.
+    #[test]
+    fn spacing_widens_the_gaps_only() {
+        for compact in [false, true] {
+            let (base, wide, tight) = (Density::of(compact), Density::of(compact).spaced(150), Density::of(compact).spaced(50));
+            assert!(wide.item_spacing.x > base.item_spacing.x && tight.item_spacing.x < base.item_spacing.x, "{compact}");
+            assert!(wide.block_gap > base.block_gap && tight.block_gap < base.block_gap, "{compact}");
+            assert!(wide.box_margin.sum().x > base.box_margin.sum().x, "{compact}");
+            assert_eq!((wide.control_h, wide.button_padding), (base.control_h, base.button_padding), "{compact}");
+        }
+        let ctx = Context::default();
+        set(&ctx, false, 150);
+        assert!(ctx.style_of(egui::Theme::Dark).spacing.item_spacing.x > Density::COMFORTABLE.item_spacing.x, "the style follows");
     }
 }

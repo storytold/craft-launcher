@@ -73,9 +73,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, St
 #[derive(Debug)]
 pub(crate) struct RunOutput {
     pub success: bool,
-    /// Read only by the macOS Gatekeeper verifier; other targets keep the field for the shared
-    /// command runner and its tests.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// The exit code, or `None` when a signal ended the helper.
     pub code: Option<i32>,
     pub status: String,
     pub stdout: String,
@@ -1087,28 +1085,63 @@ mod desktop_shortcut_tests {
 
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
 pub fn is_running(path: &Path) -> bool {
+    asked_running(path, false).unwrap_or(false)
+}
+
+/// [`is_running`], with `None` when the system gave no answer: the list of processes could not
+/// be asked for, or did not come in time. A caller about to remove a program's files must not
+/// read that as "not running".
+pub fn is_running_checked(path: &Path) -> Option<bool> {
+    asked_running(path, true)
+}
+
+/// Asks the system whether a process started from inside `path` is running. Inside a Flatpak
+/// sandbox `sure` asks the host's `pgrep` for a count, which tells "none found" from a host that
+/// was not reached; [`is_running`] reads both as "not running" and asks as it always did.
+fn asked_running(path: &Path, sure: bool) -> Option<bool> {
     if cfg!(windows) {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
+        let name = path.file_name().and_then(OsStr::to_str)?;
         let filter = format!("IMAGENAME eq {name}");
-        let Ok(tasklist) = windows_system_program(r"System32\tasklist.exe") else { return false };
+        let tasklist = windows_system_program(r"System32\tasklist.exe").ok()?;
         let mut cmd = command(tasklist);
         cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
-        run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
+        Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let Some(p) = path.to_str() else { return false };
+        let p = path.to_str()?;
         let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches and prints the matches' ids. It never matches
-        // itself, and the pattern doesn't match the command line that carries it (flatpak-spawn's).
-        let Some(pids) = capture_host("pgrep", &["-f", "--", &pattern]) else { return false };
-        // pgrep can't tell the app from its headless `--cli` process, so read their arguments.
-        let Some(listing) = capture_host("ps", &["-A", "-o", "pid=", "-o", "command="]) else { return true };
-        match app_command_line(&pids, &listing) {
-            Some(line) => {
-                log::info!("{p} is running: {line}");
-                true
+        // pgrep exits 0 when something matches. It never matches itself, and the pattern
+        // doesn't match the command line that carries it (flatpak-spawn's).
+        let matched = if in_sandbox() {
+            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
+            if sure {
+                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
+                // found". The count is in the same call's output, and only `pgrep` writes one.
+                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
+            } else {
+                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
             }
-            None => false,
+        } else {
+            pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
+        };
+        Some(matched? && app_is_running(p, &pattern))
         }
+    }
+}
+
+/// Whether a process pgrep matched for `pattern` is the app itself. pgrep can't tell the app from
+/// its headless `--cli` process, so read the matches' arguments. When they can't be read the
+/// answer stays "running".
+fn app_is_running(path: &str, pattern: &str) -> bool {
+    let Some(pids) = capture_host("pgrep", &["-f", "--", pattern]) else { return true };
+    // `-ww` keeps long command lines whole, whatever `COLUMNS` the launcher inherited.
+    let Some(listing) = capture_host("ps", &["-A", "-ww", "-o", "pid=", "-o", "command="]) else { return true };
+    match app_command_line(path, &pids, &listing) {
+        Some(line) => {
+            log::info!("{path} is running: {line}");
+            true
+        }
+        None => false,
     }
 }
 
@@ -1125,13 +1158,49 @@ fn capture_host(program: &str, args: &[&str]) -> Option<String> {
 
 /// The command line, in a `ps -A -o pid= -o command=` listing, of the first process in `pids`
 /// (pgrep's output) that is the app itself. The app's binary run with `--cli` is the headless
-/// CLI/MCP server that AI agents keep alive for days, not the app, so it doesn't count.
-fn app_command_line<'a>(pids: &str, listing: &'a str) -> Option<&'a str> {
+/// CLI/MCP server that AI agents keep alive for days, not the app, so it doesn't count. Only
+/// the arguments after `path` are read: `ps` doesn't quote spaces, so a `--cli` inside the path
+/// is not an argument, and a command line that doesn't show `path` counts as the app.
+fn app_command_line<'a>(path: &str, pids: &str, listing: &'a str) -> Option<&'a str> {
     let pids: Vec<&str> = pids.split_whitespace().collect();
     listing.lines().filter_map(|line| line.trim_start().split_once(char::is_whitespace)).find_map(|(pid, command)| {
         let command = command.trim_start();
-        (pids.contains(&pid) && !command.split_whitespace().any(|arg| arg == "--cli")).then_some(command)
+        let headless = command.find(path).is_some_and(|at| command[at + path.len()..].split_whitespace().any(|arg| arg == "--cli"));
+        (pids.contains(&pid) && !headless).then_some(command)
     })
+}
+
+/// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
+/// or none (a signal ended it), is no answer: the pattern was refused or the list was not read.
+fn pgrep_answer(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// What `pgrep -c` wrote: the number of processes that matched, `0` when none did. Anything
+/// else, or nothing, is no answer: `pgrep` did not run, or it does not know `-c`.
+fn pgrep_count(stdout: &str) -> Option<bool> {
+    stdout.trim().parse::<u64>().ok().map(|matched| matched > 0)
+}
+
+#[cfg(test)]
+mod pgrep_tests {
+    use super::*;
+
+    /// A host that was not reached and "none found" both end with exit code 1. Only the count
+    /// tells them apart, so a caller about to remove a program's files is not told "not running"
+    /// by a query that never ran.
+    #[test]
+    fn a_count_that_was_not_written_is_no_answer() {
+        assert_eq!(pgrep_answer(Some(1)), Some(false), "the exit code alone cannot tell");
+        assert_eq!(pgrep_count(""), None, "the host was not reached");
+        assert_eq!(pgrep_count("pgrep: invalid option -- 'c'\n"), None);
+        assert_eq!(pgrep_count("0\n"), Some(false));
+        assert_eq!(pgrep_count("2\n"), Some(true));
+    }
 }
 
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
@@ -1281,8 +1350,17 @@ mod tests {
     fn app_command_line_skips_headless_cli_processes() {
         let app = "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft";
         let listing = format!("    1 /sbin/launchd\n  412 {app} --cli mcp\n  413 {app} --cli mcp\n 9001 {app}\n");
-        assert_eq!(app_command_line("412\n413\n9001\n", &listing), Some(app));
-        assert_eq!(app_command_line("412\n413\n", &listing), None);
+        assert_eq!(app_command_line(app, "412\n413\n9001\n", &listing), Some(app));
+        assert_eq!(app_command_line(app, "412\n413\n", &listing), None);
+    }
+
+    /// `ps` doesn't quote spaces, so a `--cli` folder name in the path isn't an argument.
+    #[test]
+    fn app_command_line_reads_only_the_arguments_after_the_path() {
+        let app = "/Apps --cli Folder/SolidCraft";
+        let listing = format!(" 9001 {app}\n 9002 {app} --cli mcp\n");
+        assert_eq!(app_command_line(app, "9001\n", &listing), Some(app));
+        assert_eq!(app_command_line(app, "9002\n", &listing), None);
     }
 }
 
