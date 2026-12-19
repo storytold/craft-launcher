@@ -1051,7 +1051,14 @@ impl NativeBackend {
                 } else {
                     crate::nightly_lookup::Outcome::Indeterminate(crate::http::NightlyHttpError {
                         over_budget: false,
-                        why: "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.".into(),
+                        // Only a loaded catalog can tell us an app is absent. A failure must
+                        // stay visible even if a different app has a fresh cached omission.
+                        why: if catalog.is_some() {
+                            "The signed Developer Builds catalog has no current candidate for this app."
+                        } else {
+                            "The signed Developer Builds catalog is unavailable. Refresh before installing; retained copies can still be opened."
+                        }
+                        .into(),
                         retry_at: None,
                     })
                 };

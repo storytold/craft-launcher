@@ -206,6 +206,9 @@ pub struct NightlyStatus {
 }
 
 impl NightlyStatus {
+    /// Minimum seconds between two manual checks of the same app.
+    pub const MANUAL_COALESCE: i64 = 60;
+
     /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
     pub const FRESH_FOR: i64 = 6 * 60 * 60;
 

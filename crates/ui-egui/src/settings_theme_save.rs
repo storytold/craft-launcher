@@ -1,9 +1,8 @@
 //! Settings > Appearance > Theme: the builder's one save bar, and the question it asks when
 //! another theme is chosen, or Appearance is left, with changes unsaved.
 //!
-//! The bar is a card under the Live preview, beside the builder's sections and not under them, so
-//! it stays in reach while the page scrolls (Jeremy, 18/12/2026). Beside the page it is pinned
-//! under the column's scroll (`settings_categories`), so a short window does not hide it either. It is drawn only while it has
+//! The bar stays below the scrolling preview column or, on narrow windows, below
+//! the single scrolling page. It is drawn only while it has
 //! something to say or do (Jeremy, 18/12/2026: idle, it repeated the Themes gallery). With unsaved
 //! changes it shows the theme's name, "Unsaved changes", then Discard and Save as new, and Save
 //! too on a theme of the person's own. While there are changes to save, the card is marked in
