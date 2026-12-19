@@ -63,7 +63,7 @@ expected_exec="Exec=\"$(readlink -f "$APPIMAGE")\""
 grep -Fxq "$expected_exec" "$DESKTOP" || fail "Exec not rewritten: $(grep '^Exec=' "$DESKTOP")"
 grep -q '^TryExec=' "$DESKTOP" && fail "TryExec kept, the entry would be hidden"
 grep -Fxq "Icon=$APP_ID" "$DESKTOP" || fail "Icon line lost"
-grep -Fxq 'Categories=Utility;PackageManager;' "$DESKTOP" || fail "metadata lines lost"
+grep -Fxq 'Categories=Utility;Settings;PackageManager;' "$DESKTOP" || fail "metadata lines lost"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$DESKTOP" || fail "generated desktop entry is invalid"
 fi
@@ -240,5 +240,17 @@ printf '[Desktop Entry]\nExec="/usr/bin/appimaged" wrap "%s" %%F\nStartupWMClass
 printf '[Desktop Entry]\nExec=other-app\nStartupWMClass=%s\nActions=Launcher;\n\n[Desktop Action Launcher]\nExec="%s"\n' "$APP_ID" "$real" >"$apps/appimagekit_0123abcd.desktop"
 "$APPDIR/AppRun" >/dev/null || fail "launch beside an entry that runs this AppImage from an action failed"
 [[ -f "$DESKTOP" ]] || fail "own entry dropped beside an entry that runs this AppImage only from an action"
+
+# 15h. Upgrade from an entry written before the Categories fix (#1466), at a new AppImage path:
+# ours is recognized and refreshed, not kept pointing at the old file with the old categories.
+upgraded="$TMP/upgraded.AppImage"
+: >"$upgraded"
+before_fix="$(readlink -f "$TMP/before-categories-fix.AppImage")"
+sed -e "s|^Exec=.*|Exec=\"$before_fix\"|" -e "s|^X-ArtCraft-Launcher-Generated-Exec=.*|X-ArtCraft-Launcher-Generated-Exec=\"$before_fix\"|" \
+  -e 's/^Categories=.*/Categories=Utility;PackageManager;/' "$TMP/generated-entry" >"$DESKTOP"
+APPIMAGE="$upgraded" "$APPDIR/AppRun" >/dev/null || fail "launch over a pre-Categories-fix entry failed"
+grep -Fxq "Exec=\"$(readlink -f "$upgraded")\"" "$DESKTOP" || fail "pre-Categories-fix entry kept its old Exec"
+grep -Fxq "X-ArtCraft-Launcher-Generated-Exec=\"$(readlink -f "$upgraded")\"" "$DESKTOP" || fail "pre-Categories-fix entry kept its old marker"
+grep -Fxq 'Categories=Utility;Settings;PackageManager;' "$DESKTOP" || fail "pre-Categories-fix entry kept its old Categories"
 
 echo "AppRun desktop integration ok"
