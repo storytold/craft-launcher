@@ -206,6 +206,9 @@ pub struct NightlyStatus {
 }
 
 impl NightlyStatus {
+    /// Minimum seconds between two manual checks of the same app.
+    pub const MANUAL_COALESCE: i64 = 60;
+
     /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
     pub const FRESH_FOR: i64 = 6 * 60 * 60;
 
@@ -436,6 +439,12 @@ pub enum Event {
     Notice {
         app: String,
         result: Result<String, String>,
+    },
+    /// A message the person must not miss: it stays on screen until they acknowledge it. Sent
+    /// before the `JobFinished` of the job it belongs to, whose `Ok` text is the same message.
+    Acknowledge {
+        app: String,
+        message: String,
     },
     /// Showing the installed Nightly copy failed. This side action does not own a job phase.
     NightlyRevealFailed {

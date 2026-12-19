@@ -1,10 +1,10 @@
 //! Launcher colours and square controls. The colours come from the suite theme
 //! ([`crate::theme_suite`], built by [`crate::theme_map`]); the launcher's own two palettes are the
-//! tables here and in [`crate::theme_legacy`], which its theme files reproduce. A theme changes only
-//! colours: type and control shape ([`crate::skin`]) and fonts ([`crate::theme_faces`]) are the
-//! same in every theme.
+//! tables here and in [`crate::theme_legacy`], which its theme files reproduce. A theme changes the
+//! colours and the corners and edge ([`crate::theme_shape`]); type and button style
+//! ([`crate::skin`]) and fonts ([`crate::theme_faces`]) are the same in every theme.
 
-use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
+use egui::{Color32, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
 
 pub use crate::skin::{HUD_SIZE, Skin};
@@ -86,6 +86,8 @@ fn applied_id() -> egui::Id {
 pub struct Tokens {
     pub palette: Palette,
     pub dark: bool,
+    /// The theme's corners and edge ([`crate::theme_shape`]); square and flat in the launcher's own.
+    pub shape: crate::theme_shape::Shape,
     /// Window canvas.
     pub bg: Color32,
     /// Badges, wells and row hovers.
@@ -175,6 +177,7 @@ impl Tokens {
         Self {
             palette: Palette::ArtCraft,
             dark,
+            shape: crate::theme_shape::Shape::SQUARE,
             bg: appearance_color(dark, 0x0d0e11, 0xf5f6f8),
             sunken: appearance_color(dark, 0x161920, 0xf7f8fa),
             ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
@@ -319,8 +322,8 @@ fn visuals(t: &Tokens) -> Visuals {
     v.faint_bg_color = t.sunken;
     v.code_bg_color = t.sunken;
     v.window_stroke = Stroke::new(1.0, t.line_strong);
-    v.window_corner_radius = CornerRadius::ZERO;
-    v.menu_corner_radius = CornerRadius::ZERO;
+    v.window_corner_radius = crate::theme_shape::radius(t.shape.surface);
+    v.menu_corner_radius = crate::theme_shape::radius(t.shape.surface);
     v.window_shadow = shadow(t);
     v.popup_shadow = shadow(t);
     v.override_text_color = Some(t.ink);
@@ -336,7 +339,7 @@ fn visuals(t: &Tokens) -> Visuals {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
         w.bg_stroke = Stroke::new(1.0, stroke);
-        w.corner_radius = CornerRadius::ZERO;
+        w.corner_radius = crate::theme_shape::radius(t.shape.control);
         w.fg_stroke = Stroke::new(1.0, fg);
         w.expansion = 0.0;
     }

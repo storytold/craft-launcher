@@ -12,22 +12,10 @@ use egui::{RichText, Ui};
 use crate::app::LauncherUi;
 use crate::i18n::fmt;
 use crate::settings::CheckEvery;
-use crate::settings_dialog::{context_card, setting_row};
+use crate::settings_dialog::{CONTROL_W, context_card, section_heading, setting_row};
 use crate::settings_general::{rows_card, switch_row};
 use crate::theme::Tokens;
 use crate::widgets::{self, Cell, Kind};
-
-/// The width of the pickers at the right of a row.
-const PICKER_W: f32 = 172.0;
-/// One cell of the Stable / Beta choice.
-const CHANNEL_CELL: f32 = 118.0;
-
-/// A group's heading between two cards.
-fn group_heading(ui: &mut Ui, text: &str) {
-    ui.add_space(24.0);
-    ui.label(widgets::heading(text, crate::settings_dialog::scaled(ui, 15.0), Tokens::get(ui.ctx()).ink));
-    ui.add_space(10.0);
-}
 
 impl LauncherUi {
     /// Update scheduling and opt-ins. Enabling automatic updates while the backend manages apps
@@ -37,7 +25,7 @@ impl LauncherUi {
         rows_card(ui, |ui| {
             let mut every = self.settings.check_every;
             setting_row(ui, tl!("Check for updates"), tl!("How often the launcher looks for new versions."), |ui, label| {
-                crate::settings_dialog::picker(ui, "every", every.label(), PICKER_W, label, |ui| {
+                crate::settings_dialog::picker(ui, "every", every.label(), CONTROL_W, label, |ui| {
                     for e in CheckEvery::ALL {
                         ui.selectable_value(&mut every, e, e.label());
                     }
@@ -78,7 +66,7 @@ impl LauncherUi {
                     tl!("Downloads running together share your connection, so each one is slower."),
                     |ui, label| {
                         let shown = if at_once == 0 { no_limit.clone() } else { at_once.to_string() };
-                        crate::settings_dialog::picker(ui, "at_once", shown, PICKER_W, label, |ui| {
+                        crate::settings_dialog::picker(ui, "at_once", shown, CONTROL_W, label, |ui| {
                             for n in 1..=4 {
                                 ui.selectable_value(&mut at_once, n, n.to_string());
                             }
@@ -90,18 +78,18 @@ impl LauncherUi {
             }
         });
 
-        group_heading(ui, tl!("Release channel"));
+        section_heading(ui, tl!("Release channel"), "");
         rows_card(ui, |ui| {
             // The setting covers updates as well as new installs, so the row does not say "new installs".
             let helper = tl!("Beta gets features early and can replace your stable installation. Each app can override this.");
             setting_row(ui, tl!("Default channel"), helper, |ui, _| {
                 let (stable, beta) = (tl!("Stable"), tl!("Beta"));
                 let options = [(false, Cell { label: stable, tip: stable, count: None }), (true, Cell { label: beta, tip: beta, count: None })];
-                widgets::cells_filled(ui, &mut self.settings.prereleases, &options, &[crate::settings_dialog::choice(ui, CHANNEL_CELL); 2]);
+                widgets::cells_filled(ui, &mut self.settings.prereleases, &options, &[crate::settings_dialog::choice(ui, 2); 2]);
             });
         });
 
-        group_heading(ui, tl!("Launcher"));
+        section_heading(ui, tl!("Launcher"), "");
         rows_card(ui, |ui| {
             let name = format!("ArtCraft Launcher {}", env!("CARGO_PKG_VERSION"));
             let status = self.launcher_check_status();
@@ -113,14 +101,12 @@ impl LauncherUi {
             });
             if self.caps.manage_apps {
                 setting_row(ui, tl!("Launcher version"), tl!("Stay on the newest version, or keep one you choose."), |ui, label| {
-                    self.version_combo(ui, LAUNCHER_ID, &LAUNCHER, 200.0, label);
+                    self.version_combo(ui, LAUNCHER_ID, &LAUNCHER, CONTROL_W, label);
                     self.version_lock(ui, LAUNCHER_ID);
                 });
             }
         });
-        ui.add_space(8.0);
         self.launcher_version_notes(ui);
-        ui.add_space(14.0);
     }
 
     /// The line under the launcher's name: whether it is up to date and when that was last checked.

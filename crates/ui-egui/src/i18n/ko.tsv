@@ -1044,3 +1044,130 @@ notecraft	Write in its look	편집 중 서식 확인
 notecraft	Headings, bold, italic, links, lists, tables, equations, diagrams and tags: see them as you write.	제목, 굵게, 기울임, 링크, 목록, 표, 수식, 다이어그램, 태그를 작성하면서 확인합니다.
 notecraft	Drivable by agents	AI 에이전트 연동
 notecraft	A command line and an MCP server let you and your AI read and write notes without the window.	CLI와 MCP 서버를 통해 앱 창 없이 메모를 읽고 작성할 수 있습니다.
+
+# Theme editing and developer build updates
+	{name} copy	{name} 복사본
+	The copy could not be given an id.	복사본에 ID를 부여하지 못했습니다.
+	That change would make the theme invalid: {error}	변경하면 테마가 유효하지 않게 됩니다: {error}
+	The theme shown has no file to edit. Choose another theme above.	표시 중인 테마에는 편집할 파일이 없습니다. 위에서 다른 테마를 선택하세요.
+	Colors	색상
+	Header	상단 영역
+	Buttons	버튼
+	Corners	모서리
+	Buttons, fields, menus and cards follow them.	버튼, 입력란, 메뉴, 카드에 적용됩니다.
+	Edges	테두리
+	Flat, or a fine bevel on controls and cards.	컨트롤과 카드의 테두리를 평평하게 하거나 살짝 경사지게 합니다.
+	Unsaved changes	저장하지 않은 변경 사항
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	내 테마에 저장했으며 런처에 표시됩니다. 나머지 설정은 ThemeCraft에서 편집할 수 있습니다.
+	Saved to your themes and shown in every Craft app.	내 테마에 저장했으며 모든 Craft 앱에 표시됩니다.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	내 테마에 저장했습니다. 다른 Craft 앱에서 동시에 선택한 테마가 계속 적용됩니다. 모든 앱에 적용하려면 ThemeCraft에서 이 테마를 선택하세요.
+	Saved to your themes, but not shown in every Craft app: {error}	내 테마에 저장했지만 모든 Craft 앱에 표시하지 못했습니다: {error}
+	Discard	변경 사항 버리기
+	Saving…	저장 중…
+	Accent	강조색
+	Base	기본색
+	Success	성공
+	Warning	경고
+	Error	오류
+	Info	정보
+	Square	직각
+	Rounded	둥글게
+	Flat	평면
+	Bevel	경사
+	My theme	내 테마
+	There is nothing to save.	저장할 내용이 없습니다.
+	A save is still on its way.	저장이 진행 중입니다.
+	The theme was not saved: {error}	테마를 저장하지 못했습니다: {error}
+	The suite folder did not answer the save. Try again.	공용 폴더에서 저장 응답을 받지 못했습니다. 다시 시도하세요.
+	Exact colors	지정한 색 그대로 사용
+	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	선택한 색을 그대로 사용합니다. 끄면 테마에 맞게 화면과 글자 색을 조정합니다.
+	Your themes	내 테마
+	Themes you save from the editor. Every Craft app lists them.	편집기에서 저장한 테마입니다. 모든 Craft 앱에 표시됩니다.
+	None yet. Save as new makes a theme of your own here.	저장한 테마가 없습니다. 새 테마로 저장하면 여기에 표시됩니다.
+	Deleted from your themes in every Craft app.	모든 Craft 앱의 내 테마에서 삭제했습니다.
+	Renamed in every Craft app.	모든 Craft 앱에서 이름을 변경했습니다.
+	New name for {name}	{name}의 새 이름
+	Delete {name} from every Craft app? This cannot be undone.	모든 Craft 앱에서 {name} 테마를 삭제할까요? 이 작업은 되돌릴 수 없습니다.
+	Delete	삭제
+	Shown in every Craft app	모든 Craft 앱에 표시됨
+	Shown in the launcher	런처에 표시됨
+	Saved	저장됨
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	모든 Craft 앱에서 이 테마를 사용 중입니다. 먼저 ThemeCraft에서 다른 테마를 선택하세요.
+	Rename	이름 변경
+	A sample of this button style. It does nothing.	버튼 스타일을 보여주는 예시입니다. 눌러도 동작하지 않습니다.
+	Primary	기본
+	Secondary	보조
+	Danger	위험
+	Field	입력란
+	Switch	스위치
+	A change is still on its way.	변경 사항을 적용 중입니다.
+	A theme needs a name.	테마 이름을 입력하세요.
+	That theme is no longer in your themes.	해당 테마가 내 테마에 없습니다.
+	The theme was not renamed: {error}	테마 이름을 변경하지 못했습니다: {error}
+	The suite folder did not answer. Try again.	공용 폴더가 응답하지 않았습니다. 다시 시도하세요.
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	공용 폴더가 응답하지 않았습니다. 파일을 다시 추가하기 전에 내 테마에 이미 있는지 확인하세요.
+	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	강조색과 기본색은 전체 테마에 적용됩니다. 기본색을 바꾸기 전까지 상단 영역, 버튼, 카드는 지정한 색을 유지합니다. 성공, 경고, 오류, 정보 색상은 메시지에 사용됩니다.
+	How round	모서리 둥글기
+	From slight rounding to pills. Every button, field, menu and card follows it.	살짝 둥근 모서리부터 캡슐 모양까지 조절합니다. 모든 버튼, 입력란, 메뉴, 카드에 적용됩니다.
+	{size} pt	{size}pt
+	Spacing	간격
+	Card style	카드 스타일
+	Classic	클래식
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	클래식 스타일에서는 앱과 야간 빌드 카드 상단에 버전과 GitHub 링크를 표시합니다.
+	Modern	모던
+	GitHub: {name}	GitHub: {name}
+	Card height	카드 높이
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	카드의 기본 비율을 유지합니다. 드래그하면 앱과 야간 빌드의 카드가 높아집니다.
+	Square cards (1:1). They stay square at any window size.	정사각형 카드(1:1)입니다. 창 크기와 관계없이 정사각형을 유지합니다.
+	Cards are as tall for their width as the original is wide for its height.	기본 카드 비율을 세로로 뒤집은 모양입니다.
+	Between the original shape and square.	기본 비율과 정사각형의 중간입니다.
+	Taller than square.	정사각형보다 높습니다.
+	Card gap	카드 간격
+	Room between cards in Apps and Nightly. At 0% the cards share their edges.	앱과 야간 빌드의 카드 사이 간격입니다. 0%에서는 카드 테두리가 맞닿습니다.
+	Color on hover	마우스를 올리면 앱 색상 표시
+	A card under the pointer takes its app's color in Apps and Nightly.	앱과 야간 빌드에서 마우스를 올린 카드에 해당 앱의 색상을 표시합니다.
+	Compact cards	간결한 카드
+	Cards in Apps and Nightly show only the icon, the name and the buttons.	앱과 야간 빌드 카드에 아이콘, 이름, 버튼만 표시합니다.
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	앱과 야간 빌드 카드에 상단 표시줄, 아이콘, 이름, 버튼만 표시합니다.
+	Restore defaults	기본값 복원
+	Customize	꾸미기
+	Display	표시
+	Add a theme	테마 추가
+	Add theme from file	파일에서 테마 추가
+	Added to the themes of every Craft app.	모든 Craft 앱의 테마에 추가했습니다.
+	Built-in	기본 제공
+	Built-in. Customize it, then Save as new makes a theme of your own.	기본 제공 테마입니다. 꾸민 뒤 새 테마로 저장하면 내 테마에 추가됩니다.
+	Export	내보내기
+	Follow the system or choose a mode. The same for every theme.	시스템 설정을 따르거나 모드를 선택하세요. 모든 테마에 공통으로 적용됩니다.
+	In the whole launcher	런처 전체
+	Installed themes	설치된 테마
+	It is checked, then added as a theme of its own in every Craft app.	파일을 확인한 뒤 모든 Craft 앱에 별도 테마로 추가합니다.
+	None yet. Add a theme file someone shared with you.	설치된 테마가 없습니다. 공유받은 테마 파일을 추가하세요.
+	Room between buttons, cells and sections.	버튼, 셀, 섹션 사이의 간격입니다.
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	공유할 수 있도록 테마를 파일로 저장합니다. 카드, 간격, 로고 설정은 런처에 저장됩니다.
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	앱과 야간 빌드 카드에 표시되는 앱 아이콘 크기입니다. 앱 화면의 보기 버튼에서도 바꿀 수 있습니다.
+	That file is too large to be a theme.	파일 크기가 테마 허용 한도를 초과합니다.
+	The theme file was not saved: {error}	테마 파일을 저장하지 못했습니다: {error}
+	Theme file saved.	테마 파일을 저장했습니다.
+	Themes added from a file someone shared.	공유받은 파일로 추가한 테마입니다.
+	The theme was not added: {error}	테마를 추가하지 못했습니다: {error}
+	The theme was not exported: {error}	테마를 내보내지 못했습니다: {error}
+	This theme has unsaved changes. Save or discard them in Customize.	저장하지 않은 테마 변경 사항이 있습니다. 꾸미기에서 저장하거나 변경 사항을 버리세요.
+	In Apps and Nightly	앱 및 야간 빌드
+	Save as new	새 테마로 저장
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	기본 제공 테마를 편집한 내용은 새 테마로 저장할 수 있습니다.
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	이전에 저장한 카드, 간격, 로고 설정이 적용되어 있습니다. 기본값 복원으로 초기화할 수 있습니다.
+	Save changes this theme of yours. Save as new makes another.	저장을 누르면 현재 테마에 적용됩니다. 새 테마로 저장하면 별도 테마가 만들어집니다.
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	여기서 저장한 테마는 런처를 닫거나 새로 불러올 때까지 유지됩니다.
+	This theme was deleted in another Craft app. Save as new keeps your changes.	다른 Craft 앱에서 이 테마를 삭제했습니다. 변경 사항을 유지하려면 새 테마로 저장하세요.
+	Saved to your themes and shown in the launcher.	내 테마에 저장했으며 런처에 표시됩니다.
+	Save your theme changes?	테마 변경 사항을 저장할까요?
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name}에 저장하지 않은 변경 사항이 있습니다. 저장 없이 다른 테마를 선택하면 변경 사항이 사라집니다.
+	{name} has changes that are not saved. Leaving without saving drops them.	{name}에 저장하지 않은 변경 사항이 있습니다. 저장 없이 나가면 변경 사항이 사라집니다.
+	Cards	카드
+	The theme was not deleted: {error}	테마를 삭제하지 못했습니다: {error}
+	Check again	다시 확인
+	Check for updates to find developer builds.	개발 버전을 찾으려면 업데이트를 확인하세요.
+	Couldn’t load developer builds. Check your connection and try again.	개발 버전을 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.
+	Looking for developer builds…	개발 버전 확인 중…
+	No developer builds are available right now.	현재 사용 가능한 개발 버전이 없습니다.

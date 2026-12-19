@@ -548,6 +548,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
     let installed = fixture.extensions.iter().filter(|item| item.installed).map(|item| item.id.clone()).collect();
     let catalog = CatalogPage {
         total: Some(fixture.extensions.len()),
+        apart: Vec::new(),
         next_offset: None,
         items: fixture
             .extensions

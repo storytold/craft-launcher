@@ -43,6 +43,20 @@ impl CatalogLayout {
         Self { rail: (viewport - 2.0 * padding).clamp(1.0, 2880.0), gap, icon, density }
     }
 
+    /// This layout with the gap the Card gap setting asks for (`card_style`): for the Apps and
+    /// Nightly grids, which also put it between their rows (`card_parts::card_row_space`).
+    pub fn for_cards(mut self, ctx: &egui::Context) -> Self {
+        self.gap = crate::card_style::CardStyle::get(ctx).gap(self.gap);
+        self
+    }
+
+    /// The width of a card of the Apps and Nightly grids in the window of `ctx`, to within the
+    /// room a scrollbar takes. For Settings, which shows the shape the cards have.
+    pub fn card_width(ctx: &egui::Context, density: IconSize) -> f32 {
+        let layout = Self::new(ctx.content_rect().width(), density).for_cards(ctx);
+        layout.columns(layout.rail).1
+    }
+
     /// Use the space inside the scroll area, which may reserve room for a scrollbar. Apps and Nightly
     /// share this rule. The minimums are 50 px wider than the first design so a Nightly card's build
     /// line ("Dec 4, 2026 · Build e3feeac · 150 MB") fits beside its buttons; at awkward
