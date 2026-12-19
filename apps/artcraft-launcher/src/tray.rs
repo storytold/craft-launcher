@@ -91,10 +91,12 @@ mod sni {
     pub(super) struct Monitor {
         available: Arc<AtomicBool>,
         ready: Arc<(Mutex<bool>, Condvar)>,
+        started: Instant,
     }
 
     impl Monitor {
         pub(super) fn start(wake: impl Fn() + Send + 'static) -> Self {
+            let started = Instant::now();
             let available = Arc::new(AtomicBool::new(false));
             let ready = Arc::new((Mutex::new(false), Condvar::new()));
             let state = Arc::downgrade(&available);
@@ -132,16 +134,18 @@ mod sni {
                 *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
                 cv.notify_all();
             }
-            Self { available, ready }
+            Self { available, ready, started }
         }
 
         pub(super) fn is_available(&self) -> bool {
             self.available.load(Ordering::Relaxed)
         }
 
+        /// Waits for the first host check, at most until `timeout` after the monitor started, so
+        /// several waits (a `--hidden` start can wait twice) share one deadline.
         pub(super) fn wait_initial(&self, timeout: Duration) {
             let (lock, cv) = &*self.ready;
-            let deadline = Instant::now() + timeout;
+            let deadline = self.started + timeout;
             let mut done = lock.lock().unwrap_or_else(PoisonError::into_inner);
             while !*done {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -241,6 +245,21 @@ mod sni {
             available.set(true);
             assert_eq!(publish_host_result(Err("session bus unavailable"), &publish), Err("session bus unavailable"));
             assert!(!available.get());
+        }
+
+        #[test]
+        fn waits_for_the_first_host_check_share_one_deadline() {
+            let monitor = Monitor {
+                available: Arc::new(AtomicBool::new(false)),
+                ready: Arc::new((Mutex::new(false), Condvar::new())),
+                started: Instant::now(),
+            };
+            let timeout = Duration::from_millis(300);
+            let begun = Instant::now();
+            monitor.wait_initial(timeout);
+            monitor.wait_initial(timeout);
+            // The check never finishes; the second wait must not start a fresh timeout.
+            assert!(begun.elapsed() < timeout * 2);
         }
 
         #[test]
