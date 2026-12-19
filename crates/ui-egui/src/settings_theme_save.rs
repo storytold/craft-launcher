@@ -190,7 +190,7 @@ impl LauncherUi {
         let shown = shown.as_ref();
         let drops = match next {
             Next::Theme(_) => tl!("{name} has changes that are not saved. Choosing another theme without saving drops them."),
-            Next::Leave(_) => tl!("{name} has changes that are not saved. Leaving without saving drops them."),
+            Next::Leave(_) | Next::Header(_) => tl!("{name} has changes that are not saved. Leaving without saving drops them."),
         };
         let t = Tokens::get(ui.ctx());
         let name = self.theme_name_shown();
@@ -201,7 +201,7 @@ impl LauncherUi {
             // A refusal the save bar showed earlier is not this question's.
             note_error(ui, Ok(()));
         }
-        let error = ui.data(|d| d.get_temp::<String>(crate::settings_theme_editor::error_id()));
+        let error = self.theme_build.ask_error.clone().or_else(|| ui.data(|d| d.get_temp::<String>(crate::settings_theme_editor::error_id())));
         let mut answer = None;
         let modal = crate::sheet::modal(egui::Id::unique("theme-ask")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let response = modal.show(ui.ctx(), |ui| {
