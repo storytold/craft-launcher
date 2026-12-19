@@ -468,12 +468,12 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
-        let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings));
+        let flags = backend.feature_flags();
+        let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings, flags.themecraft_sync));
         theme::set_palette(ctx, suite.look().palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
-        let flags = backend.feature_flags();
         let platform = backend.platform();
         let mut settings = settings;
         settings.migrate();
@@ -997,7 +997,7 @@ impl LauncherUi {
         // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
         // here, so it does with no window too: a window closed to the tray before the answer
         // would otherwise leave the settings on the theme from before.
-        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        self.suite.refresh(&self.wanted_theme());
         self.apply_saved_theme();
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
@@ -1425,12 +1425,12 @@ impl LauncherUi {
             self.fonts_ready = false;
         }
         // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
-        let wanted = crate::theme_suite::Wanted::of(&self.settings);
+        let wanted = self.wanted_theme();
         self.suite.refresh(&wanted);
         self.apply_saved_theme();
         // A finished save or delete changed the theme the settings ask for: this frame draws it,
         // not the one before, which would stay on screen until the next input.
-        let now = crate::theme_suite::Wanted::of(&self.settings);
+        let now = self.wanted_theme();
         if now != wanted {
             self.suite.refresh(&now);
         }
@@ -1458,7 +1458,7 @@ impl LauncherUi {
         }
         // Before the spacing, the card style and the header read them: a theme just chosen
         // brings its own.
-        self.settings.sync_theme_layout();
+        self.settings.sync_theme_layout(self.flags.themecraft_sync);
         // The Customize page's draft shows in the whole window until it is saved or dropped.
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
@@ -1738,6 +1738,11 @@ impl LauncherUi {
         } else {
             page
         };
+    }
+
+    /// The theme the settings ask for, as the flags let it show (`Wanted::of`).
+    pub(crate) fn wanted_theme(&self) -> crate::theme_suite::Wanted {
+        crate::theme_suite::Wanted::of(&self.settings, self.flags.themecraft_sync)
     }
 
     /// Override evaluated launcher feature flags (used by preview routes and UI tests).
@@ -2109,10 +2114,10 @@ mod tests {
     #[test]
     fn a_layout_edit_while_saving_stays_unsaved() {
         use crate::theme_layout::ThemeLayout;
-        use crate::theme_suite::{Wanted, own_theme};
+        use crate::theme_suite::own_theme;
 
         let (mut ui, _, _) = launcher();
-        let wanted = Wanted::of(&ui.settings);
+        let wanted = ui.wanted_theme();
         ui.suite.refresh(&wanted);
         let original = ui.theme_layout_shown();
         let submitted = ThemeLayout { card_minimal: !original.card_minimal, ..original };

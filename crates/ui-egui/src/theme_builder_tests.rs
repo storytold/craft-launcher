@@ -1,12 +1,11 @@
 //! Tests for the builder across the suite's answer to a save or a delete, which arrives with a
 //! later frame: what the person changes in between is never saved or dropped unasked.
 
-use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event, FeatureFlags};
 
 use super::*;
 use crate::brand::LogoStyle;
 use crate::settings::Settings;
-use crate::theme_suite::Wanted;
 
 struct NoBackend;
 impl Backend for NoBackend {
@@ -27,9 +26,9 @@ impl Backend for NoBackend {
 
 /// What a frame does before it draws: the suite's news, then the settings follow it.
 fn frame(ui: &mut LauncherUi) {
-    ui.suite.refresh(&Wanted::of(&ui.settings));
+    ui.suite.refresh(&ui.wanted_theme());
     ui.apply_saved_theme();
-    ui.settings.sync_theme_layout();
+    ui.settings.sync_theme_layout(ui.flags.themecraft_sync);
 }
 
 /// A launcher on the ArtCraft theme, and that theme as the editor has it.
@@ -103,6 +102,57 @@ fn deleting_the_theme_shown_drops_its_unsaved_cards_and_logo() {
     assert_eq!(ui.theme_layout_shown(), ThemeLayout::MODERN, "Match suite shows its own cards and logo");
 }
 
+/// Match suite follows ThemeCraft, so without the ThemeCraft sync flag it is not the choice that
+/// shows or the theme that is drawn: both are Modern, and the setting is kept for the flag.
+/// Choosing Modern then makes it the setting, and with the flag Match suite is back.
+#[test]
+fn match_suite_shows_as_modern_until_the_themecraft_sync_flag_is_on() {
+    let settings = Settings { language: "en".into(), ..Settings::default() };
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    frame(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite, "Match suite is the default setting");
+    assert_eq!(ui.theme_pick(), ThemePick::built_in(ThemeSource::ArtCraft));
+    assert_eq!(ui.wanted_theme().source, ThemeSource::ArtCraft);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite, "showing Modern changed no setting");
+
+    ui.set_feature_flags(FeatureFlags { themecraft_sync: true, ..FeatureFlags::default() });
+    assert_eq!(ui.theme_pick(), ThemePick::built_in(ThemeSource::Suite));
+    assert_eq!(ui.wanted_theme().source, ThemeSource::Suite);
+
+    ui.set_feature_flags(FeatureFlags::default());
+    ui.pick_theme(ThemePick::built_in(ThemeSource::ArtCraft));
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::ArtCraft, "Modern, chosen, is the setting");
+    // My theme with no theme chosen is Match suite: Modern's colours without the flag.
+    ui.settings.theme_source = ThemeSource::Mine;
+    assert_eq!((ui.theme_pick(), ui.wanted_theme().source), (ThemePick::built_in(ThemeSource::ArtCraft), ThemeSource::ArtCraft));
+    // The launcher's own themes show as themselves with or without the flag.
+    for source in [ThemeSource::ArtCraft, ThemeSource::Legacy, ThemeSource::Mine] {
+        assert_eq!((source.shown(false), source.shown(true)), (source, source));
+    }
+}
+
+/// Match suite showing as Modern (no ThemeCraft sync flag) marks the Modern tile. Choosing that
+/// tile with unsaved changes asks nothing and drops nothing; another theme still asks.
+#[test]
+fn the_tile_already_marked_asks_nothing_about_unsaved_changes() {
+    let settings = Settings { language: "en".into(), ..Settings::default() };
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    frame(&mut ui);
+    let shown = ui.theme_to_edit(true).expect("the theme shown");
+    let cards = draft(&mut ui, &shown);
+    let modern = ThemePick::built_in(ThemeSource::ArtCraft);
+    assert_eq!((ui.settings.theme_source, ui.theme_pick()), (ThemeSource::Suite, modern.clone()));
+
+    ui.pick_theme(modern);
+    assert!(ui.theme_build.asking.is_none(), "the tile was marked already");
+    assert!(ui.theme_has_unsaved_changes());
+    assert_eq!(ui.theme_layout_shown(), cards, "the changes stay");
+
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+    assert!(ui.theme_build.asking.is_some(), "another theme asks first");
+}
+
 /// A launcher showing a theme of the person's own, saved with cards of its own.
 fn showing_own_theme() -> (LauncherUi, ThemeId) {
     let (mut ui, shown) = launcher();
@@ -119,6 +169,7 @@ fn showing_own_theme() -> (LauncherUi, ThemeId) {
 #[test]
 fn a_theme_another_app_deletes_stops_being_shown() {
     let (mut ui, id) = showing_own_theme();
+    ui.set_feature_flags(FeatureFlags { themecraft_sync: true, ..FeatureFlags::default() });
     let own_cards = ui.theme_layout_shown();
 
     ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
@@ -159,11 +210,15 @@ fn a_deleted_theme_not_shown_is_forgotten_and_the_choice_stays() {
 
 /// A failed Save as new leaves its copy as the draft while the settings still name the theme it
 /// was copied from. That theme deleted, in another app or here, the copy keeps its colours, cards
-/// and logo: all of them are still there to save.
+/// and logo: all of them are still there to save. Saved as new, the copy takes no layout from
+/// the built-in that shows under it: its cards were the deleted theme's.
 #[test]
 fn a_copys_draft_outlives_the_theme_it_was_copied_from() {
     for deleted_here in [false, true] {
         let (mut ui, id) = showing_own_theme();
+        ui.suite.keep_themes_for_test();
+        let modern = ThemeLayout { card_gap_pct: 60, ..ThemeLayout::MODERN };
+        ui.settings.theme_layouts.insert("artcraft".to_owned(), modern);
         let original = ui.suite.theme(&id).expect("the saved theme");
         let copy = crate::theme_draft::copy_named(&original, "Fern").expect("an id for the copy");
         ui.suite.set_draft(Some(copy.clone()));
@@ -179,6 +234,13 @@ fn a_copys_draft_outlives_the_theme_it_was_copied_from() {
         assert_eq!(ui.settings.own_theme, None, "deleted here: {deleted_here}");
         assert_eq!(ui.suite.draft().map(|draft| &draft.id), Some(&copy.id), "deleted here: {deleted_here}");
         assert_eq!(ui.theme_layout_shown(), cards, "deleted here: {deleted_here}");
+
+        let shown = ui.theme_to_edit(true).expect("the theme shown");
+        assert_eq!(ui.save_theme(&shown, true), Ok(()));
+        settle(&mut ui);
+        let new = ui.settings.own_theme.clone().expect("the new theme");
+        assert_eq!(ui.settings.theme_layouts.get(&new), Some(&cards), "deleted here: {deleted_here}");
+        assert_eq!(ui.settings.theme_layouts.get("artcraft"), Some(&modern), "deleted here: {deleted_here}");
     }
 }
 
@@ -202,10 +264,16 @@ fn a_copys_draft_keeps_the_cards_saved_with_the_theme_it_was_copied_from() {
 /// Nobody here asked for another app's delete, so it drops no unsaved change of the theme shown:
 /// colours, cards and logo stay a draft over Match suite, and Save as new makes a theme of them.
 /// The question about them, open at the time, closes: it named the theme that is gone.
+///
+/// The new theme has the deleted theme's cards, so it takes no layout from the built-in that
+/// shows under the draft: a layout saved for Modern is still Modern's.
 #[test]
 fn unsaved_changes_outlive_a_theme_another_app_deletes() {
     for with_colours in [false, true] {
         let (mut ui, id) = showing_own_theme();
+        ui.suite.keep_themes_for_test();
+        let modern = ThemeLayout { card_gap_pct: 60, ..ThemeLayout::MODERN };
+        ui.settings.theme_layouts.insert("artcraft".to_owned(), modern);
         let saved = ui.suite.theme(&id).expect("the saved theme");
         if with_colours {
             let red = craft_theme::Rgba([0xc0, 0x39, 0x2b, 0xff]);
@@ -231,6 +299,7 @@ fn unsaved_changes_outlive_a_theme_another_app_deletes() {
         let new = ui.settings.own_theme.clone().expect("the new theme");
         assert_eq!(ui.suite.own_themes().len(), 1, "colours: {with_colours}");
         assert_eq!(ui.settings.theme_layouts.get(&new), Some(&cards), "colours: {with_colours}");
+        assert_eq!(ui.settings.theme_layouts.get("artcraft"), Some(&modern), "colours: {with_colours}");
         assert!(!ui.theme_has_unsaved_changes() && !ui.theme_was_deleted_elsewhere(), "colours: {with_colours}");
     }
 }
@@ -292,7 +361,7 @@ fn a_built_in_themes_saved_layout_goes_only_with_a_copy_still_in_the_library() {
         draft(&mut ui, &shown);
         assert_eq!(ui.save_theme(&shown, true), Ok(()));
         if deleted {
-            ui.suite.refresh(&Wanted::of(&ui.settings));
+            ui.suite.refresh(&ui.wanted_theme());
             let Some(Ok(saved)) = ui.suite.notice().cloned() else { panic!("no answer to the save") };
             ui.suite.watch().request(craft_theme_store::Op::Delete(saved.id));
         }

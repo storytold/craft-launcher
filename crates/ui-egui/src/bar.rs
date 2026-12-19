@@ -189,7 +189,7 @@ pub fn update_all_button(ui: &mut Ui, updates: usize) -> egui::Response {
     // The button shows "Update all", so its accessible name starts with that caption.
     let name = fmt(tl!("Update all ({count})"), &[("count", &count)]);
     let size = vec2(104.0 + crate::widgets::JOINED_OVERLAP, h(ui));
-    crate::widgets::sized_button(ui, tl!("Update all"), &name, crate::widgets::Kind::Toolbar, size).on_hover_text(label)
+    crate::widgets::sized_button(ui, tl!("Update all"), &name, crate::widgets::Kind::ToolbarUpdate, size).on_hover_text(label)
 }
 
 /// The refresh control: a 36 px square in a hairline box. While `busy` it shows a spinner and
