@@ -87,12 +87,13 @@ pub(crate) fn dropdown<'a>(
     value: &mut String,
     choices: impl IntoIterator<Item = &'a str>,
 ) -> egui::Response {
-    ui.scope(|ui| {
+    let choices: Vec<&str> = choices.into_iter().collect();
+    let whole = dropdown_width(ui, choices.iter().copied().chain([placeholder, any]));
+    let width = whole.min(DROPDOWN_MAX_W).min(ui.available_width());
+    // The button is laid out in this much room and no more: the choice shown is cut to it.
+    ui.allocate_ui(vec2(width, h(ui)), |ui| {
         dropdown_style(ui);
         let shown = if value.is_empty() { placeholder } else { value.as_str() }.to_owned();
-        let choices: Vec<&str> = choices.into_iter().collect();
-        let whole = dropdown_width(ui, choices.iter().copied().chain([placeholder, any]));
-        let width = whole.min(DROPDOWN_MAX_W).min(ui.available_width());
         // A row is its text and the button padding, where the button has its text and the chevron.
         let row = whole - 36.0 + 2.0 * ui.spacing().button_padding.x;
         let list = row.min(DROPDOWN_LIST_MAX_W).min(ui.ctx().content_rect().width() - 32.0);
@@ -199,6 +200,10 @@ mod tests {
             let closed = dropdown(&mut group, "kind", "All categories", "All categories", &mut value, [long.as_str(), "Serif"]);
             assert!(row.contains_rect(closed.rect), "{:?} in {row:?}", closed.rect);
             assert!(closed.rect.width() > dropdown_width(&group, ["All categories"]), "still wider than its caption");
+            // With the long choice chosen it is no wider.
+            let mut group = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let chosen = dropdown(&mut group, "chosen", "All categories", "All categories", &mut long.clone(), [long.as_str(), "Serif"]);
+            assert!(row.contains_rect(chosen.rect) && chosen.rect.width() <= closed.rect.width(), "{:?}", chosen.rect);
         });
     }
 }
