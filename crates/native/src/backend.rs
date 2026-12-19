@@ -130,6 +130,9 @@ enum Admission {
 }
 
 struct Shared {
+    /// A test's own download line, so it doesn't share the process-wide one with the other tests.
+    #[cfg(test)]
+    downloads: Option<&'static crate::downloads::Downloads>,
     /// Immutable: Configure cannot turn the stable backend into a nightly installer.
     channel: artcraft_launcher_core::nightly::InstallChannel,
     host: HostDetection,
@@ -561,6 +564,8 @@ impl NativeBackend {
         }; // Nightly never reads/writes the ordinary release-body cache.
 
         let shared = Arc::new(Shared {
+            #[cfg(test)]
+            downloads: None,
             channel,
             host: HostDetection::System,
             #[cfg(test)]
@@ -1374,7 +1379,11 @@ impl NativeBackend {
         let place = (!uninstall && !launching && !moving).then(|| {
             #[cfg(test)]
             tests::note_job_preparation("download queue");
-            install::DOWNLOADS.join(app.id)
+            #[cfg(test)]
+            let queue = shared.downloads.unwrap_or(&install::DOWNLOADS);
+            #[cfg(not(test))]
+            let queue = &install::DOWNLOADS;
+            queue.join(app.id)
         });
         let spawn = self.spawn.clone();
         Some(Box::new(move || {
@@ -4773,6 +4782,7 @@ mod tests {
 
     pub(super) fn shared() -> Shared {
         Shared {
+            downloads: None,
             channel: artcraft_launcher_core::nightly::InstallChannel::Stable,
             host: HostDetection::Stub(Arc::new(|_| None)),
             nightly_detection_observer: Mutex::new(None),
@@ -6285,6 +6295,9 @@ prerelease = true
         };
         let dir = tempfile::tempdir().unwrap();
         let mut backend = backend(dir.path(), platform, None);
+        // Its own download line: the process-wide one is shared with every other test in this binary.
+        let line: &'static crate::downloads::Downloads = Box::leak(Box::default());
+        Arc::get_mut(&mut backend.shared).unwrap().downloads = Some(line);
         let ids: Vec<&str> = artcraft_launcher_core::SUITE.iter().filter(|app| app.runs_on(platform.os)).map(|app| app.id).take(3).collect();
         assert_eq!(ids.len(), 3);
         type Held = Vec<Box<dyn FnOnce() + Send>>;
@@ -6293,7 +6306,7 @@ prerelease = true
         backend.spawn = {
             let (held, seen) = (held.clone(), in_line_at_each_start.clone());
             Arc::new(move |work| {
-                seen.lock().unwrap().push(install::DOWNLOADS.waiting_apps());
+                seen.lock().unwrap().push(line.waiting_apps());
                 held.lock().unwrap().push(work);
             })
         };
@@ -6307,8 +6320,8 @@ prerelease = true
         }
         assert!(ids.iter().all(|id| backend.shared.jobs.lock().unwrap().contains_key(*id)), "and each one is reserved");
         drop(held.lock().unwrap().drain(..).collect::<Vec<_>>());
-        let waiting = install::DOWNLOADS.waiting_apps();
-        assert!(!ids.iter().any(|id| waiting.iter().any(|w| w == id)), "dropped, they leave the line: {waiting:?}");
+        let waiting = line.waiting_apps();
+        assert!(waiting.is_empty(), "dropped, they leave the line: {waiting:?}");
         assert!(!ids.iter().any(|id| backend.shared.jobs.lock().unwrap().contains_key(*id)), "and the jobs are free again");
     }
 
