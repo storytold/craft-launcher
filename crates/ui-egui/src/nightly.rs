@@ -1035,6 +1035,30 @@ impl LauncherUi {
             if ui.cursor().top() > notices_top {
                 ui.add_space(12.0);
             }
+            if visible.is_empty() && enabled && self.nightly.backend.is_some() {
+                let state = &self.nightly;
+                let failed = state.scheduling_error.is_some() || entries.iter().any(|e| matches!(e.latest, Some(LatestRelease::Failed(_))));
+                let message = if state.checking {
+                    tl!("Looking for developer builds…")
+                } else if !failed && state.catalog_has_fresh_entry(now) {
+                    tl!("No developer builds are available right now.")
+                } else if failed || state.attempted_at.is_some() {
+                    tl!("Couldn’t load developer builds. Check your connection and try again.")
+                } else {
+                    tl!("Check for updates to find developer builds.")
+                };
+                let retry = !state.checking
+                    && state.held_back_until.is_none_or(|at| now >= at)
+                    && state.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
+                crate::boxes::sunken(&tokens).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(message).wrap());
+                    if retry && crate::widgets::button(ui, tl!("Check again"), crate::widgets::Kind::Secondary, 0.0).clicked() {
+                        self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
+                    }
+                });
+                return;
+            }
             if self.settings.view == crate::settings::ViewMode::Table {
                 // The frame, heading row and dividers every table shares (`table.rs`), as on Apps.
                 use crate::table::{HEADER_H, SIDE};
@@ -3121,6 +3145,23 @@ mod polish_tests {
             );
         harness.run_steps(5);
         harness
+    }
+
+    #[test]
+    fn an_empty_nightly_page_explains_a_failed_check_and_can_retry() {
+        let sent: Commands = Rc::default();
+        let card = Card {
+            installed: None,
+            latest: Some(LatestRelease::Failed("offline".into())),
+            status: Some(NightlyStatus { attempted_at: Some(1000), ..Default::default() }),
+            ..current()
+        };
+        let mut harness = page(560.0, ThemeChoice::Dark, card, sent.clone());
+        harness.get_by_label("Couldn’t load developer builds. Check your connection and try again.");
+        sent.borrow_mut().clear();
+        harness.get_by_label("Check again").click();
+        harness.run_steps(4);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { force: true })));
     }
 
     #[test]
