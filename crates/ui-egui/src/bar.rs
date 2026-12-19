@@ -50,9 +50,16 @@ pub(crate) fn dropdown_style(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = h(ui);
 }
 
+/// What a combo box's button holds beside its caption: the padding on both sides, the chevron
+/// and the gap before it. Read from the spacing in use, which the density setting changes.
+fn dropdown_chrome(ui: &Ui) -> f32 {
+    let spacing = ui.spacing();
+    2.0 * spacing.button_padding.x + spacing.icon_spacing + spacing.icon_width
+}
+
 /// The width of a dropdown's button that shows any of `labels` whole: the longest one, laid out
-/// as the combo box lays out its caption (13 pt), and room for the chevron and the padding.
-/// Without it a combo box has egui's own 100 points and cuts a longer choice.
+/// as the combo box lays out its caption (13 pt), and room for the chevron and the padding
+/// ([`dropdown_chrome`]). Without it a combo box has egui's own 100 points and cuts a longer choice.
 pub(crate) fn dropdown_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
     let longest = labels
         .into_iter()
@@ -63,7 +70,7 @@ pub(crate) fn dropdown_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a s
                 .x
         })
         .fold(0.0, f32::max);
-    longest + 36.0
+    longest + dropdown_chrome(ui)
 }
 
 /// The widest a toolbar dropdown's button gets. A choice can be text from outside the launcher
@@ -95,7 +102,7 @@ pub(crate) fn dropdown<'a>(
         dropdown_style(ui);
         let shown = if value.is_empty() { placeholder } else { value.as_str() }.to_owned();
         // A row is its text and the button padding, where the button has its text and the chevron.
-        let row = whole - 36.0 + 2.0 * ui.spacing().button_padding.x;
+        let row = whole - dropdown_chrome(ui) + 2.0 * ui.spacing().button_padding.x;
         let list = row.min(DROPDOWN_LIST_MAX_W).min(ui.ctx().content_rect().width() - 32.0);
         egui::ComboBox::from_id_salt(salt)
             .selected_text(egui::RichText::new(shown).size(13.0))
@@ -183,6 +190,27 @@ mod tests {
             assert!(wide > 100.0 && wide > dropdown_width(ui, [short]), "{wide}");
             assert_eq!(wide, dropdown_width(ui, [long, short]));
             assert_eq!(dropdown_width(ui, [long]), wide, "the longest choice alone sets the width");
+        });
+    }
+
+    /// In the launcher's own spacing the button has room for its longest choice: it is no narrower
+    /// than egui draws that caption with no limit on its width, so the caption is not cut.
+    #[test]
+    fn a_dropdown_has_room_for_its_longest_choice_in_the_launchers_spacing() {
+        egui::__run_test_ui(|ui| {
+            ui.spacing_mut().button_padding.x = 12.0;
+            ui.spacing_mut().icon_spacing = 10.0;
+            let long = "Handwriting and display faces";
+            let unlimited = egui::ComboBox::from_id_salt("unlimited")
+                .selected_text(egui::RichText::new(long).size(13.0))
+                .width(0.0)
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .show_ui(ui, |_| {})
+                .response
+                .rect
+                .width();
+            let ours = dropdown_width(ui, [long]);
+            assert!(ours >= unlimited, "{ours} is narrower than the caption needs ({unlimited})");
         });
     }
 
