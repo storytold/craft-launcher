@@ -891,6 +891,9 @@ pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color3
 }
 
 pub fn human_bytes(n: u64) -> String {
+    if n < 1024 {
+        return format!("{n} B");
+    }
     const MB: f64 = 1024.0 * 1024.0;
     let n = n as f64;
     if n >= 1024.0 * MB {
@@ -898,7 +901,7 @@ pub fn human_bytes(n: u64) -> String {
     } else if n >= MB {
         format!("{:.0} MB", n / MB)
     } else {
-        format!("{:.0} KB", (n / 1024.0).max(1.0))
+        format!("{:.0} KB", n / 1024.0)
     }
 }
 
@@ -1339,6 +1342,14 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_cache_and_an_unpublished_size_are_different() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(512), "512 B");
+        assert_eq!(known_bytes(0), None);
+        assert_eq!(known_bytes(1024).as_deref(), Some("1 KB"));
+    }
 
     /// The release that ends a window move is never delivered on Linux and the BSDs (#1358), so
     /// both drags below are left unreleased on purpose: each must still start its own move.
