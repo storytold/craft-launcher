@@ -3409,11 +3409,19 @@ fn track_answer(
         if due {
             // A due or pressed check asks GitHub now, past the saved version list however recent.
             let answer = source.chosen_within(&query, track, 0);
-            return (Some(answer.latest), Origin::GitHub, Some(answer.source));
+            let used = live_source(&answer);
+            return (Some(answer.latest), Origin::GitHub, used);
         }
     }
     let answer = source.chosen(&query, track);
-    (Some(answer.latest), Origin::GitHub, Some(answer.source))
+    let used = live_source(&answer);
+    (Some(answer.latest), Origin::GitHub, used)
+}
+
+/// The service that answered a pinned or nightly lookup, if one did. A saved pinned version is never
+/// asked about again and a failed lookup reached nobody, so neither says how the whole check went.
+fn live_source(answer: &crate::source::Answer) -> Option<Source> {
+    (answer.source != Source::Cache).then_some(answer.source)
 }
 
 /// Who a GitHub request about `app` is for, when the GitHub budget runs short.
@@ -5286,12 +5294,30 @@ prerelease = true
         let shared = shared();
         let (latest, _, used) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, false, NOW);
         assert!(matches!(latest, Some(LatestRelease::Failed(_))), "a first due check asked GitHub: {latest:?}");
-        assert_eq!(used, Some(Source::GitHubApi));
+        assert_eq!(used, None, "a failed lookup is not an answer from GitHub");
         let (latest, _, _) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, false, NOW + 60);
         assert!(!matches!(latest, Some(LatestRelease::Failed(_))), "the recent list stands in within the three hours: {latest:?}");
         let (latest, _, used) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, true, NOW + 120);
         assert!(matches!(latest, Some(LatestRelease::Failed(_))), "a pressed check asked GitHub: {latest:?}");
-        assert_eq!(used, Some(Source::GitHubApi));
+        assert_eq!(used, None, "a failed lookup is not an answer from GitHub");
+    }
+
+    /// A pinned version saved earlier is never asked about again, so it must not turn a check the
+    /// feed answered into saved results (#575).
+    #[test]
+    fn a_saved_pinned_version_does_not_count_as_a_saved_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("releases.json");
+        let word = CraftApp::by_id("wordcraft").unwrap();
+        let list = vec![Release { tag: "v0.5.0".into(), version: version::parse("v0.5.0"), ..Default::default() }];
+        let cache = serde_json::json!({ "entries": {}, "versions": { word.repo: [crate::now() - 86_400, list] } });
+        std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
+        let http = Http::new().unwrap().with_budget(crate::github_budget::GitHubBudget::in_memory(0)).without_token();
+        let source = crate::source::GitHubSource::new(http, path);
+        let pin = VersionTrack::Pinned("v0.5.0".into());
+        let (latest, _, used) = track_answer(word, &pin, None, &source, &shared(), false, NOW);
+        assert!(matches!(latest, Some(LatestRelease::Found(_))), "{latest:?}");
+        assert_eq!(used, None);
     }
 
     /// A due Nightly check asks GitHub even if Choose version saved a list a moment ago, so that

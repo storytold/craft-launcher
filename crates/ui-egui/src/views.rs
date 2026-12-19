@@ -1259,9 +1259,13 @@ impl LauncherUi {
             // Nothing was reached: the cards show saved answers, whichever service they came from,
             // so the time is that of the last check that really got an answer.
             if self.last_source == Some(Source::Cache) {
-                match self.settings.last_fresh_check {
-                    Some(fresh) => fmt(tl!("Checked {ago} · showing saved results"), &[("ago", &ago_text(fresh, now))]),
-                    None => tl!("Showing saved results").to_string(),
+                // With no app answered there is nothing saved to show (a first launch offline).
+                let saved = self.sources_label().is_some();
+                match self.settings.last_fresh_check.map(|fresh| ago_text(fresh, now)) {
+                    Some(ago) if saved => fmt(tl!("Checked {ago} · showing saved results"), &[("ago", &ago)]),
+                    Some(ago) => fmt(tl!("Checked {ago}"), &[("ago", &ago)]),
+                    None if saved => tl!("Showing saved results").to_string(),
+                    None => tl!("Not checked yet").to_string(),
                 }
             } else {
                 let ago = ago_text(at, now);
