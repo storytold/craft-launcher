@@ -43,55 +43,10 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
     // never clamped here.
     const MIN: u16 = 12;
     const MAX: u16 = 120;
-    const THUMB_ASPECT: f32 = 0.55;
     const VALUE_WIDTH: f32 = 40.0;
     let label = ui.label(RichText::new(tl!("Size")).size(11.0).color(tokens.muted));
     let rail_width = (ui.available_width() - VALUE_WIDTH - ui.spacing().item_spacing.x).max(60.0);
-    // Keep the native slider's drag, keyboard and accessibility behavior. Draw its face below.
-    let response = ui
-        .scope(|ui| {
-            ui.spacing_mut().slider_width = rail_width;
-            ui.spacing_mut().interact_size.y = 18.0;
-            let visuals = ui.visuals_mut();
-            visuals.selection.bg_fill = egui::Color32::TRANSPARENT;
-            let states = &mut visuals.widgets;
-            for state in [&mut states.inactive, &mut states.hovered, &mut states.active, &mut states.open] {
-                state.bg_fill = egui::Color32::TRANSPARENT;
-                state.fg_stroke = egui::Stroke::NONE;
-            }
-            ui.add(
-                egui::Slider::new(size, MIN..=MAX)
-                    .step_by(1.0)
-                    .show_value(false)
-                    .trailing_fill(false)
-                    .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: THUMB_ASPECT }),
-            )
-            .labelled_by(label.id)
-        })
-        .inner;
-
-    // The native slider insets each endpoint by half the handle width.
-    let thumb_y = response.rect.height() / 2.5;
-    let thumb_x = thumb_y * THUMB_ASPECT;
-    let left = response.rect.left() + thumb_x;
-    let right = response.rect.right() - thumb_x;
-    let y = response.rect.center().y;
-    let ratio = f32::from(size.saturating_sub(MIN)) / f32::from(MAX - MIN);
-    let x = egui::lerp(left..=right, ratio.clamp(0.0, 1.0));
-    let painter = ui.painter();
-    let track = egui::Rect::from_min_max(egui::pos2(left, y - 1.0), egui::pos2(right, y + 1.0));
-    painter.rect_filled(track, 0.0, tokens.line_strong);
-    painter.rect_filled(track.with_max_x(x), 0.0, tokens.accent);
-    let thumb = egui::Rect::from_center_size(egui::pos2(x, y), 2.0 * egui::vec2(thumb_x, thumb_y));
-    painter.rect_filled(thumb, 0.0, if tokens.dark { tokens.ink } else { tokens.surface });
-    if !tokens.dark {
-        // The white thumb and preview bar share the same fill in light mode.
-        painter.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.muted), egui::StrokeKind::Inside);
-    }
-    if response.has_focus() {
-        painter.rect_stroke(response.rect.expand(1.0), 0.0, egui::Stroke::new(1.0, tokens.focus), egui::StrokeKind::Inside);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::slider::slider(ui, size, MIN..=MAX, 1.0, rail_width, label.id);
     ui.add_sized(
         [VALUE_WIDTH, 18.0],
         egui::Label::new(

@@ -382,6 +382,11 @@ impl LauncherUi {
     /// Launcher downgrades are manual. Only offer the published release selected above.
     pub(crate) fn launcher_version_notes(&self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
+        if !matches!(self.settings.launcher_version, VersionTrack::Pinned(_) | VersionTrack::Nightly) {
+            return;
+        }
+        // The gap under the card above only comes with a note, so a page without one ends at the card.
+        ui.add_space(crate::density::block_gap(ui));
         if let VersionTrack::Pinned(tag) = &self.settings.launcher_version {
             if let Some(release) =
                 self.version_lists.get(LAUNCHER_ID).and_then(|r| r.as_ref().ok()).and_then(|releases| releases.iter().find(|r| &r.tag == tag))

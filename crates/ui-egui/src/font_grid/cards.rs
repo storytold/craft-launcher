@@ -116,7 +116,7 @@ impl FontGrid {
                 }
             }
         }
-        ui.add_space(24.0);
+        crate::sheet::end_space(ui, 24.0);
     }
 }
 
