@@ -123,6 +123,9 @@ fn match_suite_shows_as_modern_until_the_themecraft_sync_flag_is_on() {
     ui.pick_theme(ThemePick::built_in(ThemeSource::ArtCraft));
     settle(&mut ui);
     assert_eq!(ui.settings.theme_source, ThemeSource::ArtCraft, "Modern, chosen, is the setting");
+    // My theme with no theme chosen is Match suite: Modern's colours without the flag.
+    ui.settings.theme_source = ThemeSource::Mine;
+    assert_eq!((ui.theme_pick(), ui.wanted_theme().source), (ThemePick::built_in(ThemeSource::ArtCraft), ThemeSource::ArtCraft));
     // The launcher's own themes show as themselves with or without the flag.
     for source in [ThemeSource::ArtCraft, ThemeSource::Legacy, ThemeSource::Mine] {
         assert_eq!((source.shown(false), source.shown(true)), (source, source));

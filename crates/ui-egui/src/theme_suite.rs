@@ -60,6 +60,14 @@ impl ThemeSource {
         if self == Self::Suite && !follows_suite { Self::ArtCraft } else { self }
     }
 
+    /// [`Self::shown`] for the setting as it is kept. My theme with no theme chosen (`has_own`)
+    /// is Match suite first: there is no theme of the person's own to draw, so the colours, the
+    /// layout and the choice marked on the Theme page all follow the one rule.
+    pub fn shown_for(self, has_own: bool, follows_suite: bool) -> Self {
+        let source = if self == Self::Mine && !has_own { Self::Suite } else { self };
+        source.shown(follows_suite)
+    }
+
     /// The name in the Theme picker. ArtCraft shows as Modern and Legacy as Classic, the names of
     /// the card styles they bring; the identifiers stay, as saved settings hold them.
     pub fn label(self) -> &'static str {
@@ -195,9 +203,10 @@ impl Wanted {
     /// Match suite, the default, draws as the launcher's own Modern theme. The setting itself is
     /// left as it is, so Match suite is back the day the flag is on.
     pub fn of(settings: &crate::settings::Settings, follows_suite: bool) -> Self {
+        let own = settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
         Self {
-            source: settings.theme_source.shown(follows_suite),
-            own: settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok()),
+            source: settings.theme_source.shown_for(own.is_some(), follows_suite),
+            own,
             compact: settings.compact_density,
             text_percent: settings.text_scale_pct.unwrap_or(100),
         }

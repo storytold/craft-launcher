@@ -122,11 +122,10 @@ impl Settings {
     /// The key of the theme that is showing. `follows_suite`: the ThemeCraft sync flag. Without
     /// it Match suite shows and draws as Modern (`ThemeSource::shown`), so it has Modern's
     /// layout too: one name on the Theme page is one layout. Match suite's own entry is left
-    /// as it is, for the day the flag is on. My theme with no theme chosen shows as Match suite
-    /// (`LauncherUi::kept_theme_pick`), so it follows the same rule.
+    /// as it is, for the day the flag is on. My theme with no theme chosen follows the same
+    /// rule (`ThemeSource::shown_for`).
     fn layout_key(&self, follows_suite: bool) -> String {
-        let source = if self.theme_source == ThemeSource::Mine && self.own_theme.is_none() { ThemeSource::Suite } else { self.theme_source };
-        key_of(source.shown(follows_suite), self.own_theme.as_deref())
+        key_of(self.theme_source.shown_for(self.own_theme.is_some(), follows_suite), self.own_theme.as_deref())
     }
 
     /// The saved group of the theme `own` (a library id) or the built-in `source`, showing or
