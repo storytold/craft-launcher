@@ -678,7 +678,14 @@ fn destination(
     if let Some(inst) = existing {
         let exe = Path::new(&inst.location);
         return Ok(match kind {
-            PackageKind::AppImage => previous.filter(|r| r.kind == kind).and_then(|r| r.path.parent()).map(Path::to_path_buf),
+            PackageKind::AppImage => {
+                let recorded = previous.filter(|r| r.kind == kind);
+                // The file was moved since it was recorded: it is replaced where it is now.
+                match recorded {
+                    Some(r) if r.path != exe && inst.source == InstallSource::AppImage => exe.parent().map(Path::to_path_buf),
+                    _ => recorded.and_then(|r| r.path.parent()).map(Path::to_path_buf),
+                }
+            }
             PackageKind::Msi => exe.parent().filter(|_| exe.is_absolute()).map(Path::to_path_buf),
             _ => None,
         });
@@ -1223,8 +1230,9 @@ fn remove_appimage(app: &CraftApp, path: &Path, record: Option<&Record>) -> Resu
     }
     // AppImages found elsewhere (Gear Lever's ~/AppImages, ~/.local/bin) are the user's own:
     // remove only the launcher's folder or a copy the launcher recorded installing.
-    let ours =
-        path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir)) || record.is_some_and(|r| r.path == path);
+    // A recorded copy the person moved since (its old place is empty) is still the launcher's.
+    let ours = path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir))
+        || record.is_some_and(|r| r.path == path || (r.kind == PackageKind::AppImage && !r.path.exists() && r.path.file_name() == path.file_name()));
     if !ours {
         return Err(format!("{} wasn't installed by the launcher. Remove it the way it was added.", path.display()));
     }
@@ -3653,6 +3661,42 @@ mod tests {
             locations.per_app.insert(app.id.into(), dir.path().display().to_string());
             assert_eq!(destination(app, PackageKind::Dmg, None, None, &locations).unwrap(), Some(dir.path().into()));
         }
+    }
+
+    #[test]
+    fn an_appimage_moved_since_it_was_recorded_is_replaced_where_it_is_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let rec = record("0.5.0", PackageKind::AppImage, dir.path().join("old").join("p.AppImage"), vec![], false);
+        let moved = dir.path().join("moved");
+        let found = Installed {
+            version: None,
+            source: InstallSource::AppImage,
+            location: moved.join("p.AppImage").display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let locations = InstallLocations::default();
+        assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), Some(moved));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_recorded_appimage_the_person_moved_can_be_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let rec = record("0.5.0", PackageKind::AppImage, dir.path().join("gone").join("p.AppImage"), vec![], false);
+        let moved = dir.path().join("moved.d");
+        std::fs::create_dir(&moved).unwrap();
+        let file = moved.join("p.AppImage");
+        std::fs::write(&file, b"").unwrap();
+        remove_appimage(app, &file, Some(&rec)).unwrap();
+        assert!(!file.exists());
+        std::fs::write(&file, b"").unwrap();
+        assert!(remove_appimage(app, &file, None).is_err());
+        assert!(file.exists());
     }
 
     #[test]

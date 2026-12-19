@@ -165,6 +165,8 @@ struct Shared {
     counting: AtomicBool,
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
+    /// The install folders changed during a detection pass: it runs once more with the new ones.
+    detect_again: AtomicBool,
     last_check: Mutex<Option<i64>>,
     /// When a forced check last asked GitHub (Unix seconds), for [`FORCED_REUSE`].
     last_forced: Mutex<Option<i64>>,
@@ -589,6 +591,7 @@ impl NativeBackend {
             checking: AtomicBool::new(false),
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
+            detect_again: AtomicBool::new(false),
             launcher_release: Mutex::new(None),
             self_install: OnceLock::new(),
             self_updating: OnceLock::new(),
@@ -819,37 +822,43 @@ impl NativeBackend {
         let platform = self.platform;
         std::thread::spawn(move || {
             let busy = busy;
-            // Leftovers from interrupted installs or older versions of the launcher. A paused
-            // download stays a month; a finished one kept after a failed install, a week.
-            // Not while the folder is being moved or cleared: a file removed here could be one
-            // the move is copying. It runs again at the next detection.
-            if let Ok(_cache) = crate::cache_gate::enter(&paths) {
-                http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
-            }
-            // Each app's revision is read before anything else is: the snapshot and the records
-            // are then no older than it, so a job that changes an app after this is always seen.
-            let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(|app| (app, shared.job_revision(app.id)))
-                .collect();
-            let locations = shared.options.lock().unwrap_or_else(PoisonError::into_inner).install_locations.clone();
-            let snapshot = shared.host.snapshot(&locations);
-            let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            for (app, revision) in apps {
-                let found = shared.host.detect(app, &manifest, &snapshot);
-                // Asked while the report is held, so no job's report can come between the
-                // question and this answer: one that ends later reports after it.
-                publish_unless(app, found, &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
-            }
-            // Downloads paused (or cut off by quitting) in an earlier run.
-            for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial(app, &shared, &paths, platform);
-            }
-            // Local MCP state: which installed apps can be exposed + the unified bridge.
-            {
-                let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.emit(mcp_state(&shared));
+            loop {
+                shared.detect_again.store(false, Ordering::SeqCst);
+                // Leftovers from interrupted installs or older versions of the launcher. A paused
+                // download stays a month; a finished one kept after a failed install, a week.
+                // Not while the folder is being moved or cleared: a file removed here could be one
+                // the move is copying. It runs again at the next detection.
+                if let Ok(_cache) = crate::cache_gate::enter(&paths) {
+                    http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+                }
+                // Each app's revision is read before anything else is: the snapshot and the records
+                // are then no older than it, so a job that changes an app after this is always seen.
+                let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+                    .iter()
+                    .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
+                    .map(|app| (app, shared.job_revision(app.id)))
+                    .collect();
+                let locations = shared.options.lock().unwrap_or_else(PoisonError::into_inner).install_locations.clone();
+                let snapshot = shared.host.snapshot(&locations);
+                let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                for (app, revision) in apps {
+                    let found = shared.host.detect(app, &manifest, &snapshot);
+                    // Asked while the report is held, so no job's report can come between the
+                    // question and this answer: one that ends later reports after it.
+                    publish_unless(app, found, &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                }
+                // Downloads paused (or cut off by quitting) in an earlier run.
+                for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
+                    report_partial(app, &shared, &paths, platform);
+                }
+                // Local MCP state: which installed apps can be exposed + the unified bridge.
+                {
+                    let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+                    shared.emit(mcp_state(&shared));
+                }
+                if !shared.detect_again.load(Ordering::SeqCst) {
+                    break;
+                }
             }
             drop(busy);
         });
@@ -4157,8 +4166,9 @@ impl Backend for NativeBackend {
                         .collect();
                     options.install_locations = Default::default(); // No stable/custom destination may leak into this context.
                 }
-                let changed_pre = {
+                let (changed_pre, folders_changed) = {
                     let mut o = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+                    let folders_changed = o.install_locations != options.install_locations;
                     let changed = o.prereleases != options.prereleases
                         || o.versions != options.versions
                         || o.launcher_version != options.launcher_version
@@ -4175,8 +4185,14 @@ impl Backend for NativeBackend {
                     for cached in self.shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).values_mut() {
                         cached.invalidate();
                     }
-                    changed
+                    (changed, folders_changed)
                 };
+                // An AppImage in a newly chosen folder is found by the next detection, which also
+                // runs when the folders arrive after the startup pass (see `detect_again`).
+                if folders_changed {
+                    self.shared.detect_again.store(true, Ordering::SeqCst);
+                    self.detect_all();
+                }
                 // Every Configure, not only on a change: the first one carries the choices saved
                 // before the shared file existed, and the file may have been deleted since.
                 if let Some(path) = &self.pins {
@@ -4805,6 +4821,7 @@ mod tests {
             checking: AtomicBool::new(false),
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
+            detect_again: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
