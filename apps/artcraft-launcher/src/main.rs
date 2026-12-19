@@ -182,7 +182,7 @@ fn main() -> ExitCode {
     if hidden && !window_can_hide_here(|name| std::env::var_os(name)) {
         let settings = saved_settings(settings_path.as_deref());
         launcher.start(settings, &waker);
-        window = launcher.tray.is_none();
+        window = !launcher.wait_for_tray_check();
     }
     // A renderer that can't start on the first-choice backend is tried again on the next one
     // (`StartupBackends`), so a graphics driver that fails the UI pipeline doesn't end the
@@ -767,6 +767,8 @@ enum Request {
     Toggle,
     Show,
     Quit,
+    /// The tray host went away: a window put away in the tray has no way back, so show it.
+    TrayLost,
 }
 
 /// What the launcher does next while it has no window.
@@ -1055,7 +1057,28 @@ impl Launcher {
             Ok(t) => self.tray = Some(t),
             Err(e) => log::warn!("no tray icon: {e}"),
         }
-        self.host.tray = self.tray.is_some();
+        self.host.tray = self.has_tray();
+    }
+
+    /// Whether a tray icon exists and has a live host to show it.
+    fn has_tray(&self) -> bool {
+        self.tray.as_ref().is_some_and(tray::Tray::is_available)
+    }
+
+    /// Records whether the tray can be relied on now and returns it. A decision to go out of
+    /// sight uses this value, so the next tick that finds the tray gone asks for the window back.
+    fn rely_on_tray(&mut self) -> bool {
+        self.host.tray = self.has_tray();
+        self.host.tray
+    }
+
+    /// Waits briefly for the background Linux/BSD StatusNotifier host check before a `--hidden`
+    /// start decides whether to open a window, and returns whether the tray can be relied on.
+    fn wait_for_tray_check(&mut self) -> bool {
+        if let Some(tray) = &self.tray {
+            tray.wait_for_host_check();
+        }
+        self.rely_on_tray()
     }
 
     fn restore_saved_settings(&mut self, mut settings: Settings) {
@@ -1127,6 +1150,11 @@ impl Launcher {
                     requests.push(Request::Quit);
                 }
             }
+        }
+        let had_tray = self.host.tray;
+        self.host.tray = self.has_tray();
+        if had_tray && !self.host.tray {
+            requests.push(Request::TrayLost);
         }
         if let Some(t) = self.tray.as_mut() {
             t.set_updates(self.ui.update_count());
@@ -1219,7 +1247,7 @@ impl<'a> Shell<'a> {
     fn new(cc: &eframe::CreationContext<'_>, launcher: &'a mut Launcher, hidden: bool) -> Self {
         let window_hides = window_can_hide(cc.display_handle().ok().map(|d| d.as_raw()));
         // Started hidden at login but there's no tray to come back from: show the window.
-        let visible = !hidden || launcher.tray.is_none();
+        let visible = !hidden || !launcher.wait_for_tray_check();
         #[cfg(target_os = "macos")]
         spaces::set_dock_visibility(
             visible,
@@ -1364,6 +1392,8 @@ impl eframe::App for Shell<'_> {
             match request {
                 Request::Toggle if self.visible => self.put_away(ctx),
                 Request::Toggle | Request::Show => self.show(ctx),
+                Request::TrayLost if !self.visible => self.show(ctx),
+                Request::TrayLost => {}
                 Request::Quit => self.quit(ctx),
             }
         }
@@ -1371,7 +1401,7 @@ impl eframe::App for Shell<'_> {
         // the window manager's button or the header's own (no decorations), which asks to close
         // with `ViewportCommand::Close` and arrives here the same way.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && !self.launcher.closed_to_tray {
-            match on_close(self.launcher.tray.is_some(), self.launcher.ui.settings.close_to_tray, self.window_hides) {
+            match on_close(self.launcher.rely_on_tray(), self.launcher.ui.settings.close_to_tray, self.window_hides) {
                 OnClose::Hide => {
                     self.launcher.ui.hidden_to_tray(&mut self.launcher.host);
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1621,6 +1651,17 @@ mod tests {
         assert_eq!(tray_step(&[Request::Quit]), TrayStep::Quit);
         assert_eq!(tray_step(&[Request::Show, Request::Quit]), TrayStep::Quit);
         assert_eq!(tray_step(&[Request::Quit, Request::Toggle]), TrayStep::Quit);
+    }
+
+    #[test]
+    fn losing_the_tray_host_opens_the_window() {
+        let (mut launcher, _show, _) = launcher();
+        // The tray was there when the window was put away; now its host is gone.
+        launcher.host.tray = true;
+        assert_eq!(tray_step(&launcher.tick_in_tray()), TrayStep::OpenWindow);
+        assert!(!launcher.host.tray);
+        // Only the change asks for the window, not every tick without a tray.
+        assert_eq!(tray_step(&launcher.tick_in_tray()), TrayStep::Stay);
     }
 
     #[test]
