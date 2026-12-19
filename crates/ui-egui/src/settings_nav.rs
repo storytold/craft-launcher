@@ -52,6 +52,8 @@ const TEXT_INSET: f32 = 18.0;
 const PAGE_INDENT: f32 = 14.0;
 /// How far the guide, and the open page's stretch of it, stop short of the rows around them.
 const GUIDE_INSET: f32 = 6.0;
+/// The radius of the dot on a page's row while it has changes that are not saved.
+const UNSAVED_DOT: f32 = 3.0;
 
 /// Whether the theme rounds the menu's buttons, so they cannot share their edges.
 fn rounded(t: &Tokens) -> bool {
@@ -205,7 +207,21 @@ impl LauncherUi {
                 size
             };
             let open = self.settings_page == page;
-            let response = page_row(ui, page, size, open, !fit, !apart);
+            let mut response = page_row(ui, page, size, open, !fit, !apart);
+            // Changes wait on Customize: a dot says so from any page of the category, and where
+            // the save bar is.
+            if page == SubPage::Customize && self.theme_has_unsaved_changes() {
+                let t = Tokens::get(ui.ctx());
+                let at = if fit {
+                    response.rect.right_top() + vec2(-UNSAVED_DOT - 3.0, UNSAVED_DOT + 4.0)
+                } else {
+                    response.rect.right_center() - vec2(16.0, 0.0)
+                };
+                ui.painter().circle_filled(at, UNSAVED_DOT, t.accent);
+                let says = tl!("Unsaved changes");
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(says));
+                response = response.on_hover_text(says);
+            }
             if response.clicked() {
                 self.settings_page = page;
             }

@@ -8898,6 +8898,19 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
+/// In a window too short for the Live preview and the save bar together, the bar keeps its
+/// place under the column, in view, and the preview scrolls above it.
+#[test]
+fn the_save_bar_stays_in_view_in_a_short_window() {
+    let mut h = theme_builder();
+    h.set_size(egui::vec2(1280.0, 700.0));
+    h.run_steps(4);
+    flip_switch(&mut h, "Compact cards");
+    h.run_steps(8);
+    let discard = h.get_by_role_and_label(egui::accesskit::Role::Button, "Discard").rect();
+    assert!(discard.top() > 0.0 && discard.bottom() < 700.0, "the save bar is out of the window: {discard:?}");
+}
+
 /// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
 /// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
 /// theme back. The save bar is there only while there is a draft, and on a built-in theme it has
@@ -8913,6 +8926,9 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
     let (before, source) = (accent(&h), h.state().as_ref().unwrap().settings.theme_source);
     assert_eq!(save_bar_buttons(&h), [""; 0], "no save bar before an edit");
+    // The side menu's Customize row says when changes wait there.
+    let waiting = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::Button, "Customize").accesskit_node().description();
+    assert_eq!(waiting(&h), None);
     assert!(h.query_by_label("No changes").is_none() && h.query_by_label("Unsaved changes").is_none());
     h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
     h.run_steps(4);
@@ -8925,6 +8941,11 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     h.get_by_label("Unsaved changes");
     assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "a built-in theme is never saved over");
     assert!(!off(&h, "Save as new") && !off(&h, "Discard"), "an edit can be saved as a new theme, or dropped");
+    // The bar is in the column beside the page, under the preview, so it does not scroll away.
+    let (discard, preview) = (h.get_by_role_and_label(Role::Button, "Discard").rect(), h.get_by_label("Live preview").rect());
+    let field = h.get_by_role_and_label(Role::TextInput, "Accent").rect();
+    assert_eq!(waiting(&h).as_deref(), Some("Unsaved changes"), "the menu does not say that changes wait on Customize");
+    assert!(discard.left() > field.right() && discard.top() > preview.bottom(), "the save bar is not under the Live preview: {discard:?}");
     assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
     // The first edit adds the Name row above the colours; the field keeps the keyboard.
     let first = accent(&h);
@@ -8944,6 +8965,12 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
         h.run_steps(2);
     }
     assert!(h.query_all_by_label("Moss green").next().is_some(), "the theme did not take the name as typed");
+    // Even in a short window a long draft name must leave the pinned actions reachable.
+    h.get_by_role_and_label(Role::TextInput, "Name").type_text(&" evergreen".repeat(20));
+    h.set_size(egui::vec2(1280.0, 700.0));
+    h.run_steps(8);
+    let save = h.get_by_role_and_label(Role::Button, "Save as new").rect();
+    assert!(save.top() > 0.0 && save.bottom() < 700.0, "a long name pushed Save out of reach: {save:?}");
     h.get_by_role_and_label(Role::Button, "Discard").scroll_to_me();
     h.run_steps(4);
     h.get_by_role_and_label(Role::Button, "Discard").click();
@@ -8951,6 +8978,7 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     assert_eq!(accent(&h), before, "Discard shows the theme as it was");
     assert!(h.query_by_label("Unsaved changes").is_none());
     assert_eq!(save_bar_buttons(&h), [""; 0], "the bar goes with the draft");
+    assert_eq!(waiting(&h), None, "the menu's mark goes with the draft");
 }
 
 /// Every Settings page has the same shell, so the side menu stays where it is from page to page,

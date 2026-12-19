@@ -3,7 +3,7 @@
 //! - Themes, the gallery: the theme tiles in their groups (`settings_theme_tiles`), and under the
 //!   tiles the chosen theme's row of actions (`settings_theme_library`).
 //! - Customize: Colors and shape (the ThemeCraft lite editor, `settings_theme_editor`), Cards,
-//!   Spacing and Logo (here), and the save bar (`settings_theme_save`).
+//!   Spacing and Logo (here), and under the Live preview the save bar (`settings_theme_save`).
 //!
 //! Invariants: every control on Customize changes the builder's draft only (`theme_builder`): the
 //! window and the preview follow each click, and nothing is saved before the save bar's Save or
@@ -121,7 +121,8 @@ impl LauncherUi {
         self.theme_ask(ui, shown.as_ref());
     }
 
-    /// Appearance > Customize: the builder's sections in order, then its save bar.
+    /// Appearance > Customize: the builder's sections in order. Its save bar is under the Live
+    /// preview (`settings_context_cards`).
     pub(crate) fn settings_appearance_customize(&mut self, ui: &mut Ui) {
         // The theme the editor and the saves work on, as it is before this frame's edits.
         let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
@@ -133,7 +134,6 @@ impl LauncherUi {
         self.theme_spacing(ui);
         section_heading(ui, tl!("Logo"), tl!("The ArtCraft logo in the header."));
         self.theme_logo(ui);
-        self.theme_save_bar(ui, shown.as_ref());
     }
 
     /// The theme's cards: their style, their height, their gap, the colour under the pointer and Compact cards.

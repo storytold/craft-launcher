@@ -211,18 +211,28 @@ pub(crate) fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
 }
 
-/// The card in the context column beside a Settings page, under its title. It is the column's
-/// only card, so nothing follows it: a gap after it made the column scroll with nothing more to show.
+/// A card in the context column beside a Settings page, under its title. No gap follows it: after
+/// the column's last card, one made the column scroll with nothing more to show.
 pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
+    let title = egui::Label::new(widgets::heading(title, scaled(ui, 15.0), Tokens::get(ui.ctx()).ink));
+    context_card_under(ui, title, height, body);
+}
+
+/// [`context_card`], for a caller that marks the card: where it is, and a place over its fill
+/// and under its title and body, to paint into.
+pub(crate) fn context_card_under(ui: &mut Ui, title: egui::Label, height: f32, body: impl FnOnce(&mut Ui)) -> (egui::Rect, egui::layers::ShapeIdx) {
     let t = Tokens::get(ui.ctx());
     let card = crate::boxes::context(&t).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
+        let under = ui.painter().add(egui::Shape::Noop);
         ui.set_min_height((height - 38.0).max(0.0));
         ui.set_width(ui.available_width());
-        ui.label(widgets::heading(title, crate::settings_dialog::scaled(ui, 15.0), t.ink));
+        ui.add(title);
         ui.add_space(10.0);
         body(ui);
+        under
     });
     crate::boxes::bevel(ui, card.response.rect);
+    (card.response.rect, card.inner)
 }
 
 impl LauncherUi {
@@ -268,7 +278,17 @@ impl LauncherUi {
         }
     }
 
-    fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+    /// Customize's save bar, for the theme as this frame's edits left it. Nothing on another page.
+    fn settings_save_bar(&mut self, ui: &mut Ui) {
+        if self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize {
+            let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
+            self.theme_save_bar(ui, shown.as_ref());
+        }
+    }
+
+    /// The cards beside a Settings page. `save_bar` puts Customize's save bar under them, where
+    /// the cards follow the page in one column; beside the page the bar is pinned under them.
+    fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host, save_bar: bool) {
         use Category::*;
         if self.settings_category == Appearance {
             // App icons has its own note first, then the same live preview as Theme and Layout:
@@ -278,6 +298,9 @@ impl LauncherUi {
                 ui.add_space(crate::density::block_gap(ui));
             }
             self.settings_appearance_cards(ui);
+            if save_bar {
+                self.settings_save_bar(ui);
+            }
             return;
         }
         if self.settings_category == Agents {
@@ -402,19 +425,41 @@ impl LauncherUi {
                         self.settings_category_body(ui, host);
                         if aside.is_none() {
                             ui.add_space(section_gap(ui));
-                            self.settings_context_cards(ui, host);
+                            self.settings_context_cards(ui, host, true);
                         }
                     });
                 });
                 if let Some(aside) = aside {
                     ui.vertical(|ui| {
                         ui.set_width(aside);
-                        sheet::fitted_scroll(ui, ("settings-context", self.settings_category as u8), height, BOTTOM_MARGIN, |ui| {
+                        // Customize's save bar is under the column and out of its scroll, so a
+                        // short window cannot put it out of sight. The column gives it the room
+                        // it took the frame before.
+                        let bar = egui::Id::unique("settings-context-save-bar");
+                        let pinned = self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize;
+                        let taken = if pinned { ui.data(|d| d.get_temp::<f32>(bar)).unwrap_or(0.0) } else { 0.0 };
+                        let room = (height - taken).max(80.0);
+                        sheet::fitted_scroll(ui, ("settings-context", self.settings_category as u8), room, BOTTOM_MARGIN, |ui| {
                             *ui.visuals_mut() = page.clone();
                             ui.set_width(sheet::scrolled_width(ui, aside));
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            self.settings_context_cards(ui, host);
+                            self.settings_context_cards(ui, host, false);
                         });
+                        if pinned {
+                            let top = ui.cursor().top();
+                            ui.scope(|ui| {
+                                *ui.visuals_mut() = page.clone();
+                                ui.set_width(sheet::scrolled_width(ui, aside));
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                self.settings_save_bar(ui);
+                            });
+                            let took = ui.cursor().top() - top;
+                            let took = if took > 0.0 { took + ui.spacing().item_spacing.y } else { 0.0 };
+                            ui.data_mut(|d| d.insert_temp(bar, took));
+                            if (took - taken).abs() > 0.5 {
+                                ui.ctx().request_discard("the theme save bar changed height");
+                            }
+                        }
                     });
                 }
             });
@@ -453,7 +498,7 @@ impl LauncherUi {
                     .data_mut(|d| d.insert_temp(egui::Id::unique(crate::settings_general::PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top()));
                 self.settings_category_body(ui, host);
                 ui.add_space(section_gap(ui));
-                self.settings_context_cards(ui, host);
+                self.settings_context_cards(ui, host, true);
             });
         }
         ui.set_min_height(height);

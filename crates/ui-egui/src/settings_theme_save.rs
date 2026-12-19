@@ -1,10 +1,13 @@
 //! Settings > Appearance > Theme: the builder's one save bar, and the question it asks when
 //! another theme is chosen with changes unsaved.
 //!
-//! The bar is a card under the builder's sections, drawn only while it has something to say or
-//! do (Jeremy, 18/12/2026: idle, it repeated the Themes gallery). With unsaved changes it shows the
-//! theme's name, "Unsaved changes", then Discard and Save as new, and Save too on a theme of the
-//! person's own. Restore defaults is there, alone if nothing is unsaved, only while a built-in
+//! The bar is a card under the Live preview, beside the builder's sections and not under them, so
+//! it stays in reach while the page scrolls (Jeremy, 18/12/2026). Beside the page it is pinned
+//! under the column's scroll (`settings_categories`), so a short window does not hide it either. It is drawn only while it has
+//! something to say or do (Jeremy, 18/12/2026: idle, it repeated the Themes gallery). With unsaved
+//! changes it shows the theme's name, "Unsaved changes", then Discard and Save as new, and Save
+//! too on a theme of the person's own. While there are changes to save, the card is marked in
+//! the accent and Customize has a dot in the side menu (`settings_nav`), so the bar is found. Restore defaults is there, alone if nothing is unsaved, only while a built-in
 //! theme shows a layout an older launcher saved for it. After a save the bar stays as one line
 //! that says how it went, with no buttons.
 //!
@@ -22,8 +25,7 @@ use craft_theme::ThemeDef;
 use egui::{RichText, Ui};
 
 use crate::app::LauncherUi;
-use crate::settings_dialog::{NAME_HELP_GAP, ROW_PAD, note, scaled, section_gap};
-use crate::settings_general::rows_card;
+use crate::settings_dialog::{NAME_HELP_GAP, context_card_under, note, scaled};
 use crate::theme::{self, Tokens};
 use crate::theme_builder::Answer;
 use crate::theme_suite::{Saved, Scope, ThemeSource};
@@ -31,6 +33,8 @@ use crate::widgets::{self, Kind};
 
 /// The question's width, where the window has the room.
 const ASK_W: f32 = 460.0;
+/// How long the bar takes to arrive with the first change.
+const ARRIVE_SECS: f32 = 0.3;
 
 /// What a click in the bar asked for.
 #[derive(Clone, Copy)]
@@ -57,9 +61,6 @@ impl LauncherUi {
     /// make a new theme from.
     pub(crate) fn theme_save_bar(&mut self, ui: &mut Ui, shown: Option<&ThemeDef>) {
         let t = Tokens::get(ui.ctx());
-        let unsaved = self.theme_has_unsaved_changes();
-        let saving = self.suite.is_saving();
-        let built_in = self.theme_pick().source != ThemeSource::Mine;
         let name = self.theme_name_shown();
         let error = ui.data(|d| d.get_temp::<String>(crate::settings_theme_editor::error_id()));
         let notice = match self.suite.notice() {
@@ -72,73 +73,31 @@ impl LauncherUi {
             Some(Err(error)) => Some((error.clone(), t.bad)),
             None => None,
         };
-        let restorable = self.theme_can_restore();
-        let draft = unsaved || saving;
-        if !draft && !restorable && error.is_none() && notice.is_none() {
+        let said: Vec<_> = error.map(|error| (error, t.bad)).into_iter().chain(notice).collect();
+        let draft = self.theme_has_unsaved_changes() || self.suite.is_saving();
+        // The card arrives once, with the first change: 0 to 1. At once where motion is reduced.
+        let time = if ui.style().animation_time > 0.0 { ARRIVE_SECS } else { 0.0 };
+        let arrived = ui.ctx().animate_bool_with_time(egui::Id::unique("theme-save-bar-arrive"), draft, time);
+        if !draft && !self.theme_can_restore() && said.is_empty() {
             return;
         }
-        // The gap comes with the bar: left under the last section alone, it made the page scroll
-        // by its own height.
-        ui.add_space(section_gap(ui));
-        // Save is drawn only where it can write. It stays, off, while a save is in flight, so the
-        // row does not jump.
-        let save = !built_in && (self.theme_can_save() || saving);
+        // The gap comes with the bar: left under the preview alone, it made the column scroll by
+        // its own height.
+        ui.add_space(crate::density::block_gap(ui));
         let mut act = None;
-        rows_card(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
-            ui.add_space(ROW_PAD);
-            // Announced as it changes: the keyboard is on the control that changed it.
-            let live = |ui: &Ui, said: &egui::Response| {
-                ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&name);
-                if draft {
-                    let state = if saving { tl!("Saving…") } else { tl!("Unsaved changes") };
-                    let ink = if unsaved { t.accent_ink } else { t.muted };
-                    let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
-                    live(ui, &state);
-                }
-            });
-            if restorable {
-                note(ui, tl!("Card, spacing or logo changes saved earlier still show. Restore defaults removes them."));
+        // The column's own card, as the preview above it, under the theme's name. With changes to
+        // save it is marked in the accent, as a card under the pointer is, so it is not taken for
+        // more of the preview: it fades in, its rule grows and its wash settles from twice as strong.
+        ui.scope(|ui| {
+            if draft {
+                ui.multiply_opacity((2.0 * arrived).min(1.0));
             }
-            if save {
-                note(ui, tl!("Save changes this theme of yours. Save as new makes another."));
+            // A wrapping name can push the actions below the pinned column.
+            let title = egui::Label::new(widgets::heading(&name, scaled(ui, 15.0), t.ink)).truncate();
+            let (rect, under) = context_card_under(ui, title, 0.0, |ui| act = self.theme_save_rows(ui, shown, said));
+            if draft {
+                ui.painter().set(under, crate::card_style::accent_shapes(&t, rect, t.accent, 2.0 - arrived, arrived));
             }
-            if !self.suite.keeps_themes() {
-                note(ui, tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded."));
-            }
-            let gone = self
-                .theme_was_deleted_elsewhere()
-                .then(|| (tl!("This theme was deleted in another Craft app. Save as new keeps your changes.").to_owned(), t.ink));
-            for (text, ink) in gone.into_iter().chain(error.map(|error| (error, t.bad))).chain(notice) {
-                let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
-                live(ui, &line);
-            }
-            if draft || restorable {
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    let mut button = |ui: &mut Ui, on: bool, label: &str, kind: Kind, does: Act| {
-                        if ui.add_enabled_ui(on, |ui| widgets::button(ui, label, kind, 0.0)).inner.clicked() {
-                            act = Some(does);
-                        }
-                    };
-                    if restorable {
-                        button(ui, !saving, tl!("Restore defaults"), Kind::Secondary, Act::Restore);
-                    }
-                    if draft {
-                        button(ui, !saving, tl!("Discard"), Kind::Secondary, Act::Discard);
-                        // The one way to keep a change to a built-in theme, so it leads there.
-                        let kind = if save { Kind::Secondary } else { Kind::Primary };
-                        button(ui, shown.is_some() && !saving, tl!("Save as new"), kind, Act::Save { as_new: true });
-                    }
-                    if save {
-                        button(ui, self.theme_can_save(), tl!("Save"), Kind::Primary, Act::Save { as_new: false });
-                    }
-                });
-            }
-            ui.add_space(ROW_PAD);
         });
         let done = match act {
             None => return,
@@ -153,6 +112,68 @@ impl LauncherUi {
             Some(Act::Save { as_new }) => shown.map_or(Ok(()), |shown| self.save_theme(shown, as_new)),
         };
         note_error(ui, done);
+    }
+
+    /// What the bar's card holds under the theme's name: the status, the notes, `said` (a refusal,
+    /// how the last save went), and the buttons that apply. Gives the button that was clicked.
+    fn theme_save_rows(&self, ui: &mut Ui, shown: Option<&ThemeDef>, said: Vec<(String, egui::Color32)>) -> Option<Act> {
+        let t = Tokens::get(ui.ctx());
+        let (unsaved, saving) = (self.theme_has_unsaved_changes(), self.suite.is_saving());
+        let (draft, restorable) = (unsaved || saving, self.theme_can_restore());
+        // Save is drawn only where it can write. It stays, off, while a save is in flight, so the
+        // row does not jump.
+        let save = self.theme_pick().source == ThemeSource::Mine && (self.theme_can_save() || saving);
+        let mut act = None;
+        ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
+        // Announced as it changes: the keyboard is on the control that changed it.
+        let live = |ui: &Ui, said: &egui::Response| {
+            ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        };
+        if draft {
+            let state = if saving { tl!("Saving…") } else { tl!("Unsaved changes") };
+            let ink = if unsaved { t.accent_ink } else { t.muted };
+            let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
+            live(ui, &state);
+        }
+        if restorable {
+            note(ui, tl!("Card, spacing or logo changes saved earlier still show. Restore defaults removes them."));
+        }
+        if save {
+            note(ui, tl!("Save changes this theme of yours. Save as new makes another."));
+        }
+        if !self.suite.keeps_themes() {
+            note(ui, tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded."));
+        }
+        let gone = self
+            .theme_was_deleted_elsewhere()
+            .then(|| (tl!("This theme was deleted in another Craft app. Save as new keeps your changes.").to_owned(), t.ink));
+        for (text, ink) in gone.into_iter().chain(said) {
+            let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+            live(ui, &line);
+        }
+        if draft || restorable {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                let mut button = |ui: &mut Ui, on: bool, label: &str, kind: Kind, does: Act| {
+                    if ui.add_enabled_ui(on, |ui| widgets::button(ui, label, kind, 0.0)).inner.clicked() {
+                        act = Some(does);
+                    }
+                };
+                if restorable {
+                    button(ui, !saving, tl!("Restore defaults"), Kind::Secondary, Act::Restore);
+                }
+                if draft {
+                    button(ui, !saving, tl!("Discard"), Kind::Secondary, Act::Discard);
+                    // The one way to keep a change to a built-in theme, so it leads there.
+                    let kind = if save { Kind::Secondary } else { Kind::Primary };
+                    button(ui, shown.is_some() && !saving, tl!("Save as new"), kind, Act::Save { as_new: true });
+                }
+                if save {
+                    button(ui, self.theme_can_save(), tl!("Save"), Kind::Primary, Act::Save { as_new: false });
+                }
+            });
+        }
+        act
     }
 
     /// The question asked when another theme is chosen with changes unsaved: save them, as a new
