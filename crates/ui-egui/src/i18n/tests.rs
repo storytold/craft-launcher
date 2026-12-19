@@ -200,6 +200,17 @@ fn complete_catalogs_translate_every_tagline() {
 }
 
 #[test]
+fn complete_catalogs_translate_texturecraft_captions() {
+    let page = artcraft_launcher_core::details::AppDetails::by_id("texturecraft").unwrap();
+    assert!(!page.shots.is_empty());
+    for lang in Lang::all().filter(|l| l.complete_menus()) {
+        for shot in page.shots {
+            assert_ne!(super::tr_ctx(lang, page.id, shot.caption), shot.caption, "{}: {:?}", lang.code(), shot.caption);
+        }
+    }
+}
+
+#[test]
 fn product_names_stay_in_english() {
     for lang in Lang::all() {
         for name in ["ArtCraft Launcher", "Craft App Suite", "Launcher"] {
