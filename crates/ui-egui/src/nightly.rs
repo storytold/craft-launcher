@@ -1038,7 +1038,10 @@ impl LauncherUi {
             if visible.is_empty() && enabled && self.nightly.backend.is_some() {
                 let state = &self.nightly;
                 let failed = state.scheduling_error.is_some()
-                    || entries.iter().any(|e| matches!(e.latest, Some(LatestRelease::Failed(_))) && !state.is_hidden_uncatalogued(e, now));
+                    || entries.iter().any(|e| {
+                        (matches!(e.latest, Some(LatestRelease::Failed(_))) || state.statuses.get(e.app.id).is_some_and(|s| s.message.is_some()))
+                            && !state.is_hidden_uncatalogued(e, now)
+                    });
                 let message = if state.checking {
                     tl!("Looking for developer builds…")
                 } else if !failed && state.catalog_has_fresh_entry(now) {
@@ -1051,10 +1054,19 @@ impl LauncherUi {
                 let retry = !state.checking
                     && state.held_back_until.is_none_or(|at| now >= at)
                     && state.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
+                let next = state.attempted_at.filter(|at| *at <= now).map(|at| at.saturating_add(NightlyStatus::MANUAL_COALESCE));
                 crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(message).wrap());
-                    if retry && crate::widgets::button(ui, tl!("Check again"), crate::widgets::Kind::Secondary, 0.0).clicked() {
+                    if !retry {
+                        return;
+                    }
+                    if let Some(wait) = retry_line(next, now) {
+                        ui.label(wait);
+                        if let Some(at) = next {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_secs(at.saturating_sub(now) as u64));
+                        }
+                    } else if crate::widgets::button(ui, tl!("Check again"), crate::widgets::Kind::Secondary, 0.0).clicked() {
                         self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
                     }
                 });
@@ -3159,6 +3171,10 @@ mod polish_tests {
         };
         let mut harness = page(560.0, ThemeChoice::Dark, card, sent.clone());
         harness.get_by_label("Couldn’t load developer builds. Check your connection and try again.");
+        harness.get_by_label("Retry available in 1 min");
+        assert!(harness.query_by_label("Check again").is_none());
+        harness.state_mut().as_mut().unwrap().nightly.attempted_at = Some(1000 - NightlyStatus::MANUAL_COALESCE);
+        harness.run_steps(4);
         sent.borrow_mut().clear();
         harness.get_by_label("Check again").click();
         harness.run_steps(4);
@@ -4058,6 +4074,13 @@ mod polish_tests {
         state.entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap().latest = Some(LatestRelease::None);
         harness.run_steps(4);
         harness.get_by_label("No developer builds are available right now.");
+
+        // A failed partial sweep can also arrive through status alone.
+        let state = &mut harness.state_mut().as_mut().unwrap().nightly;
+        state.entries.iter_mut().find(|e| e.app.id == "gridcraft").unwrap().latest = None;
+        state.statuses.get_mut("gridcraft").unwrap().message = Some("The signed Developer Builds catalog is unavailable.".into());
+        harness.run_steps(4);
+        harness.get_by_label("Couldn’t load developer builds. Check your connection and try again.");
     }
 
     #[test]
