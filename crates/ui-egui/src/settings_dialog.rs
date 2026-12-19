@@ -456,6 +456,9 @@ impl LauncherUi {
                             let took = ui.cursor().top() - top;
                             let took = if took > 0.0 { took + ui.spacing().item_spacing.y } else { 0.0 };
                             ui.data_mut(|d| d.insert_temp(bar, took));
+                            if (took - taken).abs() > 0.5 {
+                                ui.ctx().request_discard("the theme save bar changed height");
+                            }
                         }
                     });
                 }
