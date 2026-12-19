@@ -189,11 +189,15 @@ fn a_deleted_theme_not_shown_is_forgotten_and_the_choice_stays() {
 
 /// A failed Save as new leaves its copy as the draft while the settings still name the theme it
 /// was copied from. That theme deleted, in another app or here, the copy keeps its colours, cards
-/// and logo: all of them are still there to save.
+/// and logo: all of them are still there to save. Saved as new, the copy takes no layout from
+/// the built-in that shows under it: its cards were the deleted theme's.
 #[test]
 fn a_copys_draft_outlives_the_theme_it_was_copied_from() {
     for deleted_here in [false, true] {
         let (mut ui, id) = showing_own_theme();
+        ui.suite.keep_themes_for_test();
+        let modern = ThemeLayout { card_gap_pct: 60, ..ThemeLayout::MODERN };
+        ui.settings.theme_layouts.insert("artcraft".to_owned(), modern);
         let original = ui.suite.theme(&id).expect("the saved theme");
         let copy = crate::theme_draft::copy_named(&original, "Fern").expect("an id for the copy");
         ui.suite.set_draft(Some(copy.clone()));
@@ -209,6 +213,13 @@ fn a_copys_draft_outlives_the_theme_it_was_copied_from() {
         assert_eq!(ui.settings.own_theme, None, "deleted here: {deleted_here}");
         assert_eq!(ui.suite.draft().map(|draft| &draft.id), Some(&copy.id), "deleted here: {deleted_here}");
         assert_eq!(ui.theme_layout_shown(), cards, "deleted here: {deleted_here}");
+
+        let shown = ui.theme_to_edit(true).expect("the theme shown");
+        assert_eq!(ui.save_theme(&shown, true), Ok(()));
+        settle(&mut ui);
+        let new = ui.settings.own_theme.clone().expect("the new theme");
+        assert_eq!(ui.settings.theme_layouts.get(&new), Some(&cards), "deleted here: {deleted_here}");
+        assert_eq!(ui.settings.theme_layouts.get("artcraft"), Some(&modern), "deleted here: {deleted_here}");
     }
 }
 

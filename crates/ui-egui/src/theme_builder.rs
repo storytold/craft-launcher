@@ -87,6 +87,9 @@ pub(crate) struct ThemeBuild {
     /// Another Craft app deleted the theme the unsaved changes are of. The save bar says so until
     /// they are saved or dropped.
     orphaned: bool,
+    /// The unsaved cards and logo are those of a theme deleted since, here or in another Craft
+    /// app, kept as a draft over the built-in theme that shows in its place.
+    of_deleted: bool,
     /// The tiles' colours, kept until the suite or the mode changes (`settings_theme_tiles`).
     pub(crate) swatches: Option<crate::settings_theme_tiles::Swatches>,
 }
@@ -164,6 +167,7 @@ impl LauncherUi {
     /// outlive it, else none. `kept` is a draft even where it matches the settings, which
     /// are the deleted theme's until the next theme's are applied.
     pub(crate) fn keep_theme_layout_draft(&mut self, kept: Option<ThemeLayout>) {
+        self.theme_build.of_deleted = kept.is_some();
         self.theme_build.layout = kept;
     }
 
@@ -172,6 +176,7 @@ impl LauncherUi {
         self.suite.set_draft(None);
         self.theme_build.layout = None;
         self.theme_build.orphaned = false;
+        self.theme_build.of_deleted = false;
     }
 
     /// A built-in theme back to its defaults: its own colours, cards and logo, with the layout an
@@ -214,10 +219,11 @@ impl LauncherUi {
     }
 
     /// The key of the built-in theme whose layout the unsaved changes started from. `None` for
-    /// a theme of the person's own, and for changes that outlived a theme another app deleted:
-    /// their cards and logo are that theme's, not those of the built-in that shows under them.
+    /// a theme of the person's own, and for changes that outlived a theme deleted here or in
+    /// another app: their cards and logo are that theme's, not those of the built-in that shows
+    /// under them.
     fn draft_origin(&self) -> Option<String> {
-        if self.theme_build.orphaned { None } else { self.settings.built_in_layout_key(self.flags.themecraft_sync) }
+        if self.theme_build.of_deleted { None } else { self.settings.built_in_layout_key(self.flags.themecraft_sync) }
     }
 
     fn submit_theme(&mut self) -> Result<(), String> {
@@ -374,6 +380,7 @@ impl LauncherUi {
         }
         let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
         self.theme_build.orphaned = false;
+        self.theme_build.of_deleted = false;
         match scope {
             Scope::Launcher => {
                 // Even a change back to the previous settings is now an unsaved edit.
