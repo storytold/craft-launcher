@@ -821,7 +821,7 @@ impl NativeBackend {
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
-            let busy = busy;
+            let mut busy = busy;
             loop {
                 shared.detect_again.store(false, Ordering::SeqCst);
                 // Leftovers from interrupted installs or older versions of the launcher. A paused
@@ -856,11 +856,14 @@ impl NativeBackend {
                     let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
                     shared.emit(mcp_state(&shared));
                 }
-                if !shared.detect_again.load(Ordering::SeqCst) {
+                // Looked at only after the flag is released: folders that change before that are seen
+                // here, and a change after it starts a pass of its own.
+                drop(busy);
+                if !shared.detect_again.load(Ordering::SeqCst) || shared.detecting.swap(true, Ordering::SeqCst) {
                     break;
                 }
+                busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Detecting };
             }
-            drop(busy);
         });
     }
 

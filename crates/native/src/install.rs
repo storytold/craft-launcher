@@ -547,6 +547,8 @@ fn install_at_with_profile(
         }),
         #[cfg(target_os = "linux")]
         PackageKind::AppImage => {
+            let moved = existing.and_then(|inst| moved_appimage(Path::new(&inst.location), previous?));
+            let previous = moved.as_ref().or(previous);
             linux::install_appimage(&file, &asset.name, destination.as_deref(), previous, job.replace).map(|(path, replaced)| {
                 let files = linux::integrate(app, &path, &replaced, previous);
                 Some(record(&version, kind, path, files, false))
@@ -1221,6 +1223,14 @@ pub fn uninstall(
     }
 }
 
+/// The launcher's `record` of an AppImage with its path set to `found`, when `found` is that file
+/// moved by the person: nothing is left at the recorded path and the file name is the same.
+#[cfg(target_os = "linux")]
+fn moved_appimage(found: &Path, record: &Record) -> Option<Record> {
+    let moved = record.kind == PackageKind::AppImage && !record.path.exists() && record.path.file_name() == found.file_name();
+    moved.then(|| Record { path: found.to_path_buf(), ..record.clone() })
+}
+
 /// Deletes an AppImage, the menu entry and icon the launcher wrote for it, and the menu entry
 /// the app may have written for itself on first run.
 #[cfg(target_os = "linux")]
@@ -1232,7 +1242,7 @@ fn remove_appimage(app: &CraftApp, path: &Path, record: Option<&Record>) -> Resu
     // remove only the launcher's folder or a copy the launcher recorded installing.
     // A recorded copy the person moved since (its old place is empty) is still the launcher's.
     let ours = path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir))
-        || record.is_some_and(|r| r.path == path || (r.kind == PackageKind::AppImage && !r.path.exists() && r.path.file_name() == path.file_name()));
+        || record.is_some_and(|r| r.path == path || moved_appimage(path, r).is_some());
     if !ours {
         return Err(format!("{} wasn't installed by the launcher. Remove it the way it was added.", path.display()));
     }
@@ -3680,6 +3690,33 @@ mod tests {
         };
         let locations = InstallLocations::default();
         assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), Some(moved));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_update_replaces_the_appimage_the_person_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let download = dir.path().join("download");
+        std::fs::write(&download, b"new").unwrap();
+        let moved_dir = dir.path().join("moved");
+        std::fs::create_dir(&moved_dir).unwrap();
+        let rec = record("0.5.0", PackageKind::AppImage, dir.path().join("gone").join("p-0.5.0.AppImage"), vec![], false);
+        let old = moved_dir.join("p-0.5.0.AppImage");
+        std::fs::write(&old, b"old").unwrap();
+        let moved = moved_appimage(&old, &rec).unwrap();
+
+        // The same file name again: the moved copy is the launcher's, so it is written over.
+        let (path, removed) = linux::install_appimage(&download, "p-0.5.0.AppImage", Some(&moved_dir), Some(&moved), false).unwrap();
+        assert_eq!((path, removed), (old.clone(), vec![]));
+        assert_eq!(std::fs::read(&old).unwrap(), b"new");
+
+        // A new file name: the old copy goes.
+        let (path, removed) = linux::install_appimage(&download, "p-0.6.0.AppImage", Some(&moved_dir), Some(&moved), false).unwrap();
+        assert_eq!((path, removed), (moved_dir.join("p-0.6.0.AppImage"), vec![old.clone()]));
+        assert!(!old.exists());
+
+        // A file under another name is the person's own.
+        assert!(moved_appimage(&moved_dir.join("mine.AppImage"), &rec).is_none());
     }
 
     #[cfg(target_os = "linux")]
