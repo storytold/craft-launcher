@@ -32,6 +32,10 @@ const PART_GAP: f32 = 6.0;
 const SEED_GAP: f32 = 18.0;
 /// A hex field is wider than its text by its own margins; this is room to spare for them.
 const FIELD_SLACK: f32 = 16.0;
+/// The side of the colour picker's square, and the length of its hue bar and its sample. egui's
+/// own colour button sets a width for its popup; a popup of our own has to as well, or the
+/// picker draws at a slider's 100 points beside a row of R, G and B fields twice as wide.
+const PICKER_W: f32 = 240.0;
 /// The most colours on one line.
 const SEEDS_PER_LINE: usize = 3;
 
@@ -94,7 +98,10 @@ fn colour_well(ui: &mut Ui, swatch: Swatch, current: Rgba, t: &Tokens) -> Option
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .accessible_name(swatch.label())
         .frame(egui::Frame::new().fill(t.popover).stroke(t.hairline()).inner_margin(12))
-        .show(|ui| changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque));
+        .show(|ui| {
+            ui.spacing_mut().slider_width = PICKER_W;
+            changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque);
+        });
     (changed && rgba(color) != current).then(|| rgba(color))
 }
 
