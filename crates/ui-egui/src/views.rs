@@ -1348,7 +1348,7 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w, cols);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1375,7 +1375,7 @@ impl LauncherUi {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w, cols);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
@@ -2074,7 +2074,7 @@ impl LauncherUi {
             && let Some(update) = UpdateLabels::of(primary)
         {
             // Right to left: the update at the right, Open before it.
-            let resp = widgets::button(ui, &update.label, Kind::Primary, 128.0);
+            let resp = widgets::button(ui, &update.label, Kind::Update, 128.0);
             let resp = match update.tip {
                 Some(tip) => resp.on_hover_text(tip),
                 None => resp,
@@ -2381,7 +2381,7 @@ impl LauncherUi {
             let (open, install) = widgets::split_button(
                 ui,
                 widgets::Half { label: &about, kind: Kind::Secondary, enabled: true },
-                widgets::Half { label: &update.label, kind: Kind::Primary, enabled: true },
+                widgets::Half { label: &update.label, kind: Kind::Update, enabled: true },
                 split,
             );
             if open.on_hover_text(&about).clicked() {
@@ -2397,7 +2397,7 @@ impl LauncherUi {
             return;
         }
         // Shortened to fit, it is still read out in full.
-        let resp = widgets::labelled_button(ui, fitted(ui, &update.label, &update.shorter, main_w), &update.label, Kind::Primary, main_w);
+        let resp = widgets::labelled_button(ui, fitted(ui, &update.label, &update.shorter, main_w), &update.label, Kind::Update, main_w);
         let resp = match update.tip {
             Some(tip) => resp.on_hover_text(tip),
             None => resp,

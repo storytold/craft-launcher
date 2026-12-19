@@ -59,8 +59,10 @@ impl Group {
 
     /// `kept`: the library lasts. An in-memory one (the web build) reaches no other app and is
     /// gone on a reload.
-    fn note(self, kept: bool) -> &'static str {
+    /// `follows_suite`: Match suite is among the built-in themes (the ThemeCraft sync flag).
+    fn note(self, kept: bool, follows_suite: bool) -> &'static str {
         match self {
+            Self::BuiltIn if !follows_suite => "",
             Self::BuiltIn => tl!("Match suite follows the theme chosen in ThemeCraft."),
             Self::Yours if kept => tl!("Themes you save from the editor. Every Craft app lists them."),
             Self::Yours => tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded."),
@@ -83,7 +85,12 @@ type Tile = (Group, ThemePick, String);
 impl LauncherUi {
     /// The choices, in the gallery's order.
     fn theme_tiles(&self) -> Vec<Tile> {
-        let built_in = ThemeSource::ALL.into_iter().map(|source| (Group::BuiltIn, ThemePick::built_in(source), source.label().to_owned()));
+        // Match suite follows ThemeCraft, so it is offered only with the ThemeCraft sync flag.
+        let follows_suite = self.flags.themecraft_sync;
+        let built_in = ThemeSource::ALL
+            .into_iter()
+            .filter(move |source| *source != ThemeSource::Suite || follows_suite)
+            .map(|source| (Group::BuiltIn, ThemePick::built_in(source), source.label().to_owned()));
         // A library theme's name is its author's, not translated.
         let own = self.suite.own_themes().into_iter().map(|theme| {
             let group = if self.settings.installed_themes.contains(theme.id.as_str()) { Group::Installed } else { Group::Yours };
@@ -100,7 +107,7 @@ impl LauncherUi {
             kept.generation == generation && kept.dark == dark && kept.of.iter().map(|(pick, _)| pick).eq(tiles.iter().map(|(_, pick, _)| pick))
         });
         if !fresh {
-            let base = Wanted::of(&self.settings);
+            let base = self.wanted_theme();
             let of = tiles
                 .iter()
                 .map(|(_, pick, _)| {
@@ -130,7 +137,7 @@ impl LauncherUi {
             if group == Group::Installed && members.is_empty() && !files {
                 continue;
             }
-            section_heading(ui, group.title(), group.note(self.suite.keeps_themes()));
+            section_heading(ui, group.title(), group.note(self.suite.keeps_themes(), self.flags.themecraft_sync));
             rows_card(ui, |ui| {
                 ui.add_space(ROW_PAD);
                 if members.is_empty() {

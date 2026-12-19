@@ -68,9 +68,11 @@ impl ThemeLayout {
         logo: LogoStyle::AccentA,
         spacing_pct: 100,
     };
-    /// Joined Classic cards sized to their content. A square is still available at
-    /// the midpoint of Card height, even when the grid has only one column.
-    pub const CLASSIC: Self = Self { card_look: CardLook::Classic, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
+    /// Joined, square (1:1) Classic cards: the grid the launcher had before the design system.
+    /// In a window of one column a card keeps its own height (`card_parts::card_row_height`),
+    /// so the first card still fits with its buttons.
+    pub const CLASSIC: Self =
+        Self { card_look: CardLook::Classic, card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
 
     /// The layout of a built-in choice of the Theme page. `None` for a theme of the person's own.
     pub fn built_in(source: ThemeSource) -> Option<Self> {
@@ -155,13 +157,14 @@ impl Settings {
     /// for it, else its built-in one, else the design system's. Nothing is saved here, but for
     /// settings from an older launcher, whose values are kept as their theme's.
     pub fn sync_theme_layout(&mut self) {
-        // Earlier candidates stored the old built-in height in the active fields.
-        // Never touch a saved override or the layout of a personal theme.
+        // The 0.21.1 candidates gave the built-in Classic theme content-sized cards and stored
+        // that height in the active fields. The theme is square again, so only that untouched
+        // built-in value follows it. Never touch a saved override or the layout of a personal theme.
         if self.theme_source == ThemeSource::Legacy
             && self.layout_theme.as_deref() == Some("legacy")
             && !self.theme_layouts.contains_key("legacy")
             && (!self.card_look_by_theme || self.card_look == CardLook::Classic)
-            && self.card_shape_pct == crate::card_style::SQUARE
+            && self.card_shape_pct == 0
             && self.card_gap_pct == 0
             && self.card_colour_hover
         {
@@ -306,16 +309,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_unsaved_legacy_default_loses_its_square_height() {
+    fn the_classic_theme_has_square_cards() {
+        assert_eq!(ThemeLayout::CLASSIC.card_shape_pct, crate::card_style::SQUARE);
+        assert_eq!(on(ThemeSource::Legacy).card_shape_pct, crate::card_style::SQUARE);
+    }
+
+    /// The 0.21.1 candidates stored a content-sized height for the built-in Classic theme. That
+    /// value becomes square again; a height the person saved for the theme stays.
+    #[test]
+    fn only_the_unsaved_classic_default_gets_its_square_height_back() {
         for saved in [false, true] {
             let mut settings = on(ThemeSource::Legacy);
-            settings.card_shape_pct = crate::card_style::SQUARE;
+            settings.card_shape_pct = 0;
             if saved {
                 let layout = ThemeLayout::of(&settings);
                 settings.theme_layouts.insert("legacy".into(), layout);
             }
             settings.sync_theme_layout();
-            assert_eq!(settings.card_shape_pct, if saved { crate::card_style::SQUARE } else { ThemeLayout::CLASSIC.card_shape_pct });
+            assert_eq!(settings.card_shape_pct, if saved { 0 } else { crate::card_style::SQUARE });
         }
     }
 

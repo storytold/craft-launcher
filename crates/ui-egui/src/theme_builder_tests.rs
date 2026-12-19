@@ -1,12 +1,11 @@
 //! Tests for the builder across the suite's answer to a save or a delete, which arrives with a
 //! later frame: what the person changes in between is never saved or dropped unasked.
 
-use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event, FeatureFlags};
 
 use super::*;
 use crate::brand::LogoStyle;
 use crate::settings::Settings;
-use crate::theme_suite::Wanted;
 
 struct NoBackend;
 impl Backend for NoBackend {
@@ -27,7 +26,7 @@ impl Backend for NoBackend {
 
 /// What a frame does before it draws: the suite's news, then the settings follow it.
 fn frame(ui: &mut LauncherUi) {
-    ui.suite.refresh(&Wanted::of(&ui.settings));
+    ui.suite.refresh(&ui.wanted_theme());
     ui.apply_saved_theme();
     ui.settings.sync_theme_layout();
 }
@@ -103,6 +102,33 @@ fn deleting_the_theme_shown_drops_its_unsaved_cards_and_logo() {
     assert_eq!(ui.theme_layout_shown(), ThemeLayout::MODERN, "Match suite shows its own cards and logo");
 }
 
+/// Match suite follows ThemeCraft, so without the ThemeCraft sync flag it is not the choice that
+/// shows or the theme that is drawn: both are Modern, and the setting is kept for the flag.
+/// Choosing Modern then makes it the setting, and with the flag Match suite is back.
+#[test]
+fn match_suite_shows_as_modern_until_the_themecraft_sync_flag_is_on() {
+    let settings = Settings { language: "en".into(), ..Settings::default() };
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    frame(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite, "Match suite is the default setting");
+    assert_eq!(ui.theme_pick(), ThemePick::built_in(ThemeSource::ArtCraft));
+    assert_eq!(ui.wanted_theme().source, ThemeSource::ArtCraft);
+    assert_eq!(ui.settings.theme_source, ThemeSource::Suite, "showing Modern changed no setting");
+
+    ui.set_feature_flags(FeatureFlags { themecraft_sync: true, ..FeatureFlags::default() });
+    assert_eq!(ui.theme_pick(), ThemePick::built_in(ThemeSource::Suite));
+    assert_eq!(ui.wanted_theme().source, ThemeSource::Suite);
+
+    ui.set_feature_flags(FeatureFlags::default());
+    ui.pick_theme(ThemePick::built_in(ThemeSource::ArtCraft));
+    settle(&mut ui);
+    assert_eq!(ui.settings.theme_source, ThemeSource::ArtCraft, "Modern, chosen, is the setting");
+    // The launcher's own themes show as themselves with or without the flag.
+    for source in [ThemeSource::ArtCraft, ThemeSource::Legacy, ThemeSource::Mine] {
+        assert_eq!((source.shown(false), source.shown(true)), (source, source));
+    }
+}
+
 /// A launcher showing a theme of the person's own, saved with cards of its own.
 fn showing_own_theme() -> (LauncherUi, ThemeId) {
     let (mut ui, shown) = launcher();
@@ -119,6 +145,7 @@ fn showing_own_theme() -> (LauncherUi, ThemeId) {
 #[test]
 fn a_theme_another_app_deletes_stops_being_shown() {
     let (mut ui, id) = showing_own_theme();
+    ui.set_feature_flags(FeatureFlags { themecraft_sync: true, ..FeatureFlags::default() });
     let own_cards = ui.theme_layout_shown();
 
     ui.suite.watch().request(craft_theme_store::Op::Delete(id.clone()));
@@ -292,7 +319,7 @@ fn a_built_in_themes_saved_layout_goes_only_with_a_copy_still_in_the_library() {
         draft(&mut ui, &shown);
         assert_eq!(ui.save_theme(&shown, true), Ok(()));
         if deleted {
-            ui.suite.refresh(&Wanted::of(&ui.settings));
+            ui.suite.refresh(&ui.wanted_theme());
             let Some(Ok(saved)) = ui.suite.notice().cloned() else { panic!("no answer to the save") };
             ui.suite.watch().request(craft_theme_store::Op::Delete(saved.id));
         }

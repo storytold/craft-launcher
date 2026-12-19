@@ -1112,7 +1112,7 @@ impl LauncherUi {
             let (columns, card_width) = layout.columns(width);
             let mut rows = visible.chunks(columns).peekable();
             while let Some(row) = rows.next() {
-                let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_width);
+                let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_width, columns);
                 let (area, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 for (column, entry) in row.iter().enumerate() {
                     let min = area.min + egui::vec2(column as f32 * (card_width + layout.gap), 0.0);
@@ -1442,14 +1442,14 @@ impl LauncherUi {
             let (open, install) = split_button(
                 ui,
                 Half { label: open_label, kind: Kind::Secondary, enabled: true },
-                Half { label: install_label, kind: Kind::Primary, enabled: true },
+                Half { label: install_label, kind: Kind::Update, enabled: true },
                 Split::Side(fit),
             );
             (Some(open), Some(install))
         } else {
             (
                 installed.then(|| button(ui, open_label, Kind::Secondary, width)),
-                offer_install.then(|| button(ui, install_label, Kind::Primary, width)),
+                offer_install.then(|| button(ui, install_label, if installed { Kind::Update } else { Kind::Primary }, width)),
             )
         };
         if open.is_some_and(|open| open.clicked()) {

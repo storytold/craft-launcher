@@ -127,8 +127,16 @@ impl LauncherUi {
     }
 
     /// The choice that is showing. A theme of the person's own that has gone from the library
-    /// shows as Match suite, which is what the launcher then draws.
+    /// shows as Match suite, which is what the launcher then draws. Without the ThemeCraft sync
+    /// flag Match suite is not offered and draws as Modern (`ThemeSource::shown`), so Modern is
+    /// the choice that shows.
     pub fn theme_pick(&self) -> ThemePick {
+        let kept = self.kept_theme_pick();
+        if kept.own.is_some() { kept } else { ThemePick::built_in(kept.source.shown(self.flags.themecraft_sync)) }
+    }
+
+    /// The choice the settings hold, whatever the flags let show.
+    fn kept_theme_pick(&self) -> ThemePick {
         match (self.settings.theme_source, self.own_theme_shown()) {
             (ThemeSource::Mine, Some(id)) => ThemePick::own(&id),
             (ThemeSource::Mine, None) => ThemePick::built_in(ThemeSource::Suite),
@@ -230,8 +238,12 @@ impl LauncherUi {
     }
 
     /// Chooses `pick` on the Theme page. With unsaved changes it asks first.
+    ///
+    /// Compared with the choice the settings hold, not the one that shows: Match suite drawn as
+    /// Modern (no ThemeCraft sync flag) becomes Modern itself when Modern is chosen, with the
+    /// cards and logo kept for Modern.
     pub(crate) fn pick_theme(&mut self, pick: ThemePick) {
-        if pick == self.theme_pick() {
+        if pick == self.kept_theme_pick() {
             return;
         }
         if self.theme_has_unsaved_changes() {
