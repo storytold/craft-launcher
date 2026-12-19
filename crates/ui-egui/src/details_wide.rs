@@ -80,7 +80,7 @@ impl LauncherUi {
     fn installation(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
         ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
         ui.add_space(4.0);
-        let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
+        let size = self.backend.download_size(entry.app.id).and_then(|(_, bytes)| widgets::known_bytes(bytes));
         let rows = [
             (tl!("Version"), entry.installed_label()),
             (tl!("Available"), entry.latest_label()),
