@@ -232,10 +232,16 @@ fn a_copys_draft_keeps_the_cards_saved_with_the_theme_it_was_copied_from() {
 /// Nobody here asked for another app's delete, so it drops no unsaved change of the theme shown:
 /// colours, cards and logo stay a draft over Match suite, and Save as new makes a theme of them.
 /// The question about them, open at the time, closes: it named the theme that is gone.
+///
+/// The new theme has the deleted theme's cards, so it takes no layout from the built-in that
+/// shows under the draft: a layout saved for Modern is still Modern's.
 #[test]
 fn unsaved_changes_outlive_a_theme_another_app_deletes() {
     for with_colours in [false, true] {
         let (mut ui, id) = showing_own_theme();
+        ui.suite.keep_themes_for_test();
+        let modern = ThemeLayout { card_gap_pct: 60, ..ThemeLayout::MODERN };
+        ui.settings.theme_layouts.insert("artcraft".to_owned(), modern);
         let saved = ui.suite.theme(&id).expect("the saved theme");
         if with_colours {
             let red = craft_theme::Rgba([0xc0, 0x39, 0x2b, 0xff]);
@@ -261,6 +267,7 @@ fn unsaved_changes_outlive_a_theme_another_app_deletes() {
         let new = ui.settings.own_theme.clone().expect("the new theme");
         assert_eq!(ui.suite.own_themes().len(), 1, "colours: {with_colours}");
         assert_eq!(ui.settings.theme_layouts.get(&new), Some(&cards), "colours: {with_colours}");
+        assert_eq!(ui.settings.theme_layouts.get("artcraft"), Some(&modern), "colours: {with_colours}");
         assert!(!ui.theme_has_unsaved_changes() && !ui.theme_was_deleted_elsewhere(), "colours: {with_colours}");
     }
 }

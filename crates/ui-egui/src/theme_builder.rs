@@ -80,8 +80,10 @@ pub(crate) struct ThemeBuild {
     then: Option<Next>,
     /// A failure returned after the question closed. Show it when reopening the question.
     pub(crate) ask_error: Option<String>,
-    /// The layout submitted with the colour draft, independent of later edits.
-    submitted: Option<ThemeLayout>,
+    /// The layout submitted with the colour draft, independent of later edits, and where it
+    /// came from ([`LauncherUi::draft_origin`]), read then: the theme showing can change while
+    /// the save is on its way.
+    submitted: Option<(ThemeLayout, Option<String>)>,
     /// Another Craft app deleted the theme the unsaved changes are of. The save bar says so until
     /// they are saved or dropped.
     orphaned: bool,
@@ -211,10 +213,17 @@ impl LauncherUi {
         Ok(())
     }
 
+    /// The key of the built-in theme whose layout the unsaved changes started from. `None` for
+    /// a theme of the person's own, and for changes that outlived a theme another app deleted:
+    /// their cards and logo are that theme's, not those of the built-in that shows under them.
+    fn draft_origin(&self) -> Option<String> {
+        if self.theme_build.orphaned { None } else { self.settings.built_in_layout_key(self.flags.themecraft_sync) }
+    }
+
     fn submit_theme(&mut self) -> Result<(), String> {
-        let layout = self.theme_layout_shown();
+        let submitted = (self.theme_layout_shown(), self.draft_origin());
         self.suite.save(Scope::Launcher)?;
-        self.theme_build.submitted = Some(layout);
+        self.theme_build.submitted = Some(submitted);
         Ok(())
     }
 
@@ -231,9 +240,9 @@ impl LauncherUi {
         } else {
             base
         };
-        let layout = self.theme_layout_shown();
+        let submitted = (self.theme_layout_shown(), self.draft_origin());
         self.suite.save_as(theme, Scope::Launcher)?;
-        self.theme_build.submitted = Some(layout);
+        self.theme_build.submitted = Some(submitted);
         Ok(())
     }
 
@@ -369,12 +378,12 @@ impl LauncherUi {
             Scope::Launcher => {
                 // Even a change back to the previous settings is now an unsaved edit.
                 let current = self.theme_layout_shown();
-                let submitted = self.theme_build.submitted.take().unwrap_or(current);
-                // The built-in's older layout goes with the new theme only where that theme
-                // lasts: an in-memory library loses it on a reload, and another app may have
-                // deleted it before this answer was read.
+                let (submitted, from) = self.theme_build.submitted.take().unwrap_or((current, None));
+                // The older layout of the built-in the draft came from goes with the new theme
+                // only where that theme lasts: an in-memory library loses it on a reload, and
+                // another app may have deleted it before this answer was read.
                 let lasting = self.suite.keeps_themes() && self.suite.in_library(&id);
-                self.settings.show_saved_theme(id.as_str(), submitted, lasting, self.flags.themecraft_sync);
+                self.settings.show_saved_theme(id.as_str(), submitted, from.filter(|_| lasting).as_deref());
                 self.draft_theme_layout(current);
                 // A change made while the save was on its way, of cards, logo or colours, is in
                 // no saved theme: the theme asked for would drop it, so this one stays shown.

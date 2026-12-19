@@ -232,11 +232,16 @@ impl Settings {
         let before = ThemeLayout::of(self);
         let cards_before = ThemeLayout { card_minimal: false, spacing_pct: ThemeLayout::MODERN.spacing_pct, ..before };
         let chosen_before = self.layout_theme.is_none() && cards_before != ThemeLayout::default();
-        if chosen_before {
+        // They are the layout of the theme the settings hold, whatever shows in its place:
+        // Match suite's stay Match suite's while it shows as Modern.
+        let kept = chosen_before.then(|| {
             // Card style did not exist then, so it is the theme's own.
             self.card_look = self.built_in_theme_layout().unwrap_or_default().card_look;
-            self.theme_layouts.insert(key.clone(), ThemeLayout::of(self));
-        } else {
+            let kept = self.layout_key(true);
+            self.theme_layouts.insert(kept.clone(), ThemeLayout::of(self));
+            kept
+        });
+        if kept.as_ref() != Some(&key) {
             let layout = self.theme_layouts.get(&key).copied().or_else(|| self.built_in_theme_layout()).unwrap_or_else(|| self.unsaved_layout());
             layout.apply(self);
         }
@@ -267,15 +272,24 @@ impl Settings {
         }
     }
 
-    /// Shows library theme `id` of the person's own, saved with `layout`. When the theme showing
-    /// before was a built-in and the new theme is `lasting`, the layout an older launcher saved
-    /// for that built-in goes with the new theme: the built-in is its own again.
+    /// The key of the built-in theme that is showing ([`Self::layout_key`]). `None` for a theme
+    /// of the person's own.
+    pub fn built_in_layout_key(&self, follows_suite: bool) -> Option<String> {
+        self.built_in_theme_layout().map(|_| self.layout_key(follows_suite))
+    }
+
+    /// Shows library theme `id` of the person's own, saved with `layout`. `from` is the built-in
+    /// theme the layout was made from ([`Self::built_in_layout_key`], read when the save was
+    /// asked for): the layout an older launcher saved for it goes with the new theme, and the
+    /// built-in is its own again.
     ///
-    /// A theme that does not last (the library is in memory, or another app deleted the theme
-    /// already) leaves the built-in its saved layout, which would be lost with the theme.
-    pub fn show_saved_theme(&mut self, id: &str, layout: ThemeLayout, lasting: bool, follows_suite: bool) {
-        if lasting && self.built_in_theme_layout().is_some() {
-            self.theme_layouts.remove(&self.layout_key(follows_suite));
+    /// `None` leaves every built-in its saved layout: the new theme does not last (the library
+    /// is in memory, or another app deleted the theme already), so the layout would be lost
+    /// with it, or the layout came from no built-in (a theme of the person's own, or one that
+    /// another app deleted under its unsaved changes).
+    pub fn show_saved_theme(&mut self, id: &str, layout: ThemeLayout, from: Option<&str>) {
+        if let Some(key) = from {
+            self.theme_layouts.remove(key);
         }
         self.own_theme = Some(id.to_owned());
         self.theme_source = ThemeSource::Mine;
@@ -338,6 +352,19 @@ mod tests {
         s.theme_source = ThemeSource::Mine;
         s.sync_theme_layout(false);
         assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN);
+    }
+
+    /// Values chosen before themes carried a layout are those of the theme the settings hold.
+    /// Without the ThemeCraft sync flag Match suite shows as Modern, and its values are still
+    /// kept as Match suite's: Modern does not take them, and they are back with the flag.
+    #[test]
+    fn values_chosen_before_stay_match_suites_while_it_shows_as_modern() {
+        let mut s: Settings = serde_json::from_str(r#"{"card_gap_pct":60}"#).unwrap();
+        s.sync_theme_layout(false);
+        assert_eq!((s.theme_source, ThemeLayout::of(&s)), (ThemeSource::Suite, ThemeLayout::MODERN));
+        assert!(!s.theme_layouts.contains_key("artcraft"));
+        s.sync_theme_layout(true);
+        assert_eq!(s.card_gap_pct, 60);
     }
 
     /// The 0.21.1 candidates stored a content-sized height for the built-in Classic theme. That
@@ -471,7 +498,7 @@ mod tests {
         pick(&mut s, ThemeSource::Legacy);
         assert_eq!(ThemeLayout::of(&s), ThemeLayout { spacing_pct: 140, ..ThemeLayout::CLASSIC });
         // A theme of the person's own saved with another spacing keeps it, and the others keep theirs.
-        s.show_saved_theme("user.mine", ThemeLayout { spacing_pct: 60, ..ThemeLayout::MODERN }, true, true);
+        s.show_saved_theme("user.mine", ThemeLayout { spacing_pct: 60, ..ThemeLayout::MODERN }, Some("legacy"));
         s.sync_theme_layout(true);
         assert_eq!(s.spacing_pct, 60);
         assert_eq!(s.theme_layout_of(ThemeSource::ArtCraft, None).spacing_pct, 140, "a theme not showing is read without choosing it");
@@ -531,10 +558,10 @@ mod tests {
         let saved = ThemeLayout { card_gap_pct: 30, card_minimal: true, logo: LogoStyle::Mark, ..ThemeLayout::CLASSIC };
         // A theme that will not last takes nothing from the built-in it was saved from.
         let mut web = s.clone();
-        web.show_saved_theme("user.mine", saved, false, true);
+        web.show_saved_theme("user.mine", saved, None);
         pick(&mut web, ThemeSource::Legacy);
         assert_eq!(ThemeLayout::of(&web).card_gap_pct, 30, "the built-in's saved layout went with a theme that does not last");
-        s.show_saved_theme("user.mine", saved, true, true);
+        s.show_saved_theme("user.mine", saved, Some("legacy"));
         s.sync_theme_layout(true);
         assert_eq!(ThemeLayout::of(&s), saved);
         pick(&mut s, ThemeSource::Legacy);
