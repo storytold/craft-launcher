@@ -189,6 +189,12 @@ fn move_downloads(paths: &Paths, to_parent: Option<&Path>) -> Result<(), String>
     if manifest.apps.values().any(|record| relocate::overlaps(record, &to)) {
         return Err("that folder belongs to an installed app".into());
     }
+    // A folder a move or an update left an app's files in: downloads put inside it would go with
+    // it, and clearing downloads that hold it would remove it. The app may still be repaired
+    // there, so the text does not call the files ones to remove.
+    if relocate::overlaps_kept(&manifest, &to) {
+        return Err("that folder still holds an app's files after a move or an update. Choose another folder".into());
+    }
     // Checked before a file is copied: a folder the launcher will not adopt (a link) must not
     // be left holding copies of the downloads.
     if let Some(parent) = to_parent {
@@ -448,6 +454,22 @@ mod tests {
         assert!(move_downloads(&paths, Some(&picked)).is_err());
         assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0, "nothing was copied through the link");
         assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    #[test]
+    fn the_downloads_are_not_moved_into_an_old_copy_waiting_to_be_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let old_copy = root.path().join("Old disk").join("photocraft");
+        std::fs::create_dir_all(old_copy.join("data")).unwrap();
+        let mut manifest = artcraft_launcher_native::manifest::Manifest::default();
+        relocate::keep(&mut manifest, &old_copy);
+        manifest.save(&paths.manifest()).unwrap();
+
+        assert!(move_downloads(&paths, Some(&old_copy.join("data"))).is_err());
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        // A folder beside it is free.
+        move_downloads(&paths, Some(&root.path().join("Old disk"))).unwrap();
     }
 
     #[test]
