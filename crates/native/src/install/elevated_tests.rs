@@ -212,12 +212,26 @@ fn a_missing_or_incomplete_result_never_confirms_a_restore() {
 }
 
 #[test]
+fn a_removal_run_must_be_fresh_and_stay_under_the_helpers_base() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("runs");
+    let id = new_run().unwrap();
+    let dir = create_run_in(&base, &id).unwrap();
+    assert_eq!(dir.parent(), Some(base.as_path()));
+    std::fs::write(dir.join(REMOVE_LOG), "first removal").unwrap();
+    assert!(create_run_in(&base, &id).is_err());
+    assert_eq!(std::fs::read_to_string(dir.join(REMOVE_LOG)).unwrap(), "first removal");
+    assert!(create_run_in(&base, "../unrelated").is_err());
+}
+
+#[test]
 fn old_runs_are_cleared_file_by_file_and_nothing_else_is_touched() {
     let base = tempfile::tempdir().unwrap();
     let run = run_dir(base.path(), &new_run().unwrap());
     std::fs::create_dir(&run).unwrap();
     std::fs::write(run.join(RESULT), "ok\n").unwrap();
     std::fs::write(run.join("chosen.log"), "log").unwrap();
+    std::fs::write(run.join(REMOVE_LOG), "removal log").unwrap();
     let stranger = run_dir(base.path(), &new_run().unwrap());
     std::fs::create_dir(&stranger).unwrap();
     std::fs::write(stranger.join("not ours.txt"), "keep").unwrap();
@@ -381,7 +395,7 @@ fn an_unsigned_helper_is_never_started() {
 fn a_held_program_can_still_be_started_but_not_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join(HELPER);
-    std::fs::copy(super::super::windows::msiexec().with_file_name("hostname.exe"), &program).unwrap();
+    std::fs::copy(super::super::windows::msiexec().unwrap().with_file_name("hostname.exe"), &program).unwrap();
     let held = open_unchangeable(&program).unwrap();
     assert!(std::fs::OpenOptions::new().write(true).open(&program).is_err(), "changed while held");
     assert!(std::fs::rename(&program, dir.path().join("moved.exe")).is_err(), "moved while held");

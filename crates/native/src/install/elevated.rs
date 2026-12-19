@@ -57,8 +57,10 @@ const CHOSEN: &str = "chosen.msi";
 const PREVIOUS: &str = "previous.msi";
 /// The helper's own log, so a run stopped part way (by antivirus, say) still says how far it got.
 pub const LOG: &str = "artcraft-launcher.log";
+/// Verbose Windows Installer log for a standalone all-users removal.
+pub(super) const REMOVE_LOG: &str = "remove.log";
 /// Every name a run folder can hold, so an old one is cleared file by file, never recursively.
-const RUN_FILES: [&str; 7] = [LOCK, RESULT, CHOSEN, PREVIOUS, "chosen.log", "previous.log", LOG];
+const RUN_FILES: [&str; 8] = [LOCK, RESULT, CHOSEN, PREVIOUS, "chosen.log", "previous.log", LOG, REMOVE_LOG];
 
 /// One downloaded package: where it is, the checksum it was checked against, and its version.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,7 +112,7 @@ impl Previous {
 const NO_PACKAGE: &str = "-";
 
 /// A fresh run id: 32 lower-case hex digits.
-fn new_run() -> Result<String, String> {
+pub(super) fn new_run() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| format!("couldn't prepare the installer helper ({e})"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -367,6 +369,32 @@ fn runs_base() -> Result<PathBuf, String> {
     if path.is_absolute() { Ok(path.join("ArtCraft").join(RUNS)) } else { Err("couldn't find the Program Files folder".into()) }
 }
 
+/// Both sides derive the log location independently. The caller supplies only a run id.
+#[cfg(windows)]
+pub(super) fn removal_log(run: &str) -> Result<PathBuf, String> {
+    Ok(run_dir(&runs_base()?, run).join(REMOVE_LOG))
+}
+
+/// Use the same protected parent and fresh run directory for downgrades and removals.
+#[cfg(windows)]
+pub(super) fn create_run(run: &str) -> Result<PathBuf, String> {
+    create_run_in(&runs_base()?, run)
+}
+
+fn create_run_in(base: &Path, run: &str) -> Result<PathBuf, String> {
+    if !valid_run(run) {
+        return Err("invalid Windows Installer run id".into());
+    }
+    // Created elevated so the directory inherits Program Files' permissions.
+    std::fs::create_dir_all(base).map_err(|e| format!("couldn't create {} ({e})", base.display()))?;
+    real_folders(base)?;
+    clear_old_runs(base);
+    let dir = run_dir(base, run);
+    // Never reuse a directory or anything inside one.
+    std::fs::create_dir(&dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
+    Ok(dir)
+}
+
 /// Why an all-users downgrade of `app` can't go through the helper, said before any prompt rather
 /// than after it. The helper installs only packages signed by the launcher's publisher, and a
 /// community app is signed by its own developer. Not relaxed for them: the checksum the helper
@@ -495,23 +523,10 @@ pub fn finish(args: &[OsString], facts: &dyn super::identity::PackageFacts, log_
         Ok(parsed) => parsed,
         Err(e) => return Some(Err(e)),
     };
-    let base = match runs_base() {
-        Ok(base) => base,
+    let dir = match create_run(&run) {
+        Ok(dir) => dir,
         Err(e) => return Some(Err(e)),
     };
-    // Made here, elevated, so it takes Program Files' permissions: others may only read.
-    if let Err(e) = std::fs::create_dir_all(&base) {
-        return Some(Err(format!("couldn't create {} ({e})", base.display())));
-    }
-    if let Err(e) = real_folders(&base) {
-        return Some(Err(e));
-    }
-    clear_old_runs(&base);
-    let dir = run_dir(&base, &run);
-    // A new folder, never one that already exists: its files are then ours alone to change.
-    if let Err(e) = std::fs::create_dir(&dir) {
-        return Some(Err(format!("couldn't create {} ({e})", dir.display())));
-    }
     let lock = match std::fs::File::options().write(true).create_new(true).share_mode(0).open(dir.join(LOCK)) {
         Ok(lock) => lock,
         Err(e) => return Some(Err(format!("couldn't create the installer helper's lock ({e})"))),
@@ -563,7 +578,7 @@ fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -
         previous: job.previous.version(),
         // Only the machine's registrations: an elevated `msiexec /x` must never take a product
         // code from HKCU, which the person's own programs can write.
-        remove: &mut || windows::remove_listed(app, &installs),
+        remove: &mut || windows::remove_listed(app, &installs, None),
         install_chosen: &mut || windows::run_direct(&chosen, folder, scope),
         reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
     });
