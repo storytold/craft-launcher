@@ -110,8 +110,36 @@ mod tests {
     #[test]
     fn settings_saved_with_no_file_read_back() {
         let dir = Scratch::new("settings-round-trip");
-        let settings = Settings { last_check: Some(1_791_500_000), notify: false, ..Settings::default() };
+        let mut settings = Settings { last_check: Some(1_791_500_000), notify: false, ..Settings::default() };
+        settings.launch_flags.insert("photocraft".into(), r#"--dir "My Photos""#.into());
         assert_eq!(save(&dir.file(), "settings", &settings), Ok(()));
+        assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
+    }
+
+    #[test]
+    fn an_unknown_logo_style_keeps_the_other_saved_settings() {
+        let dir = Scratch::new("settings-future-logo");
+        let settings = Settings { notify: false, language: "fr".into(), ..Settings::default() };
+        save(&dir.file(), "settings", &settings).unwrap();
+        let mut file = RonFile::read(&dir.file());
+        let value = file.0.get_mut("settings").unwrap();
+        assert!(value.contains("AccentA"));
+        *value = value.replace("AccentA", "FutureLogoStyle");
+        file.write(&dir.file()).unwrap();
+        assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
+    }
+
+    /// A Theme choice a newer launcher saved reads as Match suite, with every other setting kept.
+    #[test]
+    fn an_unknown_theme_source_keeps_the_other_saved_settings() {
+        let dir = Scratch::new("settings-future-theme");
+        let settings = Settings { notify: false, language: "fr".into(), ..Settings::default() };
+        save(&dir.file(), "settings", &settings).unwrap();
+        let mut file = RonFile::read(&dir.file());
+        let value = file.0.get_mut("settings").unwrap();
+        assert!(value.contains("theme_source:Suite"), "{value}");
+        *value = value.replace("theme_source:Suite", "theme_source:FutureSource");
+        file.write(&dir.file()).unwrap();
         assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
     }
 

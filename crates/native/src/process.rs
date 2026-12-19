@@ -7,10 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// A `Command` that won't flash a console window on Windows, and clears AppImage-injected
-/// environment variables that corrupt system helper binaries and external applications.
+/// environment variables that corrupt system helper binaries and external applications. It also
+/// removes the launcher's own GitHub token from the child's environment, so a program started
+/// with a plain `Command::new` instead of this helper would inherit that credential.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
+    // The launcher's GitHub token is its own credential. Installed apps, including approved
+    // community apps, have no business with it (audit: launcher #2).
+    cmd.env_remove(crate::http::GITHUB_TOKEN_ENV);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -50,18 +54,95 @@ pub fn capture(program: &str, args: &[&str], timeout: Duration) -> Option<String
     run(program, args, timeout).ok()
 }
 
+/// Runs a helper in the `C` locale (`LC_ALL=C`) so programmatic output parsing does not break
+/// under translated system locales.
+#[cfg(target_os = "linux")]
+pub fn capture_c_locale(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut cmd = command(program);
+    cmd.args(args).env("LC_ALL", "C");
+    run_command(cmd, program, timeout).ok()
+}
+
 /// Runs a helper and returns its standard output when it succeeds within `timeout`; otherwise
 /// the reason, in the helper's own words (its standard error) where it gave one.
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+    output_result(program, run_with_output(program, args, timeout)?)
+}
+
+/// Output and exit status from a helper, including both streams on failure.
+#[derive(Debug)]
+pub(crate) struct RunOutput {
+    pub success: bool,
+    /// The exit code, or `None` when a signal ended the helper.
+    pub code: Option<i32>,
+    pub status: String,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl RunOutput {
+    #[cfg(test)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn success(stdout: impl Into<String>) -> Self {
+        Self { success: true, code: Some(0), status: "exit status: 0".into(), stdout: stdout.into(), stderr: String::new() }
+    }
+
+    #[cfg(test)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn exit(code: i32, stdout: impl Into<String>, stderr: impl Into<String>) -> Self {
+        Self { success: false, code: Some(code), status: format!("exit status: {code}"), stdout: stdout.into(), stderr: stderr.into() }
+    }
+}
+
+/// Runs a helper and preserves its output streams and exit status when it fails.
+pub(crate) fn run_with_output(program: &str, args: &[&str], timeout: Duration) -> Result<RunOutput, String> {
     let mut cmd = command(program);
     cmd.args(args);
-    run_command(cmd, program, timeout)
+    run_command_with_output(cmd, program, timeout)
 }
 
 /// Runs a configured helper with bounded output and a timeout.
-pub fn run_command(mut cmd: Command, program: &str, timeout: Duration) -> Result<String, String> {
-    let mut child =
-        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("couldn't start {program} ({e})"))?;
+pub fn run_command(cmd: Command, program: &str, timeout: Duration) -> Result<String, String> {
+    output_result(program, run_command_with_output(cmd, program, timeout)?)
+}
+
+fn output_result(program: &str, output: RunOutput) -> Result<String, String> {
+    if output.success {
+        return Ok(output.stdout);
+    }
+    let reason = output.stderr.trim();
+    Err(if reason.is_empty() { format!("{program} failed ({})", output.status) } else { reason.to_string() })
+}
+
+pub(crate) fn run_command_with_output(cmd: Command, program: &str, timeout: Duration) -> Result<RunOutput, String> {
+    run_command_bounded(cmd, program, timeout).map_err(String::from)
+}
+
+/// Why a bounded helper gave no output to judge.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RunError {
+    /// It, or the capture of its output, ran past the deadline and was stopped.
+    TimedOut(String),
+    /// It couldn't be started.
+    Failed(String),
+}
+
+impl From<RunError> for String {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::TimedOut(message) | RunError::Failed(message) => message,
+        }
+    }
+}
+
+/// [`run_command_with_output`], saying whether a failure was the deadline.
+pub(crate) fn run_command_bounded(mut cmd: Command, program: &str, timeout: Duration) -> Result<RunOutput, RunError> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| RunError::Failed(format!("couldn't start {program} ({e})")))?;
     // Read both pipes while it runs, so a chatty helper can't block on a full one.
     let (stdout, stderr) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
     let start = Instant::now();
@@ -72,25 +153,25 @@ pub fn run_command(mut cmd: Command, program: &str, timeout: Duration) -> Result
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("{program} didn't finish within {} seconds", timeout.as_secs()));
+                return Err(RunError::TimedOut(format!("{program} didn't finish within {} seconds", timeout.as_secs())));
             }
         }
     };
     // A descendant may retain a pipe after the direct child exits. Keep reader completion
     // under the same deadline; on timeout the readers detach, as in the child timeout path.
+    // Say which deadline expired: the child's own, or the readers' after the child exited.
     while !stdout.is_finished() || !stderr.is_finished() {
         if start.elapsed() >= timeout {
-            return Err(format!("{program} didn't finish within {} seconds", timeout.as_secs()));
+            return Err(RunError::TimedOut(format!(
+                "{program} exited, but its output was still being captured at the {} second deadline",
+                timeout.as_secs()
+            )));
         }
         std::thread::sleep(Duration::from_millis(15));
     }
     let text = |pipe: std::thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&pipe.join().unwrap_or_default()).into_owned();
     let (out, err) = (text(stdout), text(stderr));
-    if status.success() {
-        return Ok(out);
-    }
-    let reason = err.trim();
-    Err(if reason.is_empty() { format!("{program} failed ({status})") } else { reason.to_string() })
+    Ok(RunOutput { success: status.success(), code: status.code(), status: status.to_string(), stdout: out, stderr: err })
 }
 
 /// Captures at most 8 MB of a child's pipe and drains the rest on its own thread.
@@ -116,6 +197,255 @@ pub fn spawn_detached(mut cmd: Command) -> Result<(), String> {
     Ok(())
 }
 
+/// Observe only the initial startup of a Developer Build. An immediate nonzero
+/// exit is an Open failure; a clean exit can be a successful single-instance
+/// handoff. A running application is reaped asynchronously, never killed at the
+/// deadline. Do not capture private application output or keep its pipes open.
+pub(crate) fn spawn_observed(cmd: Command) -> Result<(), String> {
+    spawn_observed_for(cmd, STARTUP)
+}
+
+fn spawn_observed_for(cmd: Command, startup: Duration) -> Result<(), String> {
+    match observe_startup(cmd, startup)? {
+        None => Ok(()),
+        Some(status) => Err(format!("The Developer Build exited during startup ({status}).")),
+    }
+}
+
+/// How long a launch watches a new process for an immediate exit.
+const STARTUP: Duration = Duration::from_secs(1);
+
+/// Starts `cmd` and watches it for `startup`. Returns the exit status when it failed in that
+/// time; `None` when it is still running (it is then reaped in the background, never killed) or
+/// exited cleanly, which can be a handoff to an instance that is already running.
+fn observe_startup(mut cmd: Command, startup: Duration) -> Result<Option<std::process::ExitStatus>, String> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("couldn't start it ({e})"))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(None),
+            Ok(Some(status)) => return Ok(Some(status)),
+            Ok(None) if started.elapsed() < startup => std::thread::sleep(Duration::from_millis(15)),
+            Ok(None) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(None);
+            }
+            Err(error) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Err(format!("couldn't watch it start ({error})"));
+            }
+        }
+    }
+}
+
+pub(crate) enum LibraryProbe<'a> {
+    #[cfg(target_os = "linux")]
+    Local(&'a Path),
+    Host(&'a Path),
+}
+
+/// Watches an installed app or its platform launcher. Pass the native executable when known.
+/// An app that fails straight away is reported instead of vanishing: most often the system
+/// lacks a shared library it links, which the dynamic loader prints to the app's (discarded)
+/// error output, so the libraries are found again with `ldd` and named in the error.
+pub(crate) fn spawn_app(cmd: Command, exe: Option<LibraryProbe<'_>>) -> Result<(), String> {
+    match observe_startup(cmd, STARTUP)? {
+        None => Ok(()),
+        Some(status) => {
+            let missing = exe.map(missing_libraries).unwrap_or_default();
+            if missing.is_empty() {
+                Err(format!("it quit as soon as it started ({status})"))
+            } else {
+                Err(missing_libraries_message(&missing, cfg!(target_os = "freebsd")))
+            }
+        }
+    }
+}
+
+/// The shared libraries `exe` links that the system can't find, from `ldd`. Empty when there
+/// are none, or on systems without `ldd`.
+fn missing_libraries(probe: LibraryProbe<'_>) -> Vec<String> {
+    if !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        return Vec::new();
+    }
+    const LDD: &str = "/usr/bin/ldd";
+    let (mut cmd, exe) = match probe {
+        LibraryProbe::Host(path) if in_sandbox() => {
+            let mut cmd = command("flatpak-spawn");
+            cmd.args(["--host", LDD]);
+            (cmd, path)
+        }
+        #[cfg(target_os = "linux")]
+        LibraryProbe::Local(path) => (command(LDD), path),
+        LibraryProbe::Host(path) => (command(LDD), path),
+    };
+    cmd.arg(exe);
+    match run_command_bounded(cmd, "ldd", Duration::from_secs(5)) {
+        // ldd may exit nonzero when a library is missing; what it printed still says which.
+        Ok(output) => not_found_libraries(&format!("{}\n{}", output.stdout, output.stderr)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The libraries `ldd` output lists as `name => not found` (glibc and FreeBSD print the same).
+fn not_found_libraries(ldd_output: &str) -> Vec<String> {
+    let mut libraries: Vec<String> = Vec::new();
+    for line in ldd_output.lines() {
+        if let Some((library, target)) = line.trim().split_once(" => ")
+            && target.trim_start().starts_with("not found")
+            && !libraries.iter().any(|l| l == library)
+        {
+            libraries.push(library.to_string());
+        }
+    }
+    libraries
+}
+
+/// What to tell the user about `missing` libraries, with the `pkg` packages that provide them
+/// on FreeBSD. Other systems name their packages differently, so they get the libraries only.
+fn missing_libraries_message(missing: &[String], freebsd: bool) -> String {
+    let mut message = format!("it needs shared libraries that aren't installed: {}.", missing.join(", "));
+    let mut packages: Vec<&str> = Vec::new();
+    if freebsd {
+        for package in missing.iter().flat_map(|l| freebsd_packages(l)) {
+            if !packages.contains(package) {
+                packages.push(package);
+            }
+        }
+    }
+    if packages.is_empty() {
+        message.push_str(" Install them with your system's package manager.");
+    } else {
+        message.push_str(&format!(" Install them as root with: pkg install {}", packages.join(" ")));
+    }
+    message
+}
+
+/// The FreeBSD packages that provide `library` (a soname such as `libasound.so.2`): the
+/// runtime libraries the Craft Apps link, as the FreeBSD build installs them.
+fn freebsd_packages(library: &str) -> &'static [&'static str] {
+    match library.split(".so").next().unwrap_or(library) {
+        // ALSA on FreeBSD plays through OSS, which alsa-plugins provides; without it the app
+        // starts but has no sound.
+        "libasound" => &["alsa-lib", "alsa-plugins"],
+        "libvulkan" => &["vulkan-loader"],
+        "libxkbcommon" | "libxkbcommon-x11" => &["libxkbcommon"],
+        "libwayland-client" | "libwayland-cursor" | "libwayland-egl" => &["wayland"],
+        "libX11" | "libX11-xcb" => &["libX11"],
+        "libXcursor" => &["libXcursor"],
+        "libXrandr" => &["libXrandr"],
+        "libXi" => &["libXi"],
+        "libxcb" => &["libxcb"],
+        "libEGL" | "libGL" | "libGLESv2" => &["libglvnd"],
+        "libgbm" => &["mesa-libs"],
+        "libgtk-3" | "libgdk-3" => &["gtk3"],
+        "libwebkit2gtk-4.1" | "libjavascriptcoregtk-4.1" => &["webkit2-gtk_41"],
+        "libsoup-3.0" => &["libsoup3"],
+        "libfontconfig" => &["fontconfig"],
+        "libfreetype" => &["freetype2"],
+        _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod observed_startup_tests {
+    use super::*;
+
+    fn exit_command(code: i32) -> Command {
+        #[cfg(windows)]
+        let mut cmd = command("cmd.exe");
+        #[cfg(not(windows))]
+        let mut cmd = command("/bin/sh");
+        #[cfg(windows)]
+        cmd.args(["/D", "/C", &format!("exit /b {code}")]);
+        #[cfg(not(windows))]
+        cmd.args(["-c", &format!("exit {code}")]);
+        cmd
+    }
+
+    #[test]
+    fn observed_startup_reports_nonzero_exit() {
+        let error = spawn_observed_for(exit_command(7), Duration::from_secs(5)).unwrap_err();
+        assert!(error.contains("exited during startup") && error.contains('7'), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installed_app_that_quits_at_startup_is_reported() {
+        // Before, an installed app was started detached, so one the dynamic loader refused
+        // vanished and the launch counted as a success.
+        let error = launch_binary_with_env(Path::new("/bin/sh"), &["-c".into(), "exit 3".into()], &[]).unwrap_err();
+        assert!(error.contains('3'), "{error}");
+    }
+
+    #[test]
+    fn missing_libraries_are_read_from_both_ldd_formats() {
+        let glibc = "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibasound.so.2 => not found\n\tlibm.so.6 => /lib64/libm.so.6 (0x7f)\n";
+        let freebsd = "/usr/local/bin/deckcraft:\n\tlibasound.so.2 => not found (0)\n\tlibvulkan.so.1 => not found (0)\n\tlibc.so.7 => /lib/libc.so.7 (0x8000)\n";
+        let found = not_found_libraries(&format!("{glibc}{freebsd}"));
+        assert!(found.contains(&"libasound.so.2".to_string()) && found.contains(&"libvulkan.so.1".to_string()), "{found:?}");
+        assert!(!found.iter().any(|l| l.starts_with("libm") || l.starts_with("libc") || l.starts_with("linux-vdso")), "{found:?}");
+        assert_eq!(found.iter().filter(|l| *l == "libasound.so.2").count(), 1, "listed once: {found:?}");
+    }
+
+    #[test]
+    fn freebsd_message_names_the_packages_to_install() {
+        let missing = vec!["libasound.so.2".to_string()];
+        let freebsd = missing_libraries_message(&missing, true);
+        assert!(freebsd.contains("libasound.so.2") && freebsd.contains("pkg install") && freebsd.contains("alsa-lib"), "{freebsd}");
+        let other = missing_libraries_message(&missing, false);
+        assert!(other.contains("libasound.so.2") && !other.contains("pkg install"), "{other}");
+    }
+
+    #[test]
+    fn observed_startup_accepts_clean_single_instance_handoff() {
+        spawn_observed(exit_command(0)).unwrap();
+    }
+
+    #[test]
+    fn observed_startup_reports_missing_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing-app.exe");
+        let error = launch_binary(&missing, &[]).unwrap_err();
+        assert!(error.contains("couldn't start it"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn observed_startup_does_not_kill_the_running_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let release = dir.path().join("release");
+        let marker = dir.path().join("finished");
+        let mut cmd = command("/bin/sh");
+        // The child cannot finish successfully until the observer returns and releases it.
+        // A watchdog bounds the fixture even if the observer incorrectly waits for exit.
+        cmd.args([
+            "-c",
+            r#"n=0; while [ ! -f "$1" ]; do
+            [ "$n" -lt 300 ] || exit 1
+            n=$((n + 1))
+            sleep 0.1
+        done
+        touch "$2""#,
+            "fixture",
+        ])
+        .arg(&release)
+        .arg(&marker);
+        spawn_observed_for(cmd, Duration::from_millis(50)).unwrap();
+        assert!(!marker.exists(), "the child must still be waiting for release");
+        std::fs::write(&release, []).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.exists(), "the launched process should finish normally after release");
+    }
+}
+
 /// Waits up to `timeout` for the process `pid` to exit, and says whether it has. A process that
 /// can't be opened, because it's gone or never was, counts as exited.
 #[cfg(windows)]
@@ -128,8 +458,11 @@ pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`: a terminal inside a Flatpak IDE leaks its
+/// own `$FLATPAK_ID` into host child processes (see `login::flatpak_app`).
 pub fn in_sandbox() -> bool {
-    std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+    Path::new("/.flatpak-info").exists()
 }
 
 /// A command to run `flatpak`, delegating to the host via `flatpak-spawn --host` if inside a sandbox.
@@ -143,15 +476,23 @@ pub fn flatpak_command() -> Command {
     }
 }
 
-/// Runs a flatpak command and captures its standard output.
-pub fn capture_flatpak(args: &[&str], timeout: Duration) -> Option<String> {
-    if in_sandbox() {
-        let mut spawn_args = vec!["--host", "flatpak"];
-        spawn_args.extend_from_slice(args);
-        capture("flatpak-spawn", &spawn_args, timeout)
+fn flatpak_capture_command(args: &[&str], sandboxed: bool) -> (Command, &'static str) {
+    if sandboxed {
+        let mut cmd = command("flatpak-spawn");
+        cmd.args(["--host", "--env=LC_ALL=C", "flatpak"]).args(args);
+        (cmd, "flatpak-spawn")
     } else {
-        capture("flatpak", args, timeout)
+        let mut cmd = command("flatpak");
+        cmd.args(args).env("LC_ALL", "C");
+        (cmd, "flatpak")
     }
+}
+
+/// Runs a flatpak command and captures its standard output in the `C` locale so `flatpak info`
+/// and list columns stay unlocalized across every Linux locale.
+pub fn capture_flatpak(args: &[&str], timeout: Duration) -> Option<String> {
+    let (cmd, program) = flatpak_capture_command(args, in_sandbox());
+    run_command(cmd, program, timeout).ok()
 }
 
 /// Whether Flatpak is available on the machine (or on the host when sandboxed).
@@ -290,21 +631,36 @@ fn detect_discord_scheme_handler() -> bool {
     false
 }
 
-/// Finds a program on `PATH`.
+/// Finds a program on `PATH`. The path returned is absolute: a relative `PATH` entry (`.`, `bin`)
+/// is taken from the working folder, as the shell does, so the result still names the same file
+/// after it is stored and used from elsewhere (launch accepts only absolute locations).
 pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+    which_in(&path, std::env::current_dir().ok().as_deref(), name)
 }
 
-/// Starts an app binary from its own folder.
-pub fn launch_binary(exe: &Path, args: &[&str]) -> Result<(), String> {
-    launch_binary_with_env(exe, args, &[])
+/// [`which`] over the given `PATH` value, with relative entries taken from `cwd`. Without a
+/// working folder, relative entries are skipped: what they name can't be said.
+fn which_in(path: &std::ffi::OsStr, cwd: Option<&Path>, name: &str) -> Option<std::path::PathBuf> {
+    std::env::split_paths(path)
+        .filter_map(|d| if d.is_absolute() { Some(d) } else { cwd.map(|c| c.join(d)) })
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
+/// Starts a Developer Build binary from its own folder and observes early exit.
+pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
+    spawn_observed(binary_command(exe, args, &[]))
 }
 
 /// Starts an app binary from its own folder with `env` added to its environment. Inside the
 /// sandbox `flatpak-spawn` does not pass the launcher's environment on, so each one becomes an
 /// `--env=` argument instead.
-pub fn launch_binary_with_env(exe: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
+pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
+    spawn_app(binary_command(exe, args, env), Some(LibraryProbe::Host(exe)))
+}
+
+fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Command {
     let mut cmd = if in_sandbox() {
         let mut c = command("flatpak-spawn");
         c.arg("--host");
@@ -320,7 +676,7 @@ pub fn launch_binary_with_env(exe: &Path, args: &[&str], env: &[(&str, &std::ffi
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
-    spawn_detached(cmd)
+    cmd
 }
 
 /// `--env=NAME=VALUE` for each of `env`, as `flatpak run` and `flatpak-spawn` take them.
@@ -337,6 +693,30 @@ pub fn env_args(env: &[(&str, &std::ffi::OsStr)]) -> Vec<std::ffi::OsString> {
 /// Opens a file, folder or URL with the system's default handler.
 pub fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     spawn_detached(opener(target)?)
+}
+
+/// Opens `target` and checks for a launch failure during a bounded grace period. Call from a
+/// worker: some handlers need time to report an error; others stay open until the window closes.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_checked(target: &std::ffi::OsStr) -> Result<(), String> {
+    open_checked_cmd(opener(target)?, Duration::from_secs(10))
+}
+
+#[cfg(target_os = "linux")]
+fn open_checked_cmd(cmd: Command, startup: Duration) -> Result<(), String> {
+    match observe_startup(cmd, startup)? {
+        Some(status) => Err(format!("the file manager exited with {status}")),
+        None => Ok(()),
+    }
+}
+
+/// macOS: opens an `.app` bundle with `open`, handing `args` to the app (`open … --args`).
+pub fn open_app(bundle: &Path, args: &[String]) -> Result<(), String> {
+    let mut cmd = opener(bundle.as_os_str())?;
+    if !args.is_empty() {
+        cmd.arg("--args").args(args);
+    }
+    spawn_app(cmd, None)
 }
 
 /// The system's default opener for `target`: `explorer` on Windows, `open` on macOS, and
@@ -456,24 +836,326 @@ fn explorer_select_arg(path: &Path) -> Option<std::ffi::OsString> {
     Some(arg)
 }
 
+/// The AppleScript that quits Claude Desktop on macOS (as Quit in its menu does, waiting up to
+/// 10 s), before `open -a Claude` starts it again.
+pub const CLAUDE_DESKTOP_QUIT_APPLESCRIPT: &str = r#"if application "Claude" is running then
+  tell application "Claude" to quit
+  repeat 50 times
+    if application "Claude" is not running then exit repeat
+    delay 0.2
+  end repeat
+end if"#;
+
+/// Quit Claude Desktop and start it again, so it loads the MCP servers in its configuration.
+pub fn restart_claude_desktop() -> Result<(), String> {
+    if cfg!(windows) {
+        restart_claude_desktop_on_windows()
+    } else if cfg!(target_os = "macos") {
+        run("osascript", &["-e", CLAUDE_DESKTOP_QUIT_APPLESCRIPT], Duration::from_secs(20))?;
+        run("open", &["-a", "Claude"], Duration::from_secs(10)).map(|_| ())
+    } else {
+        Err("restarting Claude Desktop isn't supported on this system".into())
+    }
+}
+
+#[cfg(windows)]
+fn restart_claude_desktop_on_windows() -> Result<(), String> {
+    crate::claude_desktop::restart()
+}
+
+#[cfg(not(windows))]
+fn restart_claude_desktop_on_windows() -> Result<(), String> {
+    Err("Claude Desktop is restarted this way only on Windows".into())
+}
+
+/// Creates a `.lnk` on the user's Desktop that opens `target`.
+///
+/// Windows only. Uses the shell Desktop folder (`dirs::desktop_dir`), which follows OneDrive
+/// redirection. Does not overwrite an existing desktop entry of the same name (file, directory,
+/// or symlink), including against races with another creator.
+#[cfg(windows)]
+pub fn create_desktop_shortcut(name: &str, target: &Path) -> Result<(), String> {
+    let desktop = dirs::desktop_dir().ok_or_else(|| "couldn't find the Desktop folder".to_string())?;
+    create_desktop_shortcut_in(&desktop, name, target)
+}
+
+/// Same as [`create_desktop_shortcut`], but writes into `desktop` (for tests and callers that
+/// already resolved the Desktop folder).
+#[cfg(windows)]
+pub(crate) fn create_desktop_shortcut_in(desktop: &Path, name: &str, target: &Path) -> Result<(), String> {
+    // Must be a real executable path (not a missing path or a directory).
+    if !target.is_file() {
+        return Err(format!("{} isn't where it was installed", target.display()));
+    }
+    let lnk = desktop.join(format!("{name}.lnk"));
+    // symlink_metadata does not follow links: a dangling symlink still counts as occupied.
+    if std::fs::symlink_metadata(&lnk).is_ok() {
+        return Err(format!("A desktop shortcut named {name} already exists"));
+    }
+    // Prefer a normal path without the `\\?\` prefix — .lnk targets work better that way.
+    let target = dunce::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    // mslnk panics on non-UTF-8 paths; fail with a toast instead of killing the worker thread.
+    if target.to_str().is_none() {
+        return Err("path isn't valid Unicode".into());
+    }
+
+    // Pure Rust MS-SHLINK writer (no PowerShell). See docs/incident-2026-10-windows-antivirus.md.
+    let mut link = mslnk::ShellLink::new(&target).map_err(|e| e.to_string())?;
+    if let Some(dir) = target.parent().and_then(|p| p.to_str()) {
+        link.set_working_dir(Some(dir.to_string()));
+    }
+
+    // Write to a sibling temp file, then publish with CREATE_NEW so we never truncate a
+    // destination that appeared after the metadata check (and never follow a symlink).
+    let temp = desktop.join(format!(".{name}.{}.lnk.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    if let Err(e) = link.create_lnk(&temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e.to_string());
+    }
+    match publish_new_file(&temp, &lnk) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Err(format!("A desktop shortcut named {name} already exists"))
+            } else {
+                Err(format!("couldn't publish the desktop shortcut: {e}"))
+            }
+        }
+    }
+}
+
+/// Copies `temp` onto `dest` only if `dest` does not already exist (no follow, no truncate).
+#[cfg(windows)]
+fn publish_new_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let mut src = std::fs::File::open(temp)?;
+    let mut dest_file = std::fs::OpenOptions::new().write(true).create_new(true).open(dest)?;
+    let mut buf = Vec::new();
+    src.read_to_end(&mut buf)?;
+    dest_file.write_all(&buf)?;
+    dest_file.sync_all()?;
+    drop(dest_file);
+    let _ = std::fs::remove_file(temp);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn create_desktop_shortcut(_name: &str, _target: &Path) -> Result<(), String> {
+    Err("desktop shortcuts are only supported on Windows".into())
+}
+
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod desktop_shortcut_tests {
+    use super::*;
+    use std::fs;
+    use std::io::{Read, Write};
+
+    fn write_fake_exe(dir: &Path, file_name: &str) -> PathBuf {
+        let path = dir.join(file_name);
+        let mut f = fs::File::create(&path).unwrap();
+        f.write_all(b"MZ").unwrap();
+        path
+    }
+
+    fn read_all(path: &Path) -> Vec<u8> {
+        let mut data = Vec::new();
+        fs::File::open(path).unwrap().read_to_end(&mut data).unwrap();
+        data
+    }
+
+    /// MS-SHLINK stores string data as UTF-16 LE; search for `s` in that encoding.
+    fn lnk_contains_utf16(data: &[u8], s: &str) -> bool {
+        let needle: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        if needle.is_empty() {
+            return false;
+        }
+        data.windows(needle.len()).any(|w| w == needle.as_slice())
+    }
+
+    fn assert_lnk_points_at(lnk: &Path, target: &Path) {
+        let data = read_all(lnk);
+        assert!(data.len() >= 0x4c, "too small for a .lnk: {} bytes", data.len());
+        assert_eq!(&data[0..4], &0x4Cu32.to_le_bytes(), "bad ShellLink header size");
+
+        // Match production: dunce::canonicalize before reading parent (avoids 8.3 vs long mismatch).
+        let target = dunce::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let file_name = target.file_name().and_then(|n| n.to_str()).expect("utf-8 file name");
+        let parent = target.parent().and_then(|p| p.to_str()).expect("utf-8 parent").to_owned();
+
+        assert!(lnk_contains_utf16(&data, file_name), "shortcut missing target file name {file_name:?} as UTF-16 ({} bytes)", data.len());
+        assert!(
+            lnk_contains_utf16(&data, &parent) || lnk_contains_utf16(&data, &parent.replace('/', "\\")),
+            "shortcut missing working directory {parent:?} as UTF-16 ({} bytes)",
+            data.len()
+        );
+    }
+
+    #[test]
+    fn rejects_missing_target() {
+        let desktop = tempfile::tempdir().unwrap();
+        let missing = desktop.path().join("gone.exe");
+        let err = create_desktop_shortcut_in(desktop.path(), "App", &missing).unwrap_err();
+        assert!(err.contains("isn't where it was installed"), "{err}");
+    }
+
+    #[test]
+    fn rejects_directory_as_target() {
+        let desktop = tempfile::tempdir().unwrap();
+        let dir = desktop.path().join("not-an-exe");
+        fs::create_dir(&dir).unwrap();
+        let err = create_desktop_shortcut_in(desktop.path(), "App", &dir).unwrap_err();
+        assert!(err.contains("isn't where it was installed"), "{err}");
+    }
+
+    #[test]
+    fn refuses_to_overwrite_existing_shortcut() {
+        let desktop = tempfile::tempdir().unwrap();
+        let target = write_fake_exe(desktop.path(), "app.exe");
+        let lnk = desktop.path().join("PhotoCraft.lnk");
+        fs::write(&lnk, b"existing-user-shortcut").unwrap();
+        let err = create_desktop_shortcut_in(desktop.path(), "PhotoCraft", &target).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read(&lnk).unwrap(), b"existing-user-shortcut");
+    }
+
+    #[test]
+    fn refuses_to_overwrite_dangling_symlink() {
+        let desktop = tempfile::tempdir().unwrap();
+        let target = write_fake_exe(desktop.path(), "app.exe");
+        let lnk = desktop.path().join("Dangle.lnk");
+        // Creating symlinks on Windows needs SeCreateSymbolicLinkPrivilege or Developer Mode.
+        match std::os::windows::fs::symlink_file(desktop.path().join("missing-target.exe"), &lnk) {
+            Ok(()) => {}
+            Err(e) if e.raw_os_error() == Some(1314) => {
+                eprintln!("skipping dangling-symlink test: privilege not held ({e})");
+                return;
+            }
+            Err(e) => panic!("symlink_file failed: {e}"),
+        }
+        let err = create_desktop_shortcut_in(desktop.path(), "Dangle", &target).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(fs::symlink_metadata(&lnk).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(desktop.path().join("app.exe")).unwrap(), b"MZ");
+    }
+
+    #[test]
+    fn create_new_publish_fails_if_dest_appears() {
+        let desktop = tempfile::tempdir().unwrap();
+        let target = write_fake_exe(desktop.path(), "app.exe");
+        let lnk = desktop.path().join("Race.lnk");
+        fs::write(&lnk, b"racer").unwrap();
+        let err = create_desktop_shortcut_in(desktop.path(), "Race", &target).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read(&lnk).unwrap(), b"racer");
+    }
+
+    #[test]
+    fn creates_shortcut_with_spaces_and_non_ascii_target_and_workdir() {
+        let desktop = tempfile::tempdir().unwrap();
+        // Non-ASCII folder + spaced exe name: both should show up in the .lnk string data.
+        let sub = desktop.path().join("приложения apps");
+        fs::create_dir(&sub).unwrap();
+        let target = write_fake_exe(&sub, "my app.exe");
+        create_desktop_shortcut_in(desktop.path(), "My App", &target).unwrap();
+        let lnk = desktop.path().join("My App.lnk");
+        assert_lnk_points_at(&lnk, &target);
+    }
+
+    #[test]
+    fn creates_shortcut_for_name_with_apostrophe() {
+        let desktop = tempfile::tempdir().unwrap();
+        let target = write_fake_exe(desktop.path(), "app.exe");
+        create_desktop_shortcut_in(desktop.path(), "App's Tool", &target).unwrap();
+        assert_lnk_points_at(&desktop.path().join("App's Tool.lnk"), &target);
+    }
+
+    #[test]
+    fn uses_provided_desktop_folder_not_a_hardcoded_path() {
+        let redirected = tempfile::tempdir().unwrap();
+        let target = write_fake_exe(redirected.path(), "app.exe");
+        create_desktop_shortcut_in(redirected.path(), "Redirected", &target).unwrap();
+        let lnk = redirected.path().join("Redirected.lnk");
+        assert_lnk_points_at(&lnk, &target);
+        assert!(!PathBuf::from("Redirected.lnk").exists());
+    }
+}
+
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
 pub fn is_running(path: &Path) -> bool {
+    asked_running(path, false).unwrap_or(false)
+}
+
+/// [`is_running`], with `None` when the system gave no answer: the list of processes could not
+/// be asked for, or did not come in time. A caller about to remove a program's files must not
+/// read that as "not running".
+pub fn is_running_checked(path: &Path) -> Option<bool> {
+    asked_running(path, true)
+}
+
+/// Asks the system whether a process started from inside `path` is running. Inside a Flatpak
+/// sandbox `sure` asks the host's `pgrep` for a count, which tells "none found" from a host that
+/// was not reached; [`is_running`] reads both as "not running" and asks as it always did.
+fn asked_running(path: &Path, sure: bool) -> Option<bool> {
     if cfg!(windows) {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
+        let name = path.file_name().and_then(OsStr::to_str)?;
         let filter = format!("IMAGENAME eq {name}");
-        let Ok(tasklist) = windows_system_program(r"System32\tasklist.exe") else { return false };
+        let tasklist = windows_system_program(r"System32\tasklist.exe").ok()?;
         let mut cmd = command(tasklist);
         cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
-        run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
+        Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let Some(p) = path.to_str() else { return false };
-        let pattern = pgrep_pattern(p);
-        // pgrep exits 0 when something matches; it never matches itself.
+        let pattern = pgrep_pattern(path.to_str()?);
+        // pgrep exits 0 when something matches. It never matches itself, and the pattern
+        // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
+            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
+            if sure {
+                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
+                // found". The count is in the same call's output, and only `pgrep` writes one.
+                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
+            } else {
+                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
+            }
         } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
+            pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
         }
+    }
+}
+
+/// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
+/// or none (a signal ended it), is no answer: the pattern was refused or the list was not read.
+fn pgrep_answer(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// What `pgrep -c` wrote: the number of processes that matched, `0` when none did. Anything
+/// else, or nothing, is no answer: `pgrep` did not run, or it does not know `-c`.
+fn pgrep_count(stdout: &str) -> Option<bool> {
+    stdout.trim().parse::<u64>().ok().map(|matched| matched > 0)
+}
+
+#[cfg(test)]
+mod pgrep_tests {
+    use super::*;
+
+    /// A host that was not reached and "none found" both end with exit code 1. Only the count
+    /// tells them apart, so a caller about to remove a program's files is not told "not running"
+    /// by a query that never ran.
+    #[test]
+    fn a_count_that_was_not_written_is_no_answer() {
+        assert_eq!(pgrep_answer(Some(1)), Some(false), "the exit code alone cannot tell");
+        assert_eq!(pgrep_count(""), None, "the host was not reached");
+        assert_eq!(pgrep_count("pgrep: invalid option -- 'c'\n"), None);
+        assert_eq!(pgrep_count("0\n"), Some(false));
+        assert_eq!(pgrep_count("2\n"), Some(true));
     }
 }
 
@@ -488,10 +1170,18 @@ fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     Ok(root.join(relative))
 }
 
-/// Quote the path's metacharacters for pgrep's extended regular expression.
+/// Quote the path's metacharacters for pgrep's extended regular expression. One character
+/// goes in a bracket class, so the pattern never matches its own text: in the Flatpak sandbox
+/// the host's pgrep also sees `flatpak-spawn`, whose command line carries the pattern.
 fn pgrep_pattern(path: &str) -> String {
-    let mut pattern = String::with_capacity(path.len());
+    let mut pattern = String::with_capacity(path.len() + 2);
+    let mut bracketed = false;
     for c in path.chars() {
+        if !bracketed && !matches!(c, '^' | '[' | ']' | '\\') {
+            pattern.extend(['[', c, ']']);
+            bracketed = true;
+            continue;
+        }
         if matches!(c, '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\') {
             pattern.push('\\');
         }
@@ -503,6 +1193,12 @@ fn pgrep_pattern(path: &str) -> String {
 #[cfg(test)]
 mod env_tests {
     use super::*;
+
+    #[test]
+    fn commands_do_not_pass_the_launchers_github_token_on() {
+        let cmd = command("x");
+        assert!(cmd.get_envs().any(|(name, value)| name == crate::http::GITHUB_TOKEN_ENV && value.is_none()));
+    }
 
     #[test]
     fn each_variable_becomes_one_env_argument_with_its_value_intact() {
@@ -520,6 +1216,24 @@ mod tests {
     use std::process::Child;
 
     use super::*;
+
+    /// A program found through a relative `PATH` entry comes back as an absolute path, so it is
+    /// still a launchable location once stored.
+    #[test]
+    fn which_makes_a_relative_path_entry_absolute() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        std::fs::write(dir.path().join("bin").join("wordcraft"), b"").unwrap();
+        let path = std::env::join_paths([Path::new("bin"), Path::new("other")]).unwrap();
+        let found = which_in(&path, Some(dir.path()), "wordcraft").unwrap();
+        assert!(found.is_absolute() && found.is_file(), "{found:?}");
+        assert_eq!(found, dir.path().join("bin").join("wordcraft"));
+        // An absolute entry is used as it is; without a working folder a relative one is skipped.
+        let abs = std::env::join_paths([dir.path().join("bin")]).unwrap();
+        assert_eq!(which_in(&abs, None, "wordcraft"), Some(dir.path().join("bin").join("wordcraft")));
+        assert_eq!(which_in(&path, None, "wordcraft"), None);
+        assert_eq!(which_in(&path, Some(dir.path()), "missing"), None);
+    }
 
     struct RunningProbe(Child);
 
@@ -556,11 +1270,24 @@ mod tests {
             ("Apps [work]/PhotoCraft.app", "Apps [work]/PhotoCraft.app", true),
             ("other/PhotoCraftXapp", "other/PhotoCraft.app", false),
             ("symbols/应用.^$*+?()[]{}|\\.app", "symbols/应用.^$*+?()[]{}|\\.app", true),
+            ("dotless/WordCraft", "dotless/WordCraft", true),
         ] {
             let actual = format!("{root}/{actual}");
             let requested = format!("{root}/{requested}");
             let _probe = RunningProbe::start(&actual);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
+        }
+    }
+
+    /// In the Flatpak sandbox the pattern sits on `flatpak-spawn`'s own command line while
+    /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
+    #[test]
+    fn a_process_carrying_the_pattern_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
+        for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
+            let path = format!("{root}/{path}");
+            let _spawner = RunningProbe::start(&pgrep_pattern(&path));
+            assert!(!is_running(Path::new(&path)), "{path}");
         }
     }
 }
@@ -614,6 +1341,16 @@ mod run_tests {
         assert!(start.elapsed() < Duration::from_secs(5));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_is_told_apart_from_a_helper_that_cannot_start() {
+        let mut slow = command("sleep");
+        slow.arg("5");
+        assert!(matches!(run_command_bounded(slow, "sleep", Duration::from_millis(100)), Err(RunError::TimedOut(_))));
+        let missing = command("/nonexistent/craft-helper");
+        assert!(matches!(run_command_bounded(missing, "helper", Duration::from_secs(5)), Err(RunError::Failed(_))));
+    }
+
     #[test]
     fn a_silent_failure_and_a_success() {
         let (program, args) = shell("exit 4");
@@ -621,6 +1358,18 @@ mod run_tests {
         assert!(err.starts_with(&format!("{program} failed")), "{err}");
         let (program, args) = shell("echo hello");
         assert_eq!(run(program, &args, Duration::from_secs(30)).map(|out| out.trim().to_string()), Ok("hello".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_with_output_keeps_both_streams_when_a_helper_exits_nonzero() {
+        let output =
+            run_with_output("/bin/sh", &["-c", "printf 'assessments disabled\\n'; printf 'diagnostic\\n' >&2; exit 1"], Duration::from_secs(30))
+                .unwrap();
+        assert!(!output.success);
+        assert_eq!(output.code, Some(1));
+        assert_eq!(output.stdout, "assessments disabled\n");
+        assert_eq!(output.stderr, "diagnostic\n");
     }
 }
 
@@ -764,6 +1513,7 @@ mod inherited_pipe_tests {
         // The direct child has to start a second test process and fill both pipes before the
         // deadline, which can take seconds on a slow or emulated machine. An attempt where it
         // didn't get that far says nothing about inherited pipes: retry with a longer deadline.
+        const MAX_DEADLINE: Duration = Duration::from_secs(16);
         let mut deadline = Duration::from_secs(1);
         loop {
             let holder = StopHolder(tempfile::tempdir().unwrap());
@@ -772,16 +1522,17 @@ mod inherited_pipe_tests {
             let start = Instant::now();
             let result = run(exe.to_str().unwrap(), &args, deadline);
             let elapsed = start.elapsed();
-            if !holder.0.path().join("parent-returning").exists() && deadline < Duration::from_secs(16) {
+            let parent_returned = holder.0.path().join("parent-returning").exists();
+            // The child timing out says nothing about the inherited pipes; its own deadline
+            // expired first, as does an attempt that never reached the marker.
+            let child_timeout = matches!(&result, Err(error) if error.contains("didn't finish within"));
+            if (!parent_returned || child_timeout) && deadline < MAX_DEADLINE {
                 deadline *= 4;
                 continue;
             }
-            assert!(holder.0.path().join("parent-returning").exists(), "direct child did not exit its fixture within {deadline:?}");
-            assert!(
-                matches!(&result, Err(error) if error.contains("didn't finish within")),
-                "expected a pipe deadline error; helper returned success: {}, elapsed: {elapsed:?}",
-                result.is_ok()
-            );
+            assert!(parent_returned, "direct child did not exit its fixture within {deadline:?}");
+            let pipe_timeout = matches!(&result, Err(error) if error.contains("still being captured at the"));
+            assert!(pipe_timeout, "expected the inherited-pipe deadline, not the child's; helper returned {result:?}, elapsed: {elapsed:?}");
             // The descendant would hold the pipes for HOLD, far past this bound.
             assert!(deadline * 2 < HOLD);
             assert!(elapsed < deadline * 2, "capture exceeded its caller deadline {deadline:?}: {elapsed:?}");
@@ -853,5 +1604,42 @@ mod update_cancel_tests {
         assert_eq!(output.status.code(), Some(7));
         assert_eq!(output.stdout, b"output");
         assert_eq!(output.stderr, b"error");
+    }
+
+    #[test]
+    fn flatpak_capture_forces_c_locale_on_host_and_in_sandbox() {
+        let (host_cmd, host_prog) = flatpak_capture_command(&["info", "--user", "ai.storyteller.anicraft"], false);
+        assert_eq!(host_prog, "flatpak");
+        assert!(host_cmd.get_envs().any(|(k, v)| k == "LC_ALL" && v == Some(std::ffi::OsStr::new("C"))), "host flatpak capture must force LC_ALL=C");
+
+        let (sandbox_cmd, sandbox_prog) = flatpak_capture_command(&["info", "--user", "ai.storyteller.anicraft"], true);
+        assert_eq!(sandbox_prog, "flatpak-spawn");
+        let args: Vec<_> = sandbox_cmd.get_args().collect();
+        assert_eq!(args, ["--host", "--env=LC_ALL=C", "flatpak", "info", "--user", "ai.storyteller.anicraft"]);
+    }
+
+    #[test]
+    fn capture_c_locale_forces_c_locale() {
+        let out = capture_c_locale("sh", &["-c", "printf '%s' \"$LC_ALL\""], Duration::from_secs(5));
+        assert_eq!(out.as_deref(), Some("C"));
+    }
+
+    #[test]
+    fn open_checked_reports_late_nonzero_exit() {
+        let mut ok = command("sh");
+        ok.args(["-c", "exit 0"]);
+        assert_eq!(open_checked_cmd(ok, Duration::from_secs(3)), Ok(()));
+
+        let mut fail = command("sh");
+        fail.args(["-c", "sleep 1.1; exit 4"]);
+        let err = open_checked_cmd(fail, Duration::from_secs(3)).unwrap_err();
+        assert!(err.contains("exited"), "expected exit failure message, got {err}");
+    }
+
+    #[test]
+    fn open_checked_stops_observing_a_long_running_handler() {
+        let mut foreground = command("sh");
+        foreground.args(["-c", "sleep 2; exit 4"]);
+        assert_eq!(open_checked_cmd(foreground, Duration::from_millis(50)), Ok(()));
     }
 }
