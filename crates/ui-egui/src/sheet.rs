@@ -209,9 +209,9 @@ pub(crate) fn scroll_hiding_small_bar<R>(
     let small = over > 0.0 && over <= SMALL_OVERFLOW;
     let bar = if small { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::default() };
     let focus = ui.scope_id().with(("scroll-focus", salt));
-    let out = scroll.id_salt(salt).scroll_bar_visibility(bar).show(ui, |ui| {
+    let out = scroll.id_salt(salt).scroll_bar_visibility(bar).show_viewport(ui, |ui, viewport| {
         let inner = add_contents(ui);
-        follow_focus(ui, focus);
+        follow_focus(ui, focus, viewport);
         inner
     });
     ui.data_mut(|d| d.insert_temp(id, out.content_size.y - out.inner_rect.height()));
@@ -228,7 +228,7 @@ pub(crate) fn scroll_hiding_small_bar<R>(
 /// into its own view, so the page scrolls to where the control lands ([`Landing`]), not to where
 /// it was drawn this frame: that place can be past the end of the list's view, and the page then
 /// scrolled further than the control needed.
-fn follow_focus(ui: &Ui, id: egui::Id) {
+fn follow_focus(ui: &Ui, id: egui::Id, viewport: egui::Rect) {
     let focused = ui.memory(|m| m.focused());
     let before = ui.data(|d| d.get_temp::<Option<egui::Id>>(id)).flatten();
     ui.data_mut(|d| d.insert_temp(id, focused));
@@ -244,7 +244,7 @@ fn follow_focus(ui: &Ui, id: egui::Id) {
         let landed = ui.data(|d| d.get_temp::<Landing>(landing_id())).filter(|landing| landing.frame == frame && landing.control == control.id);
         let rect = landed.map_or(control.rect, |landing| landing.rect);
         ui.scroll_to_rect(rect, None);
-        let landing = Landing { control: control.id, rect: moved_into(rect, ui.clip_rect()), frame };
+        let landing = Landing { control: control.id, rect: moved_into(rect, ui.clip_rect(), viewport, ui.min_rect().height()), frame };
         ui.data_mut(|d| d.insert_temp(landing_id(), landing));
     }
 }
@@ -264,7 +264,7 @@ fn landing_id() -> egui::Id {
 
 /// `rect` moved up or down by the least that brings it into `view`, as a column scrolls a
 /// control into its view. A rect taller than the view, or already in it, stays where it is.
-fn moved_into(rect: egui::Rect, view: egui::Rect) -> egui::Rect {
+fn moved_into(rect: egui::Rect, view: egui::Rect, viewport: egui::Rect, content_height: f32) -> egui::Rect {
     let down = if rect.bottom() > view.bottom() && rect.top() > view.top() {
         -(rect.bottom() - view.bottom()).min(rect.top() - view.top())
     } else if rect.top() < view.top() && rect.bottom() < view.bottom() {
@@ -272,7 +272,11 @@ fn moved_into(rect: egui::Rect, view: egui::Rect) -> egui::Rect {
     } else {
         0.0
     };
-    rect.translate(egui::vec2(0.0, down))
+    // The parent may clip part of the child. Only predict motion the child can make
+    // within its own scroll range, leaving the rest for the parent.
+    let above = viewport.top().max(0.0);
+    let below = (content_height - viewport.bottom()).max(0.0);
+    rect.translate(egui::vec2(0.0, down.clamp(-below, above)))
 }
 
 /// Where the scrolled page being drawn starts, how tall its view is, and the frame it was noted in.
@@ -417,6 +421,39 @@ mod tests {
         assert!(hidden <= 0.5, "the list must bring its focused last row into view: {hidden} hidden");
         let moved = (list.top() - before).abs();
         assert!(moved <= 0.5, "the page must stay where it was: scrolled by {moved}");
+    }
+
+    #[test]
+    fn the_page_reveals_a_focused_row_when_the_list_is_already_at_the_top() {
+        let seen = Rc::new(Cell::new(0.0));
+        let out = seen.clone();
+        let focus = Rc::new(Cell::new(false));
+        let ask = focus.clone();
+        let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+            let mut page = egui::ScrollArea::vertical().max_height(200.0);
+            if !ask.get() {
+                page = page.vertical_scroll_offset(120.0);
+            }
+            let page = super::scroll_hiding_small_bar(ui, page, "page", |ui| {
+                ui.allocate_space(egui::vec2(60.0, 70.0));
+                let list = super::scroll_hiding_small_bar(ui, egui::ScrollArea::vertical().max_height(100.0), "list", |ui| {
+                    let row = ui.button("First row");
+                    if ask.get() {
+                        row.request_focus();
+                    }
+                    ui.allocate_space(egui::vec2(60.0, 240.0));
+                    row.rect
+                });
+                ui.allocate_space(egui::vec2(60.0, 400.0));
+                list.inner
+            });
+            out.set(page.inner_rect.top() - page.inner.top());
+        });
+        harness.run_steps(4);
+        assert!(seen.get() > 0.0, "the page must start with the first row clipped");
+        focus.set(true);
+        harness.run_steps(30);
+        assert!(seen.get() <= 0.5, "the page left the focused row clipped by {}", seen.get());
     }
 
     /// How far the last control of a column is out of the column's view, after `act`: nothing
