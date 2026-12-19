@@ -18,12 +18,16 @@
 //!   writes the launcher's settings only.
 //! - Choosing another theme with unsaved changes asks first ([`ThemeBuild::asking`]); it never
 //!   drops or saves them unasked.
+//! - So does leaving Appearance, for another category or out of Settings, by any control
+//!   ([`LauncherUi::hold_theme_leave`]): the person stays until they answer.
 //! - Another Craft app deleting the theme being changed drops none of the changes: they stay a
 //!   draft, shown over Match suite, to save as a new theme ([`LauncherUi::theme_deleted_elsewhere`]).
 
 use craft_theme::{ThemeDef, ThemeId};
 
-use crate::app::LauncherUi;
+use crate::app::{Dialog, LauncherUi};
+use crate::settings_dialog::Category;
+use crate::settings_nav::SubPage;
 use crate::theme_layout::ThemeLayout;
 use crate::theme_suite::{Saved, Scope, ThemeSource};
 
@@ -54,17 +58,30 @@ pub enum Answer {
     Cancel,
 }
 
+/// What waits on an answer about unsaved changes.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// Another theme, chosen on Themes.
+    Theme(ThemePick),
+    /// Out of Appearance: to a page of another category, or with `None` out of Settings.
+    Leave(Option<(Category, SubPage)>),
+    /// A header page, or Nightly. Apply its navigation only after confirmation.
+    Header(Option<crate::app::Page>),
+}
+
 /// The builder's own state, beside the suite's colour draft.
 #[derive(Default)]
 pub(crate) struct ThemeBuild {
     /// The card layout and logo as changed and not yet saved. `None` while they are as saved.
     layout: Option<ThemeLayout>,
+    /// What was asked for while there were unsaved changes: the page asks what to do with them.
+    pub(crate) asking: Option<Next>,
+    /// What to do once the save in flight has finished (Save or Save as new in the ask).
+    then: Option<Next>,
+    /// A failure returned after the question closed. Show it when reopening the question.
+    pub(crate) ask_error: Option<String>,
     /// The layout submitted with the colour draft, independent of later edits.
     submitted: Option<ThemeLayout>,
-    /// The theme chosen while there were unsaved changes: the page asks what to do with them.
-    pub(crate) asking: Option<ThemePick>,
-    /// The theme to show once the save in flight has finished (Save or Save as new in the ask).
-    then: Option<ThemePick>,
     /// Another Craft app deleted the theme the unsaved changes are of. The save bar says so until
     /// they are saved or dropped.
     orphaned: bool,
@@ -99,6 +116,7 @@ impl LauncherUi {
     /// changes closes: it named a theme that is gone. `kept` says the changes are still here.
     pub(crate) fn theme_deleted_elsewhere(&mut self, kept: bool) {
         self.theme_build.asking = None;
+        self.theme_build.ask_error = None;
         self.theme_build.orphaned = kept;
     }
 
@@ -217,20 +235,58 @@ impl LauncherUi {
             return;
         }
         if self.theme_has_unsaved_changes() {
-            self.theme_build.asking = Some(pick);
+            self.theme_build.asking = Some(Next::Theme(pick));
         } else {
             self.show_theme(pick);
         }
     }
 
-    /// What to do with the unsaved changes before the theme asked for is shown. Cancel keeps both
-    /// the changes and the theme. A failed save keeps them too, and the question, which says why.
+    /// Whether leaving Appearance in this frame is to be asked about: Settings is on Appearance
+    /// with changes not saved, and no question is open. During a save, track navigation
+    /// so a later choice supersedes the destination that was waiting for the save.
+    pub(crate) fn theme_leave_guard(&self) -> Option<SubPage> {
+        let here = matches!(self.dialog, Some(Dialog::Settings)) && self.settings_category == Category::Appearance;
+        (here && self.theme_build.asking.is_none() && (self.theme_build.then.is_some() || self.theme_has_unsaved_changes()))
+            .then_some(self.settings_page)
+    }
+
+    /// Called when the frame is drawn, with what [`Self::theme_leave_guard`] gave before it. If a
+    /// control took the person out of Appearance (the Done arrow, Escape, another category, a
+    /// page of the header), they are put back on `held` and asked about the changes first. Where
+    /// they were going is kept for the answer. One place, so no way out is missed.
+    pub(crate) fn hold_theme_leave(&mut self, held: Option<SubPage>) {
+        let Some(page) = held else { return };
+        if self.suite.is_saving() {
+            if !matches!(self.dialog, Some(Dialog::Settings)) || self.settings_category != Category::Appearance || self.settings_page != page {
+                self.theme_build.then = None;
+            }
+            return;
+        }
+        if !self.theme_has_unsaved_changes() {
+            return;
+        }
+        let to = match &self.dialog {
+            None => None,
+            Some(Dialog::Settings) if self.settings_category != Category::Appearance => Some((self.settings_category, self.settings_page)),
+            // Still on Appearance, or a dialog opened over Settings.
+            Some(_) => return,
+        };
+        self.dialog = Some(Dialog::Settings);
+        self.settings_category = Category::Appearance;
+        self.settings_page = page;
+        self.theme_build.asking = Some(Next::Leave(to));
+    }
+
+    /// What to do with the unsaved changes before what was asked for is done. Cancel keeps the
+    /// changes, the theme and the page. A failed save keeps them too, and says why.
     pub(crate) fn answer_theme_ask(&mut self, answer: Answer, shown: Option<&ThemeDef>) -> Result<(), String> {
         let Some(pick) = self.theme_build.asking.take() else { return Ok(()) };
+        self.theme_build.ask_error = None;
         match answer {
             Answer::Cancel => Ok(()),
             Answer::Discard => {
-                self.show_theme(pick);
+                self.discard_theme_changes();
+                self.follow(pick);
                 Ok(())
             }
             Answer::Save | Answer::SaveAsNew => {
@@ -260,9 +316,22 @@ impl LauncherUi {
         }
     }
 
+    /// Does what the question was about, now that the changes are saved or dropped.
+    fn follow(&mut self, next: Next) {
+        match next {
+            Next::Theme(pick) => self.show_theme(pick),
+            Next::Header(page) => self.show_header_page(page),
+            Next::Leave(None) => self.dialog = None,
+            Next::Leave(Some((category, page))) => {
+                self.settings_category = category;
+                self.settings_page = page;
+            }
+        }
+    }
+
     fn show_theme_asked_for(&mut self) {
-        if let Some(pick) = self.theme_build.then.take() {
-            self.show_theme(pick);
+        if let Some(next) = self.theme_build.then.take() {
+            self.follow(next);
         }
     }
 
@@ -273,10 +342,14 @@ impl LauncherUi {
         self.apply_deleted_theme();
         // A pending suite choice must survive a quit, including when running in the tray.
         self.settings.suite_handoff = self.suite.handoff().map(|id| id.as_str().to_owned());
-        if matches!(self.suite.notice(), Some(Err(_))) {
+        if let Some(Err(error)) = self.suite.notice() {
             self.theme_build.submitted = None;
-            // The save failed: the changes stay, and so does the theme they are of.
-            self.theme_build.then = None;
+            // The save bar is only on Customize. Reopen the question on the page
+            // that requested the save so a late refusal is visible there too.
+            if let Some(next) = self.theme_build.then.take() {
+                self.theme_build.asking = Some(next);
+                self.theme_build.ask_error = Some(error.clone());
+            }
         }
         let Some(Saved { id, scope }) = self.suite.take_saved() else { return };
         self.theme_build.orphaned = false;

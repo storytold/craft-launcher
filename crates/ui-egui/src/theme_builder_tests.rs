@@ -245,7 +245,7 @@ fn a_refused_save_from_the_ask_keeps_the_question() {
     ui.pick_theme(legacy.clone());
     // A built-in theme is showing: Save has nothing it may write.
     assert!(ui.answer_theme_ask(Answer::Save, Some(&shown)).is_err());
-    assert_eq!(ui.theme_build.asking, Some(legacy));
+    assert!(matches!(&ui.theme_build.asking, Some(Next::Theme(pick)) if *pick == legacy));
     assert!(ui.theme_has_unsaved_changes());
     assert_eq!(ui.settings.theme_source, ThemeSource::ArtCraft);
 }
@@ -302,4 +302,91 @@ fn a_built_in_themes_saved_layout_goes_only_with_a_copy_still_in_the_library() {
         assert_eq!(ui.theme_can_restore(), deleted, "deleted: {deleted}");
         assert_eq!(ui.theme_layout_shown() == older, deleted, "deleted: {deleted}");
     }
+}
+
+#[test]
+fn an_edit_before_the_save_reply_keeps_customize_open() {
+    for edit in [false, true] {
+        let (mut ui, shown) = launcher();
+        ui.dialog = Some(Dialog::Settings);
+        ui.settings_category = Category::Appearance;
+        ui.settings_page = SubPage::Customize;
+        let submitted = draft(&mut ui, &shown);
+        let held = ui.theme_leave_guard();
+        ui.dialog = None;
+        ui.hold_theme_leave(held);
+        assert_eq!(ui.answer_theme_ask(Answer::SaveAsNew, Some(&shown)), Ok(()));
+        let later = ThemeLayout { card_minimal: !submitted.card_minimal, ..submitted };
+        if edit {
+            ui.draft_theme_layout(later);
+        }
+        settle(&mut ui);
+        assert_eq!(matches!(ui.dialog, Some(Dialog::Settings)), edit);
+        assert_eq!(ui.theme_has_unsaved_changes(), edit);
+        if edit {
+            assert_eq!(ui.settings_page, SubPage::Customize);
+            assert_eq!(ui.theme_layout_shown(), later);
+        }
+    }
+}
+
+fn appearance_with_draft() -> (LauncherUi, ThemeDef) {
+    let (mut ui, shown) = launcher();
+    ui.dialog = Some(Dialog::Settings);
+    ui.settings_category = Category::Appearance;
+    ui.settings_page = SubPage::Display;
+    draft(&mut ui, &shown);
+    (ui, shown)
+}
+
+#[test]
+fn a_header_choice_waits_for_confirmation_before_changing_the_page() {
+    use crate::app::Page;
+    let (mut ui, shown) = appearance_with_draft();
+    ui.detail = Some("photocraft".into());
+    ui.open_header_page(Some(Page::Fonts));
+    assert_eq!(ui.answer_theme_ask(Answer::Cancel, Some(&shown)), Ok(()));
+    assert!(matches!(ui.dialog, Some(Dialog::Settings)));
+    assert_eq!(ui.page, Page::Apps);
+    assert_eq!(ui.detail.as_deref(), Some("photocraft"));
+    ui.open_header_page(None);
+    assert!(!ui.nightly.active);
+    assert_eq!(ui.answer_theme_ask(Answer::Discard, Some(&shown)), Ok(()));
+    assert!(ui.dialog.is_none() && ui.detail.is_none() && ui.nightly.active);
+}
+
+#[test]
+fn navigating_during_a_save_supersedes_the_pending_header_choice() {
+    let (mut ui, shown) = appearance_with_draft();
+    ui.open_header_page(None);
+    assert_eq!(ui.answer_theme_ask(Answer::SaveAsNew, Some(&shown)), Ok(()));
+    let held = ui.theme_leave_guard();
+    ui.settings_page = SubPage::AppIcons;
+    ui.hold_theme_leave(held);
+    settle(&mut ui);
+    assert!(matches!(ui.dialog, Some(Dialog::Settings)) && !ui.nightly.active);
+    assert_eq!(ui.settings_page, SubPage::AppIcons);
+    assert!(!ui.theme_has_unsaved_changes());
+}
+
+#[test]
+fn a_save_conflict_reopens_the_leave_question_on_display() {
+    use craft_theme::format;
+    let (mut ui, id) = showing_own_theme();
+    ui.dialog = Some(Dialog::Settings);
+    ui.settings_category = Category::Appearance;
+    ui.settings_page = SubPage::Display;
+    let shown = ui.suite.theme(&id).expect("saved theme");
+    ui.suite.set_draft(Some(ThemeDef { name: "My edit".into(), ..shown.clone() }));
+    let expected = ui.suite.watch().snapshot().index.iter().find(|entry| entry.id == id).expect("listed").stamp;
+    let other = ThemeDef { name: "Other edit".into(), ..shown.clone() };
+    let bytes = format::write(&format::to_file(&other).expect("valid theme")).expect("serializable");
+    ui.suite.watch().request(craft_theme_store::Op::Save { id, bytes: bytes.into_bytes().into(), expected });
+    frame(&mut ui);
+    ui.open_header_page(None);
+    assert_eq!(ui.answer_theme_ask(Answer::Save, Some(&shown)), Ok(()));
+    settle(&mut ui);
+    assert!(matches!(ui.theme_build.asking, Some(Next::Header(None))));
+    assert!(ui.theme_build.ask_error.as_ref().is_some_and(|error| !error.is_empty()));
+    assert!(ui.theme_has_unsaved_changes() && !ui.nightly.active);
 }

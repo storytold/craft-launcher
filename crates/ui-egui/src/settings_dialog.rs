@@ -501,6 +501,9 @@ impl LauncherUi {
                 self.settings_context_cards(ui, host, true);
             });
         }
+        // The question about unsaved theme changes, whichever page asked. It takes Escape
+        // before Settings does.
+        self.theme_ask(ui);
         ui.set_min_height(height);
         close
     }

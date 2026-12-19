@@ -1100,7 +1100,15 @@ impl LauncherUi {
         });
     }
 
-    fn open_header_page(&mut self, active: Option<Page>) {
+    pub(crate) fn open_header_page(&mut self, active: Option<Page>) {
+        if self.theme_leave_guard().is_some() && !self.suite.is_saving() {
+            self.theme_build.asking = Some(crate::theme_builder::Next::Header(active));
+            return;
+        }
+        self.show_header_page(active);
+    }
+
+    pub(crate) fn show_header_page(&mut self, active: Option<Page>) {
         self.dialog = None;
         self.detail = None;
         self.detail_catalog_navigation = false;

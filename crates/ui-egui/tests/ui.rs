@@ -8911,6 +8911,44 @@ fn the_save_bar_stays_in_view_in_a_short_window() {
     assert!(discard.top() > 0.0 && discard.bottom() < 700.0, "the save bar is out of the window: {discard:?}");
 }
 
+/// Leaving Appearance with theme changes unsaved asks first, by the Done arrow or by another
+/// category. Cancel stays with the changes; Discard drops them and goes where the click led.
+#[test]
+fn leaving_appearance_with_unsaved_theme_changes_asks_first() {
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let unsaved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_has_unsaved_changes();
+    let asking = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Save your theme changes?").is_some();
+    let in_settings = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Done").is_some();
+    let answer = |h: &mut Harness<'_, Option<LauncherUi>>, label: &str| {
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run_steps(4);
+    };
+
+    flip_switch(&mut h, "Compact cards");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+    assert!(asking(&h) && in_settings(&h), "the Done arrow asks, and Settings stays open behind the question");
+    answer(&mut h, "Cancel · Match suite");
+    assert!(!asking(&h) && unsaved(&h) && in_settings(&h), "Cancel keeps the changes and the page");
+    assert!(h.query_by_label("Compact cards").is_some(), "Cancel stays on Customize");
+
+    settings_menu_tile(&h, "General").expect("General in the menu").click();
+    h.run_steps(4);
+    assert!(asking(&h) && h.query_by_label("Compact cards").is_some(), "another category asks, with Customize still behind");
+    answer(&mut h, "Discard · Match suite");
+    assert!(!asking(&h) && !unsaved(&h), "Discard drops the changes");
+    assert!(in_settings(&h) && h.query_by_label("Compact cards").is_none(), "and opens the category that was clicked");
+
+    open_settings_page(&mut h, "Appearance", "Customize");
+    flip_switch(&mut h, "Compact cards");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+    assert!(asking(&h));
+    answer(&mut h, "Discard · Match suite");
+    assert!(!unsaved(&h) && !in_settings(&h), "Discard after the Done arrow leaves Settings");
+}
+
 /// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
 /// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
 /// theme back. The save bar is there only while there is a draft, and on a built-in theme it has
@@ -9370,8 +9408,11 @@ fn the_theme_page_offers_the_card_options() {
     for label in ["Mode", "Density", "Text size", "Icon size"] {
         h.get_by_label(label);
     }
-    // How Apps is grouped is behaviour, not look: it is on General.
+    // How Apps is grouped is behaviour, not look: it is on General. The draft made above is
+    // asked about on the way out of Appearance.
     settings_menu_tile(&h, "General").expect("General").click();
+    h.run_steps(4);
+    h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Discard · "))).click();
     h.run_steps(4);
     h.get_by_label("Group apps not installed");
 }

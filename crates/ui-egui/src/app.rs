@@ -1435,6 +1435,8 @@ impl LauncherUi {
             self.suite.refresh(&now);
         }
         self.save_exported_theme(host);
+        // Leaving Appearance with theme changes unsaved is asked about (`theme_builder`).
+        let held = self.theme_leave_guard();
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();
@@ -1582,6 +1584,7 @@ impl LauncherUi {
         } else {
             self.details_drawer(&ctx);
         }
+        self.hold_theme_leave(held);
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
         self.flush_actions();
