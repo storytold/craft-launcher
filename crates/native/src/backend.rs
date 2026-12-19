@@ -1225,6 +1225,9 @@ impl NativeBackend {
 
     /// [`Command::FetchDownloadCounts`]: a pass of its own, for the automation interface.
     fn fetch_download_counts(&self) {
+        if !crate::download_counts::ENABLED {
+            return;
+        }
         let Some(http) = self.http.clone() else { return };
         let (shared, paths, platform) = (self.shared.clone(), self.paths.clone(), self.platform);
         std::thread::spawn(move || count_downloads(&shared, &http, &paths, load_feed(&paths).as_ref(), platform));
@@ -3745,6 +3748,11 @@ fn native_platform() -> Option<Platform> {
 /// the totals belong to each app's own repo, which the stable catalog names (community apps: their
 /// pinned repo; renamed repos followed through the feed).
 fn count_downloads(shared: &Arc<Shared>, http: &Http, paths: &Paths, feed: Option<&Feed>, platform: Option<Platform>) {
+    // Both the automatic pass after refresh and the explicit command end here
+    // before consulting cached totals or spending any GitHub requests.
+    if !crate::download_counts::ENABLED {
+        return;
+    }
     // As in `check_plan`: a backend harness on a stub host never asks production GitHub.
     #[cfg(test)]
     if matches!(&shared.host, HostDetection::Stub(_)) {
@@ -5909,6 +5917,23 @@ prerelease = true
     /// so an answer doesn't depend on the computer the test runs on.
     fn system_installs(backend: &NativeBackend, available: Vec<PackageKind>) {
         *backend.shared.system.lock().unwrap() = Some((Instant::now(), install::SystemKinds { available, can_pacman: false }));
+    }
+
+    #[test]
+    fn paused_totals_leave_cached_counts_untouched_and_make_no_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let cache = paths.download_counts();
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        let saved = br#"{"repos":{"storytold/photocraft":{"asked_at":1,"total":10}}}"#;
+        std::fs::write(&cache, saved).unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().without_token().with_test_transport(requests.clone(), |_, _| Ok(None));
+        let shared = Arc::new(Shared { host: HostDetection::System, ..shared() });
+        count_downloads(&shared, &http, &paths, None, None);
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(shared.events.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read(cache).unwrap(), saved);
     }
 
     #[test]
