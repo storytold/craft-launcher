@@ -18,6 +18,8 @@ HERE="$ROOT/packaging/macos"
 
 # ---- app-specific values ----------------------------------------------------------------------
 PKG=artcraft-launcher          # cargo package and binary
+GATEWAY_PKG=artcraft-launcher-mcp # cargo package of the craft-ai-mcp gateway the launcher ships
+GATEWAY_BIN=craft-ai-mcp         # its binary, placed beside the launcher in Contents/MacOS
 APP_NAME="ArtCraft Launcher"   # display name: bundle, executable, icon, DMG volume
 
 ARCH=universal
@@ -60,15 +62,22 @@ echo "==> $APP_NAME $VERSION for macOS ($ARCH), identity: $IDENTITY, notarize: $
 if [[ "$SKIP_BUILD" = 0 ]]; then
   args=()
   for t in "${TARGETS[@]}"; do args+=(--target "$t"); done
-  (cd "$ROOT" && cargo build --release --locked -p "$PKG" "${args[@]}")
+  # The launcher and the craft-ai-mcp gateway it ships (Settings › AI agents).
+  (cd "$ROOT" && cargo build --release --locked -p "$PKG" -p "$GATEWAY_PKG" "${args[@]}")
 fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK/bin"
-inputs=()
-for t in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$t/release/$PKG"); done
-lipo -create -output "$WORK/bin/$PKG" "${inputs[@]}"
-lipo -info "$WORK/bin/$PKG"
+for bin in "$PKG" "$GATEWAY_BIN"; do
+  inputs=()
+  for target in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$target/release/$bin"); done
+  if [[ "$ARCH" == universal ]]; then
+    lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
+  else
+    cp "${inputs[0]}" "$WORK/bin/$bin"
+  fi
+  lipo -info "$WORK/bin/$bin"
+done
 
 # ---- signing helpers ---------------------------------------------------------------------------
 sign() {
@@ -117,6 +126,8 @@ echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Executable and icon carry the display name (CFBundleExecutable / CFBundleIconFile).
 cp "$WORK/bin/$PKG" "$APP/Contents/MacOS/$APP_NAME"
+# Beside the launcher, where Settings › AI agents looks for it (agents::locate_gateway).
+cp "$WORK/bin/$GATEWAY_BIN" "$APP/Contents/MacOS/$GATEWAY_BIN"
 cp "$ROOT/assets/app-icon/$PKG.icns" "$APP/Contents/Resources/$APP_NAME.icns"
 cp "$ROOT/NOTICE" "$APP/Contents/Resources/"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" \
@@ -134,7 +145,9 @@ printf 'APPL????' >"$APP/Contents/PkgInfo"
 xattr -cr "$APP"
 
 # Sign inside-out: nested code first, then the bundle itself (no --deep on the final signature).
-# Today the only nested code is the main executable; frameworks/helpers would be signed here too.
+# Nested code: the craft-ai-mcp gateway (a command-line helper, no entitlements) and the main
+# executable; frameworks/helpers would be signed here too.
+sign --options runtime "$APP/Contents/MacOS/$GATEWAY_BIN"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/$APP_NAME"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"

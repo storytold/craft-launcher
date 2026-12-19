@@ -1,0 +1,451 @@
+//! The launcher follows the suite theme: its own palettes as theme files, the suite default, and a
+//! change made in another app.
+
+use craft_theme::{Appearance, ColorToken, Contrast, ContrastChoice, Mode, SuiteChoice, TextSize, ThemeDef, ThemeId, builtins, format};
+use craft_theme_store::{Op, SelectionChange};
+
+use super::*;
+
+fn builtin(id: &ThemeId) -> Option<ThemeDef> {
+    builtins().iter().find(|theme| theme.id == *id).cloned()
+}
+
+fn wanted(source: ThemeSource) -> Wanted {
+    Wanted { source, own: None, compact: false, text_percent: 100 }
+}
+
+fn chosen(id: &str) -> SuiteChoice {
+    let id = ThemeId::parse(id).ok();
+    SuiteChoice { theme_light: id.clone(), theme_dark: id, ..SuiteChoice::default() }
+}
+
+/// The launcher's two theme files resolve to its palettes exactly, in both modes and densities.
+#[test]
+fn own_theme_files_draw_the_launcher_palettes() {
+    for (source, palette) in [(ThemeSource::ArtCraft, Palette::ArtCraft), (ThemeSource::Legacy, Palette::Legacy)] {
+        for compact in [false, true] {
+            let look = resolve(&Wanted { compact, ..wanted(source) }, &SuiteChoice::default(), None, &builtin);
+            assert_eq!(look.dark, Tokens::of(palette, true), "{palette:?} dark");
+            assert_eq!(look.light, Tokens::of(palette, false), "{palette:?} light");
+            assert_eq!(look.palette, palette);
+        }
+    }
+}
+
+/// With nothing chosen in the suite, and with the suite default chosen, the launcher looks as it
+/// always has.
+#[test]
+fn the_suite_default_draws_the_launcher_as_before() {
+    for suite in [SuiteChoice::default(), chosen(craft_theme::SUITE_DEFAULT), chosen(craft_theme::APP_DEFAULT)] {
+        let look = resolve(&wanted(ThemeSource::Suite), &suite, None, &builtin);
+        assert_eq!((look.dark, look.light), (Tokens::of(Palette::ArtCraft, true), Tokens::of(Palette::ArtCraft, false)), "{suite:?}");
+    }
+}
+
+/// Another suite theme changes the launcher's colours; pinning ArtCraft in the launcher ignores it.
+#[test]
+fn a_suite_theme_restyles_the_launcher_unless_pinned() {
+    let graphite = chosen("craft.graphite");
+    let followed = resolve(&wanted(ThemeSource::Suite), &graphite, None, &builtin);
+    assert_ne!(followed.dark, Tokens::of(Palette::ArtCraft, true));
+    assert_eq!(followed.palette, Palette::ArtCraft, "a suite theme fills unnamed colours from ArtCraft");
+    let pinned = resolve(&wanted(ThemeSource::ArtCraft), &graphite, None, &builtin);
+    assert_eq!(pinned.dark, Tokens::of(Palette::ArtCraft, true));
+}
+
+/// Chosen in the suite, the Legacy theme brings all of its colours, those without a suite token too.
+#[test]
+fn the_legacy_theme_chosen_in_the_suite_brings_its_colours() {
+    let look = resolve(&wanted(ThemeSource::Suite), &chosen("artcraft-launcher.legacy"), None, &builtin);
+    assert_eq!(look.palette, Palette::Legacy);
+    assert_eq!(look.light, Tokens::of(Palette::Legacy, false));
+}
+
+/// ThemeCraft can open the launcher's files: they parse, use ids a user may hold, pin every suite
+/// token the launcher reads, and are square.
+#[test]
+fn own_theme_files_are_suite_theme_files() {
+    for palette in Palette::ALL {
+        let theme = format::parse(own_theme_file(palette)).map(|parsed| parsed.theme);
+        let theme = theme.unwrap_or_else(|error| panic!("{palette:?}: {error}"));
+        assert!(ThemeId::parse_user(theme.id.as_str()).is_ok(), "{palette:?}: reserved id");
+        for mode in [Mode::Light, Mode::Dark] {
+            for path in crate::theme_map::MAP {
+                let token = ColorToken::from_path(path).unwrap_or_else(|| panic!("{path} is not a suite token"));
+                assert!(theme.pins.get(mode).get(token).is_some(), "{palette:?} {mode:?} does not pin {path}");
+            }
+        }
+        let appearance =
+            Appearance { mode: Mode::Dark, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::Small, reduced_motion: false };
+        let resolved = craft_theme::resolve(&theme, appearance, None);
+        assert_eq!(resolved.tokens.shape.radius.control, 0.0, "{palette:?} has round controls");
+    }
+}
+
+/// Every built-in suite theme, in standard and high contrast: the looks the contrast tests in
+/// `theme.rs` also hold to the launcher's minimums.
+pub(crate) fn every_suite_look() -> Vec<Tokens> {
+    let mut looks = Vec::new();
+    for theme in builtins() {
+        for contrast in [ContrastChoice::Standard, ContrastChoice::High] {
+            let suite = SuiteChoice { contrast: Some(contrast), ..chosen(theme.id.as_str()) };
+            let look = resolve(&wanted(ThemeSource::Suite), &suite, None, &builtin);
+            looks.extend([look.dark, look.light]);
+        }
+    }
+    looks
+}
+
+/// A theme another app picks reaches the launcher at its next refresh, without a restart.
+#[test]
+fn a_choice_made_in_another_app_is_followed_live() {
+    let mut suite = SuiteTheme::memory(&wanted(ThemeSource::Suite));
+    suite.refresh(&wanted(ThemeSource::Suite));
+    let before = (suite.look().dark, suite.revision());
+    let graphite = builtin(&ThemeId::parse("craft.graphite").unwrap_or_else(|_| ThemeId::suite_default()));
+    let Some(graphite) = graphite else { panic!("no Graphite built-in") };
+    let base = suite.watch().snapshot().accepted.clone();
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&graphite) });
+    assert!(suite.refresh(&wanted(ThemeSource::Suite)), "the new choice changes the look");
+    assert_ne!(suite.look().dark, before.0);
+    assert!(suite.revision() > before.1);
+    assert!(!suite.refresh(&wanted(ThemeSource::Suite)), "nothing new: nothing to resolve");
+    let [_, dark] = &suite.look().themes;
+    assert_eq!(dark.as_ref().map(|theme| theme.id.clone()), Some(graphite.id));
+}
+
+/// A draft shows at once; saved, it becomes a library theme where its scope says, and the look
+/// never falls back to the theme it was copied from on the way.
+#[test]
+fn a_saved_draft_reaches_the_library_and_stays_shown() {
+    for scope in [Scope::Launcher, Scope::AllApps] {
+        let mut wanted = wanted(ThemeSource::Suite);
+        let mut suite = SuiteTheme::memory(&wanted);
+        suite.refresh(&wanted);
+        let before = suite.look().dark;
+        let Some(own) = own_theme(Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+        let copy = crate::theme_draft::copy_named(own, "Moss").unwrap_or_else(|| panic!("no id for the copy"));
+        let draft = crate::theme_draft::set_seed(&copy, craft_theme::edit::Seed::Accent, craft_theme::Rgba([0x2a, 0x9d, 0x4b, 0xff]));
+        suite.set_draft(Some(draft.unwrap_or_else(|error| panic!("{error}"))));
+        assert!(suite.refresh(&wanted), "{scope:?}: the draft is previewed");
+        let drafted = suite.look().dark;
+        assert_ne!(drafted, before);
+        assert_eq!(suite.save(scope), Ok(()), "{scope:?}");
+        suite.refresh(&wanted);
+        let Some(saved) = suite.take_saved() else { panic!("{scope:?}: no answer to the save") };
+        assert_eq!(saved.scope, scope);
+        assert!(suite.in_library(&saved.id), "{scope:?}: not in the library");
+        if scope == Scope::Launcher {
+            wanted = Wanted { source: ThemeSource::Mine, own: Some(saved.id.clone()), ..wanted };
+        }
+        for _ in 0..3 {
+            suite.refresh(&wanted);
+            assert_eq!(suite.look().dark, drafted, "{scope:?}: the look fell back");
+        }
+        assert!(suite.draft().is_none(), "{scope:?}: the draft outlived its saved theme");
+        let [_, dark] = &suite.look().themes;
+        assert_eq!(dark.as_ref().map(|theme| theme.id.clone()), Some(saved.id.clone()), "{scope:?}");
+        let chosen = suite.watch().snapshot().accepted.suite.theme_dark.clone();
+        assert_eq!(chosen == Some(saved.id), scope == Scope::AllApps, "{scope:?}: the suite's choice");
+    }
+}
+
+/// Refreshes until the rename or delete in flight has its answer.
+fn settle_library(suite: &mut SuiteTheme, wanted: &Wanted) {
+    for _ in 0..20 {
+        suite.refresh(wanted);
+        if !suite.library_busy() {
+            return;
+        }
+    }
+    panic!("the library change never settled");
+}
+
+/// A saved theme is renamed in every app, and an open draft of it takes the new name, so saving
+/// the draft does not undo the rename. It is deleted only when the suite's choice does not show it,
+/// and a finished delete is reported once.
+#[test]
+fn own_themes_rename_and_delete_unless_the_suite_shows_them() {
+    for scope in [Scope::Launcher, Scope::AllApps] {
+        let wanted = wanted(ThemeSource::Suite);
+        let mut suite = SuiteTheme::memory(&wanted);
+        suite.refresh(&wanted);
+        let Some(own) = own_theme(Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+        let copy = crate::theme_draft::copy_named(own, "Moss").unwrap_or_else(|| panic!("no id for the copy"));
+        suite.set_draft(Some(copy.clone()));
+        suite.refresh(&wanted);
+        assert_eq!(suite.save(scope), Ok(()), "{scope:?}");
+        suite.refresh(&wanted);
+        let Some(saved) = suite.take_saved() else { panic!("{scope:?}: no answer to the save") };
+        let mut edit = copy;
+        edit.id = saved.id.clone();
+        suite.set_draft(Some(edit));
+        let names = |suite: &SuiteTheme| suite.own_themes().into_iter().map(|theme| theme.name).collect::<Vec<_>>();
+        assert_eq!(names(&suite), ["Moss"], "{scope:?}");
+        assert!(suite.rename(&saved.id, "  ").is_err(), "{scope:?}: an empty name");
+        assert_eq!(suite.rename(&saved.id, "Fern"), Ok(()), "{scope:?}");
+        settle_library(&mut suite, &wanted);
+        assert!(matches!(suite.library_notice(), Some(Ok(library::LibraryDone::Renamed(id))) if *id == saved.id), "{scope:?}");
+        assert_eq!(names(&suite), ["Fern"], "{scope:?}");
+        assert_eq!(suite.draft().map(|draft| draft.name.as_str()), Some("Fern"), "{scope:?}: the open draft kept the old name");
+        suite.set_draft(None);
+        let deleted = suite.delete(&saved.id);
+        if scope == Scope::AllApps {
+            assert!(deleted.is_err(), "the suite shows it: deleting it is refused");
+            assert!(suite.in_library(&saved.id));
+            continue;
+        }
+        assert_eq!(deleted, Ok(()));
+        settle_library(&mut suite, &wanted);
+        assert!(!suite.in_library(&saved.id), "still in the library");
+        assert_eq!(suite.take_deleted(), Some(saved.id.clone()));
+        assert_eq!(suite.take_deleted(), None, "reported once");
+    }
+}
+
+/// An in-memory suite whose library holds a theme named Moss, and that theme's id.
+fn with_moss(wanted: &Wanted) -> (SuiteTheme, ThemeDef) {
+    let mut suite = SuiteTheme::memory(wanted);
+    suite.refresh(wanted);
+    let Some(own) = own_theme(Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+    let mut moss = crate::theme_draft::copy_named(own, "Moss").unwrap_or_else(|| panic!("no id for the copy"));
+    suite.set_draft(Some(moss.clone()));
+    assert_eq!(suite.save(Scope::Launcher), Ok(()));
+    suite.refresh(wanted);
+    let Some(saved) = suite.take_saved() else { panic!("no answer to the save") };
+    moss.id = saved.id;
+    suite.set_draft(None);
+    (suite, moss)
+}
+
+/// A second copy made from the same theme gets a name and an id of its own, so saving it leaves
+/// the first copy in the library.
+#[test]
+fn a_second_copy_never_replaces_the_first() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    let name = suite.free_name("Moss");
+    let copy = crate::theme_draft::copy_named(&moss, &name).unwrap_or_else(|| panic!("no id for the copy"));
+    suite.set_draft(Some(copy));
+    assert_eq!(suite.save(Scope::Launcher), Ok(()));
+    suite.refresh(&wanted);
+    let themes = suite.own_themes();
+    assert_eq!(themes.len(), 2, "{themes:?}");
+    assert!(themes.iter().any(|theme| theme.id == moss.id && theme.name == "Moss"), "{themes:?}");
+}
+
+/// A theme another app saved after the draft of it started is not saved over, and the draft stays.
+#[test]
+fn a_save_never_replaces_another_apps_later_change() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    suite.set_draft(Some(moss.clone()));
+    let Some(entry) = suite.watch().snapshot().index.iter().find(|entry| entry.id == moss.id).cloned() else { panic!("not in the library") };
+    let theirs = ThemeDef { name: "Theirs".into(), ..moss.clone() };
+    let text = format::to_file(&theirs).and_then(|file| format::write(&file)).unwrap_or_else(|error| panic!("{error}"));
+    suite.watch().request(Op::Save { id: moss.id.clone(), bytes: text.into_bytes().into(), expected: entry.stamp });
+    suite.refresh(&wanted);
+    assert_eq!(suite.save(Scope::Launcher), Ok(()), "sent");
+    suite.refresh(&wanted);
+    assert!(matches!(suite.notice(), Some(Err(_))), "{:?}", suite.notice());
+    assert_eq!(suite.own_themes().first().map(|theme| theme.name.clone()), Some("Theirs".into()));
+    assert!(suite.draft().is_some(), "the refused draft was lost");
+}
+
+/// A copy the suite refuses to take leaves the draft it was made from as it was. Saved next, that
+/// draft still does not replace a change another app made after it started.
+#[test]
+fn a_refused_copy_leaves_the_draft_the_stamp_it_started_from() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    let write = |theme: &ThemeDef| format::to_file(theme).and_then(|file| format::write(&file)).unwrap_or_else(|error| panic!("{error}"));
+    let Some(fern) = crate::theme_draft::copy_named(&moss, "Fern") else { panic!("no id for the copy") };
+    suite.watch().request(Op::Import { bytes: write(&fern).into_bytes().into(), as_copy: true, show_in_apps: true });
+    suite.refresh(&wanted);
+    suite.set_draft(Some(ThemeDef { name: "Mine".into(), ..moss.clone() }));
+    let entry = |suite: &SuiteTheme, name: &str| suite.watch().snapshot().index.iter().find(|entry| entry.name == name).cloned();
+    let (Some(ours), Some(other)) = (entry(&suite, "Moss"), entry(&suite, "Fern")) else { panic!("not in the library") };
+    let theirs = ThemeDef { name: "Theirs".into(), ..moss.clone() };
+    suite.watch().request(Op::Save { id: moss.id.clone(), bytes: write(&theirs).into_bytes().into(), expected: ours.stamp });
+    suite.refresh(&wanted);
+    // A delete on its way refuses the copy at once.
+    assert_eq!(suite.delete(&other.id), Ok(()), "sent");
+    let Some(copy) = crate::theme_draft::copy_named(&moss, "Mine copy") else { panic!("no id for the copy") };
+    assert!(suite.save_as(copy, Scope::Launcher).is_err());
+    assert_eq!(suite.draft().map(|draft| (&draft.id, draft.name.as_str())), Some((&moss.id, "Mine")), "the draft is not as it was");
+    settle_library(&mut suite, &wanted);
+    assert_eq!(suite.save(Scope::Launcher), Ok(()), "sent");
+    suite.refresh(&wanted);
+    assert!(matches!(suite.notice(), Some(Err(_))), "{:?}", suite.notice());
+    assert!(entry(&suite, "Theirs").is_some(), "the other app's change was saved over");
+}
+
+/// Another app saves over a theme the launcher has just added, before the launcher hears that its
+/// own save is done. The launcher's next save of the draft goes in as another theme, not over that
+/// change.
+#[test]
+fn a_save_after_an_import_never_replaces_another_apps_change() {
+    let wanted = wanted(ThemeSource::Suite);
+    let mut suite = SuiteTheme::memory(&wanted);
+    suite.refresh(&wanted);
+    let Some(own) = own_theme(Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+    let copy = crate::theme_draft::copy_named(own, "Moss").unwrap_or_else(|| panic!("no id for the copy"));
+    suite.set_draft(Some(copy.clone()));
+    assert_eq!(suite.save(Scope::Launcher), Ok(()));
+    // The file is in the library, and the launcher has not looked yet.
+    let Some(entry) = suite.watch().snapshot().index.iter().find(|entry| entry.name == "Moss").cloned() else { panic!("not in the library") };
+    let theirs = ThemeDef { name: "Theirs".into(), ..entry.theme.clone() };
+    let text = format::to_file(&theirs).and_then(|file| format::write(&file)).unwrap_or_else(|error| panic!("{error}"));
+    suite.watch().request(Op::Save { id: entry.id.clone(), bytes: text.into_bytes().into(), expected: entry.stamp });
+    // An edit made while the save was on its way keeps the draft open.
+    suite.set_draft(Some(ThemeDef { name: "Mine".into(), ..copy }));
+    suite.refresh(&wanted);
+    assert_eq!(suite.save(Scope::Launcher), Ok(()), "sent");
+    suite.refresh(&wanted);
+    let names: Vec<String> = suite.own_themes().into_iter().map(|theme| theme.name).collect();
+    assert!(names.iter().any(|name| name == "Theirs"), "{names:?}: the other app's change was saved over");
+    assert!(names.iter().any(|name| name == "Mine"), "{names:?}: the launcher's save went nowhere");
+}
+
+/// Use in all apps is done only when the suite has taken the theme choice. When it has not, the
+/// save says so, the settings do not follow the suite, and the draft stays to try again with.
+#[test]
+fn use_in_all_apps_reports_a_choice_the_suite_did_not_take() {
+    let wanted = wanted(ThemeSource::Suite);
+    let mut suite = SuiteTheme::memory(&wanted);
+    suite.refresh(&wanted);
+    let Some(own) = own_theme(Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+    let copy = crate::theme_draft::copy_named(own, "Moss").unwrap_or_else(|| panic!("no id for the copy"));
+    suite.set_draft(Some(copy));
+    assert_eq!(suite.save(Scope::AllApps), Ok(()));
+    // Another app deletes the new theme before the launcher picks it for the suite.
+    let Some(entry) = suite.watch().snapshot().index.iter().find(|entry| entry.name == "Moss").cloned() else { panic!("not in the library") };
+    suite.watch().request(Op::Delete(entry.id));
+    for _ in 0..3 {
+        suite.refresh(&wanted);
+    }
+    assert!(!suite.is_saving(), "the save never finished");
+    assert!(matches!(suite.notice(), Some(Err(_))), "{:?}", suite.notice());
+    assert_eq!(suite.take_saved(), None, "the settings followed a choice that was not made");
+    assert!(suite.draft().is_some(), "nothing is left to try again with");
+}
+
+/// A delete the suite folder refuses leaves the draft of that theme and its unsaved edits. A delete
+/// that succeeds drops the draft.
+#[test]
+fn a_refused_delete_keeps_the_draft() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    suite.set_draft(Some(ThemeDef { name: "Edited".into(), ..moss.clone() }));
+    // Another app picks the theme after the launcher last looked, so the folder refuses.
+    let base = suite.watch().snapshot().accepted.clone();
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&moss) });
+    assert_eq!(suite.delete(&moss.id), Ok(()), "sent");
+    settle_library(&mut suite, &wanted);
+    assert!(matches!(suite.library_notice(), Some(Err(_))), "{:?}", suite.library_notice());
+    assert_eq!(suite.draft().map(|draft| draft.name.as_str()), Some("Edited"), "the refused delete lost the draft");
+    // The other app picks another theme, and the delete goes through.
+    let Some(graphite) = ThemeId::parse("craft.graphite").ok().and_then(|id| builtin(&id)) else { panic!("no Graphite built-in") };
+    let base = suite.watch().snapshot().accepted.clone();
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&graphite) });
+    suite.refresh(&wanted);
+    assert_eq!(suite.delete(&moss.id), Ok(()), "sent");
+    settle_library(&mut suite, &wanted);
+    assert!(!suite.in_library(&moss.id), "still in the library");
+    assert!(suite.draft().is_none(), "the draft outlived its deleted theme");
+}
+
+/// A draft edited while the delete of its theme is on its way was not what the delete was
+/// confirmed with: it stays, and saved it goes in as a new theme.
+#[test]
+fn an_edit_made_before_the_deletes_answer_stays_a_draft() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    suite.set_draft(Some(ThemeDef { name: "Edited".into(), ..moss.clone() }));
+    assert_eq!(suite.delete(&moss.id), Ok(()), "sent");
+    suite.set_draft(Some(ThemeDef { name: "Edited again".into(), ..moss.clone() }));
+    settle_library(&mut suite, &wanted);
+    assert!(!suite.in_library(&moss.id), "still in the library");
+    assert_eq!(suite.draft().map(|draft| draft.name.as_str()), Some("Edited again"), "the delete took an edit made after it");
+    assert_eq!(suite.save(Scope::Launcher), Ok(()));
+    suite.refresh(&wanted);
+    assert!(suite.take_saved().is_some_and(|saved| suite.in_library(&saved.id)), "the kept draft could not be saved");
+}
+
+/// A change to a suite colour the launcher has no token for still reaches the craft-ui pages.
+#[test]
+fn a_change_outside_the_launchers_own_tokens_is_still_a_new_look() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    suite.set_draft(Some(moss.clone()));
+    suite.refresh(&wanted);
+    let (tokens, revision) = (suite.look().dark, suite.revision());
+    let info = crate::theme_draft::set_seed(&moss, craft_theme::edit::Seed::Info, craft_theme::Rgba([0x2a, 0x9d, 0x4b, 0xff]));
+    suite.set_draft(Some(info.unwrap_or_else(|error| panic!("{error}"))));
+    suite.refresh(&wanted);
+    assert_eq!(suite.look().dark, tokens, "the launcher has no Info colour");
+    assert!(suite.revision() > revision);
+}
+
+/// High contrast chosen in the suite reaches the Fonts page's runtime, not only the launcher's own
+/// colours, and Standard stays Standard.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_suites_contrast_reaches_the_fonts_page() {
+    let mut framework = crate::framework::Framework::new();
+    for (choice, shown) in [(ContrastChoice::High, Contrast::High), (ContrastChoice::Standard, Contrast::Standard)] {
+        let suite = SuiteChoice { contrast: Some(choice), ..chosen("craft.graphite") };
+        framework.set_look(&resolve(&wanted(ThemeSource::Suite), &suite, None, &builtin));
+        assert_eq!(framework.root(Mode::Dark).contrast, ContrastChoice::from(shown));
+    }
+}
+
+/// A theme can pin page surfaces no one text colour reads on. The panel keeps its colour and the
+/// others come nearer it, so text still reads on all of them, and on the controls and menus that
+/// share its colour.
+#[test]
+fn text_reads_on_surfaces_pinned_far_apart() {
+    let Some(theme) = builtin(&ThemeId::suite_default()) else { panic!("no suite default") };
+    for mode in [Mode::Light, Mode::Dark] {
+        let appearance =
+            Appearance { mode, contrast: Contrast::Standard, size: Size::Comfortable, text_size: TextSize::Small, reduced_motion: false };
+        let tokens = craft_theme::resolve(&theme, appearance, None).tokens;
+        let (mut color, shape) = (tokens.color, crate::theme_shape::Shape::of(&tokens.shape));
+        color.surface.sunken = craft_theme::Rgba([0xff, 0xff, 0xff, 0xff]);
+        color.surface.panel = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
+        let grey = craft_theme::Rgba([0x95, 0x95, 0x95, 0xff]);
+        (color.surface.background, color.surface.control, color.surface.raised) = (grey, grey, grey);
+        let black = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
+        (color.text.normal, color.text.muted) = (black, black);
+        let mut t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft, shape);
+        assert_eq!(t.surface, egui::Color32::BLACK, "the panel keeps its colour");
+        let mut backgrounds = vec![t.surface, t.danger_hover];
+        backgrounds.extend(crate::theme_map::text_backgrounds(&mut t).map(|on| *on));
+        let mut texts = vec![t.muted];
+        texts.extend(crate::theme_map::text_colors(&mut t).map(|text| *text));
+        for text in texts {
+            for &on in &backgrounds {
+                let ratio = craft_theme::contrast_ratio(text.into(), on.into());
+                assert!(ratio >= 4.5, "{mode:?} {text:?} on {on:?}: {ratio:.2}");
+            }
+        }
+    }
+}
+
+/// A launcher that quit before the suite answered a Use in all apps choice asks at its next start
+/// whether the suite took it: only a suite that shows that theme in both modes did.
+#[test]
+fn a_choice_unanswered_at_quit_was_taken_only_if_the_suite_shows_its_theme() {
+    let wanted = wanted(ThemeSource::Mine);
+    let (mut suite, moss) = with_moss(&wanted);
+    assert_eq!(suite.took(&moss.id), Some(false), "the suite shows another theme");
+    let base = suite.watch().snapshot().accepted.clone();
+    let light_only = SelectionChange { theme_light: Some(moss.id.clone()), ..SelectionChange::default() };
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: light_only });
+    suite.refresh(&wanted);
+    assert_eq!(suite.took(&moss.id), Some(false), "one mode is not the whole choice");
+    let base = suite.watch().snapshot().accepted.clone();
+    suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&moss) });
+    suite.refresh(&wanted);
+    assert_eq!(suite.took(&moss.id), Some(true));
+}

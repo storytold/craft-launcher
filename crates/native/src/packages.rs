@@ -42,6 +42,32 @@ pub fn parse_rpm(text: &str) -> Vec<(String, String)> {
     text.lines().filter_map(|line| line.split_once('|').map(|(n, v)| (n.to_string(), v.to_string()))).collect()
 }
 
+/// `dpkg-query -S <path>`: the package that owns `path`, from the line that names `path` itself.
+/// An owning line starts with the package (a multiarch arch qualifier like `art-craft:amd64`
+/// included, stripped here), while `diversion by … from:`/`to:` lines name the path without owning
+/// it — and a package name never contains a space or a colon beyond that qualifier.
+pub fn parse_dpkg_search(text: &str, path: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (package, file) = line.split_once(": ")?;
+        let package = package.split(':').next().filter(|p| !p.is_empty() && !p.contains(char::is_whitespace))?;
+        (file == path).then(|| package.to_string())
+    })
+}
+
+/// `rpm -qf <path> --qf '%{NAME}|%{VERSION}\n'`: the package that owns the path, with its
+/// version. A path no package owns makes `rpm` exit with an error, so no line ever arrives.
+pub fn parse_rpm_owner(text: &str) -> Option<(String, String)> {
+    let (name, version) = text.lines().next()?.split_once('|')?;
+    (!name.is_empty() && !version.is_empty()).then(|| (name.to_string(), version.to_string()))
+}
+
+/// `pacman -Qo <path>`: `<path> is owned by <package> <version>`. A path no package owns makes
+/// `pacman` exit with an error, so no line ever arrives.
+pub fn parse_pacman_owner(text: &str) -> Option<(String, String)> {
+    let (name, version) = text.lines().next()?.split_once(" is owned by ")?.1.split_once(' ')?;
+    (!name.is_empty() && !version.is_empty()).then(|| (name.to_string(), version.to_string()))
+}
+
 /// `pacman -Q`: `name version` per line.
 pub fn parse_pacman(text: &str) -> Vec<(String, String)> {
     text.lines()
@@ -99,6 +125,37 @@ pub fn parse_flatpak_info(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.trim().strip_prefix("Version:").map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
 }
 
+/// The deployment folder printed by `flatpak info --show-location <id>`.
+pub fn parse_flatpak_location(output: &str) -> Option<std::path::PathBuf> {
+    let trimmed = output.trim();
+    // Flatpak reports Linux paths. Windows' host Path::is_absolute requires a drive or UNC
+    // prefix, even for the valid Linux paths exercised by this parser's cross-platform tests.
+    (trimmed.starts_with('/') && !trimmed.contains(['\n', '\r', '\0'])).then(|| trimmed.into())
+}
+
+/// Resolves the deployment folder of a Flatpak app via `flatpak info --show-location`.
+#[cfg(target_os = "linux")]
+pub fn flatpak_location(id: &str, installation: Option<&str>) -> Option<std::path::PathBuf> {
+    let scope = flatpak_scope(installation);
+    let output = crate::process::capture_flatpak(&["info", &scope, "--show-location", id], std::time::Duration::from_secs(5))?;
+    parse_flatpak_location(&output)
+}
+
+/// The installed size in bytes printed by `flatpak info --show-size <id>`.
+pub fn parse_flatpak_size(output: &str) -> Option<u64> {
+    output.trim().parse::<u64>().ok()
+}
+
+/// Resolves the installed size in bytes of a Flatpak app via `flatpak info --show-size`. Runs on
+/// the host when the launcher is inside its own Flatpak sandbox, so system-wide deployments under
+/// `/var/lib/flatpak` can still be measured without granting sandbox access to them.
+#[cfg(target_os = "linux")]
+pub fn flatpak_size(id: &str, installation: Option<&str>) -> Option<u64> {
+    let scope = flatpak_scope(installation);
+    let output = crate::process::capture_flatpak(&["info", &scope, "--show-size", id], std::time::Duration::from_secs(5))?;
+    parse_flatpak_size(&output)
+}
+
 /// The package names a Craft App may be installed under with `manager`. On Arch the AUR carries
 /// each app three ways: built from source (`photocraft`), the release binary (`photocraft-bin`)
 /// and the latest commit (`photocraft-git`). Debian and RPM packages may use either the short stem
@@ -153,6 +210,26 @@ mod tests {
         let info = "\nWordCraft - Word processor\n\n          ID: ai.storyteller.wordcraft\n     Version: 0.3.0\n      Branch: master\n";
         assert_eq!(parse_flatpak_info(info).as_deref(), Some("0.3.0"));
         assert_eq!(parse_flatpak_info("Version: \n"), None);
+    }
+
+    #[test]
+    fn an_ownership_search_names_only_a_line_that_owns_the_path() {
+        assert_eq!(parse_dpkg_search("art-craft: /usr/bin/artcraft\n", "/usr/bin/artcraft").as_deref(), Some("art-craft"));
+        assert_eq!(parse_dpkg_search("art-craft:amd64: /usr/bin/artcraft\n", "/usr/bin/artcraft").as_deref(), Some("art-craft"));
+        // A diversion names the path without owning it — a package diversion says who, a local
+        // one doesn't (dpkg 1.22.6 wording, as observed on Ubuntu 24.04).
+        assert_eq!(parse_dpkg_search("diversion by art-craft from: /usr/bin/artcraft\n", "/usr/bin/artcraft"), None);
+        assert_eq!(
+            parse_dpkg_search("local diversion from: /usr/bin/artcraft\nlocal diversion to: /usr/bin/artcraft.real\n", "/usr/bin/artcraft.real"),
+            None
+        );
+        assert_eq!(parse_dpkg_search("other: /usr/bin/other\n", "/usr/bin/artcraft"), None);
+        assert_eq!(parse_dpkg_search("", "/usr/bin/artcraft"), None);
+        assert_eq!(parse_rpm_owner("art-craft|0.41.1-1.fc44\n"), Some(("art-craft".into(), "0.41.1-1.fc44".into())));
+        assert_eq!(parse_rpm_owner("art-craft|\n"), None);
+        assert_eq!(parse_rpm_owner(""), None);
+        assert_eq!(parse_pacman_owner("/usr/bin/artcraft is owned by art-craft 0.41.1-1\n"), Some(("art-craft".into(), "0.41.1-1".into())));
+        assert_eq!(parse_pacman_owner("error: No package owns /usr/bin/artcraft\n"), None);
     }
 
     #[test]
@@ -343,5 +420,20 @@ mod remote_ownership_tests {
         assert!(!remote_manages_flatpak("app-origin", "app-origin\toci+https://getartcraft.com\n"));
         assert!(remote_manages_flatpak("missing", "other\t\n"));
         assert!(!remote_manages_flatpak("app-origin", "app-origin"));
+    }
+
+    #[test]
+    fn flatpak_location_and_size_parsers_reject_relative_and_invalid_output() {
+        assert_eq!(
+            parse_flatpak_location("/var/lib/flatpak/app/ai.storyteller.photocraft/x86_64/stable/abc\n"),
+            Some(std::path::PathBuf::from("/var/lib/flatpak/app/ai.storyteller.photocraft/x86_64/stable/abc"))
+        );
+        assert_eq!(parse_flatpak_location(r"C:\not-a-flatpak-path"), None);
+        assert_eq!(parse_flatpak_location("/first\n/second"), None);
+        assert_eq!(parse_flatpak_location("relative/path\n"), None);
+        assert_eq!(parse_flatpak_location("   \n"), None);
+        assert_eq!(parse_flatpak_size("74058752\n"), Some(74_058_752));
+        assert_eq!(parse_flatpak_size("not-a-number\n"), None);
+        assert_eq!(parse_flatpak_size(""), None);
     }
 }
