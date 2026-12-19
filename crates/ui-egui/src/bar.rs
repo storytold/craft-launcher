@@ -84,8 +84,10 @@ const DROPDOWN_LIST_MAX_W: f32 = 360.0;
 /// `placeholder`, which is also its accessible name; `any` is the list entry that clears it.
 /// Its button is as wide as its longest choice, so choosing one does not change its width, up to
 /// [`DROPDOWN_MAX_W`] and the room left in its row: a longer choice is cut with an ellipsis and
-/// shown whole under the pointer. The list shows every choice whole, on more lines where one is
-/// wider than the list may be.
+/// shown whole under the pointer. `after` is the room the row keeps for what is drawn after the
+/// dropdown (the count: [`count_width`]), which the dropdown leaves free. The list shows every
+/// choice whole, on more lines where one is wider than the list may be, and keeps the choice the
+/// keyboard is on in view.
 pub(crate) fn dropdown<'a>(
     ui: &mut Ui,
     salt: &str,
@@ -93,10 +95,11 @@ pub(crate) fn dropdown<'a>(
     any: &str,
     value: &mut String,
     choices: impl IntoIterator<Item = &'a str>,
+    after: f32,
 ) -> egui::Response {
     let choices: Vec<&str> = choices.into_iter().collect();
     let whole = dropdown_width(ui, choices.iter().copied().chain([placeholder, any]));
-    let width = whole.min(DROPDOWN_MAX_W).min(ui.available_width());
+    let width = whole.min(DROPDOWN_MAX_W).min((ui.available_width() - after).max(0.0));
     // The button is laid out in this much room and no more: the choice shown is cut to it.
     ui.allocate_ui(vec2(width, h(ui)), |ui| {
         dropdown_style(ui);
@@ -112,9 +115,9 @@ pub(crate) fn dropdown<'a>(
                 // As wide as the longest row where that fits, so only a longer one wraps.
                 ui.set_width(list.max(ui.available_width()));
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                ui.selectable_value(value, String::new(), any);
+                dropdown_choice(ui, value, "", any);
                 for choice in choices {
-                    ui.selectable_value(value, choice.to_owned(), choice);
+                    dropdown_choice(ui, value, choice, choice);
                 }
             })
             .response
@@ -123,10 +126,31 @@ pub(crate) fn dropdown<'a>(
     .inner
 }
 
+/// One row of a dropdown's list. The list scrolls once its choices wrap onto more lines, so the
+/// row the keyboard moves to is brought into view.
+fn dropdown_choice(ui: &mut Ui, value: &mut String, choice: &str, label: &str) {
+    let response = ui.selectable_value(value, choice.to_owned(), label);
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+}
+
+/// The type a [`count`] is set in.
+fn count_text(text: &str) -> egui::RichText {
+    egui::RichText::new(text).small()
+}
+
 /// How many things the page lists, in the toolbar's small muted type.
 pub(crate) fn count(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    ui.label(egui::RichText::new(text).small().color(t.muted))
+    ui.label(count_text(text).color(t.muted))
+}
+
+/// The room a [`count`] of `text` takes in a toolbar row, with the gap before it. A control drawn
+/// before the count in the same row leaves this much free ([`dropdown`]).
+pub(crate) fn count_width(ui: &Ui, text: &str) -> f32 {
+    let galley = egui::WidgetText::from(count_text(text)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    galley.size().x + ui.spacing().item_spacing.x
 }
 
 /// A toolbar button with a text label, in the toolbar's hairline.
@@ -214,6 +238,56 @@ mod tests {
         });
     }
 
+    /// The count drawn after a dropdown keeps its room: beside a choice that would take the whole
+    /// row, the count is still inside the row and clear of the dropdown.
+    #[test]
+    fn a_dropdown_leaves_the_count_its_room() {
+        egui::__run_test_ui(|ui| {
+            let (long, text) = ("Calligraphy and decorative display faces", "1449 of 1450 fonts");
+            let row = egui::Rect::from_min_size(ui.cursor().min, vec2(320.0, h(ui)));
+            let mut group = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let after = count_width(&group, text);
+            let closed = dropdown(&mut group, "kind", "All categories", "All categories", &mut String::new(), [long, "Serif"], after);
+            let counted = count(&mut group, text);
+            assert!(row.contains_rect(counted.rect), "the count {:?} is outside its row {row:?}", counted.rect);
+            assert!(counted.rect.right() <= closed.rect.left(), "the count {:?} is under the dropdown {:?}", counted.rect, closed.rect);
+        });
+    }
+
+    /// Choices that wrap make the list taller than it may be, so it scrolls. The choice the
+    /// keyboard moves to stays in the list's own layer: it is not cut off under the list's end.
+    #[test]
+    fn the_choice_the_keyboard_is_on_stays_in_view() {
+        use egui_kittest::kittest::Queryable as _;
+        let wrapping: Vec<String> =
+            ["Brush", "Chalk", "Engraved", "Stencil"].iter().map(|kind| format!("{kind} {}", "and display faces ".repeat(8))).collect();
+        let mut value = String::new();
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1280.0, 800.0)).build_ui(|ui| {
+            let choices = wrapping.iter().map(String::as_str).chain(["Serif"]);
+            dropdown(ui, "kind", "All categories", "All categories", &mut value, choices, 0.0);
+        });
+        harness.run();
+        harness.get_by_role(egui::accesskit::Role::ComboBox).focus();
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        let list = harness.ctx.layer_id_at(harness.get_by_label_contains("Brush").rect().center()).expect("the open list");
+        let mut serif = None;
+        for _ in 0..12 {
+            harness.key_press(egui::Key::ArrowDown);
+            harness.run();
+            let row = harness.get_by_label("Serif");
+            if row.is_focused() {
+                serif = Some(row.rect());
+                break;
+            }
+        }
+        let serif = serif.expect("the arrow keys reach the last choice");
+        for point in [serif.center_top() + vec2(0.0, 1.0), serif.center_bottom() - vec2(0.0, 1.0)] {
+            assert_eq!(harness.ctx.layer_id_at(point), Some(list), "{serif:?} is outside the list at {point:?}");
+        }
+    }
+
     /// A choice can be far longer than the window is wide (a font index names its categories).
     /// The closed dropdown stays inside its toolbar group with that choice not chosen, where it
     /// would otherwise take the choice's whole width.
@@ -225,12 +299,12 @@ mod tests {
             let row = egui::Rect::from_min_size(ui.cursor().min, vec2(320.0, h(ui)));
             let mut group = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
             let mut value = String::new();
-            let closed = dropdown(&mut group, "kind", "All categories", "All categories", &mut value, [long.as_str(), "Serif"]);
+            let closed = dropdown(&mut group, "kind", "All categories", "All categories", &mut value, [long.as_str(), "Serif"], 0.0);
             assert!(row.contains_rect(closed.rect), "{:?} in {row:?}", closed.rect);
             assert!(closed.rect.width() > dropdown_width(&group, ["All categories"]), "still wider than its caption");
             // With the long choice chosen it is no wider.
             let mut group = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            let chosen = dropdown(&mut group, "chosen", "All categories", "All categories", &mut long.clone(), [long.as_str(), "Serif"]);
+            let chosen = dropdown(&mut group, "chosen", "All categories", "All categories", &mut long.clone(), [long.as_str(), "Serif"], 0.0);
             assert!(row.contains_rect(chosen.rect) && chosen.rect.width() <= closed.rect.width(), "{:?}", chosen.rect);
         });
     }

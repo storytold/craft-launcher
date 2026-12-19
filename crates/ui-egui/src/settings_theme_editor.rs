@@ -36,6 +36,9 @@ const FIELD_SLACK: f32 = 16.0;
 /// own colour button sets a width for its popup; a popup of our own has to as well, or the
 /// picker draws at a slider's 100 points beside a row of R, G and B fields twice as wide.
 const PICKER_W: f32 = 240.0;
+/// What the picker's popup keeps of the window's height above and below its body: its own margin
+/// and border, and a gap to the window's edge.
+const PICKER_EDGE: f32 = 24.0;
 /// The most colours on one line.
 const SEEDS_PER_LINE: usize = 3;
 
@@ -99,8 +102,13 @@ fn colour_well(ui: &mut Ui, swatch: Swatch, current: Rgba, t: &Tokens) -> Option
         .accessible_name(swatch.label())
         .frame(egui::Frame::new().fill(t.popover).stroke(t.hairline()).inner_margin(12))
         .show(|ui| {
-            ui.spacing_mut().slider_width = PICKER_W;
-            changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque);
+            // A short window, or a high zoom, has less height than the picker. Its body scrolls
+            // then, so the hue bar and the fields under the square stay reachable.
+            let room = ui.ctx().content_rect().height() - 2.0 * PICKER_EDGE;
+            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                ui.spacing_mut().slider_width = PICKER_W;
+                changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque);
+            });
         });
     (changed && rgba(color) != current).then(|| rgba(color))
 }
@@ -311,5 +319,34 @@ mod tests {
         assert_eq!(seed_grid(590.0).0, 2, "the card in a 1280 window holds two");
         assert!(seed_grid(590.0).1 > HEX_W + 60.0, "and they take the room a third would not fit in");
         assert_eq!(seed_grid(648.0), (3, HEX_W));
+    }
+
+    /// In a window shorter than the picker (1360 by 500 at 170 % zoom), the fields under the
+    /// picker's square can be brought inside the window: the picker's body scrolls.
+    #[test]
+    fn the_whole_colour_picker_is_reachable_in_a_short_window() {
+        use egui_kittest::kittest::Queryable as _;
+        let screen = vec2(800.0, 294.0);
+        let current = Rgba::from_hex("#336699").expect("a colour");
+        let mut harness = egui_kittest::Harness::builder().with_size(screen).build_ui(|ui| {
+            let t = Tokens::get(ui.ctx());
+            // The well sits half way down, as in the editor: the picker fits neither over nor under it.
+            ui.add_space(screen.y / 2.0);
+            colour_well(ui, SWATCHES[0], current, &t);
+        });
+        harness.run();
+        harness.get_by_role(egui::accesskit::Role::ColorWell).click();
+        harness.run();
+        // The picker's popup is the one layer over the page. All of it is inside the window, so
+        // its body, which scrolls, can bring the hue bar and the fields into view.
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+        let popups: Vec<egui::Rect> = harness.ctx.memory(|memory| {
+            let layers = memory.areas().visible_layer_ids();
+            layers.iter().filter(|layer| layer.order != egui::Order::Background).filter_map(|layer| memory.area_rect(layer.id)).collect()
+        });
+        assert!(!popups.is_empty(), "the picker is open");
+        for popup in popups {
+            assert!(window.contains_rect(popup), "the picker {popup:?} is outside the {screen:?} window");
+        }
     }
 }
