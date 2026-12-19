@@ -77,7 +77,24 @@ try {
         $execute['CraftRestoreLauncherFolder'] -lt $execute['CostInitialize'])) {
       throw 'Silent updates must restore the launcher folder after AppSearch and before directory costing.'
     }
-    Write-Output 'PASS ArtCraft Launcher: per-user scope, suite folder, remembered/custom paths and existing registration. No installation performed.'
+    # The folder check is a DLL action, which this safe session never runs: the same state as a PC where
+    # Windows Installer cannot start it. Setup must then go on; only a check that ran and said no refuses.
+    foreach ($verdict in @($null, '1', '0')) {
+      if ($null -ne $verdict) { Set-SessionProperty $session 'WIXUI_INSTALLDIR_VALID' $verdict }
+      $state = if ($null -eq $verdict) { 'did not run' } else { "answered $verdict" }
+      $pressed = @(@('ArtCraftInstallDirDlg', 'Next', 'SpawnDialog', 'InvalidDirDlg', $false),
+                   @('ArtCraftInstallDirDlg', 'Next', 'NewDialog', 'VerifyReadyDlg', $true),
+                   @('BrowseDlg', 'OK', 'SpawnDialog', 'InvalidDirDlg', $false))
+      foreach ($step in $pressed) {
+        $conditions = @(Read-Rows $database "SELECT ``Condition`` FROM ``ControlEvent`` WHERE ``Dialog_`` = '$($step[0])' AND ``Control_`` = '$($step[1])' AND ``Event`` = '$($step[2])' AND ``Argument`` = '$($step[3])'" 1)
+        if ($conditions.Count -ne 1) { throw "Expected one $($step[3]) event on $($step[0]) $($step[1])." }
+        $accepts = $step[4]
+        if (($session.EvaluateCondition($conditions[0][0]) -eq 1) -ne (($verdict -ne '0') -eq $accepts)) {
+          throw "Folder check $state, but $($step[0]) $($step[1]) -> $($step[3]) disagrees."
+        }
+      }
+    }
+    Write-Output 'PASS ArtCraft Launcher: per-user scope, suite folder, remembered/custom paths, folder check and existing registration. No installation performed.'
     return
   }
   if ($properties['ALLUSERS'] -ne '2' -or $properties['MSIINSTALLPERUSER'] -ne '1') {
