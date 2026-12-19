@@ -100,7 +100,7 @@ fn card_height_row(ui: &mut Ui, layout: &mut ThemeLayout) {
     let (first, last) = (*SHAPE.start(), *SHAPE.end());
     let helper = match layout.card_shape_pct {
         pct if pct == first => tl!("Cards have their original shape. Drag to make them taller in Apps and Nightly."),
-        SQUARE => tl!("Square cards (1:1). They stay square at any window size."),
+        SQUARE => tl!("Square cards (1:1). In a window one column wide, a card keeps its own height."),
         pct if pct >= last => tl!("Cards are as tall for their width as the original is wide for its height."),
         pct if pct < SQUARE => tl!("Between the original shape and square."),
         _ => tl!("Taller than square."),

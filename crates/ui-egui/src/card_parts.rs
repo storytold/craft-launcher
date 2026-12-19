@@ -231,12 +231,16 @@ pub(crate) fn card_action_h(ui: &Ui) -> f32 {
 /// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
 /// (Jeremy, 05/12). So every card shows the same lines of description and lays out the same.
 /// The Card height setting gives every card one shape for its width `card_w` (`card_style`).
-pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, card_w: f32) -> f32 {
+///
+/// The setting shapes cards that sit side by side. In a grid of one column (`columns`) a card
+/// is as wide as the window, so a square would be as tall as the window is wide and put the
+/// buttons of even the first card below the fold: there a card keeps its own height.
+pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, card_w: f32, columns: usize) -> f32 {
     // A Classic card has a strip along its top and a line more under its texts, so it starts
     // taller. A Nightly card has the same parts (`nightly_classic`), so the same height.
     let style = crate::card_style::CardStyle::get(ui.ctx());
     let own = if style.look == crate::card_style::CardLook::Classic { classic_own_height(ui, icon_size) } else { card_own_height(ui, icon_size) };
-    style.height(own, card_w)
+    if columns <= 1 { own } else { style.height(own, card_w) }
 }
 
 /// The strip along the top of a Classic card (`card_classic`, `nightly_classic`).

@@ -50,8 +50,35 @@ pub(crate) fn dropdown_style(ui: &mut Ui) {
     ui.spacing_mut().interact_size.y = h(ui);
 }
 
+/// The width of a dropdown's button that shows any of `labels` whole: the longest one, laid out
+/// as the combo box lays out its caption (13 pt), and room for the chevron and the padding.
+/// Without it a combo box has egui's own 100 points and cuts a longer choice.
+pub(crate) fn dropdown_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    let longest = labels
+        .into_iter()
+        .map(|label| {
+            egui::WidgetText::from(egui::RichText::new(label).size(13.0))
+                .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    longest + 36.0
+}
+
+/// The widest a toolbar dropdown's button gets. A choice can be text from outside the launcher
+/// (a category of a font index the person added), with no limit on its length.
+const DROPDOWN_MAX_W: f32 = 240.0;
+
+/// The widest a dropdown's list gets, before the window's own width limits it.
+const DROPDOWN_LIST_MAX_W: f32 = 360.0;
+
 /// A toolbar dropdown over text `choices`. With nothing chosen (`value` empty) it shows
 /// `placeholder`, which is also its accessible name; `any` is the list entry that clears it.
+/// Its button is as wide as its longest choice, so choosing one does not change its width, up to
+/// [`DROPDOWN_MAX_W`] and the room left in its row: a longer choice is cut with an ellipsis and
+/// shown whole under the pointer. The list shows every choice whole, on more lines where one is
+/// wider than the list may be.
 pub(crate) fn dropdown<'a>(
     ui: &mut Ui,
     salt: &str,
@@ -63,10 +90,20 @@ pub(crate) fn dropdown<'a>(
     ui.scope(|ui| {
         dropdown_style(ui);
         let shown = if value.is_empty() { placeholder } else { value.as_str() }.to_owned();
+        let choices: Vec<&str> = choices.into_iter().collect();
+        let whole = dropdown_width(ui, choices.iter().copied().chain([placeholder, any]));
+        let width = whole.min(DROPDOWN_MAX_W).min(ui.available_width());
+        // A row is its text and the button padding, where the button has its text and the chevron.
+        let row = whole - 36.0 + 2.0 * ui.spacing().button_padding.x;
+        let list = row.min(DROPDOWN_LIST_MAX_W).min(ui.ctx().content_rect().width() - 32.0);
         egui::ComboBox::from_id_salt(salt)
             .selected_text(egui::RichText::new(shown).size(13.0))
+            .width(width)
+            .truncate()
             .show_ui(ui, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                // As wide as the longest row where that fits, so only a longer one wraps.
+                ui.set_width(list.max(ui.available_width()));
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.selectable_value(value, String::new(), any);
                 for choice in choices {
                     ui.selectable_value(value, choice.to_owned(), choice);
@@ -120,7 +157,7 @@ pub fn update_all_button(ui: &mut Ui, updates: usize) -> egui::Response {
     // The button shows "Update all", so its accessible name starts with that caption.
     let name = fmt(tl!("Update all ({count})"), &[("count", &count)]);
     let size = vec2(104.0 + crate::widgets::JOINED_OVERLAP, h(ui));
-    crate::widgets::sized_button(ui, tl!("Update all"), &name, crate::widgets::Kind::Toolbar, size).on_hover_text(label)
+    crate::widgets::sized_button(ui, tl!("Update all"), &name, crate::widgets::Kind::ToolbarUpdate, size).on_hover_text(label)
 }
 
 /// The refresh control: a 36 px square in a hairline box. While `busy` it shows a spinner and
@@ -129,4 +166,39 @@ pub fn refresh_button(ui: &mut Ui, tip: &str, busy: bool) -> egui::Response {
     let resp = crate::buttons::square(ui, Mark::Named("refresh-cw"), Tone::Raised, busy);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy && ui.is_enabled(), tip));
     resp.on_hover_text(tip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dropdown's button holds its longest choice whole: wider than egui's own 100 points for a
+    /// long one, and the same whichever choice is listed first.
+    #[test]
+    fn a_dropdown_is_as_wide_as_its_longest_choice() {
+        egui::__run_test_ui(|ui| {
+            let (short, long) = ("All", "Handwriting and display faces");
+            let wide = dropdown_width(ui, [short, long]);
+            assert!(wide > 100.0 && wide > dropdown_width(ui, [short]), "{wide}");
+            assert_eq!(wide, dropdown_width(ui, [long, short]));
+            assert_eq!(dropdown_width(ui, [long]), wide, "the longest choice alone sets the width");
+        });
+    }
+
+    /// A choice can be far longer than the window is wide (a font index names its categories).
+    /// The closed dropdown stays inside its toolbar group with that choice not chosen, where it
+    /// would otherwise take the choice's whole width.
+    #[test]
+    fn a_dropdown_with_a_very_long_choice_stays_inside_its_row() {
+        egui::__run_test_ui(|ui| {
+            let long = "Handwriting and display faces ".repeat(12);
+            assert!(dropdown_width(ui, [long.as_str()]) > 720.0, "wider than the smallest window");
+            let row = egui::Rect::from_min_size(ui.cursor().min, vec2(320.0, h(ui)));
+            let mut group = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let mut value = String::new();
+            let closed = dropdown(&mut group, "kind", "All categories", "All categories", &mut value, [long.as_str(), "Serif"]);
+            assert!(row.contains_rect(closed.rect), "{:?} in {row:?}", closed.rect);
+            assert!(closed.rect.width() > dropdown_width(&group, ["All categories"]), "still wider than its caption");
+        });
+    }
 }

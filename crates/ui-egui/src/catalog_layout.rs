@@ -50,11 +50,11 @@ impl CatalogLayout {
         self
     }
 
-    /// The width of a card of the Apps and Nightly grids in the window of `ctx`, to within the
-    /// room a scrollbar takes. For Settings, which shows the shape the cards have.
-    pub fn card_width(ctx: &egui::Context, density: IconSize) -> f32 {
+    /// The columns of the Apps and Nightly grids in the window of `ctx`, and the width of a card,
+    /// to within the room a scrollbar takes. For Settings, which shows the shape the cards have.
+    pub fn card_grid(ctx: &egui::Context, density: IconSize) -> (usize, f32) {
         let layout = Self::new(ctx.content_rect().width(), density).for_cards(ctx);
-        layout.columns(layout.rail).1
+        layout.columns(layout.rail)
     }
 
     /// Use the space inside the scroll area, which may reserve room for a scrollbar. Apps and Nightly
