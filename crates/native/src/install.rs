@@ -2533,10 +2533,11 @@ pub mod macos {
         // `install_at` checked before the download, but the checks above can wait minutes for
         // their turn. The user may have opened the app since.
         // An unknown answer is not "closed": the swap removes the old copy's files. With no old
-        // copy there is nothing to remove, and a process from a sibling such as `<app>.backup`
-        // would otherwise match the destination's path.
+        // copy there is nothing to remove. A process from the bundle runs a program inside it
+        // (`<app>/Contents/MacOS/...`), so the trailing separator keeps a sibling such as
+        // `<app>.backup` from matching.
         if destination.exists() {
-            match process::is_running_checked(destination) {
+            match process::is_running_checked(&destination.join("")) {
                 Some(false) => {}
                 Some(true) => return Err(format!("{} is running. Quit it, then try again.", app.name)),
                 None => return Err(format!("couldn't tell whether {} is running, so it wasn't replaced. Try again.", app.name)),
