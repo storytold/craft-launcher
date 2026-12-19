@@ -305,6 +305,20 @@ mod tests {
         assert!(s.theme_layouts.is_empty(), "built-in layouts are not saved");
     }
 
+    #[test]
+    fn only_the_unsaved_legacy_default_loses_its_square_height() {
+        for saved in [false, true] {
+            let mut settings = on(ThemeSource::Legacy);
+            settings.card_shape_pct = crate::card_style::SQUARE;
+            if saved {
+                let layout = ThemeLayout::of(&settings);
+                settings.theme_layouts.insert("legacy".into(), layout);
+            }
+            settings.sync_theme_layout();
+            assert_eq!(settings.card_shape_pct, if saved { crate::card_style::SQUARE } else { ThemeLayout::CLASSIC.card_shape_pct });
+        }
+    }
+
     /// A built-in theme is never written: no call saves a layout for it, and a sync saves
     /// nothing whatever the live values are.
     #[test]
