@@ -1043,7 +1043,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	GitHub: {name}	GitHub: {name}
 	Card height	Card height
 	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
-	Square cards (1:1). In a window one column wide, a card keeps its own height.	Square cards (1:1). In a window one column wide, a card keeps its own height.
+	Square cards (1:1).	Square cards (1:1).
+	In a window one column wide, a card keeps its own height.	In a window one column wide, a card keeps its own height.
 	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
 	Between the original shape and square.	Between the original shape and square.
 	Taller than square.	Taller than square.

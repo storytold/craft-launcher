@@ -1430,9 +1430,9 @@ impl LauncherUi {
         });
     }
 
-    /// The card's actions, each at least `width` wide. As on an Apps card: Install and Update are
-    /// Primary, Open is Secondary, and an installed copy with an update waiting shows Open then
-    /// Update as one split button, which is also the keyboard order (Jeremy, 05/12).
+    /// The card's actions, each at least `width` wide. As on an Apps card: Install is Primary,
+    /// Open is Secondary, and an installed copy with an update waiting shows Open then Update
+    /// (`Kind::Update`) as one split button, which is also the keyboard order (Jeremy, 05/12).
     fn nightly_actions(&mut self, ui: &mut Ui, entry: &AppEntry, offer_install: bool, installed: bool, install_label: &str, width: f32) {
         use crate::widgets::{Half, Kind, Split, SplitFit, button, split_button};
         let open_label = tl!("Open");
@@ -1449,7 +1449,8 @@ impl LauncherUi {
         } else {
             (
                 installed.then(|| button(ui, open_label, Kind::Secondary, width)),
-                offer_install.then(|| button(ui, install_label, if installed { Kind::Update } else { Kind::Primary }, width)),
+                // Not installed, or the split button above would have it: a first install.
+                offer_install.then(|| button(ui, install_label, Kind::Primary, width)),
             )
         };
         if open.is_some_and(|open| open.clicked()) {

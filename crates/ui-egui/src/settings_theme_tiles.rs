@@ -152,7 +152,7 @@ impl LauncherUi {
                             let on = *pick == chosen;
                             // The chosen theme shows its draft; the others what is saved for them.
                             let layout = if on { self.theme_layout_shown() } else { self.settings.theme_layout_of(pick.source, pick.own.as_deref()) };
-                            // "ArtCraft" alone is the header logo's name too.
+                            // Named as a theme: a tile's name alone ("Classic") says nothing of what it chooses.
                             let named = format!("{name} · {}", tl!("Theme"));
                             if choice_tile(ui, size, on, name, &named, &t, |ui, stage| paint_sample(ui, stage.shrink(8.0), tokens, &layout, &t))
                                 .clicked()

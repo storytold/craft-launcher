@@ -132,6 +132,27 @@ fn match_suite_shows_as_modern_until_the_themecraft_sync_flag_is_on() {
     }
 }
 
+/// Match suite showing as Modern (no ThemeCraft sync flag) marks the Modern tile. Choosing that
+/// tile with unsaved changes asks nothing and drops nothing; another theme still asks.
+#[test]
+fn the_tile_already_marked_asks_nothing_about_unsaved_changes() {
+    let settings = Settings { language: "en".into(), ..Settings::default() };
+    let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
+    frame(&mut ui);
+    let shown = ui.theme_to_edit(true).expect("the theme shown");
+    let cards = draft(&mut ui, &shown);
+    let modern = ThemePick::built_in(ThemeSource::ArtCraft);
+    assert_eq!((ui.settings.theme_source, ui.theme_pick()), (ThemeSource::Suite, modern.clone()));
+
+    ui.pick_theme(modern);
+    assert!(ui.theme_build.asking.is_none(), "the tile was marked already");
+    assert!(ui.theme_has_unsaved_changes());
+    assert_eq!(ui.theme_layout_shown(), cards, "the changes stay");
+
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+    assert!(ui.theme_build.asking.is_some(), "another theme asks first");
+}
+
 /// A launcher showing a theme of the person's own, saved with cards of its own.
 fn showing_own_theme() -> (LauncherUi, ThemeId) {
     let (mut ui, shown) = launcher();

@@ -256,13 +256,16 @@ impl LauncherUi {
     ///
     /// Compared with the choice the settings hold, not the one that shows: Match suite drawn as
     /// Modern (no ThemeCraft sync flag) becomes Modern itself when Modern is chosen, with the
-    /// cards and logo kept for Modern.
+    /// cards and logo kept for Modern. With unsaved changes that choice waits: the tile already
+    /// marked changes nothing to see, so it has no question to ask and the changes stay.
     pub(crate) fn pick_theme(&mut self, pick: ThemePick) {
         if pick == self.kept_theme_pick() {
             return;
         }
         if self.theme_has_unsaved_changes() {
-            self.theme_build.asking = Some(Next::Theme(pick));
+            if pick != self.theme_pick() {
+                self.theme_build.asking = Some(Next::Theme(pick));
+            }
         } else {
             self.show_theme(pick);
         }
