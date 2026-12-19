@@ -181,8 +181,7 @@ fn main() -> ExitCode {
     if hidden && !window_can_hide_here(|name| std::env::var_os(name)) {
         let settings = saved_settings(settings_path.as_deref());
         launcher.start(settings, &waker);
-        launcher.wait_for_tray_check();
-        window = !launcher.has_tray();
+        window = !launcher.wait_for_tray_check();
     }
     // A renderer that can't start on the first-choice backend is tried again on the next one
     // (`StartupBackends`), so a graphics driver that fails the UI pipeline doesn't end the
@@ -1044,13 +1043,20 @@ impl Launcher {
         self.tray.as_ref().is_some_and(tray::Tray::is_available)
     }
 
+    /// Records whether the tray can be relied on now and returns it. A decision to go out of
+    /// sight uses this value, so the next tick that finds the tray gone asks for the window back.
+    fn rely_on_tray(&mut self) -> bool {
+        self.host.tray = self.has_tray();
+        self.host.tray
+    }
+
     /// Waits briefly for the background Linux/BSD StatusNotifier host check before a `--hidden`
-    /// start decides whether to open a window.
-    fn wait_for_tray_check(&mut self) {
+    /// start decides whether to open a window, and returns whether the tray can be relied on.
+    fn wait_for_tray_check(&mut self) -> bool {
         if let Some(tray) = &self.tray {
             tray.wait_for_host_check();
         }
-        self.host.tray = self.has_tray();
+        self.rely_on_tray()
     }
 
     fn restore_saved_settings(&mut self, mut settings: Settings) {
@@ -1218,11 +1224,8 @@ impl<'a> Shell<'a> {
     /// Creates the window shell and applies the startup visibility and Dock policy.
     fn new(cc: &eframe::CreationContext<'_>, launcher: &'a mut Launcher, hidden: bool) -> Self {
         let window_hides = window_can_hide(cc.display_handle().ok().map(|d| d.as_raw()));
-        if hidden {
-            launcher.wait_for_tray_check();
-        }
         // Started hidden at login but there's no tray to come back from: show the window.
-        let visible = !hidden || !launcher.has_tray();
+        let visible = !hidden || !launcher.wait_for_tray_check();
         #[cfg(target_os = "macos")]
         spaces::set_dock_visibility(
             visible,
@@ -1376,7 +1379,7 @@ impl eframe::App for Shell<'_> {
         // the window manager's button or the header's own (no decorations), which asks to close
         // with `ViewportCommand::Close` and arrives here the same way.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && !self.launcher.closed_to_tray {
-            match on_close(self.launcher.has_tray(), self.launcher.ui.settings.close_to_tray, self.window_hides) {
+            match on_close(self.launcher.rely_on_tray(), self.launcher.ui.settings.close_to_tray, self.window_hides) {
                 OnClose::Hide => {
                     self.launcher.ui.hidden_to_tray(&mut self.launcher.host);
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
