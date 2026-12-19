@@ -66,9 +66,19 @@ pub(crate) fn dropdown_width<'a>(ui: &Ui, labels: impl IntoIterator<Item = &'a s
     longest + 36.0
 }
 
+/// The widest a toolbar dropdown's button gets. A choice can be text from outside the launcher
+/// (a category of a font index the person added), with no limit on its length.
+const DROPDOWN_MAX_W: f32 = 240.0;
+
+/// The widest a dropdown's list gets, before the window's own width limits it.
+const DROPDOWN_LIST_MAX_W: f32 = 360.0;
+
 /// A toolbar dropdown over text `choices`. With nothing chosen (`value` empty) it shows
 /// `placeholder`, which is also its accessible name; `any` is the list entry that clears it.
-/// Its button is as wide as its longest choice, so choosing one never changes its width.
+/// Its button is as wide as its longest choice, so choosing one does not change its width, up to
+/// [`DROPDOWN_MAX_W`] and the room left in its row: a longer choice is cut with an ellipsis and
+/// shown whole under the pointer. The list shows every choice whole, on more lines where one is
+/// wider than the list may be.
 pub(crate) fn dropdown<'a>(
     ui: &mut Ui,
     salt: &str,
@@ -81,12 +91,19 @@ pub(crate) fn dropdown<'a>(
         dropdown_style(ui);
         let shown = if value.is_empty() { placeholder } else { value.as_str() }.to_owned();
         let choices: Vec<&str> = choices.into_iter().collect();
-        let width = dropdown_width(ui, choices.iter().copied().chain([placeholder]));
+        let whole = dropdown_width(ui, choices.iter().copied().chain([placeholder, any]));
+        let width = whole.min(DROPDOWN_MAX_W).min(ui.available_width());
+        // A row is its text and the button padding, where the button has its text and the chevron.
+        let row = whole - 36.0 + 2.0 * ui.spacing().button_padding.x;
+        let list = row.min(DROPDOWN_LIST_MAX_W).min(ui.ctx().content_rect().width() - 32.0);
         egui::ComboBox::from_id_salt(salt)
             .selected_text(egui::RichText::new(shown).size(13.0))
             .width(width)
+            .truncate()
             .show_ui(ui, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                // As wide as the longest row where that fits, so only a longer one wraps.
+                ui.set_width(list.max(ui.available_width()));
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.selectable_value(value, String::new(), any);
                 for choice in choices {
                     ui.selectable_value(value, choice.to_owned(), choice);
@@ -165,6 +182,23 @@ mod tests {
             assert!(wide > 100.0 && wide > dropdown_width(ui, [short]), "{wide}");
             assert_eq!(wide, dropdown_width(ui, [long, short]));
             assert_eq!(dropdown_width(ui, [long]), wide, "the longest choice alone sets the width");
+        });
+    }
+
+    /// A choice can be far longer than the window is wide (a font index names its categories).
+    /// The closed dropdown stays inside its toolbar group with that choice not chosen, where it
+    /// would otherwise take the choice's whole width.
+    #[test]
+    fn a_dropdown_with_a_very_long_choice_stays_inside_its_row() {
+        egui::__run_test_ui(|ui| {
+            let long = "Handwriting and display faces ".repeat(12);
+            assert!(dropdown_width(ui, [long.as_str()]) > 720.0, "wider than the smallest window");
+            let row = egui::Rect::from_min_size(ui.cursor().min, vec2(320.0, h(ui)));
+            let mut group = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let mut value = String::new();
+            let closed = dropdown(&mut group, "kind", "All categories", "All categories", &mut value, [long.as_str(), "Serif"]);
+            assert!(row.contains_rect(closed.rect), "{:?} in {row:?}", closed.rect);
+            assert!(closed.rect.width() > dropdown_width(&group, ["All categories"]), "still wider than its caption");
         });
     }
 }
