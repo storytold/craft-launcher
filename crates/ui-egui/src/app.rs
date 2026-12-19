@@ -1653,6 +1653,8 @@ impl LauncherUi {
         let toolbar_gone = ui
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
+                    // The page's last space is `sheet::end_space`, which needs the page's start.
+                    crate::sheet::page_start(ui);
                     let view_top = ui.clip_rect().top();
                     let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
                     // The search and the toolbar keep the rail's place in the window: they scroll
@@ -1703,7 +1705,7 @@ impl LauncherUi {
                 ViewMode::Table => self.table(ui, ids),
             }
         }
-        ui.add_space(16.0);
+        crate::sheet::end_space(ui, 16.0);
         // The drop targets have seen this frame's pointer: a released drag ends here.
         if !ui.input(|i| i.pointer.primary_down()) {
             self.pin_dragging = None;

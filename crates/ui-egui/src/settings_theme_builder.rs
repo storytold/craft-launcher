@@ -14,7 +14,7 @@ use egui::{RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
 use crate::brand::LogoStyle;
-use crate::settings_dialog::{CONTROL_W, scaled, section_gap, section_heading, setting_row};
+use crate::settings_dialog::{CONTROL_W, scaled, section_heading, setting_row};
 use crate::settings_general::{rows_card, switch_row};
 use crate::theme::Tokens;
 use crate::theme_layout::ThemeLayout;
@@ -133,7 +133,6 @@ impl LauncherUi {
         self.theme_spacing(ui);
         section_heading(ui, tl!("Logo"), tl!("The ArtCraft logo in the header."));
         self.theme_logo(ui);
-        ui.add_space(section_gap(ui));
         self.theme_save_bar(ui, shown.as_ref());
     }
 

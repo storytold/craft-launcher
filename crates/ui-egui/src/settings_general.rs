@@ -51,10 +51,28 @@ const LIST_FOOT: f32 = 30.0;
 /// The room is measured as if the page were not scrolled ([`PAGE_SCROLL`]), so the answer does
 /// not change while the page scrolls. A list held at a minimum a little taller than the room
 /// made the page scroll by those few points.
+///
+/// The room ends at the column's own height, not at spare room the column took to fit a small
+/// overflow (`sheet::spare_taken`): a list that grew into that room put the page over again.
 pub(crate) fn fill_height(ui: &Ui, comfortable: f32) -> f32 {
     let scrolled = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique(PAGE_SCROLL))).unwrap_or(0.0);
-    let room = ui.clip_rect().bottom() - (ui.cursor().top() + scrolled) - LIST_FOOT;
+    let bottom = ui.clip_rect().bottom() - crate::sheet::spare_taken(ui);
+    let room = bottom - (ui.cursor().top() + scrolled) - LIST_FOOT;
     if room >= comfortable / 2.0 { room.floor() } else { comfortable }
+}
+
+/// The most each row of a list gives up so that the rows fit the list ([`fitted_row`]).
+const ROW_GIVE: f32 = 2.0;
+
+/// The height for each of `rows` rows of a list `height` tall. It is `row`, or a little less
+/// where the rows together are over the list by [`ROW_GIVE`] a row or less: the rows then fit, so
+/// the list does not scroll by a few points with its last row cut (Jeremy, 18/12/2026, App icons).
+/// A list that is over by more scrolls with its rows at their full height.
+pub(crate) fn fitted_row(row: f32, rows: usize, height: f32) -> f32 {
+    let count = rows as f32;
+    let over = row * count - height;
+    // A point kept back: each row's edges are rounded to the pixel grid as it is laid out.
+    if over > 0.0 && over <= ROW_GIVE * count { (height - 1.0) / count } else { row }
 }
 
 /// Where the Settings page keeps how far it is scrolled, in points, for [`fill_height`].
@@ -68,7 +86,9 @@ pub(crate) fn card_scroll(ui: &mut Ui, id: &str, max_height: f32, rows: impl FnO
     let mut reach = ui.available_rect_before_wrap();
     reach.max.x += f32::from(ROWS_CARD_SIDE) - 4.0;
     let mut list = ui.new_child(egui::UiBuilder::new().id_salt((id, "reach")).max_rect(reach));
-    egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, true]).max_height(max_height).show(&mut list, |ui| {
+    // No bar for a list that is over by a few points (`sheet::scroll_hiding_small_bar`).
+    let scroll = egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(max_height);
+    crate::sheet::scroll_hiding_small_bar(&mut list, scroll, id, |ui| {
         ui.set_width(rows_width);
         rows(ui);
     });
@@ -316,6 +336,18 @@ mod tests {
 
     use super::{LIST_FOOT, PAGE_SCROLL, fact, fill_height, switch_row};
 
+    /// Rows that are over their list by a little are made to fit it. Rows that fit already, and
+    /// rows that are over by a lot, keep their height.
+    #[test]
+    fn rows_a_little_over_their_list_are_made_to_fit() {
+        let row = 56.0;
+        let fitted = super::fitted_row(row, 17, 17.0 * row - 10.0);
+        assert!(fitted < row && fitted * 17.0 <= 17.0 * row - 10.0, "{fitted}");
+        assert_eq!(super::fitted_row(row, 17, 17.0 * row + 40.0), row, "rows that fit keep their height");
+        assert_eq!(super::fitted_row(row, 17, 5.0 * row), row, "a long list scrolls at full height");
+        assert_eq!(super::fitted_row(row, 0, 100.0), row, "no rows");
+    }
+
     /// What `fill_height` answers for a list that starts `above` points down a page `page_h`
     /// tall, with the page scrolled by `scrolled`.
     fn list_height(page_h: f32, above: f32, scrolled: f32, comfortable: f32) -> f32 {
@@ -401,5 +433,48 @@ mod tests {
         let value = harness.get_by_label(value).rect();
         assert!(value.left() >= key.right(), "the value runs over its key: {key:?} and {value:?}");
         assert!(value.height() > key.height(), "the value did not wrap, so the card was wide enough and the test checks nothing");
+    }
+}
+
+#[cfg(test)]
+mod fitted_column_tests {
+    use super::{LIST_FOOT, PAGE_SCROLL, fill_height};
+
+    /// The page's content height and its view's height on each of 16 frames: a last list that
+    /// fills the page (`fill_height`), in a column that fits small overflows
+    /// (`sheet::fitted_scroll`), with `extra` more under the list than `LIST_FOOT` allows for.
+    fn frames(extra: f32) -> Vec<(f32, f32)> {
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            move |ui, seen: &mut Vec<(f32, f32)>| {
+                let out = crate::sheet::fitted_scroll(ui, "page", 300.0, 12.0, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top()));
+                    ui.allocate_space(egui::vec2(40.0, 100.0));
+                    let list = fill_height(ui, 264.0);
+                    ui.allocate_space(egui::vec2(40.0, list));
+                    ui.allocate_space(egui::vec2(40.0, LIST_FOOT + extra));
+                });
+                seen.push((out.content_size.y, out.inner_rect.height()));
+            },
+            Vec::new(),
+        );
+        for _ in 0..16 {
+            harness.step();
+        }
+        harness.state().clone()
+    }
+
+    /// A page that is a little over because of what is under its filling list keeps one height
+    /// and is shown whole. Before, the list grew into the spare room the column took to fit the
+    /// page, the page was then over by more than that room, and its height changed every frame.
+    #[test]
+    fn a_filling_list_does_not_grow_into_the_spare_room() {
+        for extra in [0.0, 5.0, 11.0] {
+            let seen = frames(extra);
+            let settled = &seen[seen.len() - 6..];
+            let (content, view) = settled[0];
+            assert!(settled.iter().all(|(height, _)| (height - content).abs() < 0.5), "{extra} over: the page never settles: {seen:?}");
+            assert!(content <= view + 0.5, "{extra} over: the page fits its spare room: {content} in {view}");
+        }
     }
 }

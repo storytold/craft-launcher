@@ -333,6 +333,9 @@ impl LauncherUi {
     }
 
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+        // The margin kept under a Settings column. A page over by less than it takes it and
+        // does not scroll (`sheet::fitted_scroll`).
+        const BOTTOM_MARGIN: f32 = 12.0;
         let size = sheet::content_rect(ui.ctx()).size();
         let scale = crate::settings_shell::window_scale(size.x);
         if scale > 1.0 {
@@ -358,7 +361,7 @@ impl LauncherUi {
         // The room that is left under the Done arrow, less a margin above the window's edge. A
         // fixed guess here left a band unused, so a page a little taller than the guess scrolled
         // by a few points with empty room under it.
-        let height = (ui.available_height() - 12.0).max(80.0);
+        let height = (ui.available_height() - BOTTOM_MARGIN).max(80.0);
         let t = Tokens::get(ui.ctx());
         if avail >= 640.0 {
             let crate::settings_shell::Shell { gap, nav: sidebar, aside, center } = crate::settings_shell::shell(avail, scale);
@@ -390,7 +393,7 @@ impl LauncherUi {
                 ui.vertical(|ui| {
                     ui.set_width(center);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    egui::ScrollArea::vertical().id_salt(self.settings_scroll_salt()).max_height(height).show(ui, |ui| {
+                    sheet::fitted_scroll(ui, self.settings_scroll_salt(), height, BOTTOM_MARGIN, |ui| {
                         *ui.visuals_mut() = page.clone();
                         ui.set_width(sheet::scrolled_width(ui, center));
                         ui.ctx().data_mut(|d| {
@@ -406,7 +409,7 @@ impl LauncherUi {
                 if let Some(aside) = aside {
                     ui.vertical(|ui| {
                         ui.set_width(aside);
-                        egui::ScrollArea::vertical().id_salt(("settings-context", self.settings_category as u8)).max_height(height).show(ui, |ui| {
+                        sheet::fitted_scroll(ui, ("settings-context", self.settings_category as u8), height, BOTTOM_MARGIN, |ui| {
                             *ui.visuals_mut() = page.clone();
                             ui.set_width(sheet::scrolled_width(ui, aside));
                             ui.spacing_mut().item_spacing.x = 6.0;
@@ -440,10 +443,10 @@ impl LauncherUi {
                 });
             }
             ui.add_space(12.0);
-            let body_h = (ui.available_height() - 12.0).max(80.0);
+            let body_h = (ui.available_height() - BOTTOM_MARGIN).max(80.0);
             let page = sheet::quiet_scroll(ui, &t);
             let body_w = ui.available_width();
-            egui::ScrollArea::vertical().id_salt(self.settings_scroll_salt()).max_height(body_h).show(ui, |ui| {
+            sheet::fitted_scroll(ui, self.settings_scroll_salt(), body_h, BOTTOM_MARGIN, |ui| {
                 *ui.visuals_mut() = page;
                 ui.set_width(sheet::scrolled_width(ui, body_w));
                 ui.ctx()
