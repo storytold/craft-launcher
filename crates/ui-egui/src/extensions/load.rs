@@ -299,7 +299,7 @@ mod tests {
     }
 
     fn page(name: &str, next_offset: Option<u32>) -> CatalogPage {
-        CatalogPage { items: vec![listing(name)], next_offset, total: Some(1) }
+        CatalogPage { items: vec![listing(name)], next_offset, total: Some(1), apart: Vec::new() }
     }
 
     /// Calls `load` often enough for every reply already sent to land and be followed.
@@ -367,7 +367,7 @@ mod tests {
         let backend = Fake::default();
         backend.0.borrow_mut().saved = Some(page("Saved", None));
         let mut harness = shown(&backend);
-        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: None, total: Some(0) }));
+        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: None, total: Some(0), apart: Vec::new() }));
         harness.run_steps(3);
         assert!(!lists(&harness, "Saved"), "the listing that is gone leaves the page");
         assert_eq!(backend.0.borrow().kept, [Vec::<String>::new()], "and the empty page is handed back to keep");
@@ -398,7 +398,12 @@ mod tests {
     /// A catalog of 300 listings in pages of 24, named by their offsets.
     fn long(offset: u32) -> CatalogPage {
         let end = (offset + 24).min(300);
-        CatalogPage { items: (offset..end).map(|at| listing(&at.to_string())).collect(), next_offset: (end < 300).then_some(end), total: Some(300) }
+        CatalogPage {
+            items: (offset..end).map(|at| listing(&at.to_string())).collect(),
+            next_offset: (end < 300).then_some(end),
+            total: Some(300),
+            apart: Vec::new(),
+        }
     }
 
     #[test]
@@ -426,7 +431,7 @@ mod tests {
         let backend = Fake::default();
         let mut extensions = Extensions::default();
         loaded(&mut extensions, &backend);
-        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: Some(0), total: None }));
+        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: Some(0), total: None, apart: Vec::new() }));
         loaded(&mut extensions, &backend);
         assert_eq!(offsets(&backend), [0], "the empty page is not asked for again");
         assert!(matches!(&extensions.page, Some(Ok(page)) if page.next_offset.is_none()), "and no Next is offered from it");
@@ -463,7 +468,7 @@ mod tests {
         let backend = Fake::default();
         // One listing a page, for ever.
         backend.0.borrow_mut().serve =
-            Some(|offset| CatalogPage { items: vec![listing(&offset.to_string())], next_offset: Some(offset + 1), total: None });
+            Some(|offset| CatalogPage { items: vec![listing(&offset.to_string())], next_offset: Some(offset + 1), total: None, apart: Vec::new() });
         let mut extensions = Extensions::default();
         loaded(&mut extensions, &backend);
         let asked = offsets(&backend).len();

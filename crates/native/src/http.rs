@@ -665,6 +665,7 @@ impl Http {
         }
         // The partial file is named after the release file and its size; if it still turns out
         // to belong to something else, the checksum catches it and the download starts over.
+        stop.check()?;
         let part = part_path(dest, size);
         let mut fresh_start_used = false;
         loop {

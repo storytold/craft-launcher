@@ -336,6 +336,16 @@ impl FontsTab {
         self.grid.seed_context_state_for_test();
     }
 
+    /// The launcher installed a new font stack: preview faces register again.
+    pub(crate) fn fonts_replaced(&mut self) {
+        self.grid.fonts_replaced();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_preview_registrations_for_test(&self) -> bool {
+        self.grid.has_registrations_for_test()
+    }
+
     #[cfg(test)]
     pub(crate) fn has_context_state_for_test(&self) -> bool {
         self.watch.is_some() || self.consent.is_some() || self.summary.is_some() || self.grid.has_context_state_for_test()

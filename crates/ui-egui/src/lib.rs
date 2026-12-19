@@ -25,6 +25,7 @@ pub mod brand;
 mod buttons;
 mod card_order;
 mod card_parts;
+pub mod card_style;
 mod catalog_layout;
 mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
@@ -71,11 +72,30 @@ mod settings_extensions;
 #[cfg(not(target_arch = "wasm32"))]
 mod settings_fonts;
 mod settings_general;
+mod settings_nav;
+mod settings_shell;
 mod settings_storage;
+mod settings_theme_builder;
+mod settings_theme_editor;
+mod settings_theme_library;
+mod settings_theme_preview;
+mod settings_theme_save;
+mod settings_theme_tiles;
 mod settings_updates;
 mod sheet;
+pub mod skin;
+mod slider;
 mod table;
 pub mod theme;
+pub mod theme_builder;
+mod theme_draft;
+mod theme_faces;
+mod theme_fonts;
+pub mod theme_layout;
+mod theme_legacy;
+mod theme_map;
+mod theme_shape;
+pub mod theme_suite;
 mod toggle;
 #[cfg(not(target_arch = "wasm32"))]
 mod ui_fonts;

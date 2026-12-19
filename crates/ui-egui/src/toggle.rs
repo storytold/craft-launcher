@@ -9,7 +9,7 @@
 //! - Assistive technology sees a `Switch` named after its visible label, with its on/off state.
 //! - Colours come only from [`Tokens`] (`toggle_track_on`, `toggle_track_off`, `toggle_knob`).
 
-use egui::{CornerRadius, Rect, Response, Stroke, Ui, vec2};
+use egui::{Rect, Response, Stroke, Ui, vec2};
 
 use crate::theme::Tokens;
 
@@ -24,18 +24,20 @@ pub(crate) fn paint_track(ui: &Ui, response: &Response, track: Rect, on: bool, t
     let travel = ui.ctx().animate_bool_responsive(response.id, on);
     let fill = if on { t.toggle_track_on } else { t.toggle_track_off };
     let painter = ui.painter();
-    painter.rect_filled(track, CornerRadius::ZERO, fill);
+    let round = crate::theme_shape::corner(t.shape.pill, track);
+    painter.rect_filled(track, round, fill);
     if response.hovered() && ui.is_enabled() {
-        painter.rect_stroke(track, CornerRadius::ZERO, Stroke::new(1.0, t.hover_border), egui::StrokeKind::Inside);
+        painter.rect_stroke(track, round, Stroke::new(1.0, t.hover_border), egui::StrokeKind::Inside);
     }
     let knob_side = TRACK.y - 2.0 * INSET;
     let x = egui::lerp(track.left() + INSET..=track.right() - INSET - knob_side, travel);
     let knob = Rect::from_min_size(egui::pos2(x, track.top() + INSET), vec2(knob_side, knob_side));
-    painter.rect_filled(knob, CornerRadius::ZERO, t.toggle_knob);
+    let knob_round = crate::theme_shape::corner(t.shape.pill, knob);
+    painter.rect_filled(knob, knob_round, t.toggle_knob);
     // The light off-state track and knob are both pale. Outline the knob with a
     // contrasting token so its position is discernible without changing the fills.
     if !t.dark && !on && ui.is_enabled() {
-        painter.rect_stroke(knob, CornerRadius::ZERO, Stroke::new(1.0, t.muted), egui::StrokeKind::Inside);
+        painter.rect_stroke(knob, knob_round, Stroke::new(1.0, t.muted), egui::StrokeKind::Inside);
     }
     crate::widgets::paint_focus(ui, response, t);
 }

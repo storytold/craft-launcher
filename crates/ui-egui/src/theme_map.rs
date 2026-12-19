@@ -1,0 +1,244 @@
+//! Builds the launcher's colour [`Tokens`] from a resolved suite theme (`craft_theme::resolve`).
+//!
+//! Most launcher tokens read one suite token each ([`MAP`]); the launcher's own theme files pin
+//! exactly those, so they resolve to the launcher's palettes. The rest (table, menu and nav
+//! colours) have no suite token: the launcher's own themes keep their tuned values, and any other
+//! theme derives them from the nearest suite token.
+//!
+//! Invariants: every colour is opaque (a translucent suite colour is laid over `surface.panel`,
+//! where the suite measures it), and [`fit`] holds the launcher's own contrast minimums whatever
+//! the theme, without moving a colour that already meets them. One text colour serves every page
+//! surface, so surfaces too far apart for any text colour are brought nearer the panel.
+
+use craft_theme::{ColorTokens, Rgba, contrast_ratio, ensure_contrast};
+use egui::Color32;
+
+use crate::theme::{Palette, Tokens};
+use crate::theme_shape::Shape;
+
+/// A suite colour as the launcher paints it: opaque, over `on`.
+fn paint(c: Rgba, on: Rgba) -> Color32 {
+    let [r, g, b, _] = craft_theme::over(c, on).0;
+    Color32::from_rgb(r, g, b)
+}
+
+fn rgba(c: Color32) -> Rgba {
+    Rgba::from(c)
+}
+
+/// The suite token each mapped launcher token reads, by path. The launcher's theme files pin these
+/// paths, so this list and `themes/*.json` change together; a test holds the files to it.
+#[cfg(test)]
+pub(crate) const MAP: [&str; 30] = [
+    "surface.background",
+    "surface.sunken",
+    "surface.panel",
+    "surface.chrome",
+    "surface.control",
+    "surface.raised",
+    "surface.knob",
+    "surface.inverse",
+    "text.normal",
+    "text.muted",
+    "text.faint",
+    "text.on_inverse",
+    "line.border",
+    "line.control_edge",
+    "line.divider",
+    "line.button_edge",
+    "line.focus",
+    "accent.indicator",
+    "accent.text",
+    "accent.fill",
+    "accent.soft",
+    "accent.border",
+    "state.hover",
+    "state.pressed",
+    "state.selected",
+    "status.good.text",
+    "status.warn.text",
+    "status.bad.text",
+    "status.bad.soft",
+    "status.bad.border",
+];
+
+/// The launcher tokens of one appearance from the suite colours `c`. `tuned` is the launcher's own
+/// palette in this appearance when the theme is one of its own (in Standard contrast): its values
+/// stand in for the tokens the suite has no name for. `skin` is the palette that fills the rest.
+/// `shape` is the theme's corners and edge.
+pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: Palette, shape: Shape) -> Tokens {
+    let panel = c.surface.panel;
+    let p = |color: Rgba| paint(color, panel);
+    let (bg, sunken, surface, control, popover) =
+        (p(c.surface.background), p(c.surface.sunken), p(c.surface.panel), p(c.surface.control), p(c.surface.raised));
+    let (ink, muted, faint) = (p(c.text.normal), p(c.text.muted), p(c.text.faint));
+    let (line, line_strong, divider, outline) = (p(c.line.border), p(c.line.control_edge), p(c.line.divider), p(c.line.button_edge));
+    let (hover, selected) = (p(c.state.hover), p(c.state.selected));
+    let (accent, accent_ink, bad) = (p(c.accent.indicator), p(c.accent.text), p(c.status.bad.text));
+    // Tokens without a suite name: the tuned palette's, else the nearest suite token.
+    let derived = Tokens {
+        ink_strong: ink,
+        table_header: sunken,
+        table_action: control,
+        table_action_border: line_strong,
+        table_outline: line,
+        context_surface: surface,
+        action_menu: popover,
+        segment_selected: selected,
+        border_top_bar_edge: divider,
+        border_nav: line,
+        border_popover: line_strong,
+        table_row_hover: hover,
+        menu_item_hover: hover,
+        surface_button_hover: hover,
+        toggle_track_off: line_strong,
+        card_hover_border: outline,
+        transfer_active: accent_ink,
+        transfer_paused: faint,
+        transfer_interrupted: bad,
+        ..Tokens::of(skin, dark)
+    };
+    let extra = tuned.unwrap_or(&derived);
+    let t = Tokens {
+        palette: skin,
+        dark,
+        shape,
+        bg,
+        sunken,
+        ink,
+        muted,
+        faint,
+        line,
+        line_strong,
+        table_divider: divider,
+        consent_action: p(c.accent.fill),
+        accent,
+        accent_ink,
+        invert_bg: p(c.surface.inverse),
+        invert_fg: paint(c.text.on_inverse, c.surface.inverse),
+        surface,
+        top_bar: p(c.surface.chrome),
+        control,
+        popover,
+        hover,
+        hover_border: outline,
+        pressed: p(c.state.pressed),
+        focus: p(c.line.focus),
+        selected,
+        table_update: p(c.accent.soft),
+        table_update_border: p(c.accent.border),
+        toggle_track_on: accent,
+        toggle_knob: p(c.surface.knob),
+        danger_hover: p(c.status.bad.soft),
+        danger_border: p(c.status.bad.border),
+        good: p(c.status.good.text),
+        warn: p(c.status.warn.text),
+        bad,
+        ..*extra
+    };
+    fit(t)
+}
+
+/// `fg`, moved along its lightness only as far as it needs to reach `min` on each of `on`.
+fn reach(fg: Color32, on: &[Color32], min: f64) -> Color32 {
+    let mut fg = rgba(fg);
+    // Moving away from one surface can bring it nearer another; a second pass settles it.
+    for _ in 0..2 {
+        for &bg in on {
+            fg = ensure_contrast(fg, rgba(bg), min);
+        }
+    }
+    let [r, g, b, _] = fg.0;
+    Color32::from_rgb(r, g, b)
+}
+
+/// Whether `fg` has at least `min` contrast on each of `on`.
+fn reads(fg: Color32, on: &[Color32], min: f64) -> bool {
+    on.iter().all(|&bg| contrast_ratio(rgba(fg), rgba(bg)) >= min)
+}
+
+/// Every background but the panel that the launcher draws its text colours on: the other page
+/// surfaces, then controls, menus and their hovered, pressed and chosen states.
+pub(crate) fn text_backgrounds(t: &mut Tokens) -> [&mut Color32; 17] {
+    [
+        &mut t.table_header,
+        &mut t.sunken,
+        &mut t.context_surface,
+        &mut t.bg,
+        &mut t.top_bar,
+        &mut t.control,
+        &mut t.popover,
+        &mut t.action_menu,
+        &mut t.table_action,
+        &mut t.table_update,
+        &mut t.hover,
+        &mut t.table_row_hover,
+        &mut t.menu_item_hover,
+        &mut t.surface_button_hover,
+        &mut t.pressed,
+        &mut t.selected,
+        &mut t.segment_selected,
+    ]
+}
+
+/// The text colours that share those backgrounds with the muted text.
+pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
+    [
+        &mut t.ink,
+        &mut t.ink_strong,
+        &mut t.faint,
+        &mut t.accent_ink,
+        &mut t.good,
+        &mut t.warn,
+        &mut t.bad,
+        &mut t.transfer_active,
+        &mut t.transfer_paused,
+        &mut t.transfer_interrupted,
+    ]
+}
+
+/// Holds muted text to 4.5:1 on every page surface. A theme can pin surfaces no one colour reads
+/// on (white, black and a mid grey): then the panel keeps its colour, the muted text is fitted to
+/// it, and every other background text is drawn on moves until that text reads on it. The other
+/// text colours are fitted to the moved backgrounds too; one that cannot read on them all becomes
+/// the muted colour.
+fn fit_page_text(t: &mut Tokens) {
+    let page = [t.table_header, t.context_surface, t.bg, t.surface];
+    let muted = reach(t.muted, &page, 4.5);
+    if reads(muted, &page, 4.5) {
+        t.muted = muted;
+        return;
+    }
+    let (panel, text) = (t.surface, reach(t.muted, &[t.surface], 4.5));
+    t.muted = text;
+    let mut on = vec![panel];
+    for background in text_backgrounds(t) {
+        *background = reach(*background, &[text], 4.5);
+        on.push(*background);
+    }
+    // Behind the danger button's text only.
+    t.danger_hover = reach(t.danger_hover, &[text], 4.5);
+    on.push(t.danger_hover);
+    for color in text_colors(t) {
+        let fitted = reach(*color, &on, 4.5);
+        *color = if reads(fitted, &on, 4.5) { fitted } else { text };
+    }
+}
+
+/// Holds the launcher's contrast minimums whatever the theme: text 4.5:1 (WCAG AA) and the
+/// switch's parts 3:1. A colour that already meets them is left as it is, so the
+/// launcher's own palettes pass through unchanged.
+fn fit(mut t: Tokens) -> Tokens {
+    fit_page_text(&mut t);
+    t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
+    // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
+    // mode the knob is edged in muted text, so it first moves away from that.
+    if !t.dark {
+        t.toggle_knob = reach(t.toggle_knob, &[t.muted], 3.0);
+        t.toggle_track_off = reach(t.toggle_track_off, &[t.muted], 3.0);
+    } else {
+        t.toggle_track_off = reach(t.toggle_track_off, &[t.toggle_knob], 3.0);
+    }
+    t.toggle_track_on = reach(t.toggle_track_on, &[t.toggle_knob], 3.0);
+    t
+}
