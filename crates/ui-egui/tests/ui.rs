@@ -9043,8 +9043,14 @@ fn the_save_bar_stays_in_view_in_a_short_window() {
     h.run_steps(4);
     flip_switch(&mut h, "Compact cards");
     h.run_steps(8);
-    let discard = h.get_by_role_and_label(egui::accesskit::Role::Button, "Discard").rect();
-    assert!(discard.top() > 0.0 && discard.bottom() < 700.0, "the save bar is out of the window: {discard:?}");
+    for width in [1280.0, 720.0, 560.0] {
+        h.set_size(egui::vec2(width, 700.0));
+        h.run_steps(8);
+        for label in ["Discard", "Save as new"] {
+            let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+            assert!(h.ctx.content_rect().contains_rect(rect), "{label} out of view at {width}: {rect:?}");
+        }
+    }
 }
 
 /// Leaving Appearance with theme changes unsaved asks first, by the Done arrow or by another
