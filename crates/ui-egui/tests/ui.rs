@@ -7823,10 +7823,12 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance offers the Theme picker (Match suite, ArtCraft, Legacy) without the flag.
+    // Appearance offers the theme tiles (Match suite, ArtCraft, Legacy) without the flag.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_some(), "the Theme picker needs no flag");
+    for tile in ["Match suite · Theme", "ArtCraft · Theme", "Legacy · Theme"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, tile).is_some(), "the theme tiles need no flag: {tile}");
+    }
 }
 
 #[test]
@@ -7890,7 +7892,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Add a community app");
     h.get_by_label("Open Extensions");
 
-    // Wide Settings shows API & Local Models, Extensions, and the Theme dropdown in Appearance. MCP
+    // Wide Settings shows API & Local Models, Extensions, and the theme tiles in Appearance. MCP
     // connections has its own flag (`AI-MCP`), which the backend reports with the agents state.
     h.get_by_label("Settings").click();
     h.run_steps(6);
@@ -7903,7 +7905,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
 
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Match suite · Theme");
 }
 
 #[test]
@@ -8758,23 +8760,27 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
 }
 
 /// Settings > Appearance offers the header's logo styles as a grid of tiles: a click on a tile
-/// chooses its style.
+/// chooses its style for the theme's draft, which the header shows, and saves nothing yet.
 #[test]
 fn appearance_logo_grid_chooses_the_header_logo_style() {
     use artcraft_launcher_ui_egui::brand::LogoStyle;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(6);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Customize");
     assert_ne!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the test must change the style");
     // A grid, not a column: the second tile is beside the first, and a later one is under it.
     let tile = |label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
     let [first, second, last] = [LogoStyle::ALL[0], LogoStyle::ALL[1], LogoStyle::ALL[LogoStyle::ALL.len() - 1]].map(|style| tile(style.label()));
     assert!(second.left() >= first.right() && second.top() < first.bottom(), "the second tile is beside the first: {first:?} {second:?}");
     assert!(last.top() >= first.bottom(), "the tiles wrap to a second row: {first:?} {last:?}");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").scroll_to_me();
+    h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").click();
     h.run_steps(3);
-    assert_eq!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the clicked tile's style is chosen");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.theme_layout_shown().logo, LogoStyle::Mark, "the clicked tile's style is chosen");
+    assert_ne!(ui.settings.logo, LogoStyle::Mark, "it is part of the draft, not saved by the click");
 }
 
 /// Density (Settings > Appearance) changes the whole launcher, not only the cards: in Compact a
@@ -8799,8 +8805,8 @@ fn compact_density_makes_table_controls_and_rows_shorter() {
     assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
 }
 
-/// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Theme,
-/// Layout, App icons) show under it and it reports itself expanded. It opens on Theme, each page
+/// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Themes,
+/// Customize, Options, App icons) show under it and it reports itself expanded. It opens on Theme, each page
 /// shows only its own rows, and opening it again after another category starts on Theme again.
 #[test]
 fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
@@ -8812,17 +8818,17 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
         |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
     assert_eq!(expanded(&h), Some(true), "open, Appearance reports its pages shown");
     let (mode, density, icons) = ("Follow the system or choose a mode.", "Comfortable gives controls more room.", "Custom app icons");
-    let tile = settings_menu_tile(&h, "Theme").expect("the Theme page").rect();
+    let tile = settings_menu_tile(&h, "Themes").expect("the Themes page").rect();
     assert!(tile.top() > settings_menu_tile(&h, "Appearance").unwrap().rect().bottom() - 0.5, "the pages hang under Appearance");
     assert!(h.query_by_label(mode).is_some() && h.query_by_label(density).is_none(), "Appearance opens on Theme");
-    for (page, shown, hidden) in [("Layout", density, mode), ("App icons", icons, density)] {
+    for (page, shown, hidden) in [("Options", density, mode), ("App icons", icons, density)] {
         settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} page")).click();
         h.run_steps(4);
         assert!(h.query_by_label(shown).is_some() && h.query_by_label(hidden).is_none(), "{page} shows its own rows only");
     }
     settings_menu_tile(&h, "Updates").expect("Updates").click();
     h.run_steps(4);
-    assert!(settings_menu_tile(&h, "Layout").is_none(), "closed, Appearance shows no pages");
+    assert!(settings_menu_tile(&h, "Options").is_none(), "closed, Appearance shows no pages");
     assert_eq!(expanded(&h), Some(false));
     settings_menu_tile(&h, "Appearance").expect("Appearance").click();
     h.run_steps(4);
@@ -8830,38 +8836,39 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     // By keyboard: the pages are the focus stops right after their category, and Enter opens one.
     settings_menu_tile(&h, "Appearance").expect("Appearance").focus();
     h.run_steps(2);
-    for page in ["Theme", "Layout"] {
+    for page in ["Themes", "Customize", "Options"] {
         h.key_press(egui::Key::Tab);
         h.run_steps(2);
         assert!(settings_menu_tile(&h, page).is_some_and(|tile| tile.is_focused()), "Tab reaches {page}");
     }
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Layout");
+    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Options");
     // Opening a category below takes the pages away above it. It keeps the focus all the same.
     settings_menu_tile(&h, "Storage").expect("Storage").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(4);
-    assert!(settings_menu_tile(&h, "Layout").is_none(), "Enter opens Storage");
+    assert!(settings_menu_tile(&h, "Options").is_none(), "Enter opens Storage");
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
 /// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
 /// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
-/// theme back. The save buttons show once there is an edit.
+/// theme back. The save bar is there only while there is a draft, and on a built-in theme it has
+/// no Save: Save as new and Discard are the two buttons.
 #[test]
 fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     use egui::accesskit::Role;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Customize");
     let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
     let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
     let (before, source) = (accent(&h), h.state().as_ref().unwrap().settings.theme_source);
-    let shown = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.query_by_role_and_label(Role::Button, label).is_some();
-    assert!(!shown(&h, "Use in launcher") && !shown(&h, "Use in all apps"), "nothing to save before an edit");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "no save bar before an edit");
+    assert!(h.query_by_label("No changes").is_none() && h.query_by_label("Unsaved changes").is_none());
     h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
     h.run_steps(4);
     h.get_by_role_and_label(Role::TextInput, "Accent").click();
@@ -8871,11 +8878,8 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     h.run_steps(4);
     assert_ne!(accent(&h), before, "the typed accent shows at once");
     h.get_by_label("Unsaved changes");
-    assert!(!off(&h, "Use in launcher") && !off(&h, "Use in all apps"), "an edit can be saved");
-    // The draft shows in place of any theme picked, so the picker waits for it and says why.
-    let picker_off = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::ComboBox, "Theme").accesskit_node().is_disabled();
-    assert!(picker_off(&h), "the Theme picker must not seem to work while a draft hides its choice");
-    h.get_by_label("Save or discard your theme changes below to pick another theme.");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "a built-in theme is never saved over");
+    assert!(!off(&h, "Save as new") && !off(&h, "Discard"), "an edit can be saved as a new theme, or dropped");
     assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
     // The first edit adds the Name row above the colours; the field keeps the keyboard.
     let first = accent(&h);
@@ -8901,7 +8905,7 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     h.run_steps(4);
     assert_eq!(accent(&h), before, "Discard shows the theme as it was");
     assert!(h.query_by_label("Unsaved changes").is_none());
-    assert!(!picker_off(&h), "with the draft gone, the Theme picker works again");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "the bar goes with the draft");
 }
 
 /// Every Settings page has the same shell, so the side menu stays where it is from page to page,
@@ -8915,7 +8919,7 @@ fn the_settings_menu_stays_put_from_page_to_page() {
     open_settings_category(&mut h, "Appearance");
     let menu = |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "General").expect("the General tile").rect();
     let on_theme = menu(&h);
-    for page in ["Layout", "App icons", "Updates", "Advanced"] {
+    for page in ["Customize", "Options", "App icons", "Updates", "Advanced"] {
         settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} tile")).click();
         h.run_steps(4);
         let moved = menu(&h);
@@ -8931,7 +8935,7 @@ fn rounded_corners_part_the_settings_side_menu_by_the_spacing() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1440.0, 1000.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Customize");
     let gap = |h: &Harness<'_, Option<LauncherUi>>| {
         let (general, updates) = (h.get_by_role_and_label(Role::Button, "General").rect(), h.get_by_role_and_label(Role::Button, "Updates").rect());
         updates.top() - general.bottom()
@@ -8956,7 +8960,7 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Layout");
+    open_settings_page(&mut h, "Appearance", "Options");
     let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
     let comfortable = height(&h, "Compact");
     h.get_by_label("Compact").click();
@@ -8979,9 +8983,9 @@ fn appearance_controls_never_cover_their_rows_text() {
     open_settings_category(&mut h, "Appearance");
     // The help under each row's name, the widest part of the row's text, page by page.
     let pages: [(&str, &[&str]); 2] = [
-        ("Theme", &["Follow the system or choose a mode.", "Match suite follows the theme chosen in ThemeCraft."]),
+        ("Themes", &["Follow the system or choose a mode.", "Match suite follows the theme chosen in ThemeCraft."]),
         (
-            "Layout",
+            "Options",
             &[
                 "Comfortable gives controls more room.",
                 "Scales text only. Controls and icons stay the same size.",
@@ -9024,7 +9028,7 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Layout");
+    open_settings_page(&mut h, "Appearance", "Options");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -9055,7 +9059,7 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     let (mut h, _) = folder_harness(picked);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(8);
-    open_settings_page(&mut h, "Appearance", "Layout");
+    open_settings_page(&mut h, "Appearance", "Options");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -9089,7 +9093,7 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Layout");
+    open_settings_page(&mut h, "Appearance", "Options");
     let comfortable = h.get_by_label("Compact").rect().height();
     h.get_by_label("Compact").click();
     for _ in 0..4 {
@@ -9110,7 +9114,7 @@ fn escape_in_settings_dropdown_closes_only_the_dropdown() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Layout");
+    open_settings_page(&mut h, "Appearance", "Options");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
     h.run_steps(4);
     h.get_by_label("125%");
@@ -9239,23 +9243,17 @@ fn card_height_and_gap_reshape_the_apps_grid() {
     assert!(photocraft.contains_rect(text) && text.top() >= icon.bottom(), "the text is under the icon: {text:?} under {icon:?}");
 }
 
-/// The Layout page has the card controls, and its switch turns Color on hover on.
+/// The card controls are on the Customize page, with the theme they belong to, and not on Options.
+/// The live preview's sample card follows them.
 #[test]
-fn the_layout_page_offers_the_card_options() {
+fn the_theme_page_offers_the_card_options() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.set_size(egui::vec2(1280.0, 820.0));
+    h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Layout");
+    open_settings_page(&mut h, "Appearance", "Customize");
     for label in ["Card height", "Card gap"] {
         h.get_by_role_and_label(egui::accesskit::Role::Slider, label);
     }
-    assert!(!h.state().as_ref().unwrap().settings.card_colour_hover);
-    h.get_by_label("Color on hover").scroll_to_me();
-    h.run_steps(4);
-    h.get_by_label("Color on hover").click();
-    h.run_steps(4);
-    assert!(h.state().as_ref().unwrap().settings.card_colour_hover);
-
     // The live preview's sample card follows: a taller card pushes the parts under it down, and a
     // wider gap pushes them further.
     let parts_top = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_label("Primary").rect().top();
@@ -9267,6 +9265,24 @@ fn the_layout_page_offers_the_card_options() {
     h.state_mut().as_mut().unwrap().settings.card_gap_pct = 200;
     h.run_steps(4);
     assert!(parts_top(&h) > tall, "the second card moved away with Card gap");
+
+    // The switch changes the theme's draft, which the window draws. Nothing is saved by the click.
+    h.get_by_label("Color on hover").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Color on hover").click();
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert!(ui.theme_layout_shown().card_colour_hover, "the draft has the colour on hover");
+    assert!(!ui.settings.card_colour_hover, "the click saved nothing");
+    assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).colour_hover, "the window draws the draft");
+
+    open_settings_page(&mut h, "Appearance", "Options");
+    for label in ["Card height", "Card gap", "Color on hover", "Compact cards", "Restore defaults"] {
+        assert!(h.query_by_label(label).is_none(), "Options keeps only launcher-wide settings, not {label}");
+    }
+    for label in ["Density", "Spacing", "Text size", "Icon size", "Group apps not installed"] {
+        h.get_by_label(label);
+    }
 }
 
 /// Compact cards gives minimal cards on Apps: the icon, the name and the buttons stay, the
@@ -9322,37 +9338,264 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
     assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
 }
 
-/// A theme chosen brings its card layout, and Restore defaults on the Layout page puts the three
-/// card options back to that theme's own.
-#[test]
-fn restore_defaults_puts_the_card_options_back_to_the_themes_own() {
-    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
-    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
-    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.set_size(egui::vec2(1280.0, 820.0));
+/// Opens `page` of Appearance, if it is not the one open.
+fn appearance_page(h: &mut Harness<'_, Option<LauncherUi>>, page: &str) {
+    settings_menu_tile(h, page).unwrap_or_else(|| panic!("the {page} page")).click();
     h.run_steps(4);
-    open_settings_page(&mut h, "Appearance", "Layout");
-    let layout = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
-    let restore = |h: &mut Harness<'_, Option<LauncherUi>>| {
-        h.get_by_label("Restore defaults · Card layout").scroll_to_me();
-        h.run_steps(4);
-        h.get_by_label("Restore defaults · Card layout").click();
+}
+
+/// Clicks the button `label`, scrolled into view first: a theme's tile on the Themes page, any
+/// other button on Customize.
+fn click_button(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
+    use egui::accesskit::Role;
+    appearance_page(h, if label.ends_with(" · Theme") { "Themes" } else { "Customize" });
+    h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, label).click();
+    h.run_steps(8);
+}
+
+/// Flips the switch `label` of the Customize page, scrolled into view first.
+fn flip_switch(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
+    appearance_page(h, "Customize");
+    h.get_by_label(label).scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label(label).click();
+    h.run_steps(4);
+}
+
+/// Opens the Customize page on a tall window, so the builder's sections are all laid out.
+fn theme_builder() -> Harness<'static, Option<LauncherUi>> {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Customize");
+    h
+}
+
+/// The one tile of a theme of the person's own (named "... copy" by Save as new), by its name.
+fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
+    appearance_page(h, "Themes");
+    let mut names: Vec<String> = h
+        .query_all_by_role(egui::accesskit::Role::Button)
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label.ends_with(" copy · Theme"))
+        .collect();
+    names.dedup();
+    assert_eq!(names.len(), 1, "one theme of the person's own: {names:?}");
+    names.remove(0)
+}
+
+/// A launcher whose theme library is in memory, as the web build's is, loses a saved theme on a
+/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists
+/// them. The save bar says so beside a draft, and a save there does not send the person to
+/// ThemeCraft, which never lists the theme.
+#[test]
+fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
+    let not_kept = "Themes saved here are not kept. They last until the launcher is closed or reloaded.";
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label(not_kept).is_some());
+    assert!(h.query_by_label("Themes you save from the editor. Every Craft app lists them.").is_none());
+
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.query_by_label(not_kept).is_some(), "the save bar says it beside the draft");
+    click_button(&mut h, "Save as new");
+    assert!(h.query_by_label(not_kept).is_some(), "and beside the save's outcome");
+    assert!(h.query_by_label("Saved to your themes and shown in the launcher.").is_some());
+    assert!(h.query_by_label_contains("ThemeCraft").is_none(), "no other app has the theme");
+}
+
+/// The save bar's buttons on the Customize page, in the order drawn. None of them is there while
+/// the bar is not.
+fn save_bar_buttons(h: &Harness<'_, Option<LauncherUi>>) -> Vec<&'static str> {
+    let there = |label: &&str| h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some();
+    ["Restore defaults", "Discard", "Save as new", "Save"].into_iter().filter(there).collect()
+}
+
+/// A theme chosen brings its card layout. Restore defaults is in the save bar only while a
+/// built-in theme shows a layout an older launcher saved for it: alone with nothing unsaved,
+/// beside Discard and Save as new with a draft. It puts the whole theme back, the draft too.
+#[test]
+fn restore_defaults_puts_the_theme_back_to_its_own() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    let mut h = theme_builder();
+    let saved = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    let own = saved(&h);
+    assert_eq!(save_bar_buttons(&h), [""; 0], "nothing to restore on a theme as it came");
+    // As a launcher before the builder left it: the cards changed for a built-in theme.
+    let older = |h: &mut Harness<'_, Option<LauncherUi>>| {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        (settings.card_shape_pct, settings.card_gap_pct, settings.card_colour_hover) = (50, 0, true);
         h.run_steps(4);
     };
-    let own = layout(&h);
-    let settings = &mut h.state_mut().as_mut().unwrap().settings;
-    (settings.card_shape_pct, settings.card_gap_pct, settings.card_colour_hover) = (50, 0, true);
-    h.run_steps(4);
-    restore(&mut h);
-    assert_eq!(layout(&h), own);
+    older(&mut h);
+    assert_eq!(saved(&h).card_gap_pct, 0, "what was saved before still shows");
+    assert_eq!(save_bar_buttons(&h), ["Restore defaults"], "with no draft, Restore defaults is alone");
+    assert!(h.query_by_label("Unsaved changes").is_none());
+    click_button(&mut h, "Restore defaults");
+    assert_eq!(saved(&h), own);
+    assert_eq!(save_bar_buttons(&h), [""; 0], "restored, the bar has nothing left to offer");
 
-    // Another theme has other cards, and Restore defaults goes back to those.
-    h.state_mut().as_mut().unwrap().settings.theme_source = ThemeSource::Legacy;
-    h.run_steps(4);
-    let classic = layout(&h);
+    // With a draft on top, Restore defaults drops the draft as well.
+    older(&mut h);
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.state().as_ref().unwrap().theme_layout_shown().card_minimal);
+    assert_eq!(save_bar_buttons(&h), ["Restore defaults", "Discard", "Save as new"]);
+    click_button(&mut h, "Restore defaults");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown(), saved(&h)), (own, own));
+    assert!(!ui.theme_has_unsaved_changes());
+
+    // Another theme has other cards. A draft alone is Discard's to drop, not Restore defaults'.
+    click_button(&mut h, "Legacy · Theme");
+    let classic = saved(&h);
     assert_ne!(classic, own, "the theme brought its own card layout");
-    h.state_mut().as_mut().unwrap().settings.card_gap_pct = 150;
+    flip_switch(&mut h, "Compact cards");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"]);
+}
+
+/// One draft covers everything a theme owns: a colour, a card option and the logo change together
+/// as unsaved changes that the window shows, none of them is saved by its click, and Discard
+/// drops all three.
+#[test]
+fn one_draft_covers_the_colours_the_cards_and_the_logo() {
+    use artcraft_launcher_ui_egui::brand::LogoStyle;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
+    let (before, settings) = (accent(&h), h.state().as_ref().unwrap().settings.clone());
+    let layout = h.state().as_ref().unwrap().theme_layout_shown();
+
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "A mark");
+    h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
     h.run_steps(4);
-    restore(&mut h);
-    assert_eq!(layout(&h), classic);
+    h.get_by_role_and_label(Role::TextInput, "Accent").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("#2a9d4b");
+    h.run_steps(4);
+
+    let ui = h.state().as_ref().unwrap();
+    let drafted = ui.theme_layout_shown();
+    assert!(drafted.card_minimal && drafted.logo == LogoStyle::Mark && accent(&h) != before, "the window shows the draft");
+    assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).minimal, "the cards are drawn from the draft");
+    assert!(ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings, settings, "no click saved anything");
+
+    click_button(&mut h, "Discard");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown(), accent(&h)), (layout, before), "Discard drops every part of the draft");
+    assert!(!ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings, settings);
+}
+
+/// A built-in theme is never saved over: with a change on one, the bar has no Save, and Save as
+/// new makes a theme of the person's own that carries the draft. The built-in keeps its own
+/// layout. On the person's own theme a change brings Save, Save as new and Discard, and Save
+/// writes that theme and makes no further one.
+#[test]
+fn a_built_in_theme_is_never_saved_over() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
+    let saved = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    for tile in ["Match suite · Theme", "ArtCraft · Theme", "Legacy · Theme"] {
+        click_button(&mut h, tile);
+        flip_switch(&mut h, "Compact cards");
+        h.get_by_label("Unsaved changes");
+        assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "{tile}: no Save on a built-in theme");
+        assert!(!off(&h, "Save as new"), "{tile}");
+        click_button(&mut h, "Discard");
+        assert_eq!(save_bar_buttons(&h), [""; 0], "{tile}: no draft, no bar");
+    }
+    click_button(&mut h, "ArtCraft · Theme");
+    let built_in = saved(&h);
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Save as new");
+
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.theme_source, ThemeSource::Mine, "the new theme is shown");
+    let id = ui.settings.own_theme.clone().expect("the new theme's id");
+    assert!(!ui.theme_has_unsaved_changes(), "saved, there is no draft");
+    assert_eq!(saved(&h), ThemeLayout { card_minimal: true, ..built_in }, "the new theme carries the draft's cards");
+    assert_eq!(ui.settings.theme_layouts.keys().collect::<Vec<_>>(), [&id], "only the person's own theme has a saved layout");
+    let copy = copy_tile(&mut h);
+
+    // The built-in is as it came, and the person's own theme keeps what was saved.
+    click_button(&mut h, "ArtCraft · Theme");
+    assert_eq!(saved(&h), built_in);
+    click_button(&mut h, &copy);
+    assert!(saved(&h).card_minimal);
+
+    // On a theme of the person's own Save is on once there is a change, and saves over it.
+    appearance_page(&mut h, "Customize");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "nothing to save yet");
+    flip_switch(&mut h, "Color on hover");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new", "Save"], "a theme of the person's own can be saved over");
+    assert!(!off(&h, "Save"));
+    click_button(&mut h, "Save");
+    let ui = h.state().as_ref().unwrap();
+    assert!(saved(&h).card_colour_hover && !ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings.own_theme.as_deref(), Some(id.as_str()), "Save made no other theme");
+    assert_eq!(copy_tile(&mut h), copy);
+}
+
+/// Choosing another theme with unsaved changes asks first, and never locks the tiles: Cancel and
+/// Escape keep the changes and the theme, Discard drops them and shows the theme chosen, and Save
+/// as new keeps them in a theme of the person's own before the theme chosen is shown.
+#[test]
+fn choosing_another_theme_with_unsaved_changes_asks_first() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let source = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.theme_source;
+    let unsaved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_has_unsaved_changes();
+    let asking = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Save your theme changes?").is_some();
+    let start = source(&h);
+    assert_eq!(start, ThemeSource::Suite);
+
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Legacy · Theme");
+    assert!(asking(&h), "the choice asks about the unsaved changes");
+    assert_eq!(source(&h), start, "nothing changes before an answer");
+    assert!(h.get_by_role_and_label(Role::Button, "Cancel · Match suite").accesskit_node().is_focused(), "focus goes to the safe answer");
+    h.get_by_role_and_label(Role::Button, "Cancel · Match suite").click();
+    h.run_steps(4);
+    assert!(!asking(&h) && unsaved(&h) && source(&h) == start, "Cancel keeps the changes and the theme");
+
+    // Escape answers Cancel, and Settings stays open behind the question.
+    click_button(&mut h, "Legacy · Theme");
+    assert!(asking(&h));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!asking(&h) && unsaved(&h) && source(&h) == start, "Escape keeps the changes and the theme");
+    assert!(h.query_by_label("Done").is_some(), "Settings stays open");
+
+    click_button(&mut h, "Legacy · Theme");
+    h.get_by_role_and_label(Role::Button, "Discard · Match suite").click();
+    h.run_steps(4);
+    assert!(!asking(&h) && !unsaved(&h), "Discard drops the changes");
+    assert_eq!(source(&h), ThemeSource::Legacy, "and shows the theme chosen");
+    let classic = ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    assert!(!classic.card_minimal);
+
+    // Save as new: the changes go to a theme of the person's own, then the theme chosen shows.
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "ArtCraft · Theme");
+    h.get_by_role_and_label(Role::Button, "Save as new · Legacy").click();
+    h.run_steps(8);
+    assert!(!asking(&h) && !unsaved(&h));
+    assert_eq!(source(&h), ThemeSource::ArtCraft, "the theme chosen is shown after the save");
+    let ui = h.state().as_ref().unwrap();
+    let id = ui.settings.own_theme.clone().expect("the saved theme's id");
+    assert_eq!(ui.settings.theme_layouts.get(&id), Some(&ThemeLayout { card_minimal: true, ..classic }), "the new theme has the changes");
+    assert!(!ui.settings.theme_layouts.contains_key("legacy"), "the built-in theme has no saved layout");
+    copy_tile(&mut h);
 }

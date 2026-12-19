@@ -1,31 +1,24 @@
-//! Settings > Appearance, in three pages (`settings_nav`): Theme (mode, palette and logo, then the
-//! ThemeCraft editor and the user's saved themes, one column that scrolls), Layout (density,
-//! spacing, text size, icon size, card height, gap and hover, grouping the apps not installed) and
-//! App icons (the custom app icons). The live preview is beside all three
-//! (`settings_theme_preview`); App icons has a note card of its own above it.
+//! Settings > Appearance, in three pages (`settings_nav`): Theme (the theme builder,
+//! `settings_theme_builder`), Layout (the launcher-wide choices: density, spacing, text size, icon
+//! size, grouping the apps not installed) and App icons (the custom app icons). The live preview
+//! is beside all three (`settings_theme_preview`); App icons has a note card of its own above it.
 //!
-//! Invariant: every value is written live to `settings`, so the preview and the window behind
-//! follow each click.
+//! Invariant: every value here is written live to `settings`, so the preview and the window behind
+//! follow each click. What a theme owns (its cards and its logo) is not here: it goes through the
+//! Theme page's draft.
 
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
-use crate::brand::LogoStyle;
 use crate::settings::IconSize;
 use crate::settings_dialog::{CONTROL_W, context_card, note, setting_row};
 use crate::settings_general::{card_scroll, fill_height, row_divider, rows_card, switch_row};
-use crate::theme::{ThemeChoice, Tokens};
-use crate::theme_suite::ThemeSource;
+use crate::settings_theme_builder::SLIDER_VALUE_W;
+use crate::theme::Tokens;
 use crate::widgets::{self, Cell, Kind};
 
 /// The height of one app icon row.
 const ICON_ROW_H: f32 = 56.0;
-/// The room a slider's value takes beside it ("200%").
-const SPACING_VALUE_W: f32 = 48.0;
-/// A logo tile's height, the height of the name under its logo, and the gap between tiles.
-const LOGO_TILE_H: f32 = 84.0;
-const LOGO_NAME_H: f32 = 28.0;
-const LOGO_GAP: f32 = 8.0;
 /// The fewest app rows the list shows. It grows past that to the bottom of the settings page.
 const ICON_ROWS_SHOWN: f32 = 5.0;
 
@@ -70,113 +63,11 @@ fn shortcuts_helper() -> &'static str {
     }
 }
 
-/// The logo styles as a grid of tiles, each showing its logo as the header draws it. Three to a
-/// row, two where the card is narrow.
-fn logo_grid(ui: &mut Ui, value: &mut LogoStyle) {
-    let t = Tokens::get(ui.ctx());
-    let width = ui.available_width();
-    let columns = if width < 420.0 { 2.0 } else { 3.0 };
-    ui.spacing_mut().item_spacing = vec2(LOGO_GAP, LOGO_GAP);
-    let size = vec2(((width - LOGO_GAP * (columns - 1.0)) / columns).floor(), crate::settings_dialog::scaled(ui, LOGO_TILE_H));
-    for style in LogoStyle::ALL {
-        logo_tile(ui, value, style, size, &t);
-    }
-}
-
-/// One logo style: its logo on the header's background, its name under it. The chosen tile has
-/// the accent outline, the selected fill and stronger ink, and reports itself as selected.
-fn logo_tile(ui: &mut Ui, value: &mut LogoStyle, style: LogoStyle, size: egui::Vec2, t: &Tokens) {
-    let on = *value == style;
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let name_h = crate::settings_dialog::scaled(ui, LOGO_NAME_H);
-    let stage = rect.with_max_y(rect.bottom() - name_h);
-    let (fill, ink) = match (on, resp.hovered()) {
-        (true, _) => (t.segment_selected, t.ink_strong),
-        (false, true) => (t.hover, t.ink_strong),
-        (false, false) => (t.sunken, t.muted),
-    };
-    ui.painter().rect_filled(rect, 0.0, fill);
-    ui.painter().rect_filled(stage, 0.0, t.top_bar);
-    // The header's size, or smaller where the tile is too narrow for the wordmark.
-    let natural = crate::brand::size(style, false);
-    let logo = natural * ((stage.width() - 24.0) / natural.x).min(1.0);
-    crate::brand::paint(ui, style, false, egui::Rect::from_center_size(stage.center(), logo), t);
-    let name = egui::FontId::proportional(crate::settings_dialog::scaled(ui, 12.0));
-    ui.painter().text(rect.with_min_y(stage.bottom()).center(), egui::Align2::CENTER_CENTER, style.label(), name, ink);
-    let outline = if on { egui::Stroke::new(2.0, t.accent) } else { t.hairline() };
-    ui.painter().rect_stroke(rect, 0.0, outline, egui::StrokeKind::Inside);
-    if resp.has_focus() {
-        widgets::paint_focus_ring(ui, rect, t);
-    }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, style.label()));
-    if resp.on_hover_text(style.label()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        *value = style;
-    }
-}
-
 fn cell(label: &str) -> Cell<'_> {
     Cell { label, tip: label, count: None }
 }
 
 impl LauncherUi {
-    /// The Theme picker's name for `source`: the launcher's own library theme by its name.
-    fn theme_source_label(&self, source: ThemeSource) -> String {
-        let own = self.settings.own_theme.as_deref().and_then(|id| craft_theme::ThemeId::parse_user(id).ok());
-        match own.filter(|_| source == ThemeSource::Mine).and_then(|id| self.suite.theme(&id)) {
-            // The name is the author's, not translated.
-            Some(theme) => theme.name,
-            None => source.label().to_owned(),
-        }
-    }
-
-    /// Appearance > Theme, in one column: the choices ([`Self::theme_choices`]), the ThemeCraft
-    /// lite editor ([`crate::settings_theme_editor`]) and the user's saved themes
-    /// ([`crate::settings_theme_library`]).
-    pub(crate) fn settings_appearance_theme(&mut self, ui: &mut Ui) {
-        self.theme_choices(ui);
-        self.settings_theme_editor(ui);
-        self.settings_theme_library(ui);
-    }
-
-    /// Mode, palette and the header's logo.
-    fn theme_choices(&mut self, ui: &mut Ui) {
-        let mut theme_choice = self.settings.theme;
-        let modes = ThemeChoice::ALL.map(|c| (c, cell(c.label())));
-        let mut sources = ThemeSource::ALL.to_vec();
-        if self.settings.own_theme.is_some() {
-            sources.push(ThemeSource::Mine);
-        }
-        let labels: Vec<(ThemeSource, String)> = sources.into_iter().map(|source| (source, self.theme_source_label(source))).collect();
-        let shown = self.theme_source_label(self.settings.theme_source);
-        rows_card(ui, |ui| {
-            setting_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
-                widgets::cells_filled(ui, &mut theme_choice, &modes, &[crate::settings_dialog::choice(ui, 3); 3]);
-            });
-            // Unsaved changes in the editor show in place of any theme picked here, so the picker
-            // waits for them to be saved or discarded instead of seeming to do nothing.
-            let drafting = self.suite.draft().is_some();
-            let help = if drafting {
-                tl!("Save or discard your theme changes below to pick another theme.")
-            } else {
-                tl!("Match suite follows the theme chosen in ThemeCraft.")
-            };
-            setting_row(ui, tl!("Theme"), help, |ui, label| {
-                let source = &mut self.settings.theme_source;
-                ui.add_enabled_ui(!drafting, |ui| {
-                    crate::settings_dialog::picker(ui, "appearance-theme", shown, CONTROL_W, label, |ui| {
-                        for (choice, name) in &labels {
-                            ui.selectable_value(source, *choice, name.as_str());
-                        }
-                    });
-                });
-            });
-            crate::settings_dialog::stacked_row(ui, tl!("Logo"), tl!("The ArtCraft logo in the header."), 10.0, |ui, _| {
-                logo_grid(ui, &mut self.settings.logo);
-            });
-        });
-        self.settings.theme = theme_choice;
-    }
-
     /// Appearance > Layout: how much room controls, text and icons take, and how Apps is grouped.
     pub(crate) fn settings_appearance_layout(&mut self, ui: &mut Ui) {
         let previous_scale = self.settings.text_scale_pct;
@@ -198,7 +89,7 @@ impl LauncherUi {
                 |ui, label| {
                     let pct = &mut self.settings.spacing_pct;
                     ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
-                    crate::slider::slider(ui, pct, crate::density::SPACING, 10.0, CONTROL_W - SPACING_VALUE_W, label);
+                    crate::slider::slider(ui, pct, crate::density::SPACING, 10.0, CONTROL_W - SLIDER_VALUE_W, label);
                 },
             );
             setting_row(ui, tl!("Text size"), tl!("Scales text only. Controls and icons stay the same size."), |ui, label| {
@@ -216,25 +107,6 @@ impl LauncherUi {
                 let sizes = [IconSize::Small, IconSize::Medium, IconSize::Large].map(|size| (size, cell(icon_size_label(size))));
                 widgets::cells_filled(ui, &mut self.settings.icon_size, &sizes, &[crate::settings_dialog::choice(ui, 3); 3]);
             });
-            self.card_height_row(ui);
-            setting_row(ui, tl!("Card gap"), tl!("Room between cards in Apps and Nightly. At 0% the cards share their edges."), |ui, label| {
-                let pct = &mut self.settings.card_gap_pct;
-                ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
-                crate::slider::slider(ui, pct, crate::card_style::GAP, 10.0, CONTROL_W - SPACING_VALUE_W, label);
-            });
-            switch_row(
-                ui,
-                &mut self.settings.card_colour_hover,
-                tl!("Color on hover"),
-                tl!("A card under the pointer takes its app's color in Apps and Nightly."),
-            );
-            switch_row(
-                ui,
-                &mut self.settings.card_minimal,
-                tl!("Compact cards"),
-                tl!("Cards in Apps and Nightly show only the icon, the name and the buttons."),
-            );
-            self.card_restore_row(ui);
             switch_row(
                 ui,
                 &mut self.settings.group_not_installed,
@@ -245,51 +117,6 @@ impl LauncherUi {
         if self.settings.text_scale_pct != previous_scale {
             self.apply_text_scale(ui.ctx());
         }
-    }
-
-    /// Card height: one slider with three fixed points, marked under the track (`card_style`).
-    /// The helper names the shape at each of them.
-    fn card_height_row(&mut self, ui: &mut Ui) {
-        use crate::card_style::{SHAPE, SQUARE};
-        let (first, last) = (*SHAPE.start(), *SHAPE.end());
-        let helper = match self.settings.card_shape_pct {
-            pct if pct == first => tl!("Cards have their original shape. Drag to make them taller in Apps and Nightly."),
-            SQUARE => tl!("Square cards (1:1). They stay square at any window size."),
-            pct if pct >= last => tl!("Cards are as tall for their width as the original is wide for its height."),
-            pct if pct < SQUARE => tl!("Between the original shape and square."),
-            _ => tl!("Taller than square."),
-        };
-        setting_row(ui, tl!("Card height"), helper, |ui, label| {
-            let pct = &mut self.settings.card_shape_pct;
-            ui.label(RichText::new(format!("{pct}%")).monospace().size(crate::settings_dialog::scaled(ui, 12.0)));
-            let slider = crate::slider::slider(ui, pct, SHAPE, 5.0, CONTROL_W - SPACING_VALUE_W, label);
-            crate::slider::paint_marks(ui, &slider, f64::from(first)..=f64::from(last), [first, SQUARE, last].map(f64::from));
-        });
-    }
-
-    /// Restore defaults for the three card options: back to those of the theme that is showing
-    /// (`theme_layout`). The button waits, disabled, until one of them differs.
-    fn card_restore_row(&mut self, ui: &mut Ui) {
-        let helper = tl!(
-            "Each theme keeps its own card height, card gap, color on hover and logo. This puts the three card options back to this theme's own."
-        );
-        setting_row(ui, tl!("Card layout"), helper, |ui, _| {
-            let changed = !self.settings.card_layout_is_default();
-            let button = ui
-                .add_enabled_ui(changed, |ui| {
-                    widgets::labelled_button(
-                        ui,
-                        tl!("Restore defaults"),
-                        &format!("{} · {}", tl!("Restore defaults"), tl!("Card layout")),
-                        Kind::Secondary,
-                        0.0,
-                    )
-                })
-                .inner;
-            if button.clicked() {
-                self.settings.restore_card_layout();
-            }
-        });
     }
 
     /// Puts each custom icon on its app's shortcuts once, while "Update app shortcuts" is on. An

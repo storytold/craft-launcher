@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use craft_theme::edit::{self, Edit, Meta};
 use craft_theme::{ThemeDef, ThemeId, format};
-use craft_theme_store::{FileStamp, Op, OpOutput, SelectionChange};
+use craft_theme_store::{FileStamp, Op, OpOutput, Problem, SelectionChange, StoreError};
 
 use super::{Saved, Scope, SuiteTheme};
 
@@ -117,6 +117,20 @@ impl SuiteTheme {
         Ok(())
     }
 
+    /// Saves `copy` in place of the draft, as [`Self::save`] does. Refused, the draft is back as
+    /// it was, with the stamp its edit started from: a later save still replaces only the file
+    /// that draft was made from, not one another app has written since.
+    pub fn save_as(&mut self, copy: ThemeDef, scope: Scope) -> Result<(), String> {
+        let before = (self.draft.clone(), self.replaces.clone(), self.held.clone());
+        self.set_draft(Some(copy));
+        let sent = self.save(scope);
+        if sent.is_err() {
+            (self.draft, self.replaces, self.held) = before;
+            self.draft_revision += 1;
+        }
+        sent
+    }
+
     /// Takes the answer to the save in flight, if it has arrived.
     pub(super) fn settle_save(&mut self) {
         let Some(Saving { scope, draft_revision, how }) = self.saving.clone() else { return };
@@ -166,8 +180,8 @@ impl SuiteTheme {
     }
 
     /// Takes the suite's answer to the theme choice a Use in all apps save sent, once it has
-    /// arrived. Refused or failed, the theme stays in the library and stays a draft, so Use in all
-    /// apps can be chosen again, and the settings do not follow a choice that was not made.
+    /// arrived. Refused or failed, the theme stays in the library and stays a draft, and the
+    /// settings do not follow a choice that was not made.
     pub(super) fn settle_selection(&mut self) {
         if self.client.is_pending() {
             return;
@@ -175,7 +189,7 @@ impl SuiteTheme {
         let Some(saved) = self.selecting.take() else { return };
         let refused = if self.client.conflict().is_some() {
             Some(t(
-                "Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose Use in all apps again.",
+                "Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.",
             ))
         } else {
             self.client.failure().map(|(_, error)| {
@@ -221,6 +235,23 @@ impl SuiteTheme {
         let entry = self.client.snapshot().index.iter().find(|entry| entry.id == *id)?;
         let ours = sent.is_some_and(|sent| ThemeDef { id: id.clone(), ..sent.clone() } == entry.theme);
         ours.then_some(entry.stamp)
+    }
+
+    /// Whether library theme `id` has gone from the library, as when another Craft app deletes
+    /// it. False until the library has been listed (the snapshot at open lists none), while it
+    /// cannot be listed, and for a theme whose file is there but cannot be used. The store
+    /// reports a missing file of the theme the launcher shows as a problem too: that one is gone.
+    /// The generation is the snapshot's own, so a listing published since is not taken for it.
+    pub fn has_gone(&self, id: &ThemeId) -> bool {
+        let snapshot = self.client.snapshot();
+        let unsure = |problem: &Problem| match problem {
+            Problem::LibraryUnreadable { kind: craft_theme_store::FileKind::Theme, .. } | Problem::Watcher(_) => true,
+            Problem::File { kind: craft_theme_store::FileKind::Theme, stem, error } => {
+                stem == id.as_str() && !matches!(error, StoreError::NotFound(_))
+            }
+            _ => false,
+        };
+        snapshot.generation > 0 && !snapshot.in_library(id) && !snapshot.problems.iter().any(unsure)
     }
 
     /// The stamp of library theme `id`'s file.

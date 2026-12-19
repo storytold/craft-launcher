@@ -8,11 +8,12 @@
 //!   With nothing chosen in the suite, the launcher shows its own ArtCraft theme.
 //! - Mode, Density and Text size stay the launcher's settings: Density resolves as the suite Size and
 //!   Text size as the suite text size.
-//! - The Theme page's editor ([`crate::theme_draft`]) previews a draft here before it is saved.
+//! - The Theme page's builder (`theme_builder`, [`crate::theme_draft`]) previews a draft here before
+//!   it is saved.
 //! - The Theme page lists the user's library themes, to rename or delete ([`library`]).
 //!
 //! Invariant: the suite folder is written only through [`SuiteTheme::save`], [`SuiteTheme::rename`]
-//! and [`SuiteTheme::delete`], at the user's word (Use in launcher, Use in all apps, Rename,
+//! and [`SuiteTheme::delete`], at the user's word (Save, Save as new, Rename,
 //! Delete after its confirm): a new library theme, a save over a library theme the user owns, the
 //! suite's theme choice, and a library theme removed. A built-in theme is never written.
 
@@ -297,6 +298,9 @@ pub struct SuiteTheme {
     unapplied: Option<Saved>,
     /// A rename or delete on its way to the suite folder, and the last one's outcome.
     library: library::LibraryState,
+    /// Whether the library is a folder on this machine. An in-memory one (the web build) loses
+    /// its themes when the launcher closes or the page reloads.
+    kept: bool,
 }
 
 impl SuiteTheme {
@@ -316,6 +320,7 @@ impl SuiteTheme {
             notice: None,
             unapplied: None,
             library: library::LibraryState::default(),
+            kept: false,
         }
     }
 
@@ -337,6 +342,20 @@ impl SuiteTheme {
         self.resolved = None;
         self.saving = None;
         self.selecting = None;
+        self.kept = true;
+    }
+
+    /// Whether a saved theme outlives this run of the launcher: the library is the suite folder.
+    /// False in the web build, whose library is in memory: the Theme page then says that saved
+    /// themes are not kept, in place of showing a save as lasting.
+    pub fn keeps_themes(&self) -> bool {
+        self.kept
+    }
+
+    /// Counts the in-memory library as the suite folder, so a test can follow a desktop save.
+    #[cfg(test)]
+    pub(crate) fn keep_themes_for_test(&mut self) {
+        self.kept = true;
     }
 
     /// Takes the suite's news, then resolves again when the suite, `wanted` or the draft changed
@@ -418,6 +437,19 @@ impl SuiteTheme {
         self.revision
     }
 
+    /// Goes up by one with every change in the suite folder: a theme saved, renamed or deleted, or
+    /// another choice made in any Craft app.
+    pub fn generation(&self) -> u64 {
+        self.client.watch().generation()
+    }
+
+    /// The look `wanted` would give, without the draft: what a tile of the Theme page shows for a
+    /// theme that is not the one chosen. Any theme the suite knows resolves, loaded or not.
+    pub fn preview_look(&self, wanted: &Wanted) -> Look {
+        let client = &self.client;
+        resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), None, &|id| client.preview(id))
+    }
+
     /// Any theme the suite knows, for a name or a preview.
     pub fn theme(&self, id: &ThemeId) -> Option<ThemeDef> {
         self.client.preview(id)
@@ -432,6 +464,12 @@ impl SuiteTheme {
     /// dropped.
     pub fn draft(&self) -> Option<&ThemeDef> {
         self.draft.as_ref()
+    }
+
+    /// Whether the draft has a change no save has taken: a saved draft stays shown until its
+    /// theme loads, with nothing left to save.
+    pub fn draft_is_unsaved(&self) -> bool {
+        self.draft.is_some() && self.held.is_none()
     }
 
     /// Shows `draft` in place of the chosen theme, or with `None` drops it.

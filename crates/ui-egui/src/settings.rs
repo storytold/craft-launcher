@@ -149,11 +149,19 @@ pub struct Settings {
     /// Theme page's editor with Use in launcher. Its id in the suite library.
     pub own_theme: Option<String>,
     /// The card layout and logo of each theme that does not have its theme's built-in ones, by
-    /// theme (`theme_layout`). The four settings above hold those of the theme that is showing.
+    /// theme (`theme_layout`). The five settings above hold those of the theme that is showing.
     pub theme_layouts: BTreeMap<String, crate::theme_layout::ThemeLayout>,
     /// The theme the card layout and logo above belong to. `None` in settings saved before
     /// themes carried them.
     pub layout_theme: Option<String>,
+    /// Compact cards is kept by theme (`theme_layout`). False in settings saved while it was one
+    /// switch for every theme, until the first sync has given it to each theme.
+    pub card_minimal_by_theme: bool,
+    /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
+    // shortcut: kept for good, since the settings cannot list the library to give each theme an
+    // entry. Drop it once theme files carry the card keys (`theme_layout`'s own shortcut).
+    pub card_minimal_before_themes: bool,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -418,6 +426,8 @@ impl Default for Settings {
             own_theme: None,
             theme_layouts: BTreeMap::new(),
             layout_theme: None,
+            card_minimal_by_theme: false,
+            card_minimal_before_themes: false,
             language: "auto".to_string(),
             close_to_tray: false,
             show_on_current_desktop: true,

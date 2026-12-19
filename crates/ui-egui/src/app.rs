@@ -341,6 +341,8 @@ pub struct LauncherUi {
     applied_theme: Option<(theme::ThemeChoice, u64)>,
     /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
     pub(crate) suite: crate::theme_suite::SuiteTheme,
+    /// The Theme page's builder: its unsaved card layout and logo, and what it is asking.
+    pub(crate) theme_build: crate::theme_builder::ThemeBuild,
     /// The OS asks for fewer animations: what the host last said, and the context's time to ask
     /// it again at.
     pub(crate) reduce_motion: bool,
@@ -519,6 +521,7 @@ impl LauncherUi {
             started: false,
             applied_theme: None,
             suite,
+            theme_build: crate::theme_builder::ThemeBuild::default(),
             reduce_motion: false,
             motion_recheck: 0.0,
             applied_motion: None,
@@ -1438,7 +1441,8 @@ impl LauncherUi {
         crate::density::apply(ui, self.settings.compact_density, self.settings.spacing_pct);
         // Before the card style and the header read them: a theme just chosen brings its own.
         self.settings.sync_theme_layout();
-        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of(&self.settings));
+        // The Theme page's draft shows in the whole window until it is saved or dropped.
+        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&self.theme_layout_shown()));
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();
@@ -2077,6 +2081,30 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
+    }
+
+    #[test]
+    fn a_layout_edit_while_saving_stays_unsaved() {
+        use crate::theme_layout::ThemeLayout;
+        use crate::theme_suite::{Wanted, own_theme};
+
+        let (mut ui, _, _) = launcher();
+        let wanted = Wanted::of(&ui.settings);
+        ui.suite.refresh(&wanted);
+        let original = ui.theme_layout_shown();
+        let submitted = ThemeLayout { card_minimal: !original.card_minimal, ..original };
+        ui.draft_theme_layout(submitted);
+        let theme = own_theme(crate::theme::Palette::ArtCraft).unwrap();
+        ui.save_theme(theme, true).unwrap();
+        ui.draft_theme_layout(original);
+        ui.suite.refresh(&wanted);
+        ui.apply_saved_theme();
+
+        assert_eq!(ThemeLayout::of(&ui.settings), submitted);
+        assert_eq!(ui.theme_layout_shown(), original);
+        assert!(ui.theme_has_unsaved_changes());
+        ui.discard_theme_changes();
+        assert_eq!(ui.theme_layout_shown(), submitted);
     }
 
     #[test]

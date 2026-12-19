@@ -1,7 +1,7 @@
-//! What a theme carries besides its colours and shape: the card layout (Settings > Appearance >
-//! Layout: Card height, Card gap, Color on hover) and the header's logo style. They are one
-//! group: choosing a theme in the Theme picker applies that theme's group, and changing any of
-//! the four changes them for the theme that is showing.
+//! What a theme carries besides its colours and shape: the card layout (Card height, Card gap,
+//! Color on hover, Compact cards) and the header's logo style. They are one group
+//! ([`ThemeLayout`]): choosing a theme applies that theme's group, and the Theme page's builder
+//! changes it as part of its one draft (`theme_builder`).
 //!
 //! The suite theme format (`craft_theme`) has no keys for these yet, so the launcher keeps them in
 //! its own settings, by theme ([`Settings::theme_layouts`]). Nothing here reads or writes a theme
@@ -11,10 +11,19 @@
 // keep this map for what the person changed. Until then Match suite has one layout, whichever
 // suite theme ThemeCraft shows.
 //!
-//! Invariants: the live values stay in `Settings` (`card_shape_pct`, `card_gap_pct`,
-//! `card_colour_hover`, `logo`), so everything that draws reads them as before; the map holds only
-//! what differs from a theme's built-in layout, so a changed built-in reaches everyone who did not
-//! change it; settings saved before themes carried a layout keep the values they have.
+//! Invariants:
+//! - The live values in `Settings` (`card_shape_pct`, `card_gap_pct`, `card_colour_hover`,
+//!   `card_minimal`, `logo`) are the saved group of the theme that is showing. Nothing writes them
+//!   as a control is touched: an unsaved change lives in the builder's draft.
+//! - A built-in theme (Match suite and the launcher's own) is never given a new entry in the map.
+//!   An entry a launcher before the builder saved for one still applies, until Restore defaults
+//!   or a Save as new takes it away ([`Settings::restore_theme_layout`],
+//!   [`Settings::save_theme_layout`]).
+//! - A theme of the person's own has an entry from its first save. Without one (made in
+//!   ThemeCraft) it has the design system's layout, with Compact cards on where that was on for
+//!   every theme before it joined the group ([`Settings::card_minimal_before_themes`]).
+//! - Settings saved before themes carried a layout, or before Compact cards joined the group, keep
+//!   the values the person chose.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +38,8 @@ pub struct ThemeLayout {
     pub card_shape_pct: u16,
     pub card_gap_pct: u16,
     pub card_colour_hover: bool,
+    /// Compact cards. Absent in entries saved before it joined the group: off.
+    pub card_minimal: bool,
     pub logo: LogoStyle,
 }
 
@@ -40,13 +51,12 @@ impl Default for ThemeLayout {
 }
 
 impl ThemeLayout {
-    pub const MODERN: Self = Self { card_shape_pct: 0, card_gap_pct: 100, card_colour_hover: false, logo: LogoStyle::AccentA };
+    pub const MODERN: Self = Self { card_shape_pct: 0, card_gap_pct: 100, card_colour_hover: false, card_minimal: false, logo: LogoStyle::AccentA };
     /// The card grid the launcher had before the design system: square cards that share their
     /// edges and light up in the app's colour (Jeremy, 18/12/2026).
-    pub const CLASSIC: Self = Self { card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, logo: LogoStyle::AccentA };
+    pub const CLASSIC: Self = Self { card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
 
-    /// The layout a built-in choice of the Theme picker starts with. `None` for a theme of the
-    /// person's own, which starts with the layout that was showing when it was first chosen.
+    /// The layout of a built-in choice of the Theme page. `None` for a theme of the person's own.
     pub fn built_in(source: ThemeSource) -> Option<Self> {
         match source {
             ThemeSource::Suite | ThemeSource::ArtCraft => Some(Self::MODERN),
@@ -55,12 +65,13 @@ impl ThemeLayout {
         }
     }
 
-    /// The group as `settings` has it now.
+    /// The saved group of the theme that is showing, as `settings` has it.
     pub fn of(settings: &Settings) -> Self {
         Self {
             card_shape_pct: settings.card_shape_pct,
             card_gap_pct: settings.card_gap_pct,
             card_colour_hover: settings.card_colour_hover,
+            card_minimal: settings.card_minimal,
             logo: settings.logo,
         }
     }
@@ -69,18 +80,15 @@ impl ThemeLayout {
         settings.card_shape_pct = self.card_shape_pct;
         settings.card_gap_pct = self.card_gap_pct;
         settings.card_colour_hover = self.card_colour_hover;
+        settings.card_minimal = self.card_minimal;
         settings.logo = self.logo;
-    }
-
-    fn same_cards(self, other: Self) -> bool {
-        Self { logo: other.logo, ..self } == other
     }
 }
 
-/// The name a theme's layout is kept under: the picker's choice, or the library id of the
-/// person's own theme.
-fn key(settings: &Settings) -> String {
-    match (settings.theme_source, settings.own_theme.as_deref()) {
+/// The name a theme's layout is kept under: the choice on the Theme page, or the library id of
+/// the person's own theme.
+fn key_of(source: ThemeSource, own: Option<&str>) -> String {
+    match (source, own) {
         (ThemeSource::Mine, Some(id)) => id.to_owned(),
         (ThemeSource::ArtCraft, _) => "artcraft".to_owned(),
         (ThemeSource::Legacy, _) => "legacy".to_owned(),
@@ -89,45 +97,94 @@ fn key(settings: &Settings) -> String {
 }
 
 impl Settings {
+    fn layout_key(&self) -> String {
+        key_of(self.theme_source, self.own_theme.as_deref())
+    }
+
+    /// The built-in layout of the theme that is showing. `None` for a theme of the person's own.
+    pub fn built_in_theme_layout(&self) -> Option<ThemeLayout> {
+        let own = self.theme_source == ThemeSource::Mine && self.own_theme.is_some();
+        if own { None } else { ThemeLayout::built_in(self.theme_source).or(Some(ThemeLayout::MODERN)) }
+    }
+
     /// Keeps the card layout and the logo with the theme that is showing. Called once a frame,
     /// before anything reads them.
     ///
     /// When the theme changed since the last call, that theme's group is applied: the one saved
-    /// for it, else its built-in one, else (a theme of the person's own, first chosen) the group
-    /// that is showing. Then the group that is showing is saved for the theme.
+    /// for it, else its built-in one, else the design system's. Nothing is saved here, but for
+    /// settings from an older launcher, whose values are kept as their theme's.
     pub fn sync_theme_layout(&mut self) {
-        let key = key(self);
-        let built_in = ThemeLayout::built_in(self.theme_source);
-        if self.layout_theme.as_deref() != Some(key.as_str()) {
-            // Settings from before themes carried a layout: values the person chose stay, and
-            // become this theme's. Untouched values give way to the theme's own.
-            let chosen_before = self.layout_theme.is_none() && ThemeLayout::of(self) != ThemeLayout::default();
-            if !chosen_before && let Some(layout) = self.theme_layouts.get(&key).copied().or(built_in) {
-                layout.apply(self);
+        if !self.card_minimal_by_theme {
+            // Compact cards was one switch for every theme. On, each theme known keeps it on,
+            // and so does a theme of the person's own that has no entry yet.
+            if self.card_minimal {
+                self.card_minimal_before_themes = true;
+                for source in ThemeSource::ALL {
+                    let own = ThemeLayout::built_in(source).unwrap_or_default();
+                    self.theme_layouts.entry(key_of(source, None)).or_insert(own);
+                }
+                for layout in self.theme_layouts.values_mut() {
+                    layout.card_minimal = true;
+                }
             }
-            self.layout_theme = Some(key.clone());
+            self.card_minimal_by_theme = true;
         }
-        let showing = ThemeLayout::of(self);
-        if built_in == Some(showing) {
-            self.theme_layouts.remove(&key);
-        } else if self.theme_layouts.get(&key) != Some(&showing) {
-            self.theme_layouts.insert(key, showing);
+        let key = self.layout_key();
+        if self.layout_theme.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        // Settings from before themes carried a layout: values the person chose stay, and
+        // become this theme's. Untouched values give way to the theme's own. Compact cards was
+        // not one of those values then, so on its own it is not a choice of layout.
+        let before = ThemeLayout::of(self);
+        let chosen_before = self.layout_theme.is_none() && (ThemeLayout { card_minimal: false, ..before }) != ThemeLayout::default();
+        if chosen_before {
+            self.theme_layouts.insert(key.clone(), before);
+        } else {
+            let unsaved = ThemeLayout { card_minimal: self.card_minimal_before_themes, ..ThemeLayout::default() };
+            let layout = self.theme_layouts.get(&key).copied().or_else(|| self.built_in_theme_layout()).unwrap_or(unsaved);
+            layout.apply(self);
+        }
+        self.layout_theme = Some(key);
+    }
+
+    /// Whether the built-in theme that is showing has a layout an older launcher saved for it.
+    pub fn theme_layout_is_overridden(&self) -> bool {
+        self.built_in_theme_layout().is_some_and(|own| ThemeLayout::of(self) != own)
+    }
+
+    /// Puts the built-in theme that is showing back to its own layout, and forgets the one an
+    /// older launcher saved for it. A theme of the person's own is left as it is.
+    pub fn restore_theme_layout(&mut self) {
+        if let Some(own) = self.built_in_theme_layout() {
+            self.theme_layouts.remove(&self.layout_key());
+            own.apply(self);
         }
     }
 
-    /// The card layout the theme that is showing starts with.
-    fn theme_card_defaults(&self) -> ThemeLayout {
-        ThemeLayout::built_in(self.theme_source).unwrap_or_default()
+    /// Saves `layout` as that of `id`, a library theme of the person's own, and applies it when
+    /// that theme is the one showing.
+    pub fn save_theme_layout(&mut self, id: &str, layout: ThemeLayout) {
+        self.theme_layouts.insert(id.to_owned(), layout);
+        if self.theme_source == ThemeSource::Mine && self.own_theme.as_deref() == Some(id) {
+            layout.apply(self);
+            self.layout_theme = Some(id.to_owned());
+        }
     }
 
-    /// Whether Card height, Card gap and Color on hover are the theme's own.
-    pub fn card_layout_is_default(&self) -> bool {
-        ThemeLayout::of(self).same_cards(self.theme_card_defaults())
-    }
-
-    /// Puts Card height, Card gap and Color on hover back to the theme's own. The logo stays.
-    pub fn restore_card_layout(&mut self) {
-        ThemeLayout { logo: self.logo, ..self.theme_card_defaults() }.apply(self);
+    /// Shows library theme `id` of the person's own, saved with `layout`. When the theme showing
+    /// before was a built-in and the new theme is `lasting`, the layout an older launcher saved
+    /// for that built-in goes with the new theme: the built-in is its own again.
+    ///
+    /// A theme that does not last (the library is in memory, or another app deleted the theme
+    /// already) leaves the built-in its saved layout, which would be lost with the theme.
+    pub fn show_saved_theme(&mut self, id: &str, layout: ThemeLayout, lasting: bool) {
+        if lasting && self.built_in_theme_layout().is_some() {
+            self.theme_layouts.remove(&self.layout_key());
+        }
+        self.own_theme = Some(id.to_owned());
+        self.theme_source = ThemeSource::Mine;
+        self.save_theme_layout(id, layout);
     }
 
     /// Forgets the layout kept for a library theme that was deleted.
@@ -162,41 +219,42 @@ mod tests {
         assert!(s.theme_layouts.is_empty(), "built-in layouts are not saved");
     }
 
+    /// A built-in theme is never written: no call saves a layout for it, and a sync saves
+    /// nothing whatever the live values are.
     #[test]
-    fn a_change_stays_with_the_theme_it_was_made_on() {
-        let mut s = on(ThemeSource::ArtCraft);
-        s.card_gap_pct = 40;
-        s.logo = LogoStyle::Tile;
-        s.sync_theme_layout();
-        pick(&mut s, ThemeSource::Legacy);
-        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC, "the other theme has its own");
-        s.card_shape_pct = 100;
-        s.sync_theme_layout();
-        pick(&mut s, ThemeSource::ArtCraft);
-        assert_eq!((s.card_gap_pct, s.logo), (40, LogoStyle::Tile));
-        pick(&mut s, ThemeSource::Legacy);
-        assert_eq!(s.card_shape_pct, 100);
-        // Saved and loaded again, each theme still has its own.
-        let mut loaded: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        loaded.sync_theme_layout();
-        assert_eq!(loaded, s);
-        pick(&mut loaded, ThemeSource::ArtCraft);
-        assert_eq!(loaded.card_gap_pct, 40);
+    fn nothing_saves_a_layout_for_a_built_in_theme() {
+        for source in ThemeSource::ALL {
+            let mut s = on(source);
+            let own = ThemeLayout::of(&s);
+            s.card_gap_pct = 40;
+            s.logo = LogoStyle::Tile;
+            s.sync_theme_layout();
+            assert!(s.theme_layouts.is_empty(), "{source:?}: a sync saved a layout");
+            assert!(s.theme_layout_is_overridden());
+            s.restore_theme_layout();
+            assert_eq!(ThemeLayout::of(&s), own, "{source:?}");
+        }
     }
 
+    /// A layout an older launcher saved for a built-in theme still applies when the theme is
+    /// chosen, until Restore defaults forgets it.
     #[test]
-    fn restore_puts_the_cards_back_to_the_themes_own_and_keeps_the_logo() {
-        let mut s = on(ThemeSource::Legacy);
-        assert!(s.card_layout_is_default());
-        s.card_gap_pct = 150;
-        s.card_colour_hover = false;
-        s.logo = LogoStyle::Mark;
+    fn a_layout_saved_before_for_a_built_in_stays_until_restored() {
+        let old = r#"{"theme_source":"ArtCraft","layout_theme":"artcraft","card_gap_pct":40,
+            "theme_layouts":{"artcraft":{"card_shape_pct":0,"card_gap_pct":40,"card_colour_hover":false,"logo":"AccentA"}}}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
         s.sync_theme_layout();
-        assert!(!s.card_layout_is_default());
-        s.restore_card_layout();
-        s.sync_theme_layout();
-        assert!(s.card_layout_is_default());
-        assert_eq!(ThemeLayout::of(&s), ThemeLayout { logo: LogoStyle::Mark, ..ThemeLayout::CLASSIC });
+        assert_eq!(s.card_gap_pct, 40);
+        pick(&mut s, ThemeSource::Legacy);
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC);
+        pick(&mut s, ThemeSource::ArtCraft);
+        assert_eq!(s.card_gap_pct, 40, "the saved layout is not lost");
+        assert!(s.theme_layout_is_overridden());
+        s.restore_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN);
+        pick(&mut s, ThemeSource::Legacy);
+        pick(&mut s, ThemeSource::ArtCraft);
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN, "restored, it stays the theme's own");
     }
 
     #[test]
@@ -216,16 +274,79 @@ mod tests {
         assert_eq!(ThemeLayout::of(&untouched), ThemeLayout::CLASSIC);
     }
 
+    /// Compact cards was one switch for every theme before it joined the group. Settings saved
+    /// with it on keep it on for every theme, and entries saved without it load as off.
     #[test]
-    fn a_theme_of_the_persons_own_starts_with_the_layout_showing_and_keeps_it() {
-        let mut s = on(ThemeSource::Legacy);
+    fn compact_cards_saved_as_one_switch_stays_on_for_every_theme() {
+        let old = r#"{"theme_source":"Legacy","layout_theme":"legacy","card_minimal":true,"card_shape_pct":50,"card_gap_pct":0,
+            "card_colour_hover":true,"theme_layouts":{"user.mine":{"card_shape_pct":25,"card_gap_pct":100,"card_colour_hover":false,"logo":"Mark"}}}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        s.sync_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout { card_minimal: true, ..ThemeLayout::CLASSIC });
+        pick(&mut s, ThemeSource::ArtCraft);
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout { card_minimal: true, ..ThemeLayout::MODERN });
         s.own_theme = Some("user.mine".to_owned());
         pick(&mut s, ThemeSource::Mine);
-        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC, "saved from Classic, it keeps Classic's cards");
+        assert_eq!((s.card_shape_pct, s.card_minimal, s.logo), (25, true, LogoStyle::Mark));
+        // A theme made in ThemeCraft and never chosen here had the switch too.
+        s.own_theme = Some("user.from-themecraft".to_owned());
+        s.sync_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout { card_minimal: true, ..ThemeLayout::MODERN });
+        // Off, nothing is saved for any theme, and an entry without the key is off.
+        let off = r#"{"theme_source":"Mine","own_theme":"user.mine","layout_theme":"suite",
+            "theme_layouts":{"user.mine":{"card_shape_pct":25,"card_gap_pct":100,"card_colour_hover":false,"logo":"Mark"}}}"#;
+        let mut s: Settings = serde_json::from_str(off).unwrap();
+        s.sync_theme_layout();
+        assert_eq!((s.card_shape_pct, s.card_minimal), (25, false));
+        assert_eq!(s.theme_layouts.len(), 1);
+    }
+
+    /// Compact cards alone, from before themes carried a layout, is not a layout the person chose:
+    /// the theme keeps its own cards, with Compact cards on.
+    #[test]
+    fn compact_cards_alone_does_not_replace_a_themes_own_layout() {
+        let mut s: Settings = serde_json::from_str(r#"{"theme_source":"Legacy","card_minimal":true}"#).unwrap();
+        s.sync_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout { card_minimal: true, ..ThemeLayout::CLASSIC });
         pick(&mut s, ThemeSource::ArtCraft);
+        pick(&mut s, ThemeSource::Legacy);
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout { card_minimal: true, ..ThemeLayout::CLASSIC });
+        // With a card value the person did choose, both stay.
+        let mut s: Settings = serde_json::from_str(r#"{"theme_source":"Legacy","card_minimal":true,"card_gap_pct":60}"#).unwrap();
+        s.sync_theme_layout();
+        assert_eq!((s.card_gap_pct, s.card_minimal, s.card_colour_hover), (60, true, false));
+    }
+
+    /// A theme of the person's own keeps the layout it was saved with, a built-in's old layout
+    /// goes with a theme saved from it, and a theme never saved here has the design system's.
+    #[test]
+    fn a_theme_of_the_persons_own_keeps_the_layout_it_was_saved_with() {
+        let mut s = on(ThemeSource::Legacy);
+        s.theme_layouts.insert("legacy".to_owned(), ThemeLayout { card_gap_pct: 30, ..ThemeLayout::CLASSIC });
+        let saved = ThemeLayout { card_gap_pct: 30, card_minimal: true, logo: LogoStyle::Mark, ..ThemeLayout::CLASSIC };
+        // A theme that will not last takes nothing from the built-in it was saved from.
+        let mut web = s.clone();
+        web.show_saved_theme("user.mine", saved, false);
+        pick(&mut web, ThemeSource::Legacy);
+        assert_eq!(ThemeLayout::of(&web).card_gap_pct, 30, "the built-in's saved layout went with a theme that does not last");
+        s.show_saved_theme("user.mine", saved, true);
+        s.sync_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), saved);
+        pick(&mut s, ThemeSource::Legacy);
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC, "the built-in is its own again");
         pick(&mut s, ThemeSource::Mine);
-        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC);
+        assert_eq!(ThemeLayout::of(&s), saved);
+        // Saved and loaded again, it is the same.
+        let mut loaded: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        loaded.sync_theme_layout();
+        assert_eq!(loaded, s);
+        // Restore defaults does not touch a theme of the person's own here: the builder drafts it.
+        s.restore_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), saved);
         s.forget_theme_layout("user.mine");
+        s.own_theme = Some("user.from-themecraft".to_owned());
+        s.sync_theme_layout();
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN, "a theme never saved here has the design system's layout");
         assert!(s.theme_layouts.is_empty());
     }
 }

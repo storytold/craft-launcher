@@ -247,8 +247,9 @@ impl LauncherUi {
             }
             Updates => self.settings_updates(ui),
             Appearance => match self.settings_page {
-                SubPage::Theme => self.settings_appearance_theme(ui),
-                SubPage::Layout => self.settings_appearance_layout(ui),
+                SubPage::Themes => self.settings_appearance_themes(ui),
+                SubPage::Customize => self.settings_appearance_customize(ui),
+                SubPage::Options => self.settings_appearance_layout(ui),
                 SubPage::AppIcons => {
                     if self.caps.manage_apps {
                         self.settings_app_icons(ui, host);

@@ -243,7 +243,7 @@ impl LauncherUi {
         let ramp = header_wide_ramp(width);
         let tab_sizes = header_page_sizes(&choices, nightly_visible, ramp);
         let tabs_w = header_pages_width(ui, &choices, &tab_sizes);
-        let logo_style = self.settings.logo;
+        let logo_style = self.theme_layout_shown().logo;
         let logo = crate::brand::size(logo_style, false);
         let side_pad: f32 = if bar == TitleBar::MacOs {
             8.0

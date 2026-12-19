@@ -58,23 +58,63 @@ fn row_after(themes: &[OwnTheme], id: &ThemeId) -> Option<String> {
 }
 
 impl LauncherUi {
-    /// Follows a finished delete: a launcher that showed the deleted theme on its own follows the
-    /// suite again.
+    /// Follows a delete, made here or in another Craft app: a launcher that showed the deleted
+    /// theme on its own follows the suite again.
+    ///
+    /// A delete made here was confirmed with the theme's changes in view, and takes them. Another
+    /// app's delete was not: every unsaved change stays, a draft over Match suite that Save as
+    /// new makes a theme of, and the save bar says what happened.
     pub(crate) fn apply_deleted_theme(&mut self) {
-        let Some(id) = self.suite.take_deleted() else { return };
+        if let Some(id) = self.suite.take_deleted() {
+            // A colour draft still here is of another theme (a copy a failed Save as new left),
+            // or was changed after the delete was confirmed.
+            let keep = self.suite.draft().is_some();
+            self.stop_showing_theme(&id, keep);
+        }
+        // Another app's delete sends no answer here: the library no longer has the theme.
+        let own = self.settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
+        if let Some(id) = own.filter(|id| self.suite.has_gone(id)) {
+            // A draft saved and only waiting for its theme to load has no change to lose.
+            if !self.suite.draft_is_unsaved() && self.suite.draft().is_some_and(|draft| draft.id == id) {
+                self.suite.set_draft(None);
+            }
+            let keep = self.theme_has_unsaved_changes();
+            if self.stop_showing_theme(&id, keep) {
+                self.theme_deleted_elsewhere(keep);
+            }
+        }
+    }
+
+    /// Forgets deleted theme `id`. Returns whether it was the theme showing: the launcher then
+    /// follows the suite. With `keep`, the cards and logo shown stay as the draft's.
+    fn stop_showing_theme(&mut self, id: &ThemeId, keep: bool) -> bool {
+        let shown = self.settings.own_theme.as_deref() == Some(id.as_str()) && self.settings.theme_source == ThemeSource::Mine;
+        // The cards and logo shown are the draft's to save, whether changed or as the deleted
+        // theme had them saved: read before that theme's are forgotten.
+        let kept = (shown && keep).then(|| self.theme_layout_shown());
         self.settings.forget_theme_layout(id.as_str());
         if self.settings.own_theme.as_deref() == Some(id.as_str()) {
             self.settings.own_theme = None;
-            if self.settings.theme_source == ThemeSource::Mine {
+            if shown {
+                // With nothing kept, its unsaved cards and logo go with it: they are not the
+                // suite theme's.
+                self.keep_theme_layout_draft(kept);
                 self.settings.theme_source = ThemeSource::Suite;
             }
         }
+        shown
     }
 
     /// The heading, then a row per theme of the user's own, or a line saying where they come from.
     pub(crate) fn settings_theme_library(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
-        section_heading(ui, tl!("Your themes"), tl!("Themes you save from the editor. Every Craft app lists them."));
+        // An in-memory library (the web build) reaches no other app and is gone on a reload.
+        let help = if self.suite.keeps_themes() {
+            tl!("Themes you save from the editor. Every Craft app lists them.")
+        } else {
+            tl!("Themes saved here are not kept. They last until the launcher is closed or reloaded.")
+        };
+        section_heading(ui, tl!("Your themes"), help);
         let themes = self.suite.own_themes();
         let mut open = ui.data(|d| d.get_temp::<Open>(open_id()));
         // A row whose theme has gone (deleted in another app) closes.
@@ -97,7 +137,7 @@ impl LauncherUi {
         rows_card(ui, |ui| {
             if themes.is_empty() {
                 ui.add_space(12.0);
-                note(ui, tl!("None yet. Use in launcher or Use in all apps saves a theme here."));
+                note(ui, tl!("None yet. Save as new makes a theme of your own here."));
                 ui.add_space(12.0);
             }
             for theme in &themes {

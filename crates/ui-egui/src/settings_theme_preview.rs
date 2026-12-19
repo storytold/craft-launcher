@@ -7,7 +7,7 @@
 //! The sample card's buttons lead to the app's real card; the other parts act only on the preview
 //! itself (the switch, the field) or not at all (the sample buttons, the menu picture), and say so.
 //! It draws real values only (the installed version, the chosen sizes) and invents no state.
-//! The sample card follows the card options of Layout (`card_style`): it is a small copy of a card
+//! The sample card follows the theme's card options (`card_style`): it is a small copy of a card
 //! of Apps as it is now, from the same geometry (its shape, up to [`SAMPLE_TALLEST`], its icon
 //! beside or above the text, its lines of description), the top of a second card sits below it
 //! at the chosen gap,
@@ -94,7 +94,7 @@ impl LauncherUi {
             let t = Tokens::get(ui.ctx());
             self.preview_caption(ui, &t);
             ui.add_space(10.0);
-            header(ui, self.settings.logo, &t);
+            header(ui, self.theme_layout_shown().logo, &t);
             ui.add_space(8.0);
             self.preview_card(ui, &t);
             ui.add_space(crate::density::block_gap(ui));
