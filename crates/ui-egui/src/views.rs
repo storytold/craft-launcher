@@ -1141,19 +1141,11 @@ impl LauncherUi {
                 crate::bar::dropdown_style(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
-            let longest = choices
-                .clone()
-                .map(|&choice| {
-                    // Laid out as the combo box lays out its caption, so the measure is exact.
-                    egui::WidgetText::from(RichText::new(grid_sort_label(choice)).size(13.0))
-                        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button)
-                        .size()
-                        .x
-                })
-                .fold(0.0, f32::max);
+            let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice)).collect();
+            let width = crate::bar::dropdown_width(ui, labels.iter().map(String::as_str));
             let response = egui::ComboBox::from_id_salt("sort")
                 .selected_text(RichText::new(order.as_str()).size(13.0))
-                .width((longest + 36.0).max(SORT_W))
+                .width(width.max(SORT_W))
                 .show_ui(ui, |ui| {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
