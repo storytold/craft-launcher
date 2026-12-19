@@ -178,7 +178,7 @@ impl LauncherUi {
     pub(crate) fn restore_theme_defaults(&mut self) {
         if self.theme_can_restore() {
             self.discard_theme_changes();
-            self.settings.restore_theme_layout();
+            self.settings.restore_theme_layout(self.flags.themecraft_sync);
         }
     }
 
@@ -374,7 +374,7 @@ impl LauncherUi {
                 // lasts: an in-memory library loses it on a reload, and another app may have
                 // deleted it before this answer was read.
                 let lasting = self.suite.keeps_themes() && self.suite.in_library(&id);
-                self.settings.show_saved_theme(id.as_str(), submitted, lasting);
+                self.settings.show_saved_theme(id.as_str(), submitted, lasting, self.flags.themecraft_sync);
                 self.draft_theme_layout(current);
                 // A change made while the save was on its way, of cards, logo or colours, is in
                 // no saved theme: the theme asked for would drop it, so this one stays shown.

@@ -1458,7 +1458,7 @@ impl LauncherUi {
         }
         // Before the spacing, the card style and the header read them: a theme just chosen
         // brings its own.
-        self.settings.sync_theme_layout();
+        self.settings.sync_theme_layout(self.flags.themecraft_sync);
         // The Customize page's draft shows in the whole window until it is saved or dropped.
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);

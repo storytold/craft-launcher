@@ -28,7 +28,7 @@ impl Backend for NoBackend {
 fn frame(ui: &mut LauncherUi) {
     ui.suite.refresh(&ui.wanted_theme());
     ui.apply_saved_theme();
-    ui.settings.sync_theme_layout();
+    ui.settings.sync_theme_layout(ui.flags.themecraft_sync);
 }
 
 /// A launcher on the ArtCraft theme, and that theme as the editor has it.
