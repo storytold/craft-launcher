@@ -3072,17 +3072,26 @@ fn pin_toggle_button_pins_and_unpins() {
 #[test]
 /// Hidden apps do not show a pin toggle (Pin to top stays out of their menu too).
 fn hidden_app_has_no_pin_toggle_button() {
-    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.run_steps(6);
-    h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
-    h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
-    assert!(h.query_by_label("Pin PhotoCraft to top").is_none());
-    assert!(h.query_by_label("Unpin PhotoCraft").is_none());
-    h.get_by_label("More actions for PhotoCraft").click();
-    h.run_steps(3);
-    assert!(h.query_by_label("Pin to top").is_none());
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    // A Classic card has Pin in its row of actions, a Modern one in its menu: neither offers it.
+    for look in [CardLook::Modern, CardLook::Classic] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1280.0, 1000.0));
+        h.state_mut().as_mut().unwrap().settings.card_look = look;
+        h.run_steps(6);
+        if look == CardLook::Classic {
+            h.get_by_label("Pin PhotoCraft to top");
+        }
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
+        h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
+        assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "{look:?}");
+        assert!(h.query_by_label("Unpin PhotoCraft").is_none(), "{look:?}");
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Pin to top").is_none(), "{look:?}");
+    }
 }
 
 #[test]
@@ -9279,6 +9288,16 @@ fn the_theme_page_offers_the_card_options() {
     assert!(!ui.settings.card_colour_hover, "the click saved nothing");
     assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).colour_hover, "the window draws the draft");
 
+    // Card style is the theme's as well: Classic changes the draft, and saves nothing.
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    h.get_by_label("Classic").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Classic").click();
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown().card_look, ui.settings.card_look), (CardLook::Classic, CardLook::Modern));
+    assert_eq!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).look, CardLook::Classic, "the window draws the draft");
+
     // Spacing is the theme's too: on Customize, through the same draft.
     h.get_by_role_and_label(egui::accesskit::Role::Slider, "Spacing");
     open_settings_page(&mut h, "Appearance", "Display");
@@ -9345,6 +9364,108 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
     let (compact, name_h, icon_h) = offset(&h, "PhotoCraft icon");
     assert!(compact.abs() <= 1.5, "the name is centred on the icon: {compact}");
     assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
+}
+
+/// A Classic card says what a Modern card says of an app not installed (the size of its
+/// download, before Install), and its menu has the same links: the strip links only to the
+/// repository.
+#[test]
+fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1400.0));
+    h.run_steps(4);
+    let sizes = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains(" MB").count();
+    let modern = sizes(&h);
+    assert!(modern > 0, "a Modern card not installed shows the size of its download");
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
+    let install = h.get_all_by_label("Install").next().unwrap().rect();
+    let size = h.get_all_by_label_contains(" MB").find(|n| (n.rect().center().y - install.center().y).abs() < 4.0).unwrap().rect();
+    assert!(size.right() <= install.left(), "the size is before Install, in its row: {size:?} then {install:?}");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    for link in ["Website", "GitHub repository", "All releases"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, link).is_some(), "{link}");
+    }
+}
+
+/// Card style: a Classic card has the repository link along its top and Pin in its row of
+/// actions, where a Modern card keeps Pin in its menu. It is a taller card, and Pin works there.
+#[test]
+fn a_classic_card_has_the_link_on_top_and_pin_beside_the_main_button() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "a Modern card keeps Pin in its menu");
+    assert!(h.query_by_label("GitHub: PhotoCraft").is_none());
+    let modern = h.get_by_label("PhotoCraft details").rect();
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    let card = h.get_by_label("PhotoCraft details").rect();
+    assert!(card.height() > modern.height(), "the strip makes the card taller: {} then {}", modern.height(), card.height());
+    let icon = h.get_by_label("PhotoCraft icon").rect();
+    let link = h.get_by_role_and_label(Role::Link, "GitHub: PhotoCraft").rect();
+    assert!(card.contains_rect(link) && link.bottom() <= icon.top(), "the link is in the card, above the icon: {link:?} {icon:?}");
+    assert!(link.center().x > card.center().x, "the link is at the right of the strip");
+    let pin = h.get_by_label("Pin PhotoCraft to top").rect();
+    assert!(card.contains_rect(pin) && pin.top() >= icon.bottom(), "Pin is in the card, under the icon: {pin:?}");
+    // The other parts of a card are still there, each inside the card.
+    for label in ["PhotoCraft icon", "More actions for PhotoCraft"] {
+        let part = h.query_all_by_label(label).map(|part| part.rect()).find(|part| card.contains_rect(*part));
+        let part = part.unwrap_or_else(|| panic!("{label} is in the Classic card"));
+        if label != "PhotoCraft icon" {
+            assert!(
+                (part.center().y - pin.center().y).abs() <= 1.5 && part.left() >= pin.right(),
+                "{label} is in Pin's row, after it: {part:?} {pin:?}"
+            );
+        }
+    }
+    // At its own height the card has room for the whole date line: it is clear of the buttons by
+    // half a line or more, so no part of it is cut.
+    let date = h.query_all_by_label_contains("Last updated").map(|date| date.rect()).find(|date| card.contains_rect(*date));
+    let date = date.expect("the date of the last release is in the Classic card");
+    assert!(pin.top() - date.bottom() >= date.height() / 2.0, "the date is whole, above the buttons: {date:?} {pin:?}");
+    h.get_by_label("Pin PhotoCraft to top").click();
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.is_pinned("photocraft"));
+    assert!(h.query_by_label("Unpin PhotoCraft").is_some(), "the button now offers to unpin");
+}
+
+/// Compact cards on a Classic card, as its switch says while the style is Classic: the strip
+/// stays, with its link above the icon, and the texts a Compact card drops are gone.
+#[test]
+fn a_compact_classic_card_keeps_its_strip_and_drops_the_other_texts() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").expect("PhotoCraft").tagline;
+    let texts = |h: &Harness<'_, Option<LauncherUi>>| {
+        [
+            h.query_all_by_label(tagline).count(),
+            h.query_all_by_label_contains("By ArtCraft").count(),
+            h.query_all_by_label_contains("Last updated").count(),
+        ]
+    };
+    assert!(texts(&h).iter().all(|count| *count > 0), "a Classic card shows its tagline, publisher and date: {:?}", texts(&h));
+    let buttons = h.query_all_by_role(Role::Button).count();
+    let links = h.query_all_by_role(Role::Link).count();
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    assert_eq!(texts(&h), [0, 0, 0], "a Compact card shows none of them");
+    let (link, icon) = (h.get_by_role_and_label(Role::Link, "GitHub: PhotoCraft").rect(), h.get_by_label("PhotoCraft icon").rect());
+    assert!(link.bottom() <= icon.top(), "the strip is still above the icon: {link:?} {icon:?}");
+    assert_eq!(h.query_all_by_role(Role::Link).count(), links, "every card keeps its link");
+    assert_eq!(h.query_all_by_role(Role::Button).count(), buttons, "every button is still there");
 }
 
 /// The Themes page is a gallery in three groups. A theme of the person's own is exported to a

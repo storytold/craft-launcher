@@ -120,6 +120,8 @@ pub struct Settings {
     /// (`density::SPACING`). The launcher's own, kept with the theme (`theme_layout`): suite
     /// themes carry no spacing yet.
     pub spacing_pct: u16,
+    /// How the parts of an Apps card are arranged (`card_style::CardLook`).
+    pub card_look: crate::card_style::CardLook,
     /// The shape of the cards of the Apps and Nightly grids (`card_style::SHAPE`): 0 their own
     /// shape, 50 square, 100 their own shape turned on its side.
     pub card_shape_pct: u16,
@@ -161,6 +163,9 @@ pub struct Settings {
     /// Spacing is kept by theme (`theme_layout`). False in settings saved while it was one
     /// choice for every theme, until the first sync has given it to each theme.
     pub spacing_by_theme: bool,
+    /// Card style is kept by theme (`theme_layout`). False in settings saved before it existed,
+    /// until the first sync has given the built-in themes their own.
+    pub card_look_by_theme: bool,
     /// The library themes this launcher added from a theme file (Themes > Installed), by id. The
     /// suite library does not record where a theme came from, so one added in another Craft app
     /// is not here.
@@ -425,6 +430,7 @@ impl Default for Settings {
             card_gap_pct: 100,
             card_colour_hover: false,
             card_minimal: false,
+            card_look: crate::card_style::CardLook::Modern,
             logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,
@@ -439,6 +445,7 @@ impl Default for Settings {
             layout_theme: None,
             card_minimal_by_theme: false,
             spacing_by_theme: false,
+            card_look_by_theme: false,
             installed_themes: std::collections::BTreeSet::new(),
             card_minimal_before_themes: false,
             spacing_before_themes: None,

@@ -152,6 +152,20 @@ impl LauncherUi {
             let top = ui.cursor().top();
             // The hover colour goes here, over the surface and under the content.
             under = Some(ui.painter().add(egui::Shape::Noop));
+            let classic = style.look == crate::card_style::CardLook::Classic;
+            if classic {
+                // A Classic card's strip (`card_classic`): the version, and the link's place. Only
+                // drawn here: the real link is on the app's card.
+                let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), crate::density::control_h(ui) * 0.75), egui::Sense::hover());
+                let left = widgets::hud_galley(ui, version.as_deref().unwrap_or_default(), t.app_ink(app));
+                let right = widgets::hud_galley(ui, &format!("{} ↗", tl!("GitHub")), t.muted);
+                let at = |x: f32, galley: &egui::Galley| egui::pos2(x, strip.center().y - galley.size().y / 2.0);
+                ui.painter().galley(at(strip.left(), &left), left, t.app_ink(app));
+                ui.painter().galley(at(strip.right() - right.size().x, &right), right, t.muted);
+                ui.painter().hline(strip.x_range(), strip.bottom(), t.hairline());
+                ui.add_space(crate::density::block_gap(ui));
+            }
+            let version = version.filter(|_| !classic);
             let identity = |ui: &mut Ui| {
                 if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
                     let (slot, _) = ui.allocate_exact_size(vec2(icon, icon), egui::Sense::hover());
