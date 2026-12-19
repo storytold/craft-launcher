@@ -1125,7 +1125,6 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
             pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
         };
         Some(matched? && app_is_running(p, &pattern))
-        }
     }
 }
 
