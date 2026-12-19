@@ -5825,6 +5825,132 @@ fn unknown_download_sizes_are_not_presented_as_one_kilobyte() {
 }
 
 #[test]
+fn details_and_download_menu_omit_unknown_download_sizes_instead_of_one_kilobyte() {
+    use artcraft_launcher_core::PackageKind;
+    struct LinuxArch(Fake);
+    impl Backend for LinuxArch {
+        fn send(&mut self, c: Command) {
+            self.0.send(c);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            self.0.poll()
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.0.capabilities()
+        }
+        fn platform(&self) -> Option<Platform> {
+            Some(Platform { os: Os::Linux, arch: Arch::X64 })
+        }
+        fn now(&self) -> i64 {
+            self.0.now()
+        }
+        fn download_size(&self, app: &str) -> Option<(PackageKind, u64)> {
+            (app == "vectorcraft").then_some((PackageKind::ArchPkg, 0)).or_else(|| self.0.download_size(app))
+        }
+    }
+
+    let mut ev = events();
+    let mut r = release("vectorcraft", "0.25.3", NOW);
+    r.notes.clear();
+    r.assets = ["linux-x86_64.AppImage", "linux-x86_64.pkg.tar.zst", "linux-x86_64.tar.gz"]
+        .into_iter()
+        .map(|suffix| Asset {
+            name: format!("vectorcraft-0.25.3-{suffix}"),
+            size: 0,
+            url: format!("https://github.com/storytold/vectorcraft/releases/download/v0.25.3/vectorcraft-0.25.3-{suffix}"),
+            sha256: None,
+        })
+        .collect();
+    for event in &mut ev {
+        if let Event::Latest { app, latest, .. } = event
+            && app == "vectorcraft"
+        {
+            *latest = LatestRelease::Found(r.clone());
+        }
+    }
+
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let mut backend = Some(LinuxArch(Fake {
+        events: ev,
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: Vec::new(),
+        downloads: std::collections::BTreeMap::new(),
+        clock: Rc::new(Cell::new(NOW)),
+    }));
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1120.0, 760.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), Settings { notify: false, ..Settings::default() }));
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(4);
+    h.get_by_label("VectorCraft details").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("VectorCraft details").click();
+    h.run_steps(10);
+    h.get_by_label("Latest release").scroll_to_me();
+    h.run_steps(5);
+    snapshot(&mut h, "bug1-details-narrow");
+    assert!(h.query_by_label("1 KB").is_none(), "details Download fact must not present 0 bytes as 1 KB");
+    assert!(h.query_by_label("Download").is_none(), "details Download fact must be omitted when size is unknown");
+
+    h.set_size(egui::vec2(1366.0, 736.0));
+    h.run_steps(10);
+    snapshot(&mut h, "bug1-details-wide");
+    assert!(h.query_by_label("1 KB").is_none(), "wide details App size must not present 0 bytes as 1 KB");
+    assert!(h.query_by_label("App size").is_none(), "wide details App size must be omitted when size is unknown");
+    h.check_accessibility();
+}
+
+#[test]
+fn manual_download_menu_omits_unknown_download_sizes_instead_of_one_kilobyte() {
+    let mut r = release("vectorcraft", "0.25.3", NOW);
+    r.assets = ["linux-x86_64.AppImage", "linux-x86_64.pkg.tar.zst", "linux-x86_64.tar.gz"]
+        .into_iter()
+        .map(|suffix| Asset {
+            name: format!("vectorcraft-0.25.3-{suffix}"),
+            size: 0,
+            url: format!("https://github.com/storytold/vectorcraft/releases/download/v0.25.3/vectorcraft-0.25.3-{suffix}"),
+            sha256: None,
+        })
+        .collect();
+    let ev = vec![
+        Event::Latest { app: "vectorcraft".into(), latest: LatestRelease::Found(r), from: Origin::ArtCraftApi },
+        Event::Detected { app: "vectorcraft".into(), installed: None },
+        Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None },
+    ];
+    let (mut h, _) = harness_full(
+        ev,
+        ViewMode::Grid,
+        egui::Theme::Dark,
+        false,
+        1.0,
+        artcraft_launcher_ui_egui::TitleBar::Native,
+        Rc::default(),
+        Some(Platform { os: Os::Linux, arch: Arch::X64 }),
+        None,
+    );
+    h.run_steps(4);
+    h.get_by_label("More actions for VectorCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for VectorCraft").click();
+    h.run_steps(4);
+    h.get_by_label("Arch package (.pkg.tar.zst)");
+    assert!(h.query_by_label_contains("1 KB").is_none(), "download menu must not present 0 bytes as 1 KB");
+    h.check_accessibility();
+}
+
+#[test]
 fn download_size_preview_uses_the_managed_plan_or_manual_platform_formats() {
     use artcraft_launcher_core::PackageKind;
     struct Windows(Fake, Option<(PackageKind, u64)>);
@@ -8898,6 +9024,16 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
+#[test]
+fn the_first_legacy_card_fits_a_single_column_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
+    h.set_size(egui::vec2(720.0, 700.0));
+    h.run_steps(6);
+    let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
+    assert!(first.bottom() < h.ctx.content_rect().bottom(), "the first card must fit with its buttons: {first:?}");
+}
+
 /// In a window too short for the Live preview and the save bar together, the bar keeps its
 /// place under the column, in view, and the preview scrolls above it.
 #[test]
@@ -8907,8 +9043,14 @@ fn the_save_bar_stays_in_view_in_a_short_window() {
     h.run_steps(4);
     flip_switch(&mut h, "Compact cards");
     h.run_steps(8);
-    let discard = h.get_by_role_and_label(egui::accesskit::Role::Button, "Discard").rect();
-    assert!(discard.top() > 0.0 && discard.bottom() < 700.0, "the save bar is out of the window: {discard:?}");
+    for width in [1280.0, 720.0, 560.0] {
+        h.set_size(egui::vec2(width, 700.0));
+        h.run_steps(8);
+        for label in ["Discard", "Save as new"] {
+            let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+            assert!(h.ctx.content_rect().contains_rect(rect), "{label} out of view at {width}: {rect:?}");
+        }
+    }
 }
 
 /// Leaving Appearance with theme changes unsaved asks first, by the Done arrow or by another

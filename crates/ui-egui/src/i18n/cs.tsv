@@ -1059,3 +1059,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	{name} has changes that are not saved. Leaving without saving drops them.	{name} has changes that are not saved. Leaving without saving drops them.
 	Cards	Cards
 	The theme was not deleted: {error}	The theme was not deleted: {error}
+
+# Empty Nightly page (English fallback until translated in craft-i18n).
+	Check again	Check again
+	Check for updates to find developer builds.	Check for updates to find developer builds.
+	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
+	Looking for developer builds…	Looking for developer builds…
+	No developer builds are available right now.	No developer builds are available right now.
