@@ -9024,6 +9024,16 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
+#[test]
+fn the_first_legacy_card_fits_a_single_column_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
+    h.set_size(egui::vec2(720.0, 700.0));
+    h.run_steps(6);
+    let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
+    assert!(first.bottom() < h.ctx.content_rect().bottom(), "the first card must fit with its buttons: {first:?}");
+}
+
 /// In a window too short for the Live preview and the save bar together, the bar keeps its
 /// place under the column, in view, and the preview scrolls above it.
 #[test]

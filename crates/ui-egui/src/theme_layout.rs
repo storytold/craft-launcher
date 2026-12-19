@@ -68,10 +68,9 @@ impl ThemeLayout {
         logo: LogoStyle::AccentA,
         spacing_pct: 100,
     };
-    /// The card grid the launcher had before the design system: square cards that share their
-    /// edges and light up in the app's colour (Jeremy, 18/12/2026).
-    pub const CLASSIC: Self =
-        Self { card_look: CardLook::Classic, card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
+    /// Joined Classic cards sized to their content. A square is still available at
+    /// the midpoint of Card height, even when the grid has only one column.
+    pub const CLASSIC: Self = Self { card_look: CardLook::Classic, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
 
     /// The layout of a built-in choice of the Theme page. `None` for a theme of the person's own.
     pub fn built_in(source: ThemeSource) -> Option<Self> {
@@ -156,6 +155,18 @@ impl Settings {
     /// for it, else its built-in one, else the design system's. Nothing is saved here, but for
     /// settings from an older launcher, whose values are kept as their theme's.
     pub fn sync_theme_layout(&mut self) {
+        // Earlier candidates stored the old built-in height in the active fields.
+        // Never touch a saved override or the layout of a personal theme.
+        if self.theme_source == ThemeSource::Legacy
+            && self.layout_theme.as_deref() == Some("legacy")
+            && !self.theme_layouts.contains_key("legacy")
+            && (!self.card_look_by_theme || self.card_look == CardLook::Classic)
+            && self.card_shape_pct == crate::card_style::SQUARE
+            && self.card_gap_pct == 0
+            && self.card_colour_hover
+        {
+            self.card_shape_pct = ThemeLayout::CLASSIC.card_shape_pct;
+        }
         if !self.card_minimal_by_theme {
             // Compact cards was one switch for every theme. On, each theme known keeps it on,
             // and so does a theme of the person's own that has no entry yet.
@@ -288,7 +299,7 @@ mod tests {
         let mut s = on(ThemeSource::ArtCraft);
         assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN);
         pick(&mut s, ThemeSource::Legacy);
-        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC, "square, joined, colour on hover");
+        assert_eq!(ThemeLayout::of(&s), ThemeLayout::CLASSIC, "joined, colour on hover");
         pick(&mut s, ThemeSource::ArtCraft);
         assert_eq!(ThemeLayout::of(&s), ThemeLayout::MODERN);
         assert!(s.theme_layouts.is_empty(), "built-in layouts are not saved");
