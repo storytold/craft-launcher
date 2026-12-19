@@ -245,7 +245,7 @@ fn a_refused_save_from_the_ask_keeps_the_question() {
     ui.pick_theme(legacy.clone());
     // A built-in theme is showing: Save has nothing it may write.
     assert!(ui.answer_theme_ask(Answer::Save, Some(&shown)).is_err());
-    assert_eq!(ui.theme_build.asking, Some(legacy));
+    assert!(matches!(&ui.theme_build.asking, Some(Next::Theme(pick)) if *pick == legacy));
     assert!(ui.theme_has_unsaved_changes());
     assert_eq!(ui.settings.theme_source, ThemeSource::ArtCraft);
 }
