@@ -437,6 +437,12 @@ pub enum Event {
         app: String,
         result: Result<String, String>,
     },
+    /// A message the person must not miss: it stays on screen until they acknowledge it. Sent
+    /// before the `JobFinished` of the job it belongs to, whose `Ok` text is the same message.
+    Acknowledge {
+        app: String,
+        message: String,
+    },
     /// Showing the installed Nightly copy failed. This side action does not own a job phase.
     NightlyRevealFailed {
         app: String,
