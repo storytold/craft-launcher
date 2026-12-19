@@ -410,6 +410,23 @@ fn spanish_locales_and_plurals_work() {
     assert_eq!(message(Lang::ES, "PhotoCraft updated to 0.5.0"), "PhotoCraft actualizada a 0.5.0");
 }
 
+/// Catalan locale tags resolve to Catalan (Valencian ones too: `ca-ES-valencia` falls back to `ca`),
+/// only 1 is singular, and counts, dates and messages read in Catalan.
+#[test]
+fn catalan_locales_and_plurals_work() {
+    for tag in ["ca", "ca-ES", "ca_ES.UTF-8", "ca-AD", "ca-ES-valencia", "ca_ES@valencia", "CA_es"] {
+        assert_eq!(lang_from_tag(tag), Some(Lang::CA), "{tag}");
+    }
+    assert_eq!(super::detect::first_supported(["xx-XX", "ca-ES", "es-ES"]), Some(Lang::CA));
+    assert_eq!(trn(Lang::CA, 0, "{n} app", "{n} apps"), "0 aplicacions");
+    assert_eq!(trn(Lang::CA, 1, "{n} app", "{n} apps"), "1 aplicació");
+    assert_eq!(trn(Lang::CA, 3, "{n} day ago", "{n} days ago"), "fa 3 dies");
+    assert_eq!(tr(Lang::CA, "{month} {day}, {year}"), "{day} {month} {year}");
+    assert_eq!(super::tr_ctx(Lang::CA, "month", "Mar"), "març");
+    assert_eq!(super::tr_ctx(Lang::CA, "month", "May"), "maig");
+    assert_eq!(message(Lang::CA, "PhotoCraft updated to 0.5.0"), "PhotoCraft s'ha actualitzat a 0.5.0");
+}
+
 /// Bosnian locale tags resolve to Bosnian, its plural rule picks `one`, `few` and `other` at the
 /// edges (21 is `one`, 12–14 are `other`), and counts, dates and messages read in Bosnian.
 #[test]
@@ -736,6 +753,7 @@ fn picker_lists_english_first_then_names_alphabetically() {
     assert!(keys.windows(2).all(|w| w[0] <= w[1]), "{keys:?}");
     let pos = |code: &str| order.iter().position(|l| l.code() == code).unwrap_or_else(|| panic!("{code} registered"));
     assert!(pos("bs") < pos("cs"), "Bosanski sorts under B");
+    assert!(pos("bs") < pos("ca") && pos("ca") < pos("cs"), "Català sorts after Bosanski and before Čeština");
     assert!(pos("cs") < pos("de"), "Čeština sorts under C, not after Z");
     assert!(pos("fr") < pos("hu"), "Magyar sorts under M, not under its code");
     assert!(pos("pt-BR") < pos("ru"), "Latin names come before Cyrillic");
