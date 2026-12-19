@@ -4104,9 +4104,7 @@ fn automatic_updates_are_disabled_by_default() {
 #[test]
 /// The footer names release origins in ready and rate-limited states.
 fn the_footer_names_the_services_behind_what_is_on_screen() {
-    let footer = |extra: Vec<Event>| {
-        let mut evs = events();
-        evs.extend(extra);
+    let footer_after = |evs: Vec<Event>| {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let mut backend = Some(Fake {
             events: evs,
@@ -4132,10 +4130,10 @@ fn the_footer_names_the_services_behind_what_is_on_screen() {
             None,
         );
         h.run_steps(6);
-        let label =
-            h.get_by_label_contains("Checked ").accesskit_node().label().or_else(|| h.get_by_label_contains("Checked ").accesskit_node().value());
-        label.unwrap_or_default()
+        let node = ["Checked ", "Showing saved results", "Not checked yet"].into_iter().find_map(|text| h.query_by_label_contains(text));
+        node.and_then(|n| n.accesskit_node().label().or_else(|| n.accesskit_node().value())).unwrap_or_default()
     };
+    let footer = |extra: Vec<Event>| footer_after(events().into_iter().chain(extra).collect());
     let (mut ready, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     ready.run_steps(6);
     ready.get_by_label_contains("Checked ");
@@ -4146,6 +4144,16 @@ fn the_footer_names_the_services_behind_what_is_on_screen() {
         limited,
     ];
     assert_eq!(footer(from_github), "Checked 3 min ago · using ArtCraft API and GitHub");
+    // Nothing could be reached: the cards show saved answers, so no service is named, and the time
+    // is that of the last check that did get an answer (the one in `events()`), not the failed attempt.
+    let offline = vec![Event::CheckFinished { at: NOW - 30, source: Source::Cache, rate_limited_until: None }];
+    assert_eq!(footer(offline.clone()), "Checked 3 min ago · showing saved results");
+    // Saved answers, but no record of a check that got one (settings from an older version).
+    let saved = Event::Latest { app: "wordcraft".into(), latest: LatestRelease::Found(release("wordcraft", "0.3.1", NOW)), from: Origin::GitHub };
+    assert_eq!(footer_after([saved].into_iter().chain(offline.clone()).collect()), "Showing saved results");
+    // A first launch offline has nothing saved to show.
+    let failed = Event::Latest { app: "wordcraft".into(), latest: LatestRelease::Failed("offline".into()), from: Origin::GitHub };
+    assert_eq!(footer_after([failed].into_iter().chain(offline).collect()), "Not checked yet");
 }
 
 #[test]

@@ -220,6 +220,8 @@ pub struct Settings {
     pub notified: BTreeMap<String, String>,
     /// Unix seconds of the last finished check.
     pub last_check: Option<i64>,
+    /// Unix seconds of the last check that reached a server (not just saved answers).
+    pub last_fresh_check: Option<i64>,
     /// Hide community apps from the catalog without changing their installation or update settings.
     pub hide_community_apps: bool,
     /// The Extensions page's featured stage is put away (Hide in its heading row).
@@ -468,6 +470,7 @@ impl Default for Settings {
             read_notices: std::collections::BTreeSet::new(),
             notified: BTreeMap::new(),
             last_check: None,
+            last_fresh_check: None,
             hide_community_apps: false,
             hide_featured_extensions: false,
             hidden: std::collections::BTreeSet::new(),

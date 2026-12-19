@@ -63,7 +63,9 @@ pub trait ReleaseSource: Send + Sync {
             Ok(list) => release::choose_version_for(&list, track, query.separate_nightly).map_or(LatestRelease::None, LatestRelease::Found),
             Err(why) => LatestRelease::Failed(why),
         };
-        Answer { latest, source: Source::GitHubApi }
+        // A failed lookup reached nobody: it is not a live answer from GitHub.
+        let source = if matches!(latest, LatestRelease::Failed(_)) { Source::Cache } else { Source::GitHubApi };
+        Answer { latest, source }
     }
     /// The release `track` follows in the version list saved last time, however old, without
     /// asking GitHub. `None` when no list is saved.
@@ -790,6 +792,17 @@ mod tests {
         let ahead = saved(-60);
         assert!(ahead.versions_within(&q(REPO), 0).is_err(), "a pressed check asks GitHub past a list stamped ahead");
         assert!(ahead.versions(&q(REPO)).is_err(), "a list stamped in the future isn't recent");
+    }
+
+    #[test]
+    fn a_failed_pinned_lookup_is_not_a_live_github_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new().unwrap().with_budget(crate::github_budget::GitHubBudget::in_memory(0)).without_token();
+        let source = GitHubSource::new(http, dir.path().join("releases.json"));
+        let pin = artcraft_launcher_core::protocol::VersionTrack::Pinned("v0.5.0".into());
+        let answer = source.chosen(&q(REPO), &pin);
+        assert!(matches!(answer.latest, LatestRelease::Failed(_)), "{answer:?}");
+        assert_eq!(answer.source, Source::Cache);
     }
 
     /// A request GitHubSource itself held back says so, not that GitHub's limit was
