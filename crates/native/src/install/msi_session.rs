@@ -43,6 +43,9 @@ use serde::Serialize;
 #[cfg(windows)]
 use artcraft_launcher_core::catalog::MsiRegistration;
 
+#[cfg(windows)]
+use super::{elevated, msi_removal};
+
 use super::MsiScope;
 
 /// Signals that a package should use the direct Windows Installer route because the verified
@@ -95,6 +98,8 @@ struct Manifest {
 /// A registered product. Paths and installer arguments are resolved on the elevated side.
 #[derive(Serialize, Deserialize)]
 struct Removal {
+    /// Only an opaque run id. The elevated side chooses the log directory.
+    run: String,
     app: String,
     product_code: String,
     /// The desktop's signed catalog when this app is newer than the bundled roster.
@@ -362,7 +367,9 @@ pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> R
     };
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create the installer session folder ({e})"))?;
     let dir = dunce::canonicalize(dir).map_err(|e| format!("couldn't resolve the installer session folder ({e})"))?;
-    let removal = Removal { app: app.id.to_string(), product_code: product_code.to_string(), catalog };
+    let run = elevated::new_run()?;
+    let log = elevated::removal_log(&run)?;
+    let removal = Removal { run, app: app.id.to_string(), product_code: product_code.to_string(), catalog };
     let mut held = Vec::new();
     let (manifest, token) = prepare(Vec::new(), Some(removal), &dir, &mut held)?;
     let results = sibling(&manifest, "results");
@@ -374,7 +381,7 @@ pub(super) fn remove(app: &super::CraftApp, product_code: &str, dir: &Path) -> R
         Prompt::Given => match wait_until_done(&pid, &results, &token, STARTED_WITHIN) {
             SessionEnd::Done(codes) => {
                 let code = codes.iter().find(|(id, _)| id == app.id).map(|(_, code)| *code);
-                super::explain(code)
+                msi_removal::report(code, &log)
             }
             SessionEnd::OverWithoutReport => Err("the removal session ended without reporting a result".into()),
             SessionEnd::Unknown => Err("couldn't verify that Windows Installer finished removing the app".into()),
@@ -561,7 +568,7 @@ pub fn run_elevated(manifest: &Path) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn run_elevated_with_removal(manifest: &Path, uninstall: impl FnOnce(MsiRegistration<'_>, &str) -> i32) -> Result<(), String> {
+fn run_elevated_with_removal(manifest: &Path, uninstall: impl FnOnce(MsiRegistration<'_>, &str, &str) -> i32) -> Result<(), String> {
     let text = std::fs::read_to_string(manifest).map_err(|e| format!("couldn't read the batch manifest ({e})"))?;
     let session: Manifest = serde_json::from_str(&text).map_err(|e| format!("couldn't understand the batch manifest ({e})"))?;
     if session.removal.is_some() && !session.msis.is_empty() {
@@ -596,43 +603,31 @@ fn bundled_app(id: &str) -> Option<&'static super::CraftApp> {
 }
 
 #[cfg(windows)]
-fn remove_one(entry: &Removal, uninstall: impl FnOnce(MsiRegistration<'_>, &str) -> i32) -> i32 {
+fn remove_one(entry: &Removal, uninstall: impl FnOnce(MsiRegistration<'_>, &str, &str) -> i32) -> i32 {
     // UAC can run this helper in a different account. Use the caller's exact signed snapshot,
     // and verify it with the pinned key before admitting any app outside the bundled roster.
     let Some(signed) = &entry.catalog else {
-        return bundled_app(&entry.app).map_or(1605, |app| uninstall(app.msi_registration(), &entry.product_code));
+        return bundled_app(&entry.app).map_or(msi_removal::REFUSED, |app| uninstall(app.msi_registration(), &entry.product_code, &entry.run));
     };
     let catalog = match signed.verify() {
         Ok(catalog) => catalog,
         Err(why) => {
             log::warn!("couldn't verify the signed catalog for MSI removal: {why}");
-            return 1605;
+            return msi_removal::REFUSED;
         }
     };
     let Some(registration) = catalog.msi_registration(&entry.app) else {
-        return 1605;
+        return msi_removal::REFUSED;
     };
-    uninstall(registration, &entry.product_code)
+    uninstall(registration, &entry.product_code, &entry.run)
 }
 
 #[cfg(windows)]
-fn remove_registered(registration: MsiRegistration<'_>, product_code: &str) -> i32 {
+fn remove_registered(registration: MsiRegistration<'_>, product_code: &str, run: &str) -> i32 {
     if !registered_machine_product(registration, product_code) {
-        return 1605;
+        return msi_removal::REFUSED;
     }
-    let installer = match super::windows::msiexec() {
-        Ok(installer) => installer,
-        Err(error) => {
-            log::warn!("{}: {error}", registration.name);
-            return -1;
-        }
-    };
-    crate::process::command(installer)
-        .args(["/x", product_code, "/qn", "/norestart", "MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"])
-        .status()
-        .ok()
-        .and_then(|status| status.code())
-        .unwrap_or(-1)
+    msi_removal::all_users(product_code, run)
 }
 
 /// One package of the session, held while its installer runs.
@@ -888,12 +883,12 @@ mod tests {
             let request = Manifest {
                 token: "test".into(),
                 msis: Vec::new(),
-                removal: Some(Removal { app: "lightcraft".into(), product_code: code.into(), catalog: None }),
+                removal: Some(Removal { run: elevated::new_run().unwrap(), app: "lightcraft".into(), product_code: code.into(), catalog: None }),
             };
             write_new(&manifest, &serde_json::to_string(&request).unwrap()).unwrap();
             run_elevated(&manifest).unwrap();
             let results = std::fs::read_to_string(sibling(&manifest, "results")).unwrap();
-            assert_eq!(parse_results(&results, "test"), vec![("lightcraft".into(), 1605)]);
+            assert_eq!(parse_results(&results, "test"), vec![("lightcraft".into(), msi_removal::REFUSED)]);
             assert!(!sibling(&manifest, "pid").exists());
         }
 
@@ -917,13 +912,15 @@ mod tests {
                 ("missing", "examplecraft", serde_json::Value::Null, false),
             ] {
                 let manifest = dir.path().join(format!("{file}.json"));
+                let run = elevated::new_run().unwrap();
                 let request = serde_json::json!({
                     "token": "test",
                     "msis": [],
-                    "removal": { "app": id, "product_code": product_code, "catalog": signed },
+                    "removal": { "run": run, "app": id, "product_code": product_code, "catalog": signed },
                 });
                 write_new(&manifest, &request.to_string()).unwrap();
-                run_elevated_with_removal(&manifest, |registration, code| {
+                run_elevated_with_removal(&manifest, |registration, code, log_run| {
+                    assert_eq!(log_run, run);
                     assert!(allowed);
                     assert_eq!(registration.name, app.name);
                     assert_eq!(code, product_code);
@@ -931,7 +928,7 @@ mod tests {
                 })
                 .unwrap();
                 let results = std::fs::read_to_string(sibling(&manifest, "results")).unwrap();
-                assert_eq!(parse_results(&results, "test"), vec![(id.into(), if allowed { 0 } else { 1605 })]);
+                assert_eq!(parse_results(&results, "test"), vec![(id.into(), if allowed { 0 } else { msi_removal::REFUSED })]);
             }
         }
 

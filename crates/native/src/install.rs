@@ -2710,6 +2710,8 @@ mod msi_automation;
 /// File checks and arguments for batch installations.
 #[cfg(any(windows, test))]
 mod msi_batch;
+#[cfg(windows)]
+mod msi_removal;
 /// One permission prompt for a batch of per-machine packages: the launcher's own exe, elevated
 /// once, running Windows Installer on each checked package.
 #[cfg(any(windows, test))]
@@ -2762,7 +2764,7 @@ pub mod windows {
 
     use super::{
         CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, msi_automation, msi_batch, msi_command,
-        msi_downgrade, msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, msi_session, process, turn, with_msi_log,
+        msi_downgrade, msi_folder_argument, msi_log, msi_move, msi_path, msi_removal, msi_scope_arguments, msi_session, process, turn, with_msi_log,
     };
     use crate::detect::windows::MsiInstall;
 
@@ -3142,28 +3144,22 @@ pub mod windows {
     }
 
     fn remove_product(app: &CraftApp, code: &str, background_session_dir: Option<&Path>) -> Result<Option<MsiScope>, String> {
-        let (ui, scope) = if let Some(dir) = background_session_dir {
+        if let Some(dir) = background_session_dir {
             // The Windows Installer registration is authoritative, even when the uninstall-list hive disagrees.
             let scope = crate::msi_context::removal_scope(code, crate::msi_context::probe)?;
             if scope == MsiScope::PerMachine {
-                return msi_session::remove(app, code, dir).map(|()| Some(scope));
+                msi_session::remove(app, code, dir)?;
+            } else {
+                msi_removal::per_user(code, dir)?;
             }
-            (msi_batch::Ui::Background, Some(scope))
-        } else {
-            (msi_batch::Ui::Progress, None)
-        };
-        log::info!("{}: removing MSI {code} with {}", app.name, ui.argument());
-        let program = msiexec()?;
-        let mut command = match ui {
-            msi_batch::Ui::Background => process::command(program),
-            msi_batch::Ui::Progress => std::process::Command::new(program),
-        };
-        command.args(["/x", code, ui.argument(), "/norestart"]);
-        if matches!(ui, msi_batch::Ui::Background) {
-            command.args(["MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"]);
+            return Ok(Some(scope));
         }
+        let ui = msi_batch::Ui::Progress.argument();
+        log::info!("{}: removing MSI {code} with {ui}", app.name);
+        let mut command = std::process::Command::new(msiexec()?);
+        command.args(["/x", code, ui, "/norestart"]);
         explain(command.status().map_err(|e| format!("couldn't start the Windows Installer ({e})"))?.code())?;
-        Ok(scope)
+        Ok(None)
     }
 
     #[cfg(test)]
