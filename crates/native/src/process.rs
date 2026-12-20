@@ -73,9 +73,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, St
 #[derive(Debug)]
 pub(crate) struct RunOutput {
     pub success: bool,
-    /// Read only by the macOS Gatekeeper verifier; other targets keep the field for the shared
-    /// command runner and its tests.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// The exit code, or `None` when a signal ended the helper.
     pub code: Option<i32>,
     pub status: String,
     pub stdout: String,
@@ -1092,12 +1090,7 @@ mod desktop_shortcut_tests {
 /// On macOS and Linux the app's command-line tool doesn't count (see [`runs_from`]).
 pub fn is_running(path: &Path) -> bool {
     if cfg!(windows) {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
-        let filter = format!("IMAGENAME eq {name}");
-        let Ok(tasklist) = windows_system_program(r"System32\tasklist.exe") else { return false };
-        let mut cmd = command(tasklist);
-        cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
-        run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        is_running_checked(path).unwrap_or(false)
     } else {
         let Some(p) = path.to_str() else { return false };
         // `ps` escapes the bytes its locale can't decode; a UTF-8 locale keeps a non-ASCII path as it is.
@@ -1144,6 +1137,66 @@ fn runs_from(command: &str, path: &str) -> bool {
     }
 }
 
+/// Before removing files, count even a CLI or extension using the old copy.
+/// Returns `None` when the system gave no answer: the list of processes could not
+/// be asked for, or did not come in time. A caller about to remove a program's files must not
+/// read that as "not running".
+pub fn is_running_checked(path: &Path) -> Option<bool> {
+    if cfg!(windows) {
+        let name = path.file_name().and_then(OsStr::to_str)?;
+        let filter = format!("IMAGENAME eq {name}");
+        let tasklist = windows_system_program(r"System32\tasklist.exe").ok()?;
+        let mut cmd = command(tasklist);
+        cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
+        let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
+        Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+    } else {
+        let pattern = pgrep_pattern(path.to_str()?);
+        // pgrep exits 0 when something matches. It never matches itself, and the pattern
+        // doesn't match the command line that carries it (flatpak-spawn's).
+        if in_sandbox() {
+            // A failed host query and zero matches both exit 1. Only pgrep prints a count.
+            let host = run_with_output("flatpak-spawn", &["--host", "pgrep", "-c", "-f", "--", &pattern], Duration::from_secs(5)).ok()?;
+            pgrep_count(&host.stdout)
+        } else {
+            pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
+        }
+    }
+}
+
+/// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
+/// or none (a signal ended it), is no answer: the pattern was refused or the list was not read.
+fn pgrep_answer(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// What `pgrep -c` wrote: the number of processes that matched, `0` when none did. Anything
+/// else, or nothing, is no answer: `pgrep` did not run, or it does not know `-c`.
+fn pgrep_count(stdout: &str) -> Option<bool> {
+    stdout.trim().parse::<u64>().ok().map(|matched| matched > 0)
+}
+
+#[cfg(test)]
+mod pgrep_tests {
+    use super::*;
+
+    /// A host that was not reached and "none found" both end with exit code 1. Only the count
+    /// tells them apart, so a caller about to remove a program's files is not told "not running"
+    /// by a query that never ran.
+    #[test]
+    fn a_count_that_was_not_written_is_no_answer() {
+        assert_eq!(pgrep_answer(Some(1)), Some(false), "the exit code alone cannot tell");
+        assert_eq!(pgrep_count(""), None, "the host was not reached");
+        assert_eq!(pgrep_count("pgrep: invalid option -- 'c'\n"), None);
+        assert_eq!(pgrep_count("0\n"), Some(false));
+        assert_eq!(pgrep_count("2\n"), Some(true));
+    }
+}
+
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     let root = std::env::var_os("SystemRoot")
         .filter(|root| !root.is_empty())
@@ -1153,6 +1206,26 @@ fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
         return Err("Windows provided a non-absolute system folder".into());
     }
     Ok(root.join(relative))
+}
+
+/// Quote the path's metacharacters for pgrep's extended regular expression. One character
+/// goes in a bracket class, so the pattern never matches its own text: in the Flatpak sandbox
+/// the host's pgrep also sees `flatpak-spawn`, whose command line carries the pattern.
+fn pgrep_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len() + 2);
+    let mut bracketed = false;
+    for c in path.chars() {
+        if !bracketed && !matches!(c, '^' | '[' | ']' | '\\') {
+            pattern.extend(['[', c, ']']);
+            bracketed = true;
+            continue;
+        }
+        if matches!(c, '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern
 }
 
 #[cfg(test)]
@@ -1259,6 +1332,7 @@ mod tests {
             let _server = RunningProbe::start(&cli, &["mcp"]);
             let _wrapper = RunningProbe::start(&format!("{root}/wrapper"), &["--", &cli, "mcp"]);
             assert!(!is_running(Path::new(&app)), "only the CLI and a wrapper naming it run");
+            assert_eq!(is_running_checked(Path::new(&app)), Some(true), "keep the old files during a move");
         }
         let _app = RunningProbe::start(&format!("{app}/Contents/MacOS/SolidCraft"), &[]);
         assert!(is_running(Path::new(&app)), "the app itself runs");
@@ -1316,6 +1390,18 @@ mod tests {
         assert!(!runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app), "a CLI swapped out with its bundle is still the CLI");
         assert!(!cli_runs, "the CLI under a folder with a space");
         assert!(app_runs, "the app itself runs");
+    }
+
+    /// In the Flatpak sandbox the pattern sits on `flatpak-spawn`'s own command line while
+    /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
+    #[test]
+    fn a_process_carrying_the_pattern_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
+        for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
+            let path = format!("{root}/{path}");
+            let _spawner = RunningProbe::start("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pgrep_pattern(&path)]);
+            assert_eq!(is_running_checked(Path::new(&path)), Some(false), "{path}");
+        }
     }
 
     /// In the Flatpak sandbox the listing comes from the host, where `flatpak-spawn` (and any other
