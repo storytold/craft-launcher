@@ -215,6 +215,7 @@ figcraft	Interface design and prototyping	ინტერფეისის დ�
 solidcraft	Parametric 3D CAD	პარამეტრული 3D დაპროექტება
 mailcraft	Mail, calendar and contacts	ფოსტა, კალენდარი და კონტაქტები
 notecraft	Notes, notebooks and canvas pages	შენიშვნები, ბლოკნოტები და ტილოს გვერდები
+openecraft	Electrical schematics and panel layout	ელექტრული სქემები და კარადის განლაგება
 
 # Contextual: month abbreviations for date rendering
 month	Jan	იან
