@@ -382,9 +382,8 @@ impl LauncherUi {
             if id == LAUNCHER_ID {
                 self.settings.launcher_version = track;
             } else {
-                if track != choice {
-                    self.forget_checked_release(id);
-                }
+                // Keep the checked release here: the dialog's Install acts on it. It is
+                // dropped when the choice is reverted or unlocked instead.
                 if track == VersionTrack::Stable {
                     self.settings.versions.remove(id);
                 } else {
