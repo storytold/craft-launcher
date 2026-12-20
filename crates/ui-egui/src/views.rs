@@ -1142,7 +1142,8 @@ impl LauncherUi {
         let wide = ui.ctx().content_rect().width() >= 1200.0;
         // The Nightly page has no column headers, so it only ever takes one of this picker's orders.
         let current = if self.nightly.active { crate::nightly_sort::choice(&self.settings) } else { effective_sort(&self.settings) };
-        let order = grid_sort_label(current);
+        let grouped = !self.nightly.active && self.settings.group_not_installed;
+        let order = grid_sort_label(current, grouped);
         let choices = GRID_SORTS.iter();
         ui.scope(|ui| {
             if wide {
@@ -1151,7 +1152,7 @@ impl LauncherUi {
                 crate::theme::text_on_controls(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
-            let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice)).collect();
+            let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice, grouped)).collect();
             let width = crate::bar::dropdown_width(ui, labels.iter().map(String::as_str));
             let response = egui::ComboBox::from_id_salt("sort")
                 .selected_text(RichText::new(order.as_str()).size(13.0))
@@ -1161,7 +1162,7 @@ impl LauncherUi {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     for &choice in choices {
-                        if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
+                        if ui.selectable_label(current == choice, grid_sort_label(choice, grouped)).clicked() {
                             self.settings.sort = choice.0;
                             self.settings.sort_descending = choice.1;
                         }
@@ -2634,7 +2635,7 @@ pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
     }
 }
 
-fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
+fn grid_sort_label((key, descending): (SortKey, bool), grouped: bool) -> String {
     // Reuse the already translated sort keys and directions for the less common table orders.
     // In particular, a reversed release-date column must not claim to show recently updated apps.
     let directed = |label: &str| format!("{label} ({})", if descending { tl!("Descending") } else { tl!("Ascending") });
@@ -2646,8 +2647,8 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
         (SortKey::Status, _) => directed(tl!("Status")),
         (SortKey::Installed, _) => directed(tl!("Installed version")),
         (SortKey::Latest, _) => directed(tl!("Latest version")),
-        (SortKey::Installation, true) => tl!("Not installed first").to_owned(),
-        (SortKey::Installation, false) => tl!("Installed first").to_owned(),
+        (SortKey::Installation, true) => if grouped { tl!("Not installed") } else { tl!("Not installed first") }.to_owned(),
+        (SortKey::Installation, false) => if grouped { tl!("Installed") } else { tl!("Installed first") }.to_owned(),
         (SortKey::Custom, _) => tl!("Custom").to_owned(),
         (_, true) => tl!("Name (Z–A)").to_owned(),
         _ => tl!("Name (A–Z)").to_owned(),

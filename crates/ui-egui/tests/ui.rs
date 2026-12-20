@@ -6407,11 +6407,20 @@ fn grouping_puts_the_apps_not_installed_last_under_their_own_heading() {
         assert_eq!(installed.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{view:?}: installed, then not installed: {ids:?}");
         assert!(installed[0], "{view:?}: the installed apps come before the rest: {ids:?}");
         assert!(h.query_by_label("Not installed").is_some(), "{view:?}: the apps not installed have a heading");
+        if view == ViewMode::Grid {
+            assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Not installed, Sort").value().as_deref(), Some("Not installed"));
+        }
         h.state_mut().as_mut().unwrap().settings.group_not_installed = false;
         h.run_steps(4);
         let ui = h.state().as_ref().unwrap();
         assert!(!ui.is_installed_for_test(ui.visible_ids_for_test()[1]), "{view:?}: off, the sort puts them first again");
         assert!(h.query_by_label("Not installed").is_none(), "{view:?}: off, no heading");
+        if view == ViewMode::Grid {
+            assert_eq!(
+                h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Not installed first, Sort").value().as_deref(),
+                Some("Not installed first")
+            );
+        }
     }
 }
 
