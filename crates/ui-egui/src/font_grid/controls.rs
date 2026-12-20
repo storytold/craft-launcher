@@ -56,6 +56,13 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
     );
 }
 
+fn choice_name(name: &str, alternate: Option<&str>) -> String {
+    match alternate {
+        Some(other) if !other.is_empty() && other != name => format!("{name} · {other}"),
+        _ => name.to_owned(),
+    }
+}
+
 impl FontGrid {
     fn filter_choices(&mut self, ui: &mut Ui) {
         let scripts: BTreeSet<_> = self
@@ -65,10 +72,12 @@ impl FontGrid {
             .map(|script| (script.id.clone(), script.name.clone()))
             .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.clone(), family.script.clone())))
             .collect();
-        filter_panel::choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
+        let scripts = scripts.into_iter().map(|(key, name)| (key, choice_name(&name, Some(crate::i18n::t(&name)))));
+        filter_panel::searchable_choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
         ui.add_space(10.0);
-        let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone()));
-        filter_panel::choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
+        let languages =
+            self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), choice_name(&lang.name, lang.autonym.as_deref())));
+        filter_panel::searchable_choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
         ui.add_space(10.0);
         let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
         filter_panel::choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));

@@ -1268,14 +1268,18 @@ fn filter_dropdown_key() -> egui::Id {
     egui::Id::unique("filter-popover-dropdown")
 }
 
+pub(crate) fn track_filter_dropdown(ui: &Ui) {
+    let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
+    ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
+}
+
 /// A dropdown inside a [`filter_popover`]: while its list is open, clicks in the list do not close
 /// the popover. Escape closes only the list. Closing the list with Escape, or picking an entry with
 /// the keyboard or an accessibility action, gives the keyboard focus back to the dropdown.
 pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl FnOnce(&mut Ui) -> Response) -> egui::InnerResponse<Option<Response>> {
     let mut picked_without_pointer = false;
     let shown = combo.show_ui(ui, |ui| {
-        let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
-        ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
+        track_filter_dropdown(ui);
         let response = add_contents(ui);
         if response.clicked() {
             picked_without_pointer = !response.clicked_by(egui::PointerButton::Primary);
