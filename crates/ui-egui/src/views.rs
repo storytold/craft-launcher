@@ -2620,7 +2620,7 @@ pub(crate) fn effective_sort(s: &crate::settings::Settings) -> (SortKey, bool) {
 const SORT_W: f32 = 120.0;
 
 /// Which of [`GRID_SORTS`] the settings come to. A sort never chosen (the old suite order) reads as
-/// Installed, so a first run still opens with the apps on this computer at the top; a table
+/// Installed first, so a first run still opens with the apps on this computer at the top; a table
 /// column reads as Name, A to Z.
 pub(crate) fn grid_sort_now(s: &crate::settings::Settings) -> (SortKey, bool) {
     match s.sort {
@@ -2646,8 +2646,8 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
         (SortKey::Status, _) => directed(tl!("Status")),
         (SortKey::Installed, _) => directed(tl!("Installed version")),
         (SortKey::Latest, _) => directed(tl!("Latest version")),
-        (SortKey::Installation, true) => tl!("Not installed").to_owned(),
-        (SortKey::Installation, false) => tl!("Installed").to_owned(),
+        (SortKey::Installation, true) => tl!("Not installed first").to_owned(),
+        (SortKey::Installation, false) => tl!("Installed first").to_owned(),
         (SortKey::Custom, _) => tl!("Custom").to_owned(),
         (_, true) => tl!("Name (Z–A)").to_owned(),
         _ => tl!("Name (A–Z)").to_owned(),
