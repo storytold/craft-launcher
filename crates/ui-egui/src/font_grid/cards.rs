@@ -82,19 +82,19 @@ impl FontGrid {
                     // The fixed parts hang from the card's bottom edge; the specimen has the rest.
                     let rule = rect.bottom() - FOOT;
                     let preview = Rect::from_min_max(rect.min + vec2(18.0, 0.0), pos2(rect.right() - 54.0, rule));
-                    let text_preview = if loading { Rect::from_min_max(preview.min + vec2(28.0, 0.0), preview.max) } else { preview };
-                    cell(&mut card, text_preview, Layout::left_to_right(Align::Center), "specimen", |ui| {
+                    cell(&mut card, preview, Layout::left_to_right(Align::Center), "specimen", |ui| {
                         let mut specimen =
                             egui::text::LayoutJob::simple_singleline(sample.to_owned(), egui::FontId::new(f32::from(settings.size), family), t.ink);
-                        specimen.wrap = egui::text::TextWrapping::truncate_at_width(text_preview.width());
+                        specimen.wrap = egui::text::TextWrapping::truncate_at_width(preview.width());
                         ui.add(egui::Label::new(specimen)).on_hover_text(sample);
                     });
-                    if loading {
-                        let mark = Rect::from_min_size(pos2(preview.left(), preview.center().y - 12.0), vec2(24.0, 24.0));
-                        preview_loading(&mut card, mark, &t, &item.family);
-                    }
                     let star = Rect::from_min_size(rect.right_top() + vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
                     Self::favourite(&mut card, star, &item, settings, &t);
+                    if loading {
+                        // Below the star, outside the specimen bounds, so the text keeps its layout.
+                        let mark = Rect::from_min_size(pos2(star.center().x - 12.0, star.bottom() + 6.0), vec2(24.0, 24.0));
+                        preview_loading(&mut card, mark, &t, &item.family);
+                    }
                     let inner = rect.shrink(20.0);
                     crate::boxes::rule_at(&card, inner.x_range(), rule + 1.0);
                     let metadata = Rect::from_min_max(pos2(rect.left() + 18.0, rule + 12.0), rect.right_bottom() - vec2(116.0, 10.0));

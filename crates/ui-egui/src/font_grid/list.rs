@@ -91,8 +91,8 @@ pub(super) fn cell<R>(ui: &mut Ui, rect: Rect, layout: Layout, salt: impl std::h
 }
 
 /// A small spinner marking a preview of `family` that is still loading, with an accessible name
-/// that includes the family and hover text. It takes no layout space; the caller places it in
-/// reserved room.
+/// that includes the family and hover text. It takes no layout space; the caller places it
+/// outside the specimen bounds.
 pub(super) fn preview_loading(ui: &mut Ui, rect: Rect, t: &Tokens, family: &str) {
     let response = ui.interact(rect, ui.scope_id().with("preview-loading"), egui::Sense::hover());
     egui::Spinner::new().size(14.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), egui::Vec2::splat(14.0)));
@@ -226,16 +226,15 @@ impl FontGrid {
         if cols.preview.span() > 0.0 {
             let (family, loading) = self.typeface(ui, catalog, item);
             let rect = Rect::from_x_y_ranges(cols.preview, area.y_range());
-            let text_left = if loading { rect.left() + 28.0 } else { rect.left() };
-            let text_rect = Rect::from_min_max(pos2(text_left, rect.top()), rect.max);
-            cell(ui, text_rect, Layout::left_to_right(Align::Center), "preview", |ui| {
+            cell(ui, rect, Layout::left_to_right(Align::Center), "preview", |ui| {
                 let mut specimen =
                     egui::text::LayoutJob::simple_singleline(sample.to_owned(), egui::FontId::new(f32::from(settings.size), family), t.ink);
-                specimen.wrap = egui::text::TextWrapping::truncate_at_width(text_rect.width());
+                specimen.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
                 ui.add(egui::Label::new(specimen)).on_hover_text(sample);
             });
             if loading {
-                let mark = Rect::from_min_size(pos2(rect.left(), rect.center().y - 12.0), vec2(24.0, 24.0));
+                // Centred in the gap after the preview column, outside the specimen bounds.
+                let mark = Rect::from_min_size(pos2(rect.right() + (PREVIEW_GAP - 24.0) / 2.0, rect.center().y - 12.0), vec2(24.0, 24.0));
                 preview_loading(ui, mark, t, &item.family);
             }
         }

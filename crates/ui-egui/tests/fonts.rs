@@ -299,6 +299,8 @@ fn a_loading_preview_shows_a_spinner_until_it_fails() {
     );
     let names: std::collections::BTreeSet<_> = marks.iter().filter_map(|node| node.accesskit_node().label()).collect();
     assert_eq!(names.len(), marks.len(), "loading marks share an accessible name: {names:?}");
+    let specimens: Vec<_> = h.query_all_by_label("Make every pixel yours").map(|node| node.rect()).collect();
+    assert!(!specimens.is_empty(), "the cards draw no specimen text");
     respond.send(()).expect("the preview server is waiting");
     for _ in 0..400 {
         h.run_steps(2);
@@ -309,6 +311,14 @@ fn a_loading_preview_shows_a_spinner_until_it_fails() {
     }
     server.join().expect("preview server thread");
     assert!(h.query_all_by_label_contains("Loading…").next().is_none(), "a failed preview kept its loading mark");
+    let after: Vec<_> = h.query_all_by_label("Make every pixel yours").map(|node| node.rect()).collect();
+    assert_eq!(after.len(), specimens.len(), "the specimen labels changed while loading");
+    for (before, after) in specimens.iter().zip(&after) {
+        assert!(
+            (before.min - after.min).length() <= 0.5 && (before.max - after.max).length() <= 0.5,
+            "the loading mark moved or resized the specimen: {before:?} -> {after:?}"
+        );
+    }
 }
 
 #[test]
