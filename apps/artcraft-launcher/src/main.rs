@@ -19,6 +19,7 @@ mod spaces;
 mod storage_info;
 #[cfg(target_os = "linux")]
 mod system_theme;
+mod theme_files;
 mod tray;
 
 use std::path::{Path, PathBuf};
@@ -831,9 +832,16 @@ struct DesktopHost {
     ai_connections: Option<(std::time::Instant, artcraft_launcher_core::ai_connections::AiConnections)>,
 }
 
+/// The title bar the header draws for the window `native_options` builds. That window keeps the
+/// system's traffic lights on macOS and has no decorations elsewhere, so every host that draws in
+/// it (the launcher and the mock preview) must answer the same, or macOS shows two sets of controls.
+fn title_bar() -> TitleBar {
+    if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
+}
+
 impl Host for DesktopHost {
     fn title_bar(&self) -> TitleBar {
-        if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
+        title_bar()
     }
 
     /// The window gets a unified toolbar, as a Finder window has, so AppKit centres the traffic lights in a taller
@@ -939,7 +947,19 @@ impl Host for DesktopHost {
         runtime_info::export_settings(&settings)
     }
 
-    fn storage(&mut self, apps: &[(String, String)], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
+    fn theme_files_supported(&self) -> bool {
+        true
+    }
+
+    fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+        theme_files::open()
+    }
+
+    fn save_theme_file(&mut self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+        theme_files::save(name, bytes)
+    }
+
+    fn storage(&mut self, apps: &[artcraft_launcher_ui_egui::StorageApp], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
         self.storage.snapshot(apps, apps_folder)
     }
 
@@ -1030,6 +1050,15 @@ impl Launcher {
             self.restore_saved_settings(settings);
         }
         self.waker = Some(waker.clone());
+        let suite_wake = waker.clone();
+        let before = self.ui.settings.clone();
+        self.ui.open_suite(move || suite_wake.wake());
+        // Opening the suite folder settles a Use in all apps choice the last run left unanswered.
+        // That is saved now: a start in the tray takes the settings as they are for what is
+        // saved, and would quit without ever writing it.
+        if self.ui.settings != before {
+            self.save_settings();
+        }
         let (wake, on_quit) = (waker.clone(), waker.clone());
         match tray::Tray::new(move || wake.wake(), move || on_quit.quit_from_tray()) {
             Ok(t) => self.tray = Some(t),
@@ -1371,6 +1400,9 @@ impl eframe::App for Shell<'_> {
         frame_log::frame(ui.ctx(), frame);
         artcraft_launcher_ui_egui::framework::before_ui(ui.ctx(), frame);
         artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
+        if let Some(wait) = self.launcher.ui.warm_up_fonts(ui.input(|i| i.time)) {
+            ui.ctx().request_repaint_after(wait);
+        }
         frame_log::drew(self.launcher.ui.drawn());
         ui.ctx().output_mut(|o| {
             o.commands.retain(|cmd| {

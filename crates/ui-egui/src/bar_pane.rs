@@ -11,7 +11,7 @@ use crate::theme::{self, ThemeChoice};
 pub(crate) struct BarPane {
     pane: Pane,
     fonts: Option<Option<Lang>>,
-    theme: Option<ThemeChoice>,
+    theme: Option<(ThemeChoice, u64)>,
 }
 
 impl BarPane {
@@ -21,7 +21,15 @@ impl BarPane {
         Self { pane, fonts: None, theme: None }
     }
 
-    /// Draws `bar` with the window's fonts and theme (`look`) at `zoom`, over `rect` (window points), named `label` for
+    pub(crate) fn apply_theme(&mut self, choice: ThemeChoice, suite: &crate::theme_suite::SuiteTheme) {
+        let look = (choice, suite.revision());
+        if self.theme != Some(look) {
+            theme::apply_look(self.pane.context(), choice, suite.look());
+            self.theme = Some(look);
+        }
+    }
+
+    /// Draws `bar` with the window's fonts at `zoom`, over `rect` (window points), named `label` for
     /// screen readers, in a pane that lies from `rect`'s left edge and the top of `window` to its bottom right
     /// corner, so the bar's popups can open over the page. `bar` gets a `Ui` laid out over the bar's rect, in pane
     /// points.
@@ -31,7 +39,7 @@ impl BarPane {
         label: &str,
         zoom: f32,
         rect: egui::Rect,
-        (choice, cjk): (ThemeChoice, Option<Lang>),
+        cjk: Option<Lang>,
         mut bar: impl FnMut(&mut egui::Ui, egui::Rect),
     ) {
         self.pane.set_label(label);
@@ -40,10 +48,6 @@ impl BarPane {
             // The platform's size: the launcher's text size does not reach the bars.
             crate::ui_fonts::install(ctx, 1.0, cjk);
             self.fonts = Some(cjk);
-        }
-        if self.theme != Some(choice) {
-            theme::apply(ctx, choice);
-            self.theme = Some(choice);
         }
         let origin = egui::pos2(rect.left(), window.viewport_rect().top());
         // Window points → pane points.

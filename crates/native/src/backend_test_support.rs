@@ -97,7 +97,8 @@ pub fn developer_builds_backend(
         if !state.begin_at(keys, &std::collections::BTreeSet::new(), &none, scenario.checked_at, true, true).contains(&key) {
             return Err("Fixture could not begin catalog check.".into());
         }
-        state.catalog_started();
+        let generation = state.generation;
+        state.catalog_started(generation);
         state.attempt(&key, scenario.checked_at);
         state.generation
     };

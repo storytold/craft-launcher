@@ -12,7 +12,7 @@ fn a_rail_shows_one_row_and_its_view_all_filters_by_kind() {
     // More plugins than one row of a rail holds at any width.
     items.extend((1..=8).map(|n| of(&format!("Plugin {n}"), "plugin")));
     let mut extensions = Extensions::default();
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(10) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(10), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         // Tall enough for both rails: a rail under the fold takes no press.

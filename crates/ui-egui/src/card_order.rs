@@ -3,6 +3,8 @@
 //! The Apps and Nightly pages share all of it (Jeremy, 05/12: the two pages share behaviour), and
 //! one saved order, `Settings::card_order`. Pinning is separate: on the Apps page a pinned card
 //! moves among the pinned cards (`Settings::pinned`), and every other card moves in this order.
+//! With "Group apps not installed" on, a card on the Apps page trades places only with cards of
+//! its own section (installed or not), since it is drawn in that section whatever the order says.
 //!
 //! Invariants:
 //! - A move never drops an id from the order: ids not on screen keep their places.
@@ -179,6 +181,25 @@ impl LauncherUi {
         !self.nightly.active && self.settings.is_pinned(id)
     }
 
+    /// Whether `a` and `b` are in one section of the page, so they may trade places, as
+    /// `catalog_sections` draws them: both pinned (installed or not), or neither and, with "Group
+    /// apps not installed" on (Apps page), both installed or neither.
+    fn same_section(&self, a: &str, b: &str) -> bool {
+        let grouped = !self.nightly.active && self.settings.group_not_installed;
+        match (self.moves_as_pinned(a), self.moves_as_pinned(b)) {
+            (true, true) => true,
+            (false, false) => !grouped || self.is_installed(a) == self.is_installed(b),
+            _ => false,
+        }
+    }
+
+    /// Whether the lock beside Sort holds the order still. The lock is drawn with the cards only
+    /// (`views::sort_picker`), so it does not hold a table's pinned rows, which a user in Table
+    /// view could not otherwise unlock (#1969).
+    pub(crate) fn order_held(&self) -> bool {
+        self.settings.order_locked() && self.settings.view == crate::settings::ViewMode::Grid
+    }
+
     /// The card being dragged, pinned or not.
     fn dragged_card(&self) -> Option<&str> {
         self.order_dragging.as_ref().map(|drag| drag.id).or(self.pin_dragging.as_ref().map(|(id, _)| id.as_str()))
@@ -237,7 +258,7 @@ impl LauncherUi {
 
     /// The card `delta` places from `id` on screen, among the cards `id` may trade places with.
     fn order_neighbour(&self, id: &str, delta: isize) -> Option<&'static str> {
-        let peers: Vec<&'static str> = self.cards_on_screen.iter().copied().filter(|c| !self.moves_as_pinned(c)).collect();
+        let peers: Vec<&'static str> = self.cards_on_screen.iter().copied().filter(|c| self.same_section(c, id)).collect();
         let at = peers.iter().position(|c| *c == id)?;
         peers.get(at.checked_add_signed(delta)?).copied()
     }
@@ -245,7 +266,7 @@ impl LauncherUi {
     /// Moves `id` one place earlier (`delta = -1`) or later (`delta = 1`): what the arrow keys on
     /// its mark and the Move rows of its menu do.
     pub(crate) fn step_card(&mut self, id: &str, delta: isize) {
-        if self.settings.order_locked() {
+        if self.order_held() {
             return;
         }
         // The cards slide to their new places: `card_place` reads this as "moved just now".
@@ -264,7 +285,7 @@ impl LauncherUi {
 
     /// The Move up and Move down rows for a card that is not pinned. Returns whether it drew any.
     pub(crate) fn menu_order(&mut self, ui: &mut Ui, id: &str) -> bool {
-        if self.settings.order_locked() || self.moves_as_pinned(id) {
+        if self.order_held() || self.moves_as_pinned(id) {
             return false;
         }
         let mut drew = false;
@@ -283,7 +304,7 @@ impl LauncherUi {
     /// The drag mark: a short rule in `zone`. Dragging it moves the card; with keyboard focus the
     /// arrow keys move it one place. `name` is the app's name, for the mark's accessible name.
     pub(crate) fn order_mark(&mut self, ui: &Ui, zone: Rect, id: &'static str, name: &str) {
-        if self.settings.order_locked() {
+        if self.order_held() {
             return;
         }
         let t = Tokens::get(ui.ctx());
@@ -353,7 +374,7 @@ impl LauncherUi {
     /// card scrolled out of sight takes no drop.
     pub(crate) fn order_drop_target(&mut self, ui: &Ui, id: &str, rect: Rect, viewport: Rect) {
         let Some(from) = self.order_dragging.as_ref().map(|drag| drag.id) else { return };
-        if from == id || self.moves_as_pinned(id) {
+        if from == id || !self.same_section(from, id) {
             return;
         }
         let Some(pos) = self.ghost_centre(ui, rect) else { return };

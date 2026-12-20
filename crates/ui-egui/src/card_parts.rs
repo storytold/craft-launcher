@@ -114,6 +114,24 @@ pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     ui.add(egui::Label::new(job).selectable(false));
 }
 
+/// An app card's description in `rows` lines ([`CardGeometry::blurb_rows`]): the tagline as a
+/// subheading, then, on a card with room for more, the first paragraph about the app from its
+/// details page. Two texts and no more: the details page's headline stays on that page, because
+/// three stacked texts read as a jumble (Jeremy, 18/12/2026). An app without a details page gives
+/// its tagline all the lines.
+pub(crate) fn description(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, color: Color32, rows: usize) {
+    let lang = crate::i18n::current();
+    let tagline = crate::i18n::tr_ctx(lang, app.id, app.tagline);
+    let Some(details) = artcraft_launcher_core::details::AppDetails::by_id(app.id).filter(|_| rows > 1) else {
+        blurb(ui, tagline, color, rows);
+        return;
+    };
+    blurb(ui, tagline, color, 1);
+    if let Some(about) = details.paragraphs().next() {
+        blurb(ui, crate::i18n::tr_ctx(lang, details.id, about), color, rows - 1);
+    }
+}
+
 #[cfg(test)]
 mod count_tests {
     use super::compact_count;
@@ -175,10 +193,12 @@ fn edge(t: &crate::theme::Tokens, hover: f32, focused: bool) -> egui::Stroke {
     if focused { egui::Stroke::new(2.0, t.accent_ink) } else { egui::Stroke::new(1.0, t.hairline().color.lerp_to_gamma(t.card_hover_border, hover)) }
 }
 
-/// The surface of a catalogue card at `rect`: the square surface fill inside its [`edge`].
+/// The surface of a catalogue card at `rect`: the surface fill inside its [`edge`], with the
+/// theme's panel corners and bevel.
 pub(crate) fn surface(ui: &Ui, rect: egui::Rect, hover: f32, focused: bool) {
     let t = crate::theme::Tokens::get(ui.ctx());
-    ui.painter().rect(rect, egui::CornerRadius::ZERO, t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, crate::theme_shape::corner(t.shape.panel, rect), t.surface, edge(&t, hover, focused), egui::StrokeKind::Inside);
+    crate::theme_shape::paint_bevel(ui.painter(), rect, t.shape.panel, &t);
 }
 
 /// A card as tall as its content, for a page that lays its cards out in columns: the same
@@ -192,7 +212,8 @@ pub(crate) fn framed<R>(
     let t = crate::theme::Tokens::get(ui.ctx());
     let card = crate::boxes::surface(&t).inner_margin(margin).show(ui, add_contents);
     let rect = card.response.rect;
-    ui.painter().rect_stroke(rect, egui::CornerRadius::ZERO, edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, crate::theme_shape::corner(t.shape.panel, rect), edge(&t, hover(ui, rect, salt), false), egui::StrokeKind::Inside);
+    crate::theme_shape::paint_bevel(ui.painter(), rect, t.shape.panel, &t);
     card
 }
 
@@ -208,8 +229,95 @@ pub(crate) fn card_action_h(ui: &Ui) -> f32 {
 /// The height of every card in a grid, the same on the Apps and Nightly pages and for every
 /// row. It does not depend on what is installed: rows of different heights made the grid look
 /// uneven, most of all in a custom order, where an app that isn't installed can sit in any row
-/// (Jeremy, 05/12). So every card shows one line of description and lays out the same.
-pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
+/// (Jeremy, 05/12). So every card shows the same lines of description and lays out the same.
+/// The Card height setting gives every card one shape for its width `card_w` (`card_style`).
+///
+/// The setting shapes cards that sit side by side. In a grid of one column (`columns`) a card
+/// is as wide as the window, so a square would be as tall as the window is wide and put the
+/// buttons of even the first card below the fold: there a card keeps its own height.
+pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, card_w: f32, columns: usize) -> f32 {
+    // A Classic card has a strip along its top and a line more under its texts, so it starts
+    // taller. A Nightly card has the same parts (`nightly_classic`), so the same height.
+    let style = crate::card_style::CardStyle::get(ui.ctx());
+    let own = if style.look == crate::card_style::CardLook::Classic { classic_own_height(ui, icon_size) } else { card_own_height(ui, icon_size) };
+    if columns <= 1 { own } else { style.height(own, card_w) }
+}
+
+/// The strip along the top of a Classic card (`card_classic`, `nightly_classic`).
+pub(crate) const CLASSIC_STRIP_H: f32 = 36.0;
+
+/// The name's size on a Classic card, and the gap between the name and the tagline under it.
+const CLASSIC_NAME_SIZE: f32 = 20.0;
+const CLASSIC_LINES_GAP: f32 = 4.0;
+
+/// Beside a Classic card's icon (`card_classic`, `nightly_classic`): the name with `badge` over
+/// the tagline, the two lines centred on the icon. A Compact card has the name alone there.
+/// `part` makes the `Ui` these are drawn in, so each card keeps its own id for it. Returns the
+/// rectangle they take, up to `right`, and the height of the tagline's line.
+pub(crate) fn classic_identity(
+    ui: &mut Ui,
+    app: &artcraft_launcher_core::CraftApp,
+    icon_rect: egui::Rect,
+    right: f32,
+    badge: &str,
+    in_colour: bool,
+    part: impl FnOnce(&mut Ui, egui::Rect) -> Ui,
+) -> (egui::Rect, f32) {
+    use crate::widgets;
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let minimal = crate::card_style::CardStyle::get(ui.ctx()).minimal;
+    let name_h = ui.fonts_mut(|fonts| fonts.row_height(&FontId::new(CLASSIC_NAME_SIZE, crate::theme::bold())));
+    let tagline_h = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(13.0)));
+    let block = if minimal { name_h } else { name_h + CLASSIC_LINES_GAP + tagline_h };
+    let beside = egui::Rect::from_min_max(
+        egui::pos2(icon_rect.right() + 14.0, (icon_rect.center().y - block / 2.0).max(icon_rect.top())),
+        egui::pos2(right, icon_rect.bottom().max(icon_rect.top() + block)),
+    );
+    let mut identity = part(ui, beside);
+    identity.spacing_mut().item_spacing.y = CLASSIC_LINES_GAP;
+    identity.spacing_mut().interact_size.y = 0.0;
+    identity.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let badge_w = if minimal { 0.0 } else { widgets::badge_width(ui, badge) + ui.spacing().item_spacing.x };
+        // The name takes the width of its text, so the badge sits against it; it is cut short
+        // only to leave the badge its room.
+        let text = widgets::wordmark_text(ui, app, CLASSIC_NAME_SIZE, in_colour);
+        let wide = ui.painter().layout_job(text.clone()).size().x.ceil();
+        let name = egui::vec2(wide.min((ui.available_width() - badge_w).max(0.0)), name_h);
+        let row = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(name, row, |ui| ui.add(egui::Label::new(text).selectable(false).truncate()));
+        if !minimal {
+            widgets::badge(ui, badge, t.accent_ink);
+        }
+    });
+    if !minimal {
+        let tagline = crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline);
+        identity.add(egui::Label::new(egui::RichText::new(tagline).size(13.0).color(t.muted)).selectable(false).truncate());
+    }
+    (beside, tagline_h)
+}
+
+/// A Classic card's own height: its parts as `card_classic` stacks them, so the date under the
+/// texts is never cut. The strip, the icon, one line of the headline and the date, the actions,
+/// with the gaps that card puts between them.
+fn classic_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
+    let icon = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), icon_size).icon;
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(13.0)));
+    let texts = 2.0 * line + 6.0;
+    CLASSIC_STRIP_H + 16.0 + icon + 14.0 + texts + 8.0 + card_action_h(ui) + 16.0
+}
+
+/// The space to add between two rows of cards of the Apps and Nightly grids, after the gap egui
+/// puts there itself. Negative where the Card gap setting joins the rows.
+pub(crate) fn card_row_space(ui: &Ui) -> f32 {
+    let gap = crate::card_style::CardStyle::get(ui.ctx()).gap(CARD_ROW_GAP);
+    let own = ui.spacing().item_spacing.y;
+    if gap < 0.0 { gap - own } else { (gap - own).max(0.0) }
+}
+
+/// A card's own height: what it is at a Card height of 100 %. Cards outside the Apps and Nightly
+/// grids that take an app card's height use this, so the Card height setting leaves them alone.
+pub(crate) fn card_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
     use crate::settings::IconSize;
     let height = match icon_size {
         IconSize::Large => 196.0,
@@ -221,24 +329,70 @@ pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize) -> 
 
 /// Where the parts of a catalogue card sit inside its rectangle. The Apps and Nightly pages both
 /// lay their cards out from this, so the two stay the same (Jeremy, 05/12: Apps is the standard).
+///
+/// A card taller than its own height ([`Self::shaped`], Card height in `card_style`) uses the
+/// room for text: the description takes more lines, and the publisher's line stays just above the
+/// buttons. A card about as tall as it is wide, or taller, is stacked: the icon on top and the
+/// text under it at the card's full width.
+///
+/// The icon and the name keep the size the Icon size setting gives them at every card height
+/// (Jeremy, 18/12/2026: the icon must not grow to fill the room).
 pub(crate) struct CardGeometry {
     pub rect: egui::Rect,
     /// The card inside its side padding: the action row and the right edge of the text.
     pub content: egui::Rect,
     pub icon: egui::Rect,
-    /// The name, description and publisher, beside the icon.
+    /// The name, description and publisher: beside the icon, or under it on a stacked card.
     pub info: egui::Rect,
+    /// How much taller the card is than its own height.
+    extra: f32,
 }
 
+/// A card this tall for its width, or taller, is stacked.
+const STACK_FROM: f32 = 0.9;
+/// One line of a card's description, and the gap between two texts (the identity's spacing).
+const BLURB_LINE_H: f32 = 18.0;
+const TEXT_GAP: f32 = 8.0;
+/// The most lines of description a card shows.
+const BLURB_ROWS_MAX: usize = 12;
+
 impl CardGeometry {
-    /// `corner_menu`: keep the top right clear for a card's "…" button.
+    /// A card at its own height. `corner_menu`: keep the top right clear for a card's "…" button.
     pub(crate) fn new(rect: egui::Rect, icon_size: f32, corner_menu: bool) -> Self {
+        Self::shaped(rect, icon_size, corner_menu, rect.height())
+    }
+
+    /// A card whose own height is `own_h`: taller than that, its parts use the room.
+    pub(crate) fn shaped(rect: egui::Rect, icon_size: f32, corner_menu: bool, own_h: f32) -> Self {
         use egui::vec2;
+        let extra = (rect.height() - own_h).max(0.0);
+        let stacked = extra > 0.0 && rect.height() >= STACK_FROM * rect.width();
         let content = rect.shrink2(vec2(20.0, 0.0));
-        let icon = egui::Rect::from_min_size(rect.min + vec2(24.0, 24.0), vec2(icon_size, icon_size));
+        let icon = egui::Rect::from_min_size(rect.min + vec2(24.0, 24.0), egui::Vec2::splat(icon_size));
         let right = if corner_menu { 52.0 } else { 20.0 };
-        let info = egui::Rect::from_min_max(icon.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(right, 54.0));
-        Self { rect, content, icon, info }
+        let info = if stacked {
+            egui::Rect::from_min_max(icon.left_bottom() + vec2(0.0, 16.0), rect.right_bottom() - vec2(20.0, 54.0))
+        } else {
+            egui::Rect::from_min_max(icon.right_top() + vec2(16.0, 0.0), rect.right_bottom() - vec2(right, 54.0))
+        };
+        Self { rect, content, icon, info, extra }
+    }
+
+    /// Whether the text is under the icon, not beside it.
+    pub(crate) fn stacked(&self) -> bool {
+        self.info.top() >= self.icon.bottom()
+    }
+
+    /// Where the name and the texts under it go, and how they are laid out. A card that shows
+    /// only its name (`CardStyle::minimal`) has it beside the icon and centred on it (Jeremy,
+    /// 18/12/2026); a stacked card keeps the name under the icon.
+    pub(crate) fn identity(&self, minimal: bool) -> (egui::Rect, egui::Layout) {
+        if minimal && !self.stacked() {
+            let beside = egui::Rect::from_x_y_ranges(self.info.x_range(), self.icon.y_range());
+            (beside, egui::Layout::left_to_right(egui::Align::Center))
+        } else {
+            (self.info, egui::Layout::top_down(egui::Align::Min))
+        }
     }
 
     /// The size of the name on a card with this icon.
@@ -246,16 +400,78 @@ impl CardGeometry {
         if self.icon.width() > 76.0 { 17.0 } else { 16.0 }
     }
 
+    /// Where the publisher's line goes when the text above leaves it there: at its usual place
+    /// on a card of its own height, and just above the buttons on a taller one.
+    fn meta_top(&self) -> f32 {
+        (self.rect.top() + 80.0 + self.extra).min(self.rect.bottom() - 74.0)
+    }
+
+    /// How many lines of description fit between the name and the publisher's line: one on a
+    /// card of its own height, more on a taller one.
+    pub(crate) fn blurb_rows(&self) -> usize {
+        let name = self.name_size() + 12.0;
+        let room = self.meta_top() - 2.0 - self.info.top() - name;
+        // The second text has a gap before it.
+        let more = ((room - BLURB_LINE_H - TEXT_GAP) / BLURB_LINE_H).max(0.0) as usize;
+        (1 + more).min(BLURB_ROWS_MAX)
+    }
+
     /// The line under a card's description: publisher on the left, version or build on the
     /// right. Every card has it at the same place, installed or not. `identity_bottom` is where
     /// the text above it ended.
     pub(crate) fn meta(&self, identity_bottom: f32) -> egui::Rect {
-        let top = (self.rect.top() + 80.0).min(self.rect.bottom() - 74.0).max(identity_bottom + 2.0);
+        let top = self.meta_top().max(identity_bottom + 2.0);
         egui::Rect::from_min_size(egui::pos2(self.info.left(), top), egui::vec2(self.content.right() - self.info.left(), 18.0))
     }
 
     /// The action row along the card's bottom, `height` tall.
     pub(crate) fn actions(&self, height: f32) -> egui::Rect {
         egui::Rect::from_min_size(self.content.left_bottom() + egui::vec2(0.0, -16.0 - height), egui::vec2(self.content.width(), height))
+    }
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    fn card(width: f32, height: f32) -> CardGeometry {
+        CardGeometry::shaped(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height)), 76.0, true, 168.0)
+    }
+
+    #[test]
+    fn a_card_of_its_own_height_is_laid_out_as_before() {
+        let (plain, shaped) = (CardGeometry::new(card(440.0, 168.0).rect, 76.0, true), card(440.0, 168.0));
+        assert_eq!((plain.icon, plain.info, plain.meta(0.0)), (shaped.icon, shaped.info, shaped.meta(0.0)));
+        assert_eq!((shaped.icon.width(), shaped.blurb_rows(), shaped.name_size()), (76.0, 1, 16.0));
+    }
+
+    #[test]
+    fn a_taller_card_uses_its_room_at_every_height() {
+        for width in [362.0, 440.0, 670.0] {
+            let mut rows = 1;
+            for height in (168..=1200).step_by(8).map(|h| h as f32) {
+                let g = card(width, height);
+                assert!(g.rect.contains_rect(g.icon) && g.rect.contains_rect(g.info), "{width} by {height}");
+                // The text has real width, and the lines counted end above the publisher's line.
+                assert!(g.info.width() >= 150.0, "{width} by {height}: {}", g.info.width());
+                let text = g.name_size() + 12.0 + BLURB_LINE_H + (g.blurb_rows() - 1) as f32 * BLURB_LINE_H + TEXT_GAP;
+                assert!(g.blurb_rows() == 1 || g.info.top() + text <= g.meta(0.0).top(), "{width} by {height}");
+                // The publisher's line and the buttons never meet.
+                assert!(g.meta(0.0).bottom() <= g.actions(36.0).top(), "{width} by {height}");
+                // The icon keeps the size it was given, whatever the card's height.
+                assert_eq!(g.icon.size(), egui::Vec2::splat(76.0), "{width} by {height}");
+                rows = g.blurb_rows().max(rows);
+            }
+            assert!(rows > 1, "{width}: the text grew ({rows})");
+        }
+    }
+
+    #[test]
+    fn a_card_as_tall_as_wide_puts_its_text_under_the_icon() {
+        let square = card(440.0, 440.0);
+        assert!(square.info.top() >= square.icon.bottom() && square.info.left() == square.icon.left());
+        assert!(square.info.width() > card(440.0, 300.0).info.width(), "the text has the card's width");
+        let wide = card(440.0, 300.0);
+        assert!(wide.info.left() >= wide.icon.right(), "a wide card keeps the text beside the icon");
     }
 }

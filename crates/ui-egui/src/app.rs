@@ -125,14 +125,29 @@ pub trait Host {
     fn export_settings(&mut self) -> Result<bool, String> {
         Err("not supported here".into())
     }
+    /// Whether the shell can read and write theme files the person picks, for Settings >
+    /// Appearance > Themes (Add theme from file, Export). False on the web.
+    fn theme_files_supported(&self) -> bool {
+        false
+    }
+    /// Asks for a theme file and returns its bytes. `Ok(None)` when the person cancels. The suite's
+    /// theme store checks the bytes; the shell only refuses a file too large to be a theme.
+    fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+        Err("not supported here".into())
+    }
+    /// Asks where to save theme `name`'s file and writes `bytes` there. `Ok(false)` when the
+    /// person cancels.
+    fn save_theme_file(&mut self, _name: &str, _bytes: &[u8]) -> Result<bool, String> {
+        Err("not supported here".into())
+    }
     /// The saved AI connections, for Settings > AI connections. `None` where the shell cannot read
     /// them (the web build). Asked while Settings draws, so it must be quick.
     fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
         None
     }
-    /// What Settings > Storage shows, for the installed `apps` (id and location) and the folder
+    /// What Settings > Storage shows, for the installed `apps` and the folder
     /// new apps go in. `None` where the shell cannot measure (the web build).
-    fn storage(&mut self, _apps: &[(String, String)], _apps_folder: Option<&str>) -> Option<crate::Storage> {
+    fn storage(&mut self, _apps: &[crate::StorageApp], _apps_folder: Option<&str>) -> Option<crate::Storage> {
         None
     }
     /// Removes the downloads the launcher is not using.
@@ -308,12 +323,17 @@ pub struct LauncherUi {
     pub(crate) announcements: Vec<artcraft_launcher_core::notices::Notice>,
     /// The bell's panel is open.
     pub(crate) bell_open: bool,
+    /// A popup (dropdown, menu, or the bell panel) was open when this frame began, so Escape in
+    /// this frame belongs to that popup rather than closing Settings or App Details beneath it.
+    pub(crate) popup_open_before: bool,
     /// Announcements that were unread when the panel opened: they keep a dot while it is open.
     pub(crate) bell_unread_only: bool,
     pub(crate) notice_pages: std::collections::BTreeMap<String, Page>,
     pub(crate) bell_new: std::collections::BTreeSet<String>,
     /// Alerts from the signed notices file, shown as popups until acknowledged.
     pub(crate) alerts: Vec<artcraft_launcher_core::notices::Notice>,
+    /// Messages from jobs (app id, text) that stay as popups until acknowledged, oldest first.
+    pub(crate) to_acknowledge: Vec<(String, String)>,
     pub(crate) extensions: crate::extensions::Extensions,
     pub(crate) search: String,
     pub(crate) search_open: bool,
@@ -334,13 +354,24 @@ pub struct LauncherUi {
     /// Which screenshot the drawer shows.
     pub(crate) detail_shot: usize,
     pub(crate) settings_category: crate::settings_dialog::Category,
+    /// The open page of a Settings category that has pages (`settings_nav`).
+    pub(crate) settings_page: crate::settings_nav::SubPage,
     /// The screenshot is enlarged over the whole window.
     pub(crate) detail_zoom: bool,
+    /// The gallery tile that enlarged the screenshot: focus goes back to it when the picture closes.
+    pub(crate) detail_zoom_from: Option<egui::Id>,
+    /// Focus moves into the enlarged screenshot on the frame it opens.
+    pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
-    applied_theme: Option<theme::ThemeChoice>,
+    /// The Mode and the suite look's revision last applied.
+    applied_theme: Option<(theme::ThemeChoice, u64)>,
+    /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
+    pub(crate) suite: crate::theme_suite::SuiteTheme,
+    /// The Theme page's builder: its unsaved card layout and logo, and what it is asking.
+    pub(crate) theme_build: crate::theme_builder::ThemeBuild,
     /// macOS: the title bar's and the status bar's own contexts, at a fixed scale while the rest of the window zooms.
     #[cfg(not(target_arch = "wasm32"))]
     bar_panes: Option<(crate::bar_pane::BarPane, crate::bar_pane::BarPane)>,
@@ -456,10 +487,12 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
+        let flags = backend.feature_flags();
+        let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings, flags.themecraft_sync));
+        theme::set_palette(ctx, suite.look().palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
-        let flags = backend.feature_flags();
         let platform = backend.platform();
         let mut settings = settings;
         settings.migrate();
@@ -493,10 +526,12 @@ impl LauncherUi {
             restart_requested: false,
             announcements: Vec::new(),
             bell_open: false,
+            popup_open_before: false,
             bell_unread_only: true,
             notice_pages: Default::default(),
             bell_new: std::collections::BTreeSet::new(),
             alerts: Vec::new(),
+            to_acknowledge: Vec::new(),
             extensions: Default::default(),
             search: String::new(),
             search_open: false,
@@ -511,11 +546,16 @@ impl LauncherUi {
             detail_shown: None,
             detail_shot: 0,
             settings_category: Default::default(),
+            settings_page: Default::default(),
             detail_zoom: false,
+            detail_zoom_from: None,
+            detail_zoom_focus: false,
             detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
             applied_theme: None,
+            suite,
+            theme_build: crate::theme_builder::ThemeBuild::default(),
             #[cfg(not(target_arch = "wasm32"))]
             bar_panes: None,
             lights: None,
@@ -607,7 +647,7 @@ impl LauncherUi {
             }
             "/settings/appearance" | "/settings/ai-agents" | "/settings/advanced?modal=nightly-opt-in" => {
                 self.dialog = Some(Dialog::Settings);
-                self.settings_category = if route.ends_with("appearance") {
+                let category = if route.ends_with("appearance") {
                     Category::Appearance
                 } else if route.ends_with("ai-agents") {
                     Category::Agents
@@ -615,6 +655,7 @@ impl LauncherUi {
                     self.open_nightly_consent(egui::Id::unique("preview-nightly"));
                     Category::Advanced
                 };
+                self.open_settings_category(category);
             }
             "/fonts?view=grid" | "/fonts?view=list" => {
                 self.set_page(Page::Fonts);
@@ -633,6 +674,24 @@ impl LauncherUi {
         Ok(())
     }
 
+    /// Follows the suite theme this machine shares with the other Craft apps (ThemeCraft's "Use in
+    /// All Apps"), in place of the in-memory suite the launcher starts with. `wake` asks for a frame
+    /// when the suite changes.
+    ///
+    /// A Use in all apps choice the last run quit before hearing the answer to is settled here,
+    /// from the selection the folder was opened with: the launcher follows the suite when the suite
+    /// shows that theme. It is settled once, before the first frame, so it cannot land on a theme
+    /// picked later. A selection that could not be read answers nothing, and the choice is dropped:
+    /// Match suite in the Theme picker makes it again.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_suite(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.suite.open(wake);
+        let unanswered = self.settings.suite_handoff.take().and_then(|id| craft_theme::ThemeId::parse_user(&id).ok());
+        if unanswered.is_some_and(|id| self.suite.took(&id) == Some(true)) {
+            self.settings.theme_source = crate::theme_suite::ThemeSource::Suite;
+        }
+    }
+
     /// Moves the UI to another window's context: fonts, image loaders, the theme and the animation
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.
@@ -648,9 +707,11 @@ impl LauncherUi {
         }
         self.applied_motion = None;
         self.motion_recheck = 0.0;
+        self.extensions.attach();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.framework.zoom = None;
+            self.fonts.attach();
         }
         self.toasts.clear();
         // Actions belong to the old context's frame; messages waiting to be shown do not.
@@ -674,7 +735,15 @@ impl LauncherUi {
     pub(crate) fn apply_text_scale(&mut self, ctx: &egui::Context) {
         let percent = self.settings.text_scale_pct.unwrap_or(100).clamp(90, 125);
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique("launcher-text-size"), percent));
-        theme::install_fonts(ctx, self.cjk_font);
+        self.install_fonts(ctx, self.cjk_font);
+    }
+
+    /// Installs the font stack and lets the Fonts page register its preview faces again, as a new
+    /// stack replaces every family it added.
+    fn install_fonts(&mut self, ctx: &egui::Context, cjk: Option<crate::i18n::Lang>) {
+        theme::install_fonts(ctx, cjk);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.fonts.fonts_replaced();
     }
 
     pub(crate) fn zoom(&self, ctx: &egui::Context) -> f32 {
@@ -951,6 +1020,11 @@ impl LauncherUi {
         for error in self.nightly.logic(&self.settings) {
             self.toast(error, true);
         }
+        // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
+        // here, so it does with no window too: a window closed to the tray before the answer
+        // would otherwise leave the settings on the theme from before.
+        self.suite.refresh(&self.wanted_theme());
+        self.apply_saved_theme();
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
         if !self.started {
@@ -1102,6 +1176,10 @@ impl LauncherUi {
                 self.on_notice(result);
                 true
             }
+            Event::Acknowledge { app, message } => {
+                self.to_acknowledge.push((app, message));
+                true
+            }
             // Nightly never changes Stable scheduling or presentation.
             Event::NightlyStatus { .. }
             | Event::NightlyRevealFailed { .. }
@@ -1172,20 +1250,22 @@ impl LauncherUi {
             self.chosen_installs.remove(&app);
         }
         match result {
+            // The popup that waits to be acknowledged says it already.
+            Ok(msg) if self.to_acknowledge.iter().any(|(_, waiting)| *waiting == msg) => {}
             Ok(msg) => self.toast(msg, false),
             // The paused card says it all.
             Err(e) if e == PAUSED => {}
-            Err(e) if e == CANCELLED && launcher => self.toast(tl!("Update cancelled"), false),
+            Err(e) if e == CANCELLED && launcher => self.toast(tl!("Update canceled"), false),
             // An install's own cancellations end as INSTALL_CANCELLED, so past the
             // download this is a removal called off while it waited for the installer.
             Err(e) if e == CANCELLED && matches!(last, Some(JobPhase::Waiting | JobPhase::Removing)) => {
-                self.toast(tl!("Uninstall cancelled"), false);
+                self.toast(tl!("Uninstall canceled"), false);
             }
-            Err(e) if e == CANCELLED => self.toast(tl!("Download cancelled"), false),
+            Err(e) if e == CANCELLED => self.toast(tl!("Download canceled"), false),
             Err(e) if e == INSTALL_CANCELLED && kept => {
-                self.toast(tl!("Install cancelled. The download is kept for the next try."), false);
+                self.toast(tl!("Install canceled. The download is kept for the next try."), false);
             }
-            Err(e) if e == INSTALL_CANCELLED => self.toast(tl!("Install cancelled"), false),
+            Err(e) if e == INSTALL_CANCELLED => self.toast(tl!("Install canceled"), false),
             // The Replace dialog, or the question about going back, says it all.
             Err(_) if matches!(&self.dialog, Some(Dialog::Replace { app: a, .. } | Dialog::GoBackFallback { app: a, .. }) if *a == app) => {}
             Err(e) => self.toast(e, true),
@@ -1366,10 +1446,23 @@ impl LauncherUi {
         // that face now, and draw nothing until the context has switched to it.
         let lang = effective_lang(&self.settings.language);
         if lang.needs_cjk_font() && self.cjk_font != Some(lang) {
-            theme::install_fonts(&ctx, Some(lang));
+            self.install_fonts(&ctx, Some(lang));
             self.cjk_font = Some(lang);
             self.fonts_ready = false;
         }
+        // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
+        let wanted = self.wanted_theme();
+        self.suite.refresh(&wanted);
+        self.apply_saved_theme();
+        // A finished save or delete changed the theme the settings ask for: this frame draws it,
+        // not the one before, which would stay on screen until the next input.
+        let now = self.wanted_theme();
+        if now != wanted {
+            self.suite.refresh(&now);
+        }
+        self.save_exported_theme(host);
+        // Leaving Appearance with theme changes unsaved is asked about (`theme_builder`).
+        let held = self.theme_leave_guard();
         if !self.fonts_ready {
             self.fonts_ready = true;
             ctx.request_repaint();
@@ -1382,11 +1475,20 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        if self.applied_theme != Some(self.settings.theme) {
-            theme::apply(&ctx, self.settings.theme);
-            self.applied_theme = Some(self.settings.theme);
+        let look = (self.settings.theme, self.suite.revision());
+        if self.applied_theme != Some(look) {
+            theme::apply_look(&ctx, look.0, self.suite.look());
+            #[cfg(not(target_arch = "wasm32"))]
+            self.framework.set_look(self.suite.look());
+            self.applied_theme = Some(look);
         }
-        crate::density::apply(ui, self.settings.compact_density);
+        // Before the spacing, the card style and the header read them: a theme just chosen
+        // brings its own.
+        self.settings.sync_theme_layout(self.flags.themecraft_sync);
+        // The Customize page's draft shows in the whole window until it is saved or dropped.
+        let shown = self.theme_layout_shown();
+        crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
+        crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
             self.reduce_motion = host.reduce_motion();
@@ -1401,6 +1503,8 @@ impl LauncherUi {
         if self.entries.iter().any(|e| e.job.is_some()) || self.checking {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
+
+        self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
 
         // The bars' separator lines are the hairlines under the header and over the footer.
         let bar = host.title_bar();
@@ -1451,14 +1555,15 @@ impl LauncherUi {
         #[cfg(not(target_arch = "wasm32"))]
         let header_has_search = if let Some((mut title, mut status)) = panes {
             let mut header_has_search = false;
-            let look = (self.settings.theme, self.cjk_font);
-            title.show(&ctx, tl!("Title bar"), 1.0, header.response.rect, look, |ui, rect| {
+            title.apply_theme(self.settings.theme, &self.suite);
+            status.apply_theme(self.settings.theme, &self.suite);
+            title.show(&ctx, tl!("Title bar"), 1.0, header.response.rect, self.cjk_font, |ui, rect| {
                 ui.painter().rect_filled(rect, 0.0, tokens.top_bar);
                 header_has_search = self.header(ui, bar);
                 ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
             });
             if let Some(footer_rect) = footer_rect {
-                status.show(&ctx, tl!("Status bar"), 1.0, footer_rect, look, |ui, rect| {
+                status.show(&ctx, tl!("Status bar"), 1.0, footer_rect, self.cjk_font, |ui, rect| {
                     ui.painter().rect_filled(rect, 0.0, tokens.bg);
                     ui.painter().hline(rect.x_range(), rect.top() + 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(f32::from(footer_padding), 0.0))), |ui| self.footer(ui));
@@ -1482,7 +1587,7 @@ impl LauncherUi {
             } else {
                 Drawn::Page(self.page)
             };
-            let width = if settings_page { layout.rail.min(1360.0) } else { layout.rail };
+            let width = if settings_page { crate::settings_shell::rail(layout.rail) } else { layout.rail };
             let rail = egui::Rect::from_center_size(room.center(), egui::vec2(width, room.height()));
             if !settings_page && !self.nightly.active && (self.page == Page::Apps || (self.page == Page::Extensions && !self.flags.extensions)) {
                 self.set_page(Page::Apps);
@@ -1516,7 +1621,14 @@ impl LauncherUi {
                 if settings_page {
                     ui.add_space(20.0);
                     let dismiss = self.settings_categories(ui, host);
-                    if dismiss || (!self.nightly.consent_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+                    if dismiss
+                        || (!self.nightly.consent_open
+                            && !self.popup_open_before
+                            // A job's message is drawn over Settings; Escape leaves both.
+                            && self.to_acknowledge.is_empty()
+                            && !egui::Popup::is_any_open(&ctx)
+                            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+                    {
                         self.dialog = None;
                     }
                     return;
@@ -1545,6 +1657,7 @@ impl LauncherUi {
         } else {
             self.details_drawer(&ctx);
         }
+        self.hold_theme_leave(held);
         self.dialogs(&ctx, host);
         self.nightly_consent_modal(&ctx);
         self.flush_actions();
@@ -1616,6 +1729,8 @@ impl LauncherUi {
         let toolbar_gone = ui
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
+                    // The page's last space is `sheet::end_space`, which needs the page's start.
+                    crate::sheet::page_start(ui);
                     let view_top = ui.clip_rect().top();
                     let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
                     // The search and the toolbar keep the rail's place in the window: they scroll
@@ -1666,7 +1781,7 @@ impl LauncherUi {
                 ViewMode::Table => self.table(ui, ids),
             }
         }
-        ui.add_space(16.0);
+        crate::sheet::end_space(ui, 16.0);
         // The drop targets have seen this frame's pointer: a released drag ends here.
         if !ui.input(|i| i.pointer.primary_down()) {
             self.pin_dragging = None;
@@ -1698,6 +1813,11 @@ impl LauncherUi {
         };
     }
 
+    /// The theme the settings ask for, as the flags let it show (`Wanted::of`).
+    pub(crate) fn wanted_theme(&self) -> crate::theme_suite::Wanted {
+        crate::theme_suite::Wanted::of(&self.settings, self.flags.themecraft_sync)
+    }
+
     /// Override evaluated launcher feature flags (used by preview routes and UI tests).
     pub fn set_feature_flags(&mut self, flags: FeatureFlags) {
         self.flags = flags;
@@ -1721,6 +1841,23 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn use_font_options(&mut self, options: craft_font_manager::Options) {
         self.fonts = crate::fonts::FontsTab::with_options(options);
+    }
+
+    /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
+    /// has both when it opens. The desktop shell calls this every frame with the seconds since
+    /// launch; it does nothing in the first moments after launch and once the page has them.
+    /// Until the page has them it returns how long until the next call has work to do: the shell
+    /// asks for a frame then, because an idle window draws none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn warm_up_fonts(&mut self, now: f64) -> Option<std::time::Duration> {
+        self.fonts.warm_up(now).map(std::time::Duration::from_secs_f64)
+    }
+
+    /// Whether the Fonts page is still reading the font indexes or scanning the installed fonts
+    /// in the background (tests wait for it).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn loading_fonts(&self) -> bool {
+        self.fonts.grid.loading()
     }
 
     /// Whether Settings is downloading the font sources' indexes again (tests wait for it).
@@ -1782,9 +1919,16 @@ impl LauncherUi {
     }
 
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
-    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12).
+    /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12),
+    /// unless "Group apps not installed" puts the apps not installed after the installed ones.
     pub(crate) fn visible_ids(&self) -> Vec<&'static str> {
-        let needle = if self.search_open { String::new() } else { self.search.trim().to_lowercase() };
+        // A query scoped to another section this build offers (`fonts: …`) does not filter the
+        // app cards.
+        let needle = match crate::search_scope::split(&self.search, &crate::search_scope::available(self.flags.extensions)) {
+            _ if self.search_open => String::new(),
+            (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
+            _ => String::new(),
+        };
         let mut list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
@@ -1858,9 +2002,25 @@ impl LauncherUi {
             // Ties keep suite order.
             ord.then(ia.cmp(ib))
         });
+        if self.settings.group_not_installed {
+            // A stable partition, so each section keeps the sort in force.
+            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, e)| e.status(platform, manage).is_installed());
+            rest = installed;
+            rest.append(&mut missing);
+        }
         list = pinned;
         list.append(&mut rest);
         list.into_iter().map(|(_, e)| e.app.id).collect()
+    }
+
+    /// Splits `ids` (as [`Self::visible_ids`] orders them) into the Apps page's sections: pinned,
+    /// then the rest, then, with "Group apps not installed" on, the apps not installed.
+    pub(crate) fn catalog_sections<'a>(&self, ids: &'a [&'static str]) -> [&'a [&'static str]; 3] {
+        let pinned_n = ids.iter().take_while(|id| self.settings.is_pinned(id)).count();
+        let (pinned, rest) = ids.split_at(pinned_n);
+        let installed_n = if self.settings.group_not_installed { rest.iter().take_while(|id| self.is_installed(id)).count() } else { rest.len() };
+        let (installed, missing) = rest.split_at(installed_n);
+        [pinned, installed, missing]
     }
 
     /// Opens an app with its launch flags, and counts it for "Frequently used".
@@ -2025,6 +2185,30 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_edit_while_saving_stays_unsaved() {
+        use crate::theme_layout::ThemeLayout;
+        use crate::theme_suite::own_theme;
+
+        let (mut ui, _, _) = launcher();
+        let wanted = ui.wanted_theme();
+        ui.suite.refresh(&wanted);
+        let original = ui.theme_layout_shown();
+        let submitted = ThemeLayout { card_minimal: !original.card_minimal, ..original };
+        ui.draft_theme_layout(submitted);
+        let theme = own_theme(crate::theme::Palette::ArtCraft).unwrap();
+        ui.save_theme(theme, true).unwrap();
+        ui.draft_theme_layout(original);
+        ui.suite.refresh(&wanted);
+        ui.apply_saved_theme();
+
+        assert_eq!(ThemeLayout::of(&ui.settings), submitted);
+        assert_eq!(ui.theme_layout_shown(), original);
+        assert!(ui.theme_has_unsaved_changes());
+        ui.discard_theme_changes();
+        assert_eq!(ui.theme_layout_shown(), submitted);
+    }
+
+    #[test]
     fn an_app_found_in_another_place_has_its_shortcut_icon_looked_at_again() {
         let id = "photocraft";
         let (mut launcher, _, _) = launcher();
@@ -2105,6 +2289,21 @@ mod tests {
     }
 
     /// One `run_ui` pass at a chosen input time, exactly like the native shell's callback order.
+    /// The suite's answer to Use in all apps reaches the settings with no window drawn, so a
+    /// window closed to the tray before the answer does not leave the theme from before.
+    #[test]
+    fn a_use_in_all_apps_answer_is_taken_with_no_window() {
+        use crate::theme_suite::{Scope, ThemeSource};
+        let (mut launcher, _, ctx) = launcher();
+        launcher.settings.theme_source = ThemeSource::Legacy;
+        let Some(own) = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft) else { panic!("the ArtCraft theme does not parse") };
+        launcher.suite.set_draft(crate::theme_draft::copy_named(own, "Moss"));
+        assert_eq!(launcher.suite.save(Scope::AllApps), Ok(()));
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(launcher.settings.theme_source, ThemeSource::Suite);
+        assert_eq!(launcher.settings.suite_handoff, None, "nothing is left for the next start");
+    }
+
     fn frame(launcher: &mut LauncherUi, ctx: &egui::Context, time: f64) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
@@ -2351,6 +2550,43 @@ mod tests {
         assert_eq!(launcher.pending_toasts.len(), 1, "a message from logic is not tied to the old window");
     }
 
+    #[test]
+    /// Moving to a new window (reopening from tray on Wayland) drops per-context font previews,
+    /// watches, clocks, and extension thumbnail textures so the new context reloads them cleanly.
+    fn attaching_a_window_resets_fonts_and_extensions_context_state() {
+        let (mut launcher, _sent, ctx1) = launcher();
+        launcher.flags.extensions = true;
+        launcher.extensions.seed_context_state_for_test(&ctx1);
+        #[cfg(not(target_arch = "wasm32"))]
+        launcher.fonts.seed_context_state_for_test(&ctx1);
+
+        let ctx2 = egui::Context::default();
+        launcher.attach(&ctx2);
+
+        assert!(!launcher.extensions.has_context_state_for_test(), "extension textures and stage timer must reset for the new context");
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(!launcher.fonts.has_context_state_for_test(), "font previews, watch, and clock must reset for the new context");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    /// A Theme changes only colours: it keeps the font stack, so the Fonts page's preview faces
+    /// stay registered instead of loading again.
+    fn a_theme_change_keeps_the_font_previews() {
+        let (mut launcher, _sent, ctx) = launcher();
+        // The first pass stops at the font gate, before it applies a theme.
+        frame(&mut launcher, &ctx, 0.0);
+        frame(&mut launcher, &ctx, 0.1);
+        let first = launcher.applied_theme;
+        assert!(first.is_some(), "the first theme was never applied");
+        launcher.fonts.seed_context_state_for_test(&ctx);
+        assert!(launcher.fonts.has_preview_registrations_for_test());
+        launcher.settings.theme_source = crate::theme_suite::ThemeSource::Legacy;
+        frame(&mut launcher, &ctx, 0.2);
+        assert!(launcher.applied_theme != first, "the Theme change was never applied");
+        assert!(launcher.fonts.has_preview_registrations_for_test(), "a Theme change dropped the font previews");
+    }
+
     /// A UI driven through the real toolbar → Settings → language picker path, with the test-only
     /// font seam, so the selected frame and the single font-gate pass can be inspected exactly.
     fn cjk_picker_harness() -> Harness<'static, Option<LauncherUi>> {
@@ -2586,6 +2822,51 @@ mod tests {
         let community = AppEntry::new(artcraft_launcher_core::CraftApp::by_id("solidcraft").unwrap());
         assert_eq!(crate::model::entry_status_text(&official, &AppStatus::NoRelease, true), ("Nightly only".into(), crate::model::Tone::Info));
         assert_eq!(crate::model::entry_status_text(&community, &AppStatus::NoRelease, true), ("Coming soon".into(), crate::model::Tone::Faint));
+    }
+
+    #[test]
+    /// The header search works on the Settings page, and opening a result leaves Settings.
+    fn search_from_settings_opens_the_result() {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(Recorder { sent });
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            );
+        h.run_steps(2);
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            #[cfg(not(target_arch = "wasm32"))]
+            launcher.preview_font_library(Vec::new());
+            launcher.dialog = Some(Dialog::Settings);
+        }
+        h.run_steps(2);
+        use egui_kittest::kittest::Queryable;
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").focus();
+        h.run_steps(2);
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
+        h.run_steps(2);
+        assert!(h.state().as_ref().expect("harness state").search_open, "typing in Settings opens the results");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let launcher = h.state().as_ref().expect("harness state");
+        assert!(launcher.dialog.is_none(), "a result leaves Settings");
+        assert!(launcher.detail.is_some(), "Enter opens the selected app");
     }
 
     #[test]

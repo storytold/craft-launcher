@@ -3,6 +3,21 @@
 //! Invariants (do not "simplify" these away):
 //! - Copy first, switch the launcher's record, then remove the originals. A move that stops at
 //!   any point leaves one complete copy that the record names, so the app still opens.
+//! - The new copy is flushed to the disk before the record names it: its files, the folders a
+//!   portable move made for them, and the folder that names the new one. The record can be on
+//!   another disk, so its own flush says nothing about these. When the disk does not confirm the
+//!   folders, the move still counts and the old copy stays whole.
+//! - An old copy that is running once the record has switched stays whole: its files are never
+//!   removed or renamed under it. The old folder is retired as one unit: it takes another name
+//!   first, so nothing starts it from then on, and its files are removed only when none of them
+//!   is open or loaded by a program. A copy that starts during the cleanup finds either its whole
+//!   folder or none.
+//! - A folder inside another portable app's own folder is refused: that app's next move would
+//!   carry this one off. That holds for a folder a running move is still making too, and for the
+//!   folder it is moving the app out of, until it has settled what stays there ([`reserve`]).
+//!   A folder inside an old copy that a move left whole is refused as well: the person is told
+//!   to remove that copy. That list is saved with the records ([`keep`]), in the same write
+//!   that switches the record, so it holds after the launcher starts again.
 //! - Only a copy the launcher itself owns is moved here: a portable ZIP it unpacked, or an
 //!   AppImage it recorded. A package belongs to the system's package manager.
 //! - Nothing follows a link. The destination is always a folder (or file) this move creates,
@@ -18,11 +33,14 @@ use std::path::{Path, PathBuf};
 use artcraft_launcher_core::{CraftApp, PackageKind};
 
 use crate::http::Stop;
-use crate::manifest::Record;
+use crate::manifest::{Manifest, Record};
 
-/// A walk gives up after this many files and folders. An app has a few thousand.
 #[cfg(windows)]
-const MAX_ENTRIES: usize = 100_000;
+mod old_copy;
+#[cfg(windows)]
+mod tree;
+#[cfg(windows)]
+pub(crate) use tree::move_portable;
 
 const STOPPED: &str = "The move was stopped. Nothing was changed.";
 
@@ -111,6 +129,35 @@ pub struct Moved {
     /// Files of the old copy that stayed: not removable, or written after they were copied. The
     /// app runs from the new place.
     pub left_behind: usize,
+    /// What became of the old copy.
+    pub old_copy: OldCopy,
+    /// Where what is left of the old copy is, when that is not its own folder: another program
+    /// made a folder of that name while the copy was set aside.
+    pub old_at: Option<PathBuf>,
+}
+
+/// Saves the record of the copy in its new place, and says whether that is sure to last: the old
+/// copy is removed on the strength of it.
+pub type Commit<'a> = dyn FnMut(&Record) -> Result<crate::paths::Saved, String> + 'a;
+
+/// What a finished move did with the old copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldCopy {
+    /// Removed, but for the files counted in [`Moved::left_behind`].
+    Removed,
+    /// It was running once the record had switched, so none of it was removed.
+    Running,
+    /// The system did not say whether it was running, so none of it was removed.
+    Unconfirmed,
+    /// A file in its folder was open or loaded by a program after the record had switched, or
+    /// its program was not the one copied, so none of it was removed.
+    InUse,
+    /// The disk did not confirm the folders of the new copy, so a power cut may take files out of
+    /// it, and none of the old copy was removed.
+    CopyUnsure,
+    /// The new record is in place but not sure to outlast a power cut, after which the old record
+    /// may name this copy again, so none of it was removed.
+    RecordUnsure,
 }
 
 /// Moves the launcher's own copy of `app` into `folder`: a portable app into `<folder>/<app id>`,
@@ -123,7 +170,7 @@ pub fn move_install(
     folder: &Path,
     scratch: &Path,
     stop: &Stop,
-    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    commit: &mut Commit<'_>,
 ) -> Result<Moved, String> {
     let record = match (support(app, location, record), record) {
         (Support::Movable, Some(record)) => record,
@@ -139,11 +186,12 @@ pub fn move_install(
         // shortcuts follow the app: no shortcut names a program that is gone.
         let mut changed = 0;
         let mut switch = |moved: &Record| {
-            commit(moved)?;
+            let saved = commit(moved)?;
             changed = crate::shortcut_icons::retarget(app, &record.path, &moved.path, scratch);
-            Ok(())
+            Ok(saved)
         };
-        let moved = move_portable(app, record, folder, stop, &mut switch)?;
+        let mut running = || crate::process::is_running_checked(&record.path);
+        let moved = move_portable(app, record, folder, stop, &mut running, &mut switch)?;
         log::info!("{}: moved to {}; {changed} shortcut(s) now open it there", app.name, moved.record.path.display());
         Ok(moved)
     }
@@ -180,273 +228,169 @@ pub fn move_install(
     }
 }
 
-/// `record` with every path under `root` placed under `to` instead.
-#[cfg(windows)]
-fn rebased(record: &Record, root: &Path, to: &Path) -> Result<Record, String> {
-    let place =
-        |path: &Path| path.strip_prefix(root).map(|inside| to.join(inside)).map_err(|_| "The install record points outside its folder.".to_string());
-    Ok(Record { path: place(&record.path)?, files: record.files.iter().map(|file| place(file)).collect::<Result<_, _>>()?, ..record.clone() })
-}
-
-/// The folders (each before what it holds) and files under `root`, relative to it, and the bytes
-/// the files hold. A link anywhere stops the move: its target is not the app's to carry along.
-#[cfg(windows)]
-fn listing(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, u64), String> {
-    let (mut folders, mut files, mut bytes) = (Vec::new(), Vec::new(), 0u64);
-    let mut pending = vec![PathBuf::new()];
-    while let Some(folder) = pending.pop() {
-        for entry in std::fs::read_dir(root.join(&folder)).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let relative = folder.join(entry.file_name());
-            let meta = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
-            if crate::portable::linked(&meta) || !(meta.is_dir() || meta.is_file()) {
-                return Err(format!("{} is a link, so the app was left where it is.", entry.path().display()));
-            }
-            if folders.len() + files.len() >= MAX_ENTRIES {
-                return Err("The app's folder holds too many files to move from here.".into());
-            }
-            if meta.is_dir() {
-                folders.push(relative.clone());
-                pending.push(relative);
-            } else {
-                bytes = bytes.saturating_add(meta.len());
-                files.push(relative);
-            }
-        }
-    }
-    // A folder is listed when its parent is read, so sorting by depth keeps parents first.
-    folders.sort_by_key(|folder| folder.components().count());
-    Ok((folders, files, bytes))
-}
-
-/// What a move has written so far, so that exactly that can be taken away again.
-#[cfg(windows)]
-#[derive(Default)]
-struct Written {
-    folders: Vec<PathBuf>,
-    files: Vec<PathBuf>,
-}
-
-#[cfg(windows)]
-impl Written {
-    fn undo(&self) {
-        for file in &self.files {
-            let _ = std::fs::remove_file(file);
-        }
-        // Never recursive: a file that is not this move's own keeps its folder.
-        for folder in self.folders.iter().rev() {
-            let _ = std::fs::remove_dir(folder);
-        }
-    }
-}
-
-#[cfg(windows)]
-fn copy_tree(
-    root: &Path,
-    to: &Path,
-    folders: &[PathBuf],
-    files: &[PathBuf],
-    stop: &Stop,
-    written: &mut Written,
-    copied: &mut Vec<Option<Stamp>>,
-) -> Result<(), String> {
-    let failed = |what: &Path, e: std::io::Error| format!("couldn't write {} ({e})", what.display());
-    // Only `create_dir` succeeding makes a folder this move's own.
-    for folder in std::iter::once(to.to_path_buf()).chain(folders.iter().map(|folder| to.join(folder))) {
-        std::fs::create_dir(&folder).map_err(|e| failed(&folder, e))?;
-        written.folders.push(folder);
-    }
-    for file in files {
-        stop.check().map_err(|_| STOPPED.to_string())?;
-        let target = to.join(file);
-        let mut input = std::fs::File::open(root.join(file)).map_err(|e| format!("couldn't read {} ({e})", root.join(file).display()))?;
-        // Taken before the first byte is read, so a write during the copy shows as a change too.
-        copied.push(input.metadata().ok().and_then(|meta| stamp(&meta)));
-        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| failed(&target, e))?;
-        written.files.push(target.clone());
-        std::io::copy(&mut input, &mut output).map_err(|e| failed(&target, e))?;
-    }
-    Ok(())
-}
-
-/// A file's size and when it was last written: what tells a copied file from one written since.
-#[cfg(windows)]
-type Stamp = (u64, std::time::SystemTime);
-
-#[cfg(windows)]
-fn stamp(meta: &std::fs::Metadata) -> Option<Stamp> {
-    Some((meta.len(), meta.modified().ok()?))
-}
-
-/// Removes `path` when it still has the stamp it was copied with, and says whether it did.
-///
-/// The file is first renamed to a name of this move's own beside it, so what is checked and
-/// removed is the file that was at `path` at that moment: a file another program puts at `path`
-/// afterwards is never the one removed. A program that has the file open for writing makes the
-/// rename fail. The renamed file is then held open from the check to the removal, shared with
-/// readers and with the removal only, so no write falls between the two. A file that changed
-/// goes back to `path`, without replacing one that has arrived there since.
-#[cfg(windows)]
-fn remove_unchanged(path: &Path, at_copy: Option<Stamp>) -> bool {
-    remove_unchanged_with(path, at_copy, &mut || ())
-}
-
-/// [`remove_unchanged`], with `set_aside` called once the file has its other name: the moment
-/// from which a file put at `path` is someone else's.
-#[cfg(windows)]
-fn remove_unchanged_with(path: &Path, at_copy: Option<Stamp>, set_aside: &mut dyn FnMut()) -> bool {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    /// Others may read the file or mark it for removal, but not write it.
-    const FILE_SHARE_READ_DELETE: u32 = 0x1 | 0x4;
-    /// Opens a link itself instead of the file it points at.
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let (Some(at_copy), Some(folder)) = (at_copy, path.parent()) else { return false };
-    // A unique name that is free: the empty file made under it is what the rename replaces.
-    let Ok(aside) = tempfile::Builder::new().prefix(".moved-").tempfile_in(folder).map(tempfile::NamedTempFile::into_temp_path) else {
-        return false;
-    };
-    if std::fs::rename(path, &aside).is_err() {
-        // Dropping `aside` removes the empty file.
-        return false;
-    }
-    set_aside();
-    let unchanged = std::fs::File::options()
-        .read(true)
-        .share_mode(FILE_SHARE_READ_DELETE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&aside)
-        .ok()
-        .filter(|held| held.metadata().ok().and_then(|meta| stamp(&meta)) == Some(at_copy));
-    if let Some(_held) = unchanged {
-        // shortcut: the file goes by its `.moved-` name while it is held, not through the handle
-        // (that call is `unsafe`). Upgrade when a safe removal by handle is available.
-        return aside.close().is_ok();
-    }
-    if put_back(&aside, path) {
-        // The file is at `path` again: only the name of this move's own goes.
-        let _ = aside.close();
-    } else if let Err(kept) = aside.keep() {
-        // Its place is taken, so it stays beside it under the other name. Never removed.
-        log::warn!("couldn't keep {} ({})", kept.path.display(), kept.error);
-    }
-    false
-}
-
-/// Puts the file at `aside` at `path` too, never over a file that is there: as a second name
-/// for the same file, or as a copy where the disk has no second names.
-#[cfg(windows)]
-fn put_back(aside: &Path, path: &Path) -> bool {
-    if std::fs::hard_link(aside, path).is_ok() {
-        return true;
-    }
-    let Ok(mut copy) = std::fs::File::options().write(true).create_new(true).open(path) else { return false };
-    std::fs::File::open(aside).and_then(|mut kept| std::io::copy(&mut kept, &mut copy)).is_ok()
-}
-
-/// Removes the old copy: the listed files, then the folders they emptied. Returns how many files
-/// stayed. A file that arrived after the listing keeps its folder. A file written after it was
-/// copied (`copied` holds each file's stamp at its copy) stays too, and so does one a program
-/// has open for writing: the old copy can still be started from a shortcut during the move, and
-/// what the app saved then exists nowhere else.
-#[cfg(windows)]
-fn remove_listed(root: &Path, folders: &[PathBuf], files: &[PathBuf], copied: &[Option<Stamp>]) -> usize {
-    remove_listed_with(root, folders, files, copied, &mut remove_unchanged)
-}
-
-/// [`remove_listed`] with `remove` taking each file away. What stayed is counted in the old
-/// folder itself once the cleanup is over: a file that arrived at any point before then is in
-/// the old folder all the same, listed or not.
-#[cfg(windows)]
-fn remove_listed_with(
-    root: &Path,
-    folders: &[PathBuf],
-    files: &[PathBuf],
-    copied: &[Option<Stamp>],
-    remove: &mut dyn FnMut(&Path, Option<Stamp>) -> bool,
-) -> usize {
-    for (file, at_copy) in files.iter().zip(copied) {
-        let _ = remove(&root.join(file), *at_copy);
-    }
-    for folder in folders.iter().rev() {
-        let _ = std::fs::remove_dir(root.join(folder));
-    }
-    if std::fs::remove_dir(root).is_ok() { 0 } else { files_under(root) }
-}
-
-/// How many files are under `root`. A link is one file, and so is a folder that cannot be read.
-#[cfg(windows)]
-fn files_under(root: &Path) -> usize {
-    let (mut count, mut pending) = (0, vec![root.to_path_buf()]);
-    while let Some(folder) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            count += usize::from(std::fs::symlink_metadata(&folder).is_ok());
-            continue;
-        };
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                pending.push(entry.path());
-            } else {
-                count += 1;
-            }
-        }
-    }
-    count
-}
-
-/// Moves a portable app's folder (program files and whatever the app keeps beside them) into
-/// `<new_parent>/<app id>`, the one folder name the launcher accepts as owned.
-#[cfg(windows)]
-pub(crate) fn move_portable(
-    app: &CraftApp,
-    record: &Record,
-    new_parent: &Path,
-    stop: &Stop,
-    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
-) -> Result<Moved, String> {
-    use crate::portable::{recorded_files, resolve_missing, same_windows_path, validate_directory};
-    let (root, _) = recorded_files(app, record)?;
-    validate_directory(new_parent)?;
-    if !new_parent.is_dir() {
-        return Err(format!("{} isn't a folder.", new_parent.display()));
-    }
-    let to = resolve_missing(new_parent)?.join(app.id);
-    if same_windows_path(&to, root) {
-        return Err(format!("{} is already in that folder.", app.name));
-    }
-    let holds = |outer: &Path, inner: &Path| inner.ancestors().any(|ancestor| same_windows_path(ancestor, outer));
-    if holds(root, &to) || holds(&to, root) {
-        return Err("Choose a folder outside the app's own folder.".into());
-    }
-    if std::fs::symlink_metadata(&to).is_ok() {
-        return Err(format!("{} already exists. Choose another folder, or remove it first.", to.display()));
-    }
-    let (folders, files, bytes) = listing(root)?;
-    if crate::storage::disk_space(new_parent).is_some_and(|(free, _)| free < bytes) {
-        return Err("There isn't enough free space on that disk.".into());
-    }
-    let moved = rebased(record, root, &to)?;
-    let (mut written, mut copied) = (Written::default(), Vec::with_capacity(files.len()));
-    // The program is looked for in the copy: one that left the old folder after the record was
-    // checked was not listed, and the new record must not name a file that is not there.
-    let program_came =
-        |()| if moved.path.is_file() { Ok(()) } else { Err(format!("{} is missing its program, so it was left where it is.", app.name)) };
-    let switched = copy_tree(root, &to, &folders, &files, stop, &mut written, &mut copied)
-        .and_then(program_came)
-        .and_then(|()| stop.check().map_err(|_| STOPPED.to_string()))
-        .and_then(|()| commit(&moved));
-    if let Err(error) = switched {
-        written.undo();
-        return Err(error);
-    }
-    Ok(Moved { record: moved, left_behind: remove_listed(root, &folders, &files, &copied) })
-}
-
 /// Whether the installed copy in `record` and `folder` overlap: the copy is inside the folder,
 /// or the folder is inside a portable copy's own folder, which a move carries off whole.
 pub fn overlaps(record: &Record, folder: &Path) -> bool {
-    let carried = record.kind == PackageKind::PortableZip && record.path.parent().is_some_and(|root| within(folder, root));
-    carried || within(&record.path, folder)
+    carries(record, folder) || within(&record.path, folder)
+}
+
+/// Whether `folder` is the own folder of the portable copy in `record`, or inside it: a move of
+/// that copy carries the whole folder off.
+fn carries(record: &Record, folder: &Path) -> bool {
+    record.kind == PackageKind::PortableZip && record.path.parent().is_some_and(|root| within(folder, root))
+}
+
+/// The installed app, other than `moving`, whose own folder `folder` is inside. An app put there
+/// would be carried off, and then removed from where its record says it is, the next time that
+/// other app is moved. `records` are the launcher's records by app id.
+///
+/// `live` says whether a record still stands for an installed copy. One whose program is gone,
+/// with nothing at work on the app, holds nothing: the app was removed outside the launcher, no
+/// move can carry that folder off, and the person may use it again. The program is also gone
+/// for a moment in the middle of an update, and that folder is still the app's own.
+pub fn holder<'a>(
+    records: impl IntoIterator<Item = (&'a String, &'a Record)>,
+    moving: &str,
+    folder: &Path,
+    live: impl Fn(&str, &Record) -> bool,
+) -> Option<&'a str> {
+    records.into_iter().find(|(id, record)| id.as_str() != moving && carries(record, folder) && live(id, record)).map(|(id, _)| id.as_str())
+}
+
+/// The folders that portable moves running now will make their apps' own. A record names such a
+/// folder only once its move commits, so until then [`holder`] cannot see it.
+static COMING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    COMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The folders that portable moves running now take their apps out of. Such a folder has another
+/// name for a while as the old copy is retired, so neither the disk nor the saved list can speak
+/// for it until the move is over.
+///
+/// Its own lock, and always the last one taken: [`reserve`] takes it under [`COMING`], and
+/// [`keep`] under the lock of the records, which [`reserve`] asks under [`COMING`] too.
+static LEAVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn leaving() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    LEAVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Marks `old` in `manifest` as a folder that holds an app's files with no record to stand for
+/// it: the old copy a move may leave whole, where the person is told to remove it and an app put
+/// inside would go with it, or the folder of a copy an update left without its program.
+/// [`holder`] cannot see such a folder.
+///
+/// A move calls this on the manifest it is about to save with the switched record, so the folder
+/// is held by the record or by this list at every moment, on the disk too. A folder the person
+/// has removed since is dropped here; one on a disk that is not there now stays marked, and so
+/// does one a running move has set aside.
+pub fn keep(manifest: &mut Manifest, old: &Path) {
+    let leaving = leaving();
+    manifest.kept.retain(|folder| folder != old && (leaving.contains(folder) || !removed(folder)));
+    manifest.kept.push(old.to_path_buf());
+}
+
+/// Whether `folder` is known to be gone: it is not there, while the folder that held it is. One
+/// whose disk is unplugged, or that cannot be looked at, is not known to be gone.
+fn removed(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && folder.parent().is_some_and(Path::is_dir)
+}
+
+/// Whether `folder` and a folder [`keep`] marked that is still there overlap: one is inside the
+/// other. The person was told to remove such a folder, and what is in it would go with it.
+pub fn overlaps_kept(manifest: &Manifest, folder: &Path) -> bool {
+    manifest.kept.iter().any(|old| old.is_dir() && (within(folder, old) || within(old, folder)))
+}
+
+/// Once a move that [`keep`] marked `old` for is over: the mark goes when the old copy was
+/// removed, and otherwise stands for the folder the copy is in. Files that could not be removed
+/// are no app, so their folder is free. Called while the move still has its place ([`reserve`]),
+/// so no other move gets into the folder before this is saved.
+pub fn settle_old_copy(manifest: &mut Manifest, old: &Path, moved: &Moved) {
+    release(manifest, old);
+    if moved.old_copy != OldCopy::Removed {
+        keep(manifest, moved.old_at.as_deref().unwrap_or(old));
+    }
+}
+
+/// Takes back [`keep`]: the move removed the old copy. Says whether the list changed.
+pub fn release(manifest: &mut Manifest, old: &Path) -> bool {
+    let before = manifest.kept.len();
+    manifest.kept.retain(|folder| folder != old);
+    manifest.kept.len() != before
+}
+
+/// Why a move into `folder` is refused by what `manifest` holds, for the app with id `moving`:
+/// another app's own folder ([`holder`], with its `live`), or a folder [`keep`] marked that is
+/// still there. One the person has removed holds nothing.
+pub fn taken(manifest: &Manifest, moving: &str, folder: &Path, live: impl Fn(&str, &Record) -> bool) -> Option<Taken> {
+    holder(&manifest.apps, moving, folder, live)
+        .map(|id| Taken::Held(id.to_string()))
+        .or_else(|| manifest.kept.iter().any(|old| old.is_dir() && within(folder, old)).then_some(Taken::Kept))
+}
+
+/// Why [`reserve`] refused a folder.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Taken {
+    /// It is inside the own folder of the installed app with this id.
+    Held(String),
+    /// Another move that is running makes a folder there an app's own, goes inside this one's, or
+    /// takes its app out of it.
+    Coming,
+    /// It is inside a folder [`keep`] marked: an old copy that a move left whole and told the
+    /// person to remove, or a copy an update left without its program.
+    Kept,
+}
+
+/// A place among the running moves, given up when the move is over.
+#[derive(Debug)]
+pub struct Reserved {
+    own: Option<PathBuf>,
+    source: Option<PathBuf>,
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        fn forget(folders: &mut Vec<PathBuf>, folder: Option<PathBuf>) {
+            if let Some(at) = folder.and_then(|folder| folders.iter().position(|theirs| *theirs == folder)) {
+                folders.swap_remove(at);
+            }
+        }
+        // Both under the one lock, as they were added.
+        let mut coming = coming();
+        forget(&mut coming, self.own.take());
+        forget(&mut leaving(), self.source.take());
+    }
+}
+
+/// Checks that a move into `folder` lands in no other app's own folder, and holds its place
+/// until the returned value is dropped, which must be after the move has committed and what became
+/// of its old copy is saved ([`settle_old_copy`]).
+///
+/// `held` asks the records ([`taken`]) and `own` is the folder this move will make its app's own
+/// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). `source` is the
+/// folder a portable app is moved out of: it is refused to other moves the whole time, also while
+/// the old copy is set aside and so is not at that path. The records
+/// and the running moves are read, and this move is added, under one lock: of two moves started
+/// together one sees the other here, and one that has just committed is seen in the records,
+/// since it leaves here only after that. So the rule holds whichever move starts first.
+pub fn reserve(folder: &Path, own: Option<PathBuf>, source: Option<PathBuf>, held: impl FnOnce() -> Option<Taken>) -> Result<Reserved, Taken> {
+    let mut coming = coming();
+    if let Some(taken) = held() {
+        return Err(taken);
+    }
+    if coming.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
+        return Err(Taken::Coming);
+    }
+    let mut leaving = leaving();
+    if leaving.iter().any(|theirs| within(folder, theirs)) {
+        return Err(Taken::Coming);
+    }
+    coming.extend(own.clone());
+    leaving.extend(source.clone());
+    Ok(Reserved { own, source })
 }
 
 /// Writes the menu entry for the copy at the first path in place of the one at the second.
@@ -464,7 +408,7 @@ pub(crate) fn move_file(
     new_dir: &Path,
     stop: &Stop,
     integrate: &mut Integrate<'_>,
-    commit: &mut dyn FnMut(&Record) -> Result<(), String>,
+    commit: &mut Commit<'_>,
 ) -> Result<Moved, String> {
     let old = &record.path;
     let meta = std::fs::symlink_metadata(old).map_err(|e| format!("couldn't read {} ({e})", old.display()))?;
@@ -496,14 +440,35 @@ pub(crate) fn move_file(
         // The program must be executable; 0o755 is not group or world writable.
         std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?; // NOSONAR
     }
+    // On the disk, with its mode, before the record names it and the old file goes.
+    temp.as_file().sync_all().map_err(|e| format!("couldn't copy the app ({e})"))?;
     stop.check().map_err(|_| STOPPED.to_string())?;
     temp.persist_noclobber(&to).map_err(|e| format!("couldn't put the app in place ({e})"))?;
+    // The file's name is in the folder, and a flush of the file does not cover that. Without it
+    // the name may not outlast a power cut, and by then the old file is gone.
+    #[cfg(unix)]
+    {
+        if let Err(e) = crate::paths::flush_folder(&dir) {
+            // A new file that cannot be taken away again is in the way of the next try, so the
+            // person is told where it is.
+            return Err(match std::fs::remove_file(&to) {
+                Ok(()) => format!("couldn't put the app in place ({e})"),
+                Err(left) => {
+                    format!("couldn't put the app in place ({e}). {} was left there ({left}). Remove it before you try again.", to.display())
+                }
+            });
+        }
+    }
     let switched = integrate(&to, old).and_then(|files| {
         let moved = Record { path: to.clone(), files, ..record.clone() };
-        commit(&moved).map(|()| moved)
+        commit(&moved).map(|saved| (moved, saved))
     });
     match switched {
-        Ok(moved) => Ok(Moved { record: moved, left_behind: usize::from(std::fs::remove_file(old).is_err()) }),
+        Ok((moved, saved)) => {
+            // After a power cut the old record may be back, so the copy it names must be there.
+            let removed = saved == crate::paths::Saved::Lasting && std::fs::remove_file(old).is_ok();
+            Ok(Moved { record: moved, left_behind: usize::from(!removed), old_copy: OldCopy::Removed, old_at: None })
+        }
         Err(error) => {
             // The old copy stays in use: whatever was written for the new one names it again.
             // Only then does the new copy go. An entry that may still run it keeps it.

@@ -136,6 +136,18 @@ fn thumbnails_are_asked_for_once_from_craft_ing_only_and_only_a_picture_that_dec
     }
 }
 
+/// craft.ing serves icons and covers from the same place, so the address does not tell them apart.
+#[test]
+fn icons_are_asked_for_before_the_larger_covers() {
+    let backend = Pictures::default();
+    let mut item = listing("Hosted", "hosted");
+    item.details.icon_url = Some("/api/v1/project-images/z_icon".into());
+    item.details.cover_url = Some("/api/v1/project-images/a_cover".into());
+    Thumbs::default().sync(&context(), &backend, &[item]);
+    let asked = backend.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(*asked, [["z_icon", "a_cover"].map(|id| format!("https://craft.ing/api/v1/project-images/{id}"))]);
+}
+
 #[test]
 fn a_picture_still_being_decoded_gives_way_to_the_icon_until_it_is_ready() {
     let backend = Pictures::answering(PNG);
@@ -301,4 +313,22 @@ fn the_room_kept_for_a_decoding_is_never_less_than_the_picture_it_gives() {
         assert!(kept <= room, "{width} by {height} fitted to {side}: {kept} bytes decoded, room for {room}");
         assert!(room <= (side.max(1) as usize).pow(2) * 4 || (width <= side && height <= side), "no more room than a square of that side: {room}");
     }
+}
+
+#[test]
+fn detaching_a_context_drops_textures_and_reuploads_without_refetching() {
+    let ctx1 = context();
+    let backend = Pictures::answering(PNG);
+    let listings = [hosted()];
+    let mut thumbs = Thumbs::default();
+    assert!(drawn(&mut thumbs, &ctx1, &backend, &listings, &listings[0]));
+    assert!(thumbs.kept() > 0);
+    assert_eq!(backend.requests(), 1);
+
+    thumbs.detach_context();
+    assert_eq!(thumbs.kept(), 0, "textures belonging to the old context must be dropped");
+
+    let ctx2 = context();
+    assert!(drawn(&mut thumbs, &ctx2, &backend, &listings, &listings[0]));
+    assert_eq!(backend.requests(), 1, "downloaded bytes stay cached so reopening does not refetch");
 }

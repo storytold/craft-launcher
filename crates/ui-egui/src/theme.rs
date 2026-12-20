@@ -1,15 +1,13 @@
-//! Launcher colours, Figtree typography and square controls.
+//! Launcher colours and square controls. The colours come from the suite theme
+//! ([`crate::theme_suite`], built by [`crate::theme_map`]); the launcher's own two palettes are the
+//! tables here and in [`crate::theme_legacy`], which its theme files reproduce. A theme changes the
+//! colours and the corners and edge ([`crate::theme_shape`]); type and button style
+//! ([`crate::skin`]) and fonts ([`crate::theme_faces`]) are the same in every theme.
 
-use std::sync::Arc;
-
-#[cfg(any(target_arch = "wasm32", test))]
-use egui::epaint::text::VariationCoords;
-use egui::{Color32, CornerRadius, FontData, FontFamily, FontId, Stroke, TextStyle, Visuals};
-#[cfg(any(target_arch = "wasm32", test))]
-use egui::{FontDefinitions, FontTweak};
+use egui::{Color32, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::Lang;
+pub use crate::skin::{HUD_SIZE, Skin};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeChoice {
@@ -35,10 +33,62 @@ impl ThemeChoice {
     }
 }
 
-/// Colour tokens for one appearance: the launcher design system palette.
+/// One of the launcher's own palettes: its colours, when its theme shows. Type and button style
+/// ([`Skin`]) are the same in every palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Palette {
+    /// The launcher design system palette.
+    #[default]
+    ArtCraft,
+    /// The colours before the design system, matching getartcraft.com ([`crate::theme_legacy`]).
+    Legacy,
+}
+
+impl Palette {
+    pub const ALL: [Self; 2] = [Self::ArtCraft, Self::Legacy];
+
+    /// The name in the Theme picker: the names of the two card styles (`CardLook::label`), which
+    /// these themes bring. The identifiers keep the names the themes had first, as saved settings do.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ArtCraft => crate::i18n::t("Modern"),
+            Self::Legacy => crate::i18n::t("Classic"),
+        }
+    }
+}
+
+fn palette_id() -> egui::Id {
+    egui::Id::unique("launcher-palette")
+}
+
+/// The palette [`apply_look`] (or [`set_palette`]) last stored.
+pub(crate) fn palette(ctx: &egui::Context) -> Palette {
+    ctx.data(|data| data.get_temp::<Palette>(palette_id())).unwrap_or_default()
+}
+
+/// Stores `palette` for [`Tokens::get`], whose colours it gives before a look is applied.
+pub(crate) fn set_palette(ctx: &egui::Context, palette: Palette) {
+    ctx.data_mut(|data| data.insert_temp(palette_id(), palette));
+}
+
+/// Both appearances' tokens, as [`apply_look`] last stored them.
+#[derive(Clone, Copy)]
+struct Applied {
+    dark: Tokens,
+    light: Tokens,
+}
+
+fn applied_id() -> egui::Id {
+    egui::Id::unique("launcher-tokens")
+}
+
+/// Colour tokens for one appearance of a palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
+    pub palette: Palette,
     pub dark: bool,
+    /// The theme's corners and edge ([`crate::theme_shape`]); square and flat in the launcher's own.
+    pub shape: crate::theme_shape::Shape,
     /// Window canvas.
     pub bg: Color32,
     /// Badges, wells and row hovers.
@@ -126,7 +176,9 @@ impl Tokens {
     /// Keep light and dark values for each token together so the palettes stay in sync.
     const fn for_appearance(dark: bool) -> Self {
         Self {
+            palette: Palette::ArtCraft,
             dark,
+            shape: crate::theme_shape::Shape::SQUARE,
             bg: appearance_color(dark, 0x0d0e11, 0xf5f6f8),
             sunken: appearance_color(dark, 0x161920, 0xf7f8fa),
             ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
@@ -181,8 +233,27 @@ impl Tokens {
         }
     }
 
+    /// The tokens of `palette` in the dark or light appearance.
+    pub const fn of(palette: Palette, dark: bool) -> Self {
+        match palette {
+            Palette::ArtCraft => Self::for_appearance(dark),
+            Palette::Legacy => crate::theme_legacy::tokens(dark),
+        }
+    }
+
+    /// The tokens applied to `ctx` in its current appearance; before any, the stored palette's.
     pub fn get(ctx: &egui::Context) -> Self {
-        if ctx.theme() == egui::Theme::Dark { Self::DARK } else { Self::LIGHT }
+        let dark = ctx.theme() == egui::Theme::Dark;
+        match ctx.data(|data| data.get_temp::<Applied>(applied_id())) {
+            Some(applied) if dark => applied.dark,
+            Some(applied) => applied.light,
+            None => Self::of(palette(ctx), dark),
+        }
+    }
+
+    /// How type and controls are shaped: the same in every palette ([`Skin`]).
+    pub const fn skin(&self) -> Skin {
+        Skin::LAUNCHER
     }
 
     pub fn hairline(&self) -> Stroke {
@@ -217,10 +288,9 @@ pub fn shadow(t: &Tokens) -> egui::epaint::Shadow {
 }
 
 /// The dim over the page behind a modal (`bgScrim`); `amount` runs from 0 (none) to 1, so the
-/// scrim fades with the modal. Tinted, not black: the canvas hue in dark, slate in light.
+/// scrim fades with the modal ([`Skin::scrim`]).
 pub fn scrim(t: &Tokens, amount: f32) -> Color32 {
-    let (rgb, alpha) = if t.dark { ([7, 8, 11], 0.72) } else { ([18, 22, 31], 0.42) };
-    tint(self::rgb(rgb), alpha * amount.clamp(0.0, 1.0))
+    t.skin().scrim(t, amount)
 }
 
 /// Dimming behind a consent dialog leaves the warning and explicit action in focus.
@@ -253,37 +323,52 @@ fn visuals(t: &Tokens) -> Visuals {
     v.faint_bg_color = t.sunken;
     v.code_bg_color = t.sunken;
     v.window_stroke = Stroke::new(1.0, t.line_strong);
-    v.window_corner_radius = CornerRadius::ZERO;
-    v.menu_corner_radius = CornerRadius::ZERO;
+    v.window_corner_radius = crate::theme_shape::radius(t.shape.surface);
+    v.menu_corner_radius = crate::theme_shape::radius(t.shape.surface);
     v.window_shadow = shadow(t);
     v.popup_shadow = shadow(t);
     v.override_text_color = Some(t.ink);
     v.hyperlink_color = t.accent_ink;
-    v.selection.bg_fill = t.accent;
+    // Selected text is white: the consent blue is the accent deep enough to carry it at AA.
+    v.selection.bg_fill = t.consent_action;
     v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     v.warn_fg_color = t.warn;
     v.error_fg_color = t.bad;
-    for (w, fill, stroke, fg) in [
-        (&mut v.widgets.noninteractive, t.bg, t.line, t.muted),
-        (&mut v.widgets.inactive, t.control, t.line_strong, t.ink),
-        (&mut v.widgets.hovered, t.hover, t.hover_border, t.ink_strong),
-        (&mut v.widgets.active, t.pressed, t.accent, t.ink_strong),
-        (&mut v.widgets.open, t.selected, t.line_strong, t.ink_strong),
-    ] {
+    let w = &mut v.widgets;
+    let states = [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open];
+    for (w, (fill, stroke, fg)) in states.into_iter().zip(t.skin().widget_states(t)) {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
         w.bg_stroke = Stroke::new(1.0, stroke);
-        w.corner_radius = CornerRadius::ZERO;
+        w.corner_radius = crate::theme_shape::radius(t.shape.control);
         w.fg_stroke = Stroke::new(1.0, fg);
         w.expansion = 0.0;
     }
     v
 }
 
-/// Applies both appearances (egui switches between them with the theme preference).
+/// Applies both appearances of the ArtCraft palette (egui switches between them with the theme
+/// preference).
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
-    ctx.set_visuals_of(egui::Theme::Dark, visuals(&Tokens::DARK));
-    ctx.set_visuals_of(egui::Theme::Light, visuals(&Tokens::LIGHT));
+    apply_palette(ctx, choice, Palette::ArtCraft);
+}
+
+/// Applies both appearances of the launcher's own `palette`; [`Tokens::get`] reads it from then on.
+pub fn apply_palette(ctx: &egui::Context, choice: ThemeChoice, palette: Palette) {
+    apply_tokens(ctx, choice, palette, Tokens::of(palette, true), Tokens::of(palette, false));
+}
+
+/// Applies both appearances of `look` (the suite theme, [`crate::theme_suite`]).
+pub fn apply_look(ctx: &egui::Context, choice: ThemeChoice, look: &crate::theme_suite::Look) {
+    apply_tokens(ctx, choice, look.palette, look.dark, look.light);
+}
+
+fn apply_tokens(ctx: &egui::Context, choice: ThemeChoice, palette: Palette, dark: Tokens, light: Tokens) {
+    set_palette(ctx, palette);
+    ctx.data_mut(|data| data.insert_temp(applied_id(), Applied { dark, light }));
+    let skin = Skin::LAUNCHER;
+    ctx.set_visuals_of(egui::Theme::Dark, visuals(&dark));
+    ctx.set_visuals_of(egui::Theme::Light, visuals(&light));
     ctx.set_theme(match choice {
         ThemeChoice::System => egui::ThemePreference::System,
         ThemeChoice::Dark => egui::ThemePreference::Dark,
@@ -301,8 +386,8 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
         style.interaction.tooltip_delay = 0.5;
         style.text_styles = [
             (TextStyle::Heading, FontId::new(24.0, display())),
-            (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.0, semibold())),
+            (TextStyle::Body, FontId::new(skin.body_size, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(skin.egui_button_size, skin.egui_button_family())),
             (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
         ]
@@ -310,11 +395,15 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     });
 }
 
-// Control heights and box padding follow the Density setting: see `density.rs`.
+// Control heights and box padding follow the Density setting: see `density.rs`. Type and
+// control shape: `skin.rs`. Fonts: `theme_faces.rs` and `theme_fonts.rs`.
 
-/// Uppercase table and metadata labels.
-pub const HUD_SIZE: f32 = 11.0;
-pub const HUD_SPACING: f32 = 0.6;
+pub use crate::theme_faces::{bold, display, medium, mono, mono_bold, semibold};
+#[cfg(test)]
+pub(crate) use crate::theme_fonts::CjkFontOverride;
+pub use crate::theme_fonts::{cjk_font, cjk_font_available, cjk_font_loaded, install_fonts};
+
+/// The size of button labels ([`Skin::button_size`]).
 pub const BUTTON_SIZE: f32 = 13.0;
 
 // ---- layout ------------------------------------------------------------------------------------
@@ -340,199 +429,6 @@ pub const DIALOG_TITLE: f32 = 22.0;
 pub const ICON_LINK_PAD: f32 = 6.0;
 pub const ICON_LINK_GAP: f32 = 2.0;
 
-/// Figtree 500.
-pub fn medium() -> FontFamily {
-    FontFamily::Name("medium".into())
-}
-
-/// Figtree 600.
-pub fn semibold() -> FontFamily {
-    FontFamily::Name("semibold".into())
-}
-
-/// Figtree 700, for emphasis inside body prose.
-pub fn bold() -> FontFamily {
-    FontFamily::Name("bold".into())
-}
-
-/// Bold display text.
-pub fn display() -> FontFamily {
-    bold()
-}
-
-/// Label and badge weight.
-pub fn mono() -> FontFamily {
-    semibold()
-}
-
-/// Emphasized label weight.
-pub fn mono_bold() -> FontFamily {
-    bold()
-}
-
-/// Installs the launcher's UI fonts: Figtree, then egui's Latin and symbol fallbacks and the
-/// monochrome emoji faces. On desktop (`crate::ui_fonts`) the CJK face follows them, and a system
-/// font for any other script is loaded when text needs it; the web build has no system fonts
-/// (`font_definitions`).
-/// `cjk`: the CJK language to draw, whose system font is added behind everything else, or `None`
-/// for a language that needs no CJK font.
-pub fn install_fonts(ctx: &egui::Context, cjk: Option<Lang>) {
-    let pct = ctx.data(|d| d.get_temp::<u16>(egui::Id::unique("launcher-text-size"))).unwrap_or(100);
-    let scale = f32::from(pct) / 100.0;
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::ui_fonts::install(ctx, scale, cjk);
-    #[cfg(target_arch = "wasm32")]
-    {
-        let mut definitions = font_definitions(cjk);
-        if pct != 100 {
-            for font in definitions.font_data.values_mut() {
-                Arc::make_mut(font).tweak.scale *= scale;
-            }
-        }
-        ctx.set_fonts(definitions);
-    }
-}
-
-/// The size of body text. Settings reads its scale back from this (`settings_dialog::scaled`).
-pub(crate) const BODY_SIZE: f32 = 13.0;
-
-/// The font stack used by the web build and font-stack tests (the desktop build uses
-/// [`crate::ui_fonts::install`] instead).
-///
-/// It starts from egui's `default_fonts` and enables `monochrome_emoji_fonts` at the workspace
-/// level, so arbitrary release-note, feed and alert text keeps the monochrome emoji coverage 0.36
-/// provided on every target, web included. The fixed gear and refresh controls stay painter-drawn
-/// [`crate::widgets::Glyph`]s rather than font glyphs. Neither a CJK face nor a system-font
-/// provider is bundled.
-#[cfg(any(target_arch = "wasm32", test))]
-fn font_definitions(cjk: Option<Lang>) -> FontDefinitions {
-    const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
-    let mut fonts = FontDefinitions::default();
-    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (name, weight, family) in [
-        ("Figtree", 400.0, FontFamily::Proportional),
-        ("Figtree-Medium", 500.0, medium()),
-        ("Figtree-SemiBold", 600.0, semibold()),
-        ("Figtree-Bold", 700.0, bold()),
-    ] {
-        let coords = VariationCoords::new([(*b"wght", weight)]);
-        let face = FontData::from_static(FIGTREE).tweak(FontTweak { coords, ..Default::default() });
-        fonts.font_data.insert(name.to_owned(), Arc::new(face));
-        let mut stack = vec![name.to_owned()];
-        stack.extend(fallback.iter().cloned());
-        fonts.families.insert(family, stack);
-    }
-    // The CJK face, behind everything else, from the system: only when asked for, as the font is
-    // large.
-    if let Some(lang) = cjk
-        && let Some(font) = cjk_font(lang)
-    {
-        fonts.font_data.insert("CJK".to_owned(), font);
-        for stack in fonts.families.values_mut() {
-            stack.push("CJK".to_owned());
-        }
-    }
-    fonts
-}
-
-/// The system's font for a CJK language, read once per language (tens of MB). Desktop only: the
-/// web build has none, so CJK text can't be drawn there.
-pub fn cjk_font(lang: Lang) -> Option<Arc<FontData>> {
-    #[cfg(test)]
-    {
-        let overridden = CJK_FONT_OVERRIDE.with(|slot| slot.borrow().as_ref().and_then(|overrides| overrides.get(lang.code()).cloned()));
-        if let Some(font) = overridden {
-            return font;
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        CJK_FONTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(lang.code()).or_insert_with(|| load_cjk(lang)).clone()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = lang;
-        None
-    }
-}
-
-/// Loads the system font for the CJK language `lang`: the face for its script, or `None` where the
-/// system has none. Nothing falls back to another script's face — a face for a different script
-/// leaves its characters as tofu — so a language without its font stays in English, like any other.
-#[cfg(not(target_arch = "wasm32"))]
-fn load_cjk(lang: Lang) -> Option<Arc<FontData>> {
-    crate::cjk_font::load(lang.script()?).map(Arc::new)
-}
-
-/// The system fonts looked for so far, by language code.
-#[cfg(not(target_arch = "wasm32"))]
-static CJK_FONTS: std::sync::Mutex<std::collections::BTreeMap<&str, Option<Arc<FontData>>>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-#[cfg(test)]
-type CjkFontOverrides = std::collections::BTreeMap<&'static str, Option<Arc<FontData>>>;
-
-// Test-only per-thread answer for cjk_font, scoped by CjkFontOverride.
-#[cfg(test)]
-thread_local! {
-    static CJK_FONT_OVERRIDE: std::cell::RefCell<Option<CjkFontOverrides>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Scopes a test-only answer for [`cjk_font`], restoring the previous answer on drop.
-#[cfg(test)]
-pub(crate) struct CjkFontOverride {
-    previous: Option<CjkFontOverrides>,
-}
-
-#[cfg(test)]
-impl CjkFontOverride {
-    /// The system has a face for `lang`: a real bundled face with no CJK glyphs stands in, so a
-    /// test can prove the font gate installed a face without faking CJK coverage or depending on
-    /// the machine.
-    pub(crate) fn available(lang: Lang) -> Self {
-        const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
-        Self::install(lang, Some(Arc::new(FontData::from_static(INTER))))
-    }
-
-    /// The system has no face for `lang`.
-    pub(crate) fn unavailable(lang: Lang) -> Self {
-        Self::install(lang, None)
-    }
-
-    fn install(lang: Lang, font: Option<Arc<FontData>>) -> Self {
-        let mut overrides = std::collections::BTreeMap::new();
-        overrides.insert(lang.code(), font);
-        let previous = CJK_FONT_OVERRIDE.with(|slot| slot.borrow_mut().replace(overrides));
-        Self { previous }
-    }
-}
-
-#[cfg(test)]
-impl Drop for CjkFontOverride {
-    fn drop(&mut self) {
-        CJK_FONT_OVERRIDE.with(|slot| *slot.borrow_mut() = self.previous.take());
-    }
-}
-
-/// Has the system font for `lang` already been loaded? Never loads it.
-pub fn cjk_font_loaded(lang: Lang) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        CJK_FONTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(lang.code()).is_some_and(Option::is_some)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = lang;
-        false
-    }
-}
-
-/// Can the CJK language `lang` be drawn? Loads the system font on the first call ([`cjk_font`]).
-pub fn cjk_font_available(lang: Lang) -> bool {
-    cjk_font(lang).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,10 +446,17 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
+    /// Both appearances of every palette, and of every built-in suite theme in both contrasts: each
+    /// one is held to the same contrast rules.
+    fn every_palette() -> Vec<Tokens> {
+        let own = Palette::ALL.into_iter().flat_map(|palette| [Tokens::of(palette, true), Tokens::of(palette, false)]);
+        own.chain(crate::theme_suite::tests::every_suite_look()).collect()
+    }
+
     /// Table column headings are text, so they need WCAG AA (4.5:1) on both header surfaces in both appearances.
     #[test]
     fn table_headings_read_at_aa_contrast() {
-        for t in [Tokens::DARK, Tokens::LIGHT] {
+        for t in every_palette() {
             for (name, surface) in [("table_header", t.table_header), ("context_surface", t.context_surface), ("bg", t.bg), ("surface", t.surface)] {
                 let ratio = contrast(t.table_heading(), surface);
                 assert!(ratio >= 4.5, "table heading on {name} is {ratio:.2}:1 (dark: {})", t.dark);
@@ -561,10 +464,23 @@ mod tests {
         }
     }
 
+    /// Widgets read the palette that was applied, in either appearance, not always ArtCraft.
+    #[test]
+    fn widgets_draw_with_the_applied_palette() {
+        for choice in [ThemeChoice::Dark, ThemeChoice::Light] {
+            let ctx = egui::Context::default();
+            apply_palette(&ctx, choice, Palette::Legacy);
+            let legacy = Tokens::get(&ctx);
+            apply_palette(&ctx, choice, Palette::ArtCraft);
+            assert_ne!(legacy, Tokens::get(&ctx), "{choice:?}: Legacy draws like ArtCraft");
+            assert_eq!(legacy.dark, choice == ThemeChoice::Dark, "Legacy follows the mode");
+        }
+    }
+
     /// The details scrollbar has a transparent track, so its handle must contrast with the page.
     #[test]
     fn details_scrollbar_handle_has_non_text_contrast() {
-        for t in [Tokens::DARK, Tokens::LIGHT] {
+        for t in every_palette() {
             egui::Context::default()
                 .run_ui(egui::RawInput::default(), |ui| {
                     crate::sheet::quiet_scroll(ui, &t);
@@ -578,10 +494,38 @@ mod tests {
         }
     }
 
+    /// Selected text draws white on the selection fill.
+    #[test]
+    fn selected_text_reads_at_aa_contrast() {
+        for choice in [ThemeChoice::Dark, ThemeChoice::Light] {
+            for palette in Palette::ALL {
+                let ctx = egui::Context::default();
+                apply_palette(&ctx, choice, palette);
+                let ratio = contrast(
+                    Color32::WHITE,
+                    ctx.style_of(if choice == ThemeChoice::Dark { egui::Theme::Dark } else { egui::Theme::Light }).visuals.selection.bg_fill,
+                );
+                assert!(ratio >= 4.5, "{palette:?} {choice:?}: selected text is {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// Legacy's faint text (version labels, the footer) reads at WCAG AA on the page and in wells.
+    #[test]
+    fn legacy_faint_text_reads_at_aa_contrast() {
+        for dark in [true, false] {
+            let t = Tokens::of(Palette::Legacy, dark);
+            for (name, surface) in [("bg", t.bg), ("surface", t.surface), ("sunken", t.sunken)] {
+                let ratio = contrast(t.faint, surface);
+                assert!(ratio >= 4.5, "faint on {name} is {ratio:.2}:1 (dark: {dark})");
+            }
+        }
+    }
+
     /// The idle consent action paints a white label on its own blue token.
     #[test]
     fn consent_action_text_reads_at_aa_contrast() {
-        for t in [Tokens::DARK, Tokens::LIGHT] {
+        for t in every_palette() {
             let ratio = contrast(Color32::WHITE, t.consent_action);
             assert!(ratio >= 4.5, "consent action is {ratio:.2}:1 (dark: {})", t.dark);
         }
@@ -590,75 +534,21 @@ mod tests {
     /// The visible boundary of each enabled switch state must distinguish the knob from the track.
     #[test]
     fn enabled_toggle_knob_has_non_text_contrast() {
-        for dark in [false, true] {
-            // Exercise the palette factory for each appearance, not just the precomputed constants.
-            let t = Tokens::for_appearance(dark);
-            assert_eq!(t.dark, dark);
-            assert!(contrast(t.toggle_knob, t.toggle_track_on) >= 3.0, "on-state knob");
+        for t in every_palette() {
+            let dark = t.dark;
+            assert!(
+                contrast(t.toggle_knob, t.toggle_track_on) >= 3.0,
+                "on-state knob {:?} on {:?} (dark: {dark}, bg {:?})",
+                t.toggle_knob,
+                t.toggle_track_on,
+                t.bg
+            );
             if dark {
                 assert!(contrast(t.toggle_knob, t.toggle_track_off) >= 3.0, "dark off-state knob");
             } else {
                 assert!(contrast(t.muted, t.toggle_track_off) >= 3.0, "light off-state outline against track");
                 assert!(contrast(t.muted, t.toggle_knob) >= 3.0, "light off-state outline against knob");
             }
-        }
-    }
-
-    /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: four Figtree
-    /// weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
-    /// monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system fonts
-    /// on demand; its order is tested in `ui_fonts::tests`.
-    #[test]
-    fn production_fonts_are_latin_plus_attributed_monochrome_fallbacks() {
-        let fonts = font_definitions(None);
-        for expected in ["Figtree", "Figtree-Medium", "Figtree-SemiBold", "Figtree-Bold"] {
-            assert!(fonts.font_data.contains_key(expected), "missing bundled face {expected}: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
-        }
-        for fallback in ["Ubuntu-Light", "Hack", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
-            assert!(fonts.font_data.contains_key(fallback), "missing egui fallback {fallback}");
-        }
-        assert_eq!(fonts.font_data.len(), 9, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
-            let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
-            assert_eq!(
-                stack.last().map(String::as_str),
-                Some("emoji-icon-font"),
-                "{family:?} must end at the bundled monochrome emoji fallback, without system fonts: {stack:?}"
-            );
-        }
-    }
-
-    /// Arbitrary network text must not depend on a system font: release notes, feed notices and
-    /// alerts can contain emoji. This is a strict fixture over representative dynamic text, not
-    /// just the fixed controls (whose gear/refresh glyphs are painter-drawn). It also pins the
-    /// bundled font-data upper bound of the web stack (`font_definitions`), so a stray system face
-    /// cannot make coverage pass. `install_fonts` runs the desktop stack here, which has the same
-    /// bundled faces.
-    #[test]
-    fn bundled_font_stack_covers_representative_dynamic_release_and_feed_text() {
-        use egui::{FontFamily, FontId};
-        const DYNAMIC_TEXT: &str = concat!(
-            "What's Changed: Faster exports 🚀 and fewer bugs 🐛 — New templates 🎨, ",
-            "warnings ⚠ and a celebration 🎉 — ArtCraft news: ✨ ✅ ❌ 💡 🔒"
-        );
-        let fonts = font_definitions(None);
-        assert_eq!(
-            fonts.font_data.len(),
-            9,
-            "the coverage test is only meaningful for the bundled stack: {:?}",
-            fonts.font_data.keys().collect::<Vec<_>>()
-        );
-        let ctx = egui::Context::default();
-        install_fonts(&ctx, None);
-        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
-        output.textures_delta.clear();
-        for family in [FontFamily::Proportional, FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
-            ctx.fonts_mut(|fonts| {
-                assert!(
-                    fonts.has_glyphs(&FontId::new(14.0, family.clone()), DYNAMIC_TEXT),
-                    "{family:?} lacks a glyph in the representative dynamic notes/feed fixture"
-                );
-            });
         }
     }
 }

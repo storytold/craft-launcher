@@ -18,6 +18,10 @@ egui_extras = { workspace = true, features = ["image", "svg"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { workspace = true }
 log = { workspace = true }
+# The suite theme (ThemeCraft): tokens and selection, and the shared folder with its watcher. Both
+# build for wasm, where the store keeps the selection in memory.
+craft-theme = { workspace = true }
+craft-theme-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The Fonts page: Craft Font Manager's panel, the font store and the installed fonts.
@@ -25,7 +29,6 @@ craft-font-manager = { workspace = true }
 # The runtime the panel runs on.
 craft-host = { workspace = true }
 craft-i18n = { workspace = true }
-craft-theme = { workspace = true }
 craft-ui = { workspace = true }
 craft-window = { workspace = true, features = ["ui"] }
 # `Network`, for the downloads default.
