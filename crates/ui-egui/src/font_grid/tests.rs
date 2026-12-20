@@ -225,3 +225,36 @@ fn a_preview_still_being_fetched_outlasts_a_font_change() {
     assert!(!grid.preview_fonts.may_ask(&fetching, 2), "it would be fetched twice");
     assert!(grid.preview_fonts.may_ask(&shown, 2), "a face the new fonts no longer hold must be asked for again");
 }
+
+#[test]
+fn scrolling_away_releases_a_pending_preview_for_asking_again() {
+    let (kept, gone) = ("library-preview/Kept".to_string(), "library-preview/Gone".to_string());
+    let kept_key = PreviewKey::new(&"a".repeat(64), Instance::List, Subset::Ascii).unwrap();
+    let gone_key = PreviewKey::new(&"b".repeat(64), Instance::List, Subset::Ascii).unwrap();
+    let mut grid = FontGrid::default();
+    for (key, name) in [(&kept_key, &kept), (&gone_key, &gone)] {
+        grid.pending_previews.insert(key.clone(), name.clone());
+        grid.preview_fonts.ask(name);
+    }
+    grid.wanted_previews.insert(kept_key.clone());
+    grid.prune_previews();
+    assert_eq!(grid.pending_previews.get(&kept_key), Some(&kept), "a visible preview was dropped");
+    assert!(!grid.pending_previews.contains_key(&gone_key), "an off-screen preview stayed pending");
+    assert!(!grid.preview_fonts.is_asked(&gone), "an off-screen preview stayed marked as asked");
+    assert!(grid.preview_fonts.may_ask(&gone, 1), "an off-screen preview could not be asked for again");
+    assert!(!grid.preview_fonts.may_ask(&kept, 1), "a visible pending preview would be asked for twice");
+}
+
+#[test]
+fn a_failed_preview_is_released_for_a_later_retry() {
+    let name = "library-preview/Abel".to_string();
+    let key = PreviewKey::new(&"a".repeat(64), Instance::List, Subset::Ascii).unwrap();
+    let mut grid = FontGrid::default();
+    grid.pending_previews.insert(key.clone(), name.clone());
+    grid.preview_fonts.ask(&name);
+    grid.preview_failed(&key, 10.0);
+    assert!(!grid.pending_previews.contains_key(&key), "a failed preview stayed pending");
+    assert!(!grid.preview_fonts.is_asked(&name), "a failed preview stayed blocked for the session");
+    assert!(grid.preview_fonts.may_ask(&name, 1), "a failed preview could not be asked for again");
+    assert!(grid.preview_retry_after.get(&name).is_some_and(|&until| until > 10.0), "a failed preview was not delayed before retrying");
+}

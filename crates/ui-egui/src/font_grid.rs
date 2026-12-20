@@ -1,7 +1,7 @@
 //! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
 //! share the filters, the preview settings and the verified font store.
 use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use preview_fonts::PreviewFonts;
 use std::sync::{Arc, mpsc};
@@ -94,6 +94,9 @@ enum FontOrder {
     Styles,
 }
 
+/// How long a preview that failed to load waits before it is asked for again.
+const PREVIEW_RETRY_SECS: f64 = 5.0;
+
 #[derive(Default)]
 pub(crate) struct FontGrid {
     families: Vec<LibraryFamily>,
@@ -108,6 +111,11 @@ pub(crate) struct FontGrid {
     to_drop: Vec<String>,
     previews: Option<Previews>,
     pending_previews: HashMap<PreviewKey, String>,
+    /// Preview keys the cards or rows visible this frame need. The pool drops requests for
+    /// anything else once the body has drawn.
+    wanted_previews: HashSet<PreviewKey>,
+    /// When a failed preview may be asked for again, by preview font key.
+    preview_retry_after: HashMap<String, f64>,
     preview_available: bool,
     check_preview_after: f64,
     /// The indexes being read on their thread ([`load`]); `None` once they are taken in.
@@ -283,6 +291,8 @@ impl FontGrid {
         self.to_drop.clear();
         self.previews = None;
         self.pending_previews.clear();
+        self.wanted_previews.clear();
+        self.preview_retry_after.clear();
         self.preview_available = false;
         self.check_preview_after = 0.0;
     }
@@ -322,22 +332,45 @@ impl FontGrid {
             || self.check_preview_after > 0.0
     }
 
-    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
+    /// The preview request for a catalog family that is not installed or supplied by the test
+    /// fixtures, or `None` when it has no curated source entry it can ask the service for.
+    fn preview_key(&self, item: &LibraryFamily) -> Option<PreviewKey> {
+        let f = self.index.as_ref()?.family_from(&item.source_id, &item.family)?;
+        if !f.is_curated() {
+            return None;
+        }
+        let file = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))?;
+        PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
+    }
+
+    /// The family's preview typeface and whether its server preview is still loading. A card or
+    /// row that has to wait for the pool draws in the fallback face and shows a loading mark.
+    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> (FontFamily, bool) {
         let key = format!("library-preview/{}", item.family);
         let family = FontFamily::Name(key.clone().into());
         let pass = ui.ctx().cumulative_pass_nr();
         let in_context = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
         self.preview_fonts.drawn(&key, pass, in_context);
         if in_context {
-            return family;
+            return (family, false);
         }
+        let server_preview = if item.installed || self.specimens.contains_key(&item.family) {
+            None
+        } else {
+            let preview = self.preview_key(item);
+            if let Some(preview) = &preview {
+                self.wanted_previews.insert(preview.clone());
+            }
+            preview
+        };
+        let loading = server_preview.is_some() && self.preview_fonts.is_asked(&key);
         if !self.preview_fonts.may_ask(&key, pass) {
-            return FontFamily::Proportional;
+            return (FontFamily::Proportional, loading);
         }
         if let Some(bytes) = self.specimens.get(&item.family).copied() {
             self.preview_fonts.ask(&key);
             self.register(ui, &key, bytes.to_vec(), 0);
-            return FontFamily::Proportional;
+            return (FontFamily::Proportional, false);
         }
         if item.installed {
             // Asked for even when the file is too large to show, so it is not read again.
@@ -348,18 +381,52 @@ impl FontGrid {
             {
                 self.register(ui, &key, face.data.bytes.to_vec(), face.data.index);
             }
-        } else if self.preview_available
+            return (FontFamily::Proportional, false);
+        }
+        if self.preview_available
             && let Some(pool) = &self.previews
-            && let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&item.source_id, &item.family))
-            && f.is_curated()
-            && let Some(file) = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))
-            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
+            && let Some(preview) = server_preview
         {
+            let now = ui.input(|i| i.time);
+            if let Some(&retry_after) = self.preview_retry_after.get(&key) {
+                if now < retry_after {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(retry_after - now));
+                    return (FontFamily::Proportional, false);
+                }
+                self.preview_retry_after.remove(&key);
+            }
             self.preview_fonts.ask(&key);
             self.pending_previews.insert(preview.clone(), key);
             pool.request(preview, 0);
+            return (FontFamily::Proportional, true);
         }
-        FontFamily::Proportional
+        (FontFamily::Proportional, loading)
+    }
+
+    /// Handles a failed preview request: the family may be asked for again after its backoff
+    /// instead of staying in the fallback face for the rest of the session.
+    fn preview_failed(&mut self, key: &PreviewKey, now: f64) {
+        if let Some(name) = self.pending_previews.remove(key) {
+            self.preview_fonts.release(&name);
+            self.preview_retry_after.insert(name, now + PREVIEW_RETRY_SECS);
+        }
+    }
+
+    /// Drops queued and running requests for previews that are no longer wanted by the cards or
+    /// rows on screen, and lets their families ask again when they scroll back into view.
+    fn prune_previews(&mut self) {
+        if let Some(pool) = &self.previews {
+            let wanted = &self.wanted_previews;
+            pool.retain(|key| wanted.contains(key));
+        }
+        let fonts = &mut self.preview_fonts;
+        self.pending_previews.retain(|key, family| {
+            let keep = self.wanted_previews.contains(key);
+            if !keep {
+                fonts.release(family);
+            }
+            keep
+        });
     }
 
     /// Registers `key`'s font, dropping the previews drawn longest ago when the budget is full
@@ -421,10 +488,14 @@ impl FontGrid {
             self.check_preview_after = now + 3.0;
         }
         for result in pool.poll() {
-            if let Some(name) = self.pending_previews.remove(&result.key)
-                && let Ok(bytes) = result.font
-            {
-                self.register(ui, &name, bytes, 0);
+            match result.font {
+                Ok(bytes) => {
+                    if let Some(name) = self.pending_previews.remove(&result.key) {
+                        self.preview_retry_after.remove(&name);
+                        self.register(ui, &name, bytes, 0);
+                    }
+                }
+                Err(_) => self.preview_failed(&result.key, now),
             }
         }
     }
@@ -606,6 +677,7 @@ impl FontGrid {
     /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
     /// The page shell owns the scrolling.
     pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        self.wanted_previews.clear();
         let shown = self.shown.clone();
         font_preview_bar(ui, settings);
         if let Some(message) = &self.message {
@@ -647,6 +719,7 @@ impl FontGrid {
             } else {
                 crate::page_parts::empty(ui, tl!("No fonts found"));
             }
+            self.prune_previews();
             return;
         }
         // Owned: the views below also change `settings` (the favourites).
@@ -655,9 +728,11 @@ impl FontGrid {
         if self.list {
             ui.add_space(18.0);
             crate::perf::span("fonts.list", || self.list(ui, catalog, store, settings, &shown, sample));
+            self.prune_previews();
             return;
         }
         crate::perf::span("fonts.cards", || self.cards(ui, catalog, store, settings, &shown, sample));
+        self.prune_previews();
     }
 }
 

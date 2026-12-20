@@ -274,6 +274,44 @@ fn sources_are_added_in_settings() {
 }
 
 #[test]
+fn a_loading_preview_shows_a_spinner_until_it_fails() {
+    use std::io::{Read as _, Write as _};
+    let (mut h, store) = launcher("preview-loading", "en");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind preview server");
+    let service = format!("http://{}", listener.local_addr().expect("preview server address"));
+    let (respond, wait_to_respond) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let mut request = [0_u8; 1024];
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+        let _ = stream.read(&mut request);
+        let _ = wait_to_respond.recv();
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    });
+    craft_font_manager::store::Installer::set_preview_service(&*store, Some(&service)).unwrap();
+    fonts_page(&mut h);
+    let marks: Vec<_> = h.query_all_by_label_contains("Loading…").collect();
+    assert!(!marks.is_empty(), "a preview still loading has no loading mark");
+    assert!(
+        marks.iter().all(|node| node.accesskit_node().role() == Role::ProgressIndicator),
+        "a loading mark is not exposed as a progress indicator: {:?}",
+        marks.iter().map(|node| node.accesskit_node().role()).collect::<Vec<_>>()
+    );
+    let names: std::collections::BTreeSet<_> = marks.iter().filter_map(|node| node.accesskit_node().label()).collect();
+    assert_eq!(names.len(), marks.len(), "loading marks share an accessible name: {names:?}");
+    respond.send(()).expect("the preview server is waiting");
+    for _ in 0..400 {
+        h.run_steps(2);
+        if h.query_all_by_label_contains("Loading…").next().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    server.join().expect("preview server thread");
+    assert!(h.query_all_by_label_contains("Loading…").next().is_none(), "a failed preview kept its loading mark");
+}
+
+#[test]
 fn preview_settings_are_set_in_settings() {
     let (mut h, store) = launcher("preview-server", "en");
     let service = || store.preview_service();

@@ -74,6 +74,19 @@ impl PreviewFonts {
         self.asked.insert(key.to_owned());
     }
 
+    /// Whether `key` has been asked for and is not held yet, i.e. its preview is still loading
+    /// or waiting for budget.
+    pub(super) fn is_asked(&self, key: &str) -> bool {
+        self.asked.contains(key)
+    }
+
+    /// Lets `key` be asked for again after its request was cancelled or failed. A held font is
+    /// left untouched.
+    pub(super) fn release(&mut self, key: &str) {
+        self.asked.remove(key);
+        self.waiting.remove(key);
+    }
+
     /// Lets each waiting key be asked for again once its font would fit, in free bytes and those
     /// of idle fonts. A key that still would not fit keeps waiting, so its font is not loaded
     /// again only to be refused. Run once a pass.
@@ -237,5 +250,19 @@ mod tests {
         fonts.drawn("a", 3, false);
         assert!(fonts.may_ask("a", 3));
         assert_eq!(fonts.bytes, 0);
+    }
+
+    #[test]
+    fn releasing_a_waiting_font_clears_its_wait() {
+        let mut fonts = PreviewFonts::default();
+        for key in ["a", "b", "c", "d"] {
+            hold(&mut fonts, key, 4 * MB, 1);
+        }
+        fonts.ask("e");
+        assert!(fonts.make_room("e", 4 * MB, 2).is_none());
+        assert!(fonts.waiting.contains_key("e"));
+        fonts.release("e");
+        assert!(!fonts.is_asked("e"));
+        assert!(!fonts.waiting.contains_key("e"));
     }
 }
