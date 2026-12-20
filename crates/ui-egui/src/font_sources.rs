@@ -18,7 +18,7 @@ use egui::{RichText, Ui, vec2};
 
 use super::FontsTab;
 use crate::i18n::{fmt, tn};
-use crate::settings_dialog::{note, setting_row};
+use crate::settings_dialog::{note, section_heading, setting_row};
 use crate::settings_general::{row_divider, rows_card};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
@@ -113,19 +113,14 @@ impl FontsTab {
         let mut url = std::mem::take(&mut self.sources.url);
         let (mut add, mut update, mut remove) = (false, false, None);
 
-        ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("Font sources"), 15.0, t.ink));
-            if sources.is_empty() {
-                return;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let total = families(sources.iter().map(|source| source.families).sum());
-                let count = tn(sources.len() as u64, "{n} source", "{n} sources");
-                let text = fmt(tl!("{families} across {sources}"), &[("families", &total), ("sources", &count)]);
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.muted)).truncate());
-            });
-        });
-        ui.add_space(10.0);
+        let summary = if sources.is_empty() {
+            String::new()
+        } else {
+            let total = families(sources.iter().map(|source| source.families).sum());
+            let count = tn(sources.len() as u64, "{n} source", "{n} sources");
+            fmt(tl!("{families} across {sources}"), &[("families", &total), ("sources", &count)])
+        };
+        section_heading(ui, tl!("Font sources"), &summary);
         rows_card(ui, |ui| {
             let small = |ui: &mut Ui, text: &str, color: egui::Color32| {
                 ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());

@@ -69,14 +69,45 @@ pub(super) struct Package {
 }
 
 /// An all-users downgrade: remove `app`'s installed copy, install `chosen` in `folder`, and put
-/// `previous` back if that does not finish.
+/// `previous` back if that does not finish and there is a package for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Job {
     pub app: String,
     pub chosen: Package,
-    pub previous: Package,
+    pub previous: Previous,
     pub folder: Option<PathBuf>,
 }
+
+/// What a downgrade puts back if the chosen version doesn't go in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Previous {
+    Package(Package),
+    /// Nothing: the installed `version` isn't published any more, and the person agreed to go back
+    /// without a way back. On the command line its checksum is [`NO_PACKAGE`] and its file empty.
+    Withdrawn {
+        version: String,
+    },
+}
+
+impl Previous {
+    /// The version the messages name as the one installed before.
+    pub(super) fn version(&self) -> &str {
+        match self {
+            Self::Package(package) => &package.version,
+            Self::Withdrawn { version } => version,
+        }
+    }
+
+    fn package(&self) -> Option<&Package> {
+        match self {
+            Self::Package(package) => Some(package),
+            Self::Withdrawn { .. } => None,
+        }
+    }
+}
+
+/// The checksum on the command line of a [`Previous::Withdrawn`]: no package, so no checksum.
+const NO_PACKAGE: &str = "-";
 
 /// A fresh run id: 32 lower-case hex digits.
 fn new_run() -> Result<String, String> {
@@ -119,10 +150,15 @@ fn quoted_path(path: &Path) -> Result<String, String> {
 }
 
 /// The helper's command line: [`FLAG`], the run id, the app, each package's version,
-/// checksum and file, and the install folder (empty quotes for the package's own).
+/// checksum and file ([`NO_PACKAGE`] and empty quotes for a [`Previous::Withdrawn`]), and the
+/// install folder (empty quotes for the package's own).
 fn parameters(run: &str, job: &Job) -> Result<String, String> {
-    let packages = [&job.chosen, &job.previous];
-    if !valid_run(run) || !valid_app(&job.app) || !packages.iter().all(|p| valid_version(&p.version) && valid_sha256(p.sha256.trim())) {
+    let mut packages = std::iter::once(&job.chosen).chain(job.previous.package());
+    if !valid_run(run)
+        || !valid_app(&job.app)
+        || !valid_version(job.previous.version())
+        || !packages.all(|p| valid_version(&p.version) && valid_sha256(p.sha256.trim()))
+    {
         return Err(format!("couldn't prepare the installer helper for {}", job.app));
     }
     let folder = match &job.folder {
@@ -130,7 +166,11 @@ fn parameters(run: &str, job: &Job) -> Result<String, String> {
         None => "\"\"".to_string(),
     };
     let package = |p: &Package| -> Result<String, String> { Ok(format!("{} {} {}", p.version, p.sha256.trim(), quoted_path(&p.file)?)) };
-    Ok(format!("{FLAG} {run} {} {} {} {folder}", job.app, package(&job.chosen)?, package(&job.previous)?))
+    let previous = match &job.previous {
+        Previous::Package(previous) => package(previous)?,
+        Previous::Withdrawn { version } => format!("{version} {NO_PACKAGE} \"\""),
+    };
+    Ok(format!("{FLAG} {run} {} {} {previous} {folder}", job.app, package(&job.chosen)?))
 }
 
 /// Reads [`parameters`] back, checking each part again. `None` when this program was not started
@@ -149,7 +189,11 @@ fn parse_args(args: &[OsString]) -> Option<Result<(String, Job), String>> {
     };
     let parsed = match text.as_deref() {
         Some([_, run, app, cv, cs, cf, pv, ps, pf, folder]) if valid_run(run) && valid_app(app) => {
-            package(cv, cs, cf).zip(package(pv, ps, pf)).map(|(chosen, previous)| {
+            let previous = match (*ps, *pf) {
+                (NO_PACKAGE, "") => valid_version(pv).then(|| Previous::Withdrawn { version: pv.to_string() }),
+                _ => package(pv, ps, pf).map(Previous::Package),
+            };
+            package(cv, cs, cf).zip(previous).map(|(chosen, previous)| {
                 let folder = (!folder.is_empty()).then(|| PathBuf::from(folder));
                 (run.to_string(), Job { app: app.to_string(), chosen, previous, folder })
             })
@@ -477,7 +521,7 @@ pub fn finish(args: &[OsString], facts: &dyn super::identity::PackageFacts, log_
     // other users of the machine. Accepted for a diagnostic folder that holds no secrets: making
     // it private would need the person's account, and the helper may run as another one.
     log_to(&dir);
-    log::info!("installer helper: {} from {} to {}", job.app, job.previous.version, job.chosen.version);
+    log::info!("installer helper: {} from {} to {}", job.app, job.previous.version(), job.chosen.version);
     let done = downgrade(&dir, &job, facts);
     match &done {
         Ok(()) => log::info!("installer helper: done"),
@@ -490,7 +534,7 @@ pub fn finish(args: &[OsString], facts: &dyn super::identity::PackageFacts, log_
     Some(done.map_err(|failed| failed.error))
 }
 
-/// Checks the folder and both packages, stages them, then removes, installs and if needed puts back.
+/// Checks the folder and the packages, stages them, then removes, installs and if needed puts back.
 #[cfg(windows)]
 fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -> Result<(), Failed> {
     use super::{MsiScope, identity, msi_downgrade, windows};
@@ -506,21 +550,22 @@ fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -
     // own copy of what it installed, and the logs stay for diagnosis.
     let staged = Staged(vec![dir.join(CHOSEN), dir.join(PREVIOUS)]);
     let chosen = stage(&job.chosen, dir, CHOSEN)?;
-    let previous = stage(&job.previous, dir, PREVIOUS)?;
-    for staged in [&chosen, &previous] {
+    let previous = job.previous.package().map(|previous| stage(previous, dir, PREVIOUS)).transpose()?;
+    for staged in std::iter::once(&chosen).chain(previous.as_ref()) {
         signed_like(&me, staged)?;
         identity::check(facts, staged, app.name, &removed, identity::linked_upgrade_code)?;
     }
     let scope = Some(MsiScope::PerMachine);
+    let mut reinstall = previous.as_deref().map(|previous| move || windows::run_direct(previous, folder, scope));
     let done = msi_downgrade::run(msi_downgrade::Steps {
         app: app.name,
         chosen: &job.chosen.version,
-        previous: &job.previous.version,
+        previous: job.previous.version(),
         // Only the machine's registrations: an elevated `msiexec /x` must never take a product
         // code from HKCU, which the person's own programs can write.
         remove: &mut || windows::remove_listed(app, &installs),
         install_chosen: &mut || windows::run_direct(&chosen, folder, scope),
-        reinstall_previous: &mut || windows::run_direct(&previous, folder, scope),
+        reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
     });
     drop(staged);
     done
