@@ -40,9 +40,20 @@ impl LauncherUi {
             self.settings.launcher_version = VersionTrack::Stable;
         } else {
             self.settings.versions.remove(id);
+            self.forget_checked_release(id);
         }
         self.configure();
         self.check_now_from_ui();
+    }
+
+    /// The checked release belongs to the selection that asked for it: when the selection
+    /// changes, drop it until the new check answers, so a retained older release is never
+    /// named as the latest (or compared against) under the new track. An ordinary refresh
+    /// keeps it, including after a failed check.
+    fn forget_checked_release(&mut self, id: &str) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == id) {
+            entry.latest = None;
+        }
     }
 
     /// Confirms returning to the latest stable release without directly installing anything.
@@ -146,8 +157,9 @@ impl LauncherUi {
         if before == VersionTrack::Stable {
             self.settings.versions.remove(&id);
         } else {
-            self.settings.versions.insert(id, before);
+            self.settings.versions.insert(id.clone(), before);
         }
+        self.forget_checked_release(&id);
         self.configure();
         self.check_now_from_ui();
     }
@@ -369,10 +381,15 @@ impl LauncherUi {
         if let Some(track) = picked {
             if id == LAUNCHER_ID {
                 self.settings.launcher_version = track;
-            } else if track == VersionTrack::Stable {
-                self.settings.versions.remove(id);
             } else {
-                self.settings.versions.insert(id.to_string(), track);
+                if track != choice {
+                    self.forget_checked_release(id);
+                }
+                if track == VersionTrack::Stable {
+                    self.settings.versions.remove(id);
+                } else {
+                    self.settings.versions.insert(id.to_string(), track);
+                }
             }
             // Refresh the checked release before the new main action can install it.
             self.configure();

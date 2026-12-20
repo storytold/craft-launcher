@@ -4,7 +4,7 @@
 use artcraft_launcher_core::catalog::AppKind;
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
-use artcraft_launcher_core::protocol::{Command, JobPhase};
+use artcraft_launcher_core::protocol::{Command, JobPhase, VersionTrack};
 use artcraft_launcher_core::status::AppStatus;
 use artcraft_launcher_core::{PackageKind, time};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
@@ -2653,11 +2653,19 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
     }
 }
 
-/// "0.4.1 installed → 0.5.0 released · Oct 8, 2026" and friends.
-pub(crate) fn version_line(e: &AppEntry, status: &AppStatus) -> String {
+/// "0.4.1 installed → 0.5.0 released · Oct 8, 2026" and friends. A copy ahead of the latest
+/// release names it only when following the latest release (and not repository-managed):
+/// pinned, nightly and repository-managed copies are ahead on purpose and keep the plain
+/// version text, matching the card note.
+pub(crate) fn version_line(e: &AppEntry, status: &AppStatus, track: &VersionTrack) -> String {
     let released = e.release().and_then(|r| r.published_at).map(|at| format!(" · {}", date_text(at))).unwrap_or_default();
     let inst_ver = e.installed.as_ref().and_then(|i| i.version.as_ref().map(ToString::to_string));
-    let latest = e.latest_label();
+    let ahead_unnamed = *track != VersionTrack::Stable || e.installed.as_ref().is_some_and(|i| i.externally_managed);
+    let ahead = match (e.installed.as_ref().and_then(|i| i.version.as_ref()), e.release().and_then(|r| r.version.as_ref())) {
+        (Some(i), Some(l)) => artcraft_launcher_core::version::is_ahead(i, l),
+        _ => false,
+    };
+    let latest = if ahead && ahead_unnamed { None } else { e.latest_label() };
     match (status, inst_ver.as_deref(), latest.as_deref()) {
         (AppStatus::UpdateAvailable, Some(i), Some(l)) => {
             format!("{}{released}", fmt(tl!("{version} installed → {latest} released"), &[("version", i), ("latest", l)]))
