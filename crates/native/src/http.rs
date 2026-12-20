@@ -40,6 +40,8 @@ pub(crate) enum CatalogFetch {
     /// HTTP 404.
     NotFound,
 }
+/// Most HTTP redirects followed by a single request before giving up.
+const MAX_REDIRECTS: u32 = 5;
 
 /// What a GET of a small resource produced.
 #[derive(Debug, PartialEq, Eq)]
@@ -198,6 +200,7 @@ impl Http {
             .tls_config(tls())
             .proxy(proxy.clone())
             .timeout_global(Some(Duration::from_secs(20)))
+            .max_redirects(MAX_REDIRECTS)
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build()
@@ -207,6 +210,7 @@ impl Http {
             .proxy(proxy.clone())
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_global(Some(Duration::from_secs(10)))
+            .max_redirects(MAX_REDIRECTS)
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build()
@@ -228,6 +232,7 @@ impl Http {
             .timeout_recv_response(Some(Duration::from_secs(60)))
             // ureq has no idle timeout: cap each attempt instead, and resume where it stopped.
             .timeout_recv_body(Some(ATTEMPT_BODY_TIME))
+            .max_redirects(MAX_REDIRECTS)
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build()
@@ -237,6 +242,7 @@ impl Http {
             .tls_config(tls())
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_global(Some(Duration::from_secs(20)))
+            .max_redirects(MAX_REDIRECTS)
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build()
@@ -247,6 +253,7 @@ impl Http {
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
             .timeout_recv_body(Some(ATTEMPT_BODY_TIME))
+            .max_redirects(MAX_REDIRECTS)
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build()
@@ -817,6 +824,9 @@ impl Http {
         }
         let mut resp = match req.call() {
             Ok(r) => r,
+            Err(e @ (ureq::Error::TooManyRedirects | ureq::Error::RedirectFailed)) => {
+                return Err(AttemptError::Fatal(format!("couldn't follow redirect: {e}")));
+            }
             Err(e) => return Err(retry(format!("couldn't connect: {e}"), false)),
         };
         let status = resp.status().as_u16();
@@ -2277,5 +2287,46 @@ pub(crate) mod tests {
         let empty_streamed = http.fetch_resuming(&url, &empty_part, 0, &Stop::default(), &mut |_| {}).unwrap();
         assert_eq!(empty_streamed.as_deref(), Some(empty_sha.as_str()));
         assert_eq!(sha256_file(&empty_part).unwrap(), empty_sha);
+    }
+
+    fn serve_redirect_loop(max_accepts: usize) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(false).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        std::thread::spawn(move || {
+            for _ in 0..max_accepts {
+                let Ok((mut stream, _)) = listener.accept() else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                seen.fetch_add(1, Ordering::SeqCst);
+                let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        (format!("http://127.0.0.1:{port}/loop"), hits)
+    }
+
+    #[test]
+    fn get_text_stops_after_max_redirects_on_redirect_loop() {
+        let (url, hits) = serve_redirect_loop(20);
+        let err = Http::new().unwrap().get_text(&url).unwrap_err();
+        assert!(err.to_ascii_lowercase().contains("redirect"), "{err}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), MAX_REDIRECTS as usize + 1);
+    }
+
+    #[test]
+    fn download_stops_immediately_on_redirect_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("app.bin");
+        let (url, hits) = serve_redirect_loop(20);
+        let err = Http::new().unwrap().download(&url, &dest, 0, "", &Stop::default(), &mut |_| {}).unwrap_err();
+        assert_ne!(err, PAUSED, "a redirect loop must not be retried as a transient error");
+        assert!(err.to_ascii_lowercase().contains("redirect"), "{err}");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), MAX_REDIRECTS as usize + 1);
     }
 }
