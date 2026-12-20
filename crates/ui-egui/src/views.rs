@@ -1488,7 +1488,8 @@ impl LauncherUi {
                         // A newer release this copy can't take, or the latest release a copy
                         // ahead of it (a withdrawn pre-release) differs from: name it either
                         // way, but only the first earns the can't-install hover.
-                        if let Some(newer) = self.out_of_reach(&entry).or_else(|| self.ahead_of_latest(&entry)) {
+                        let out_of_reach = self.out_of_reach(&entry);
+                        if let Some(newer) = out_of_reach.clone().or_else(|| self.ahead_of_latest(&entry)) {
                             let style = ui.style().clone();
                             let mut job = egui::text::LayoutJob::default();
                             RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
@@ -1502,7 +1503,7 @@ impl LauncherUi {
                                 .color(t.muted)
                                 .append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
                             let resp = ui.label(job);
-                            if let Some(tip) = out_of_reach_tip(Some(newer)) {
+                            if let Some(tip) = out_of_reach_tip(out_of_reach) {
                                 resp.on_hover_text(tip);
                             }
                         } else {

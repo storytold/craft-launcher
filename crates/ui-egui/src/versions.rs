@@ -211,7 +211,10 @@ impl LauncherUi {
         let entry = self.entry(id)?;
         let installed = entry.installed.as_ref()?.version.as_ref()?;
         let tag = self.chosen_tag(entry)?;
-        version::parse(&tag).is_some_and(|chosen| version::is_ahead(installed, &chosen)).then_some(tag)
+        // Deliberately `is_newer`, not `is_ahead`: install routing must keep matching the
+        // backend's downgrade guard, which treats a numeric-only copy as newer than the
+        // pre-release its platform dropped the suffix from. `is_ahead` is for labels only.
+        version::parse(&tag).is_some_and(|chosen| version::is_newer(installed, &chosen)).then_some(tag)
     }
 
     /// Whether version `tag` of `entry` can be installed now: `None` until the release on screen
@@ -240,7 +243,7 @@ impl LauncherUi {
         use artcraft_launcher_core::InstallSource::{Deb, Pacman, Rpm};
         let installed = entry.installed.as_ref()?;
         let have = installed.version.as_ref()?;
-        (matches!(installed.source, Deb | Rpm | Pacman) && version::parse(tag).is_some_and(|chosen| version::is_ahead(have, &chosen))).then(|| {
+        (matches!(installed.source, Deb | Rpm | Pacman) && version::parse(tag).is_some_and(|chosen| version::is_newer(have, &chosen))).then(|| {
             crate::fmt(tl!("Going back to an older version of {app} isn't available for this kind of install yet."), &[("app", entry.app.name)])
         })
     }
