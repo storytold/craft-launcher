@@ -99,7 +99,9 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
-    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// While download statistics are paused, the desktop backend ignores this command, emits no
+    /// events (including cached totals), and skips the automatic pass after update checks.
+    /// When enabled, report the lifetime total with one [`Event::DownloadCount`] per app whose total
     /// is known: saved totals at once, then any older than a day asked again from GitHub at the
     /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
     /// this by itself after each update check. Asking again while one is running does nothing.
@@ -206,6 +208,9 @@ pub struct NightlyStatus {
 }
 
 impl NightlyStatus {
+    /// Minimum seconds between two manual checks of the same app.
+    pub const MANUAL_COALESCE: i64 = 60;
+
     /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
     pub const FRESH_FOR: i64 = 6 * 60 * 60;
 
@@ -436,6 +441,12 @@ pub enum Event {
     Notice {
         app: String,
         result: Result<String, String>,
+    },
+    /// A message the person must not miss: it stays on screen until they acknowledge it. Sent
+    /// before the `JobFinished` of the job it belongs to, whose `Ok` text is the same message.
+    Acknowledge {
+        app: String,
+        message: String,
     },
     /// Showing the installed Nightly copy failed. This side action does not own a job phase.
     NightlyRevealFailed {

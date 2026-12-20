@@ -42,6 +42,7 @@ pub(crate) const fn tokens(dark: bool) -> Tokens {
     let bad_rgb = if dark { 0xff_6259 } else { 0xb3_261e };
     Tokens {
         palette: Palette::Legacy,
+        shape: crate::theme_shape::Shape::SQUARE,
         dark,
         bg,
         sunken,

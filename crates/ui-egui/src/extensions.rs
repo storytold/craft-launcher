@@ -80,15 +80,6 @@ pub(crate) struct Extensions {
 }
 
 impl Extensions {
-    pub fn browse_themes(&mut self) {
-        self.tab = Tab::Discover;
-        self.filter.clear();
-        self.publisher = None;
-        self.host.clear();
-        self.category.clear();
-        self.kind = "theme".to_owned();
-    }
-
     /// The `limit` best matches for `query` on the loaded catalogue page, as (name, summary).
     pub fn search(&self, query: &str, limit: usize) -> Vec<(String, String)> {
         let Some(Ok(page)) = &self.page else {
@@ -196,7 +187,7 @@ impl Extensions {
         let Some(Ok(page)) = &self.page else {
             return;
         };
-        let picks = market::featured(&page.items, &self.kind);
+        let picks = market::featured(page, &self.kind);
         if picks.is_empty() {
             return;
         }
@@ -261,12 +252,15 @@ impl Extensions {
                         .filter(|s| !s.is_empty())
                         .collect();
                     let kinds: Vec<String> = kinds.into_iter().map(str::to_owned).collect();
-                    crate::bar::dropdown(ui, "extension-kind", tl!("All types"), tl!("All"), &mut self.kind, kinds.iter().map(String::as_str));
-                    if let Some(Ok(page)) = &self.page {
+                    let count = self.page.as_ref().and_then(|page| page.as_ref().ok()).and_then(|page| {
                         let count = if self.tab == Tab::Installed { self.installed.as_ref().map(Vec::len) } else { page.total };
-                        if let Some(count) = count {
-                            crate::bar::count(ui, &fmt(tl!("{count} extensions"), &[("count", &count.to_string())]));
-                        }
+                        count.map(|count| fmt(tl!("{count} extensions"), &[("count", &count.to_string())]))
+                    });
+                    // The dropdown leaves the count its room, so the count stays clear of the tabs.
+                    let after = count.as_deref().map_or(0.0, |count| crate::bar::count_width(ui, count));
+                    crate::bar::dropdown(ui, "extension-kind", tl!("All types"), tl!("All"), &mut self.kind, kinds.iter().map(String::as_str), after);
+                    if let Some(count) = &count {
+                        crate::bar::count(ui, count);
                     }
                 });
             }
@@ -296,7 +290,7 @@ impl Extensions {
             }
             return;
         };
-        self.thumbs.sync(ui.ctx(), backend, &page.items);
+        self.thumbs.sync(ui.ctx(), backend, page.listings());
         if self.publisher.is_some() || [&self.host, &self.category, &self.kind, &self.filter].iter().any(|s| !s.is_empty()) {
             let mut clear_all = false;
             ui.horizontal_wrapped(|ui| {
@@ -415,7 +409,7 @@ impl Extensions {
         }
         // A later page failed: the listings above stay, and Retry asks for that page again.
         let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());
-        Self::detail_dialog(ui, &page.items, &self.thumbs, &mut self.detail);
+        Self::detail_dialog(ui, page, &self.thumbs, &mut self.detail);
         let next = page.next_offset.filter(|n| *n > self.offset);
         ui.horizontal(|ui| {
             if !self.earlier.is_empty() && widgets::button(ui, tl!("Previous"), widgets::Kind::Secondary, 0.0).clicked() {
