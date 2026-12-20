@@ -1121,19 +1121,20 @@ fn runs_from(command: &str, path: &str) -> bool {
     // space that names a file. When none does (the bundle was swapped since), only the cuts before
     // the first option or absolute path can be the program, so an argument (`--cli` later on, a path
     // ending in `-cli` or inside an `.appex`) never makes a running app look like its CLI.
-    let cuts: Vec<String> = rest.match_indices(' ').map(|(at, _)| &rest[..at]).chain([rest]).map(|cut| format!("{path}{cut}")).collect();
+    // Borrow prefixes. Copying one per space takes quadratic memory on long command lines.
+    let cuts = rest.match_indices(' ').map(|(at, _)| &command[..path.len() + at]).chain([command]);
     // The app binary started as `… --cli` (what a `-cli` wrapper may exec) is the CLI too.
-    let tool = |program: &String| {
-        let args = command[program.len().min(command.len())..].split_whitespace().next();
+    let tool = |program: &str| {
+        let args = command[program.len()..].split_whitespace().next();
         let program = Path::new(program);
         args == Some("--cli")
             // Only folders inside the app count: the app itself may sit in a folder named `….appex`.
             || program.strip_prefix(path).is_ok_and(|inside| inside.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex"))))
             || program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
     };
-    match cuts.iter().rfind(|cut| Path::new(cut).is_file()) {
+    match cuts.clone().rfind(|cut| Path::new(cut).is_file()) {
         Some(program) => !tool(program),
-        None => !cuts.iter().take_while(|cut| !cut[path.len()..].contains(" -") && !cut[path.len()..].contains(" /")).any(tool),
+        None => !cuts.take_while(|cut| !cut[path.len()..].contains(" -") && !cut[path.len()..].contains(" /")).any(tool),
     }
 }
 
@@ -1359,14 +1360,15 @@ mod tests {
         std::fs::write(&exe, "").unwrap();
         let (app, exe) = (app.to_str().unwrap(), exe.to_str().unwrap());
         let cli_mode = runs_from(&format!("{exe} --cli mcp"), app);
+        let many_args = runs_from(&format!("{exe} --open {}", "file ".repeat(1024)), app);
         let app_runs = runs_from(&format!("{exe} --client-file a"), app);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(!runs_from(&format!("{exe} --cli mcp"), app), "swapped-out bundle, CLI mode");
+        assert!(many_args, "many arguments still belong to the app");
         assert!(!cli_mode, "the app binary in CLI mode");
         assert!(app_runs, "a flag that only starts with --cli is still the app");
     }
 
-    /// A folder name with a space doesn't cut the program's path short: the CLI there is still the CLI.
     #[test]
     fn a_swapped_out_app_with_cli_looking_arguments_is_still_running() {
         let app = "/tmp/artcraft-launcher-gone/SolidCraft.app";
