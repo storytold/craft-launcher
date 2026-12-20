@@ -126,8 +126,8 @@ impl LauncherUi {
         let version = self.entry(app.id).and_then(|entry| entry.installed_label());
         let style = crate::card_style::CardStyle::get(ui.ctx());
         // The shape and the lines of description of a card on the Apps page, as wide as it is now.
-        let real_w = crate::catalog_layout::CatalogLayout::card_width(ui.ctx(), self.settings.icon_size);
-        let real_h = crate::card_parts::card_row_height(ui, self.settings.icon_size, real_w);
+        let (columns, real_w) = crate::catalog_layout::CatalogLayout::card_grid(ui.ctx(), self.settings.icon_size);
+        let real_h = crate::card_parts::card_row_height(ui, self.settings.icon_size, real_w, columns);
         let real = crate::card_parts::CardGeometry::shaped(
             egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(real_w, real_h)),
             crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), self.settings.icon_size).icon,

@@ -1118,7 +1118,8 @@ notecraft	A command line and an MCP server let you and your AI read and write no
 	GitHub: {name}	GitHub: {name}
 	Card height	카드 높이
 	Cards have their original shape. Drag to make them taller in Apps and Nightly.	카드의 기본 비율을 유지합니다. 드래그하면 앱과 야간 빌드의 카드가 높아집니다.
-	Square cards (1:1). They stay square at any window size.	정사각형 카드(1:1)입니다. 창 크기와 관계없이 정사각형을 유지합니다.
+	Square cards (1:1).	정사각형 카드(1:1)입니다.
+	In a window one column wide, a card keeps its own height.	창 너비가 카드 한 줄일 때는 카드가 원래 높이를 유지합니다.
 	Cards are as tall for their width as the original is wide for its height.	기본 카드 비율을 세로로 뒤집은 모양입니다.
 	Between the original shape and square.	기본 비율과 정사각형의 중간입니다.
 	Taller than square.	정사각형보다 높습니다.

@@ -47,11 +47,12 @@ pub enum Palette {
 impl Palette {
     pub const ALL: [Self; 2] = [Self::ArtCraft, Self::Legacy];
 
-    /// The name in the Theme picker. "ArtCraft" is the brand and is not translated.
+    /// The name in the Theme picker: the names of the two card styles (`CardLook::label`), which
+    /// these themes bring. The identifiers keep the names the themes had first, as saved settings do.
     pub fn label(self) -> &'static str {
         match self {
-            Self::ArtCraft => "ArtCraft",
-            Self::Legacy => crate::i18n::t("Legacy"),
+            Self::ArtCraft => crate::i18n::t("Modern"),
+            Self::Legacy => crate::i18n::t("Classic"),
         }
     }
 }

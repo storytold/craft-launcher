@@ -94,18 +94,20 @@ fn percent(ui: &mut Ui, pct: u16) {
 }
 
 /// Card height: one slider with three fixed points, marked under the track (`card_style`). The
-/// helper names the shape at each of them.
+/// helper names the shape at each of them, then says what a window one column wide does: there
+/// the slider changes nothing to see (`card_parts::card_row_height`), whatever its value.
 fn card_height_row(ui: &mut Ui, layout: &mut ThemeLayout) {
     use crate::card_style::{SHAPE, SQUARE};
     let (first, last) = (*SHAPE.start(), *SHAPE.end());
-    let helper = match layout.card_shape_pct {
+    let shape = match layout.card_shape_pct {
         pct if pct == first => tl!("Cards have their original shape. Drag to make them taller in Apps and Nightly."),
-        SQUARE => tl!("Square cards (1:1). They stay square at any window size."),
+        SQUARE => tl!("Square cards (1:1)."),
         pct if pct >= last => tl!("Cards are as tall for their width as the original is wide for its height."),
         pct if pct < SQUARE => tl!("Between the original shape and square."),
         _ => tl!("Taller than square."),
     };
-    setting_row(ui, tl!("Card height"), helper, |ui, label| {
+    let helper = format!("{shape} {}", tl!("In a window one column wide, a card keeps its own height."));
+    setting_row(ui, tl!("Card height"), &helper, |ui, label| {
         let pct = &mut layout.card_shape_pct;
         percent(ui, *pct);
         let slider = crate::slider::slider(ui, pct, SHAPE, 5.0, CONTROL_W - SLIDER_VALUE_W, label);
