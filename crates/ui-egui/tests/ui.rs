@@ -6110,10 +6110,13 @@ fn the_macos_title_bar_keeps_its_size_when_the_launcher_zooms() {
     }
     // Sizes on screen, in pixels: the window's points times its pixels per point.
     let on_screen = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().size() * h.ctx.pixels_per_point();
-    let (bar, brand, card) = (on_screen(&h, "Settings"), on_screen(&h, "Craft App Suite"), on_screen(&h, "More actions for PhotoCraft"));
+    // The origin tab outside the title bar is also called ArtCraft.
+    let logo = |h: &Harness<'_, Option<LauncherUi>>| {
+        h.get_by_role_and_label(egui::accesskit::Role::Pane, "Title bar").get_by_label("ArtCraft").rect().size() * h.ctx.pixels_per_point()
+    };
+    let (bar, brand, card) = (on_screen(&h, "Settings"), logo(&h), on_screen(&h, "More actions for PhotoCraft"));
     let (status, link) = (on_screen(&h, "Checked 3 min ago · using ArtCraft API"), on_screen(&h, "Discord"));
     snapshot(&mut h, "macos-title-bar-zoom-1");
-    assert!((status.y - brand.y).abs() < 0.5, "the status text is as tall as the title bar's wordmark: {status:?} vs {brand:?}");
     for (key, presses, name) in [(egui::Key::Plus, 5, "in"), (egui::Key::Minus, 8, "out")] {
         for _ in 0..presses {
             h.key_press_modifiers(egui::Modifiers::COMMAND, key);
@@ -6124,7 +6127,7 @@ fn the_macos_title_bar_keeps_its_size_when_the_launcher_zooms() {
         let zoom = h.ctx.zoom_factor();
         assert!(if name == "in" { zoom > 1.2 } else { zoom < 0.9 }, "the launcher zoomed {name}: {zoom}");
         assert!((on_screen(&h, "Settings") - bar).length() < 0.5, "zoomed {name}, the title bar keeps its size on screen");
-        assert!((on_screen(&h, "Craft App Suite") - brand).length() < 0.5, "zoomed {name}, the bar's text keeps its size on screen");
+        assert!((logo(&h) - brand).length() < 0.5, "zoomed {name}, the logo keeps its size on screen");
         assert!((on_screen(&h, "Checked 3 min ago · using ArtCraft API") - status).length() < 0.5, "zoomed {name}, the status keeps its size");
         assert!((on_screen(&h, "Discord") - link).length() < 0.5, "zoomed {name}, the status bar's links keep their size");
         let page = on_screen(&h, "More actions for PhotoCraft");
