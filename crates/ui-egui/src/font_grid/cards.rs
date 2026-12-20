@@ -74,7 +74,7 @@ impl FontGrid {
                     let Some(item) = self.families.get(*i).cloned() else {
                         continue;
                     };
-                    let family = self.typeface(ui, catalog, &item);
+                    let family = self.typeface(ui, catalog, &item, sample);
                     let rect = Rect::from_min_size(area.min + vec2((width + gap) * column as f32, 0.0), vec2(width, height));
                     let hover_id = ui.scope_id().with(("font-card-hit", &item.family, &item.source));
                     let _ = ui.interact(rect, hover_id, egui::Sense::hover());

@@ -405,7 +405,7 @@ fn installed_preview_loads_off_ui_thread_and_survives_font_replacement() {
     let mut grid = FontGrid::default();
     let mut first = FontFamily::Proportional;
     ctx.run_ui(egui::RawInput::default(), |ui| {
-        first = grid.typeface(ui, &catalog, &item);
+        first = grid.typeface(ui, &catalog, &item, "");
     })
     .drop_without_applying_deltas();
     assert_eq!(first, FontFamily::Proportional, "first pass should not block on disk I/O");
@@ -420,7 +420,7 @@ fn installed_preview_loads_off_ui_thread_and_survives_font_replacement() {
         let mut drawn = FontFamily::Proportional;
         ctx.run_ui(egui::RawInput::default(), |ui| {
             grid.poll_installed_previews(ui);
-            drawn = grid.typeface(ui, &catalog, &item);
+            drawn = grid.typeface(ui, &catalog, &item, "");
         })
         .drop_without_applying_deltas();
         drawn == expected
@@ -487,4 +487,31 @@ fn waiting_for_font_indexes_does_not_schedule_polling_repaints() {
     let delay = frame();
     assert!(delay > std::time::Duration::from_secs(1), "waiting on font index read polled for repaints: {delay:?}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sample_subset_uses_codepoints_for_non_latin_text_and_ascii_otherwise() {
+    assert_eq!(sample_subset("Make every pixel yours"), Subset::Ascii);
+    assert_eq!(subset_tag(&sample_subset("Make every pixel yours")), "ascii");
+
+    let arabic = sample_subset("مرحبا");
+    match &arabic {
+        Subset::Codepoints(codepoints) => {
+            assert!(codepoints.contains('م'));
+            assert!(codepoints.contains('ا'));
+        }
+        other => panic!("expected Subset::Codepoints for Arabic sample, got {other:?}"),
+    }
+    let arabic_tag = subset_tag(&arabic);
+    assert!(arabic_tag.starts_with("u/"), "unexpected subset tag: {arabic_tag}");
+
+    let cyrillic = sample_subset("Привет");
+    assert_ne!(
+        format!("library-preview/Abel#{}", subset_tag(&arabic)),
+        format!("library-preview/Abel#{}", subset_tag(&cyrillic)),
+        "different non-Latin samples must not collide on the same preview key"
+    );
+
+    let too_many: String = (0x0600_u32..0x0600_u32 + MAX_CODEPOINTS as u32 + 1).filter_map(char::from_u32).collect();
+    assert_eq!(sample_subset(&too_many), Subset::Ascii);
 }
