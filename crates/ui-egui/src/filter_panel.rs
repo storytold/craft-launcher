@@ -115,6 +115,7 @@ pub(crate) fn searchable_choice(ui: &mut Ui, caption: &str, any: &str, value: &m
 struct ChoiceSearch {
     text: String,
     cursor: usize,
+    catalog: u64,
     missing: bool,
     focus_next: bool,
     pass: u64,
@@ -144,6 +145,13 @@ fn prefix_row(choices: &[(String, String)], text: &str) -> Option<usize> {
     alternate.or(code)
 }
 
+fn catalog_hash(choices: &[(String, String)]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    choices.hash(&mut hash);
+    hash.finish()
+}
+
 fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value: &mut String, choices: &[(String, String)]) {
     let id = popup.with("edit");
     let pass = ui.ctx().cumulative_pass_nr();
@@ -167,7 +175,11 @@ fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value
     let up = key(egui::Key::ArrowUp);
     let enter = key(egui::Key::Enter);
     let edit = search_field(ui, id, any, &mut state.text).labelled_by(heading);
-    if edit.changed() {
+    // The index can finish loading or be replaced while the user is typing.
+    let catalog = catalog_hash(choices);
+    let refresh = edit.changed() || (!state.text.is_empty() && catalog != state.catalog);
+    state.catalog = catalog;
+    if refresh {
         let hit = prefix_row(choices, &state.text);
         state.missing = hit.is_none();
         if let Some(row) = hit {
@@ -182,6 +194,7 @@ fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value
     let close = if edit.hovered() { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
     // Virtual rows cannot expand the popup to fit labels that are currently off screen.
     let width = edit.rect.width().max(416.0).min(ui.ctx().content_rect().width());
+    let mut restore = enter || ui.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Popup::menu(&edit)
         .id(popup)
         .width(width)
@@ -192,6 +205,11 @@ fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value
         .show(|ui| {
             widgets::track_filter_dropdown(ui);
             ui.set_min_width(ui.available_width());
+            // Wheel scrolling can leave the keyboard cursor outside the rendered rows.
+            if enter && !state.missing {
+                *value = state.cursor.checked_sub(1).and_then(|i| choices.get(i)).map(|(key, _)| key.clone()).unwrap_or_default();
+                ui.close();
+            }
             if state.missing {
                 let status = ui.weak(crate::i18n::fmt(tl!("Results: {count}"), &[("count", "0")]));
                 ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
@@ -199,7 +217,7 @@ fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value
             let height = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y);
             let viewport = CHOICE_HEIGHT;
             let mut scroll = egui::ScrollArea::vertical().max_height(viewport);
-            if opening || (edit.changed() && !state.missing) || up || down {
+            if opening || (refresh && !state.missing) || up || down {
                 let stride = height + ui.spacing().item_spacing.y;
                 let bottom = (choices.len() as f32 * stride + height - viewport).max(0.0);
                 scroll = scroll.vertical_scroll_offset((state.cursor as f32 * stride).min(bottom));
@@ -216,18 +234,13 @@ fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value
                         [ui.available_width(), height],
                         egui::Button::selectable(key == value, name.atom_grow(true).atom_align(egui::Align2::LEFT_CENTER)).truncate(),
                     );
-                    if i == state.cursor && !state.missing {
-                        if edit.has_focus() {
-                            // Keep the caret in the editor while exposing the highlighted option to AccessKit.
-                            ui.ctx().accesskit_node_builder(edit.id, |node| node.set_active_descendant(row.id.accesskit_id()));
-                            row = row.highlight();
-                        }
-                        if enter {
-                            *value = key.to_owned();
-                            ui.close();
-                        }
+                    if i == state.cursor && !state.missing && edit.has_focus() {
+                        // Keep the caret in the editor while exposing the highlighted option to AccessKit.
+                        ui.ctx().accesskit_node_builder(edit.id, |node| node.set_active_descendant(row.id.accesskit_id()));
+                        row = row.highlight();
                     }
                     if row.clicked() {
+                        restore = !row.clicked_by(egui::PointerButton::Primary);
                         *value = key.to_owned();
                         ui.close();
                     }
@@ -236,7 +249,7 @@ fn edit_choice(ui: &mut Ui, popup: egui::Id, heading: egui::Id, any: &str, value
         });
     if !egui::Popup::is_id_open(ui.ctx(), popup) {
         edit.surrender_focus();
-        if enter || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if restore {
             ui.data_mut(|d| d.insert_temp(heading.with("restore-focus"), true));
         }
         ui.ctx().request_repaint();
@@ -456,10 +469,44 @@ mod choice_tests {
         h.get_by_label("Rundi 00");
         h.key_press(egui::Key::Backspace);
         h.run_steps(3);
-        h.get_by_label("Romanian 00");
+        let row = h.get_by_label("Romanian 00").rect();
+        h.event(egui::Event::PointerMoved(row.center()));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -480.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(30);
+        assert!(h.query_by_label("Romanian 00").is_none());
         h.key_press(egui::Key::Enter);
         h.run_steps(3);
         assert_eq!(h.state(), "Romanian 00");
+    }
+
+    #[test]
+    fn choice_search_rechecks_the_query_when_the_index_arrives() {
+        let mut h = Harness::new_ui_state(
+            |ui, (value, choices): &mut (String, Vec<(String, String)>)| {
+                searchable_choice(ui, "Language", "Any language", value, choices.clone());
+            },
+            (String::new(), Vec::new()),
+        );
+        h.run_steps(3);
+        h.get_by_value("Any language").click();
+        h.run_steps(3);
+        h.event(egui::Event::Text("rus".into()));
+        h.run_steps(3);
+        h.get_by_label("Results: 0");
+        h.state_mut().1 = languages();
+        h.run_steps(3);
+        assert!(h.query_by_label("Results: 0").is_none());
+        assert!(h.get_by_label("Russian · Русский").accesskit_node().is_focused());
+        h.get_by_label("Rusyn").click_accesskit();
+        h.run_steps(3);
+        assert_eq!(h.state().0, "rue_Cyrl");
+        assert!(h.get_by_value("Rusyn").accesskit_node().is_focused());
     }
 
     #[test]
