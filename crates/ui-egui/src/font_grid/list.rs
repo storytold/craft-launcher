@@ -214,7 +214,7 @@ impl FontGrid {
         });
 
         if cols.preview.span() > 0.0 {
-            let family = self.typeface(ui, catalog, item);
+            let family = self.typeface(ui, catalog, item, sample);
             let rect = Rect::from_x_y_ranges(cols.preview, area.y_range());
             cell(ui, rect, Layout::left_to_right(Align::Center), "preview", |ui| {
                 let mut specimen =
