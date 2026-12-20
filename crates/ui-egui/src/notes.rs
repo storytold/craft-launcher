@@ -70,6 +70,17 @@ pub(crate) fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
     });
 }
 
+/// The mark of "Show N more changes": the chevron the dropdowns have, pointing right while the
+/// rest is folded and turning down as it opens (`openness` from 0 to 1).
+fn fold_chevron(ui: &mut Ui, openness: f32, response: &egui::Response) {
+    let Some(icon) = crate::icons::glyph("chevron-down") else { return };
+    let t = Tokens::get(ui.ctx());
+    let ink = if response.hovered() || response.has_focus() { t.ink } else { t.muted };
+    let at = egui::Rect::from_center_size(response.rect.center(), egui::Vec2::splat(response.rect.height().min(14.0)));
+    let turn = (openness.clamp(0.0, 1.0) - 1.0) * std::f32::consts::FRAC_PI_2;
+    egui::Image::new(icon).tint(ink).rotate(turn, egui::Vec2::splat(0.5)).paint_at(ui, at);
+}
+
 /// The notes, short: the first few changes in full, the rest behind "Show N more changes", and the
 /// link to the full changelog always in view.
 fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
@@ -91,7 +102,10 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     }
     if !rest.is_empty() {
         let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &bullets.saturating_sub(SHOWN).to_string())]);
-        egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).show(ui, |ui| {
+        // egui's collapsing header, for its keyboard and expanded state, with the house chevron
+        // in place of egui's triangle. Unindented: the rest are more of the same list, so they
+        // line up with the changes above.
+        egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).icon(fold_chevron).show_unindented(ui, |ui| {
             for line in rest {
                 draw(ui, line, &t, scale);
             }

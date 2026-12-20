@@ -22,6 +22,10 @@ const CONSENT_RECHECK_SECS: f64 = 3.0;
 /// shows them without input.
 const CATALOG_WATCH: Duration = Duration::from_secs(2);
 
+/// How long after launch the Fonts page starts warming up: the launcher's own first frames
+/// come first.
+const WARM_UP_AFTER_SECS: f64 = 2.0;
+
 /// The suite's font preview server, used while neither `CRAFT_FONT_PREVIEW_URL` nor the user sets
 /// one. The store keeps it as the host's default and never saves it as the user's choice.
 const DEFAULT_PREVIEW_SERVICE: &str = "https://fonts.artcraft.build";
@@ -84,8 +88,9 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 }
 
 impl FontsTab {
-    pub fn search(&mut self, query: &str) -> Vec<(String, String)> {
-        self.grid.search(&self.catalog, &self.installer, query)
+    /// The `limit` best matches for `query` as (family, category).
+    pub fn search(&mut self, query: &str, limit: usize) -> Vec<(String, String)> {
+        self.grid.search(&self.catalog, &self.installer, query, limit)
     }
 
     /// The process's font catalog and the user's font store.
@@ -295,9 +300,55 @@ impl FontsTab {
         }
     }
 
+    /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
+    /// opens with both. `now` is the seconds since launch. Does nothing once the page has them.
+    /// Until the page has them it returns the seconds to the next call that has work to do, for
+    /// the caller to ask for a frame then: an idle window draws none by itself, and neither
+    /// background thread can wake it.
+    pub(crate) fn warm_up(&mut self, now: f64) -> Option<f64> {
+        if self.grid.warm() {
+            return None;
+        }
+        if now < WARM_UP_AFTER_SECS {
+            return Some(WARM_UP_AFTER_SECS - now);
+        }
+        self.grid.warm_up(&self.catalog, &self.installer);
+        (!self.grid.warm()).then(|| crate::font_grid::SCAN_POLL.as_secs_f64())
+    }
+
     /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
     pub(crate) fn hidden(&mut self) {
         self.watch = None;
+    }
+
+    /// Drops context-bound watches, preview registrations, and clocks when moving to a new window.
+    pub(crate) fn attach(&mut self) {
+        self.watch = None;
+        self.consent = None;
+        self.summary = None;
+        self.grid.detach_context();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_context_state_for_test(&mut self, ctx: &egui::Context) {
+        self.watch_catalog(ctx);
+        self.consent = Some((true, 42.0));
+        self.grid.seed_context_state_for_test();
+    }
+
+    /// The launcher installed a new font stack: preview faces register again.
+    pub(crate) fn fonts_replaced(&mut self) {
+        self.grid.fonts_replaced();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_preview_registrations_for_test(&self) -> bool {
+        self.grid.has_registrations_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_context_state_for_test(&self) -> bool {
+        self.watch.is_some() || self.consent.is_some() || self.summary.is_some() || self.grid.has_context_state_for_test()
     }
 
     /// The page's toolbar: the tabs, the count, the category, Filters and the view button.
@@ -359,5 +410,42 @@ mod tests {
         let Some(again) = store_in(&dir) else { return };
         assert!(!again.downloads_allowed(), "an explicit off is kept");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The warm-up runs while another page is shown, in a window that may be idle. Neither of its
+    /// threads can wake the window, so the warm-up asks for another frame for as long as the page
+    /// has not taken their results in. Without that the results wait for the user's next input.
+    #[test]
+    fn the_warm_up_asks_for_another_frame_until_the_page_has_its_fonts() {
+        let root = std::env::temp_dir().join(format!("launcher-fonts-warm-up-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(std::fs::create_dir_all(&root).is_ok());
+        let env = FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: root.clone(), ..FontEnv::default() };
+        let mut tab = FontsTab {
+            grid: Default::default(),
+            catalog: Arc::new(Catalog::new(env)),
+            installer: Arc::new(NoStore),
+            consent: None,
+            preview: None,
+            watch: None,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
+        };
+        assert!(tab.warm_up(0.0).is_some_and(|wait| wait > 0.0), "before it is due, the warm-up says when to call again");
+        assert!(!tab.grid.loading(), "the warm-up started before it was due");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let wait = tab.warm_up(WARM_UP_AFTER_SECS);
+            let warm = tab.grid.warm();
+            assert_eq!(wait.is_some(), !warm, "the warm-up asks for another frame exactly while the page lacks its fonts");
+            if warm {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the warm-up never ended");
+            std::thread::yield_now();
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
