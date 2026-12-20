@@ -55,8 +55,33 @@ impl Paths {
         self
     }
 
+    /// Where downloads are kept: the folder the person chose in Settings > Storage, else
+    /// [`Self::default_downloads`]. Read each time, so a change applies to the next download
+    /// without a restart. The Nightly channel has its own data folder and so never has a choice.
     pub fn downloads(&self) -> PathBuf {
+        chosen_downloads(&self.data.join(DOWNLOADS_CHOICE)).unwrap_or_else(|| self.default_downloads())
+    }
+
+    pub fn default_downloads(&self) -> PathBuf {
         self.cache.join("downloads")
+    }
+
+    /// Keeps downloads in a folder of the launcher's own inside `parent` (`None`: the default
+    /// again), and returns that folder. It is always a folder only the launcher uses: the cache
+    /// is emptied by "Clear cache" and after 30 days, which must never reach the person's files.
+    pub fn choose_downloads(&self, parent: Option<&std::path::Path>) -> Result<PathBuf, String> {
+        let choice = self.data.join(DOWNLOADS_CHOICE);
+        let Some(parent) = parent else {
+            match std::fs::remove_file(&choice) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => return Ok(self.default_downloads()),
+            }
+        };
+        let folder = downloads_under(parent)?;
+        std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create {} ({e})", folder.display()))?;
+        let text = folder.to_str().ok_or("the folder's path isn't valid Unicode")?;
+        write_atomic(&choice, text.as_bytes())?;
+        Ok(folder)
     }
 
     pub fn release_cache(&self) -> PathBuf {
@@ -66,6 +91,11 @@ impl Paths {
     /// The GitHub API requests of the last hour, kept beside the release cache.
     pub fn github_budget(&self) -> PathBuf {
         self.cache.join("github-budget.json")
+    }
+
+    /// Each app repo's lifetime download total and when GitHub was last asked for it.
+    pub fn download_counts(&self) -> PathBuf {
+        self.cache.join("download-counts.json")
     }
 
     /// The last answer from ArtCraft's release feed, for an instant first paint and as a fallback.
@@ -82,6 +112,13 @@ impl Paths {
     /// pictures repository it was fetched from, so a new revision never reads an old picture.
     pub fn screenshot(&self, app: &str, key: &str) -> PathBuf {
         self.cache.join("screenshots").join(artcraft_launcher_core::details::SCREENSHOTS_REV).join(app).join(format!("{key}.jpg"))
+    }
+
+    /// Where the Extensions thumbnail fetched from `url` is kept. The name is the address's
+    /// SHA-256, so nothing a catalog sends becomes part of a path.
+    pub fn extension_thumbnail(&self, url: &str) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        self.cache.join("extension-thumbs").join(format!("{:x}", Sha256::digest(url.as_bytes())))
     }
 
     /// Nightly-only bounded scheduling/result metadata, never release or descriptor bodies.
@@ -113,14 +150,116 @@ impl Paths {
     }
 }
 
+/// The file in the data folder that holds the chosen downloads folder, and that folder's name.
+const DOWNLOADS_CHOICE: &str = "downloads-folder.txt";
+pub const DOWNLOADS_FOLDER: &str = "ArtCraft Launcher downloads";
+
+/// The downloads folder written in `choice`, when it is still usable: an absolute path to an
+/// existing folder with the launcher's own name, and not a link. Anything else (a drive that is
+/// unplugged, an edited file) falls back to the default, so a download never fails or lands
+/// somewhere odd.
+fn chosen_downloads(choice: &std::path::Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(choice).ok()?;
+    let folder = PathBuf::from(text.trim());
+    (folder.is_absolute() && folder.file_name().is_some_and(|name| name == DOWNLOADS_FOLDER) && folder.is_dir() && !is_link(&folder))
+        .then_some(folder)
+}
+
+/// The launcher's own downloads folder under `parent`, when the launcher may use it: `parent` is
+/// a folder there now, and the launcher's folder in it is not a link to somewhere else. Nothing
+/// is created or saved; [`Paths::choose_downloads`] does that.
+pub fn downloads_under(parent: &std::path::Path) -> Result<PathBuf, String> {
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(format!("{} isn't a folder", parent.display()));
+    }
+    let folder = parent.join(DOWNLOADS_FOLDER);
+    if is_link(&folder) {
+        return Err(format!("{} is a link to another folder. Remove it, or choose another folder.", folder.display()));
+    }
+    Ok(folder)
+}
+
+/// Whether `path` itself is a link (a symbolic link, or a Windows junction). The cache is cleared
+/// and aged out by the launcher, which must never happen to the folder a link points at.
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| linked(&meta))
+}
+
+/// Whether `meta`, read without following, is a link: a symbolic link anywhere, and on Windows
+/// any reparse point, which covers a junction too.
+pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
+/// The file is flushed to the disk before the rename, so a power cut after it returns finds the
+/// new file whole, not an empty one: a move removes the old copy of an app only once the record
+/// naming the new one is written. The folder is flushed too, so the rename itself lasts;
+/// a caller that removes something on the strength of that asks [`write_atomic_saved`].
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_saved(path, bytes).map(drop)
+}
+
+/// Whether a file that was replaced is sure to outlast a power cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Lasting,
+    /// The new file is in place, but the disk failed to flush its folder: after a power cut the
+    /// old file may be back. Not an error, since the file has been replaced.
+    MayRevert,
+}
+
+/// [`write_atomic`], saying whether the replacement is sure to last.
+pub fn write_atomic_saved(path: &std::path::Path, bytes: &[u8]) -> Result<Saved, String> {
     let dir = path.parent().ok_or("no parent folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("couldn't create a temporary file in {} ({e})", dir.display()))?;
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
+    tmp.as_file().sync_all().map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
-    Ok(())
+    // The file is already whole; a failed flush costs only the rename's durability.
+    #[cfg(any(unix, windows))]
+    if let Err(e) = flush_folder(dir) {
+        log::warn!("couldn't flush {} ({e})", dir.display());
+        return Ok(Saved::MayRevert);
+    }
+    Ok(Saved::Lasting)
+}
+
+/// Flushes the names in `dir` to the disk. A disk that does not flush folders at all (some
+/// network and FUSE disks) says so, and that answer is not an error: there is nothing to wait for.
+#[cfg(unix)]
+pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use rustix::io::Errno;
+    let unsupported = |e: &std::io::Error| {
+        e.kind() == std::io::ErrorKind::Unsupported
+            || Errno::from_io_error(e).is_some_and(|n| n == Errno::INVAL || n == Errno::NOTSUP || n == Errno::OPNOTSUPP)
+    };
+    std::fs::File::open(dir).and_then(|folder| folder.sync_all()).or_else(|e| if unsupported(&e) { Ok(()) } else { Err(e) })
+}
+
+/// Flushes the names in `dir` to the disk. The rename that replaces a file does not wait for the
+/// disk on Windows, and flushing the file before it does not cover its new name. Any error counts:
+/// a disk that cannot do this has not said that the name lasts.
+///
+/// The folder is opened with the right to add a folder to it and no more, which is enough for
+/// Windows to flush it. Do not ask for the whole right to write: a person who may add folders to
+/// the root of the system disk, but no files, is refused that, and the flush would always fail.
+#[cfg(windows)]
+pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
+    // Without it Windows opens no folder at all.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::File::options().access_mode(FILE_ADD_SUBDIRECTORY).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest
@@ -158,6 +297,77 @@ pub fn portable_root() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_downloads_folder_is_the_launchers_own_and_falls_back_when_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let picked = root.path().join("Big disk");
+        std::fs::create_dir_all(&picked).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+
+        let chosen = paths.choose_downloads(Some(&picked)).unwrap();
+        assert_eq!(chosen.parent(), Some(picked.as_path()), "never the picked folder itself");
+        assert_eq!(paths.downloads(), chosen);
+        let nightly = paths.clone().for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+        assert_eq!(nightly.downloads(), nightly.default_downloads(), "Nightly keeps its own folder");
+
+        std::fs::remove_dir_all(&chosen).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "the disk went away");
+        assert!(paths.choose_downloads(Some(&root.path().join("missing"))).is_err());
+        assert!(paths.choose_downloads(Some(std::path::Path::new("relative"))).is_err());
+
+        paths.choose_downloads(Some(&picked)).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), picked.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
+        assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    /// A folder flush that always failed would make every move keep its old copy.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_replaced_file_lasts_on_a_disk_that_flushes_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("installed.json");
+        for text in ["first", "second"] {
+            assert_eq!(write_atomic_saved(&path, text.as_bytes()), Ok(Saved::Lasting));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        assert!(flush_folder(&root.path().join("missing")).is_err());
+    }
+
+    /// Windows lets a person add folders to the root of the system disk, but no files. An app moved
+    /// there would always keep its old copy if the flush asked for the right to write files. An
+    /// administrator has both rights, so run as one this passes either way.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_takes_only_new_folders_is_flushed() {
+        let root = PathBuf::from(format!("{}\\", std::env::var("SystemDrive").unwrap()));
+        flush_folder(&root).unwrap();
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_link_is_never_the_downloads_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        let (picked, theirs) = (root.path().join("Big disk"), root.path().join("their files"));
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let link = picked.join(DOWNLOADS_FOLDER);
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd.exe").args(["/C", "mklink", "/J"]).arg(&link).arg(&theirs).status().unwrap().success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+
+        assert!(paths.choose_downloads(Some(&picked)).is_err(), "a link is not chosen");
+        assert_eq!(paths.downloads(), paths.default_downloads());
+        // A choice saved before the link was put there is not used either.
+        std::fs::create_dir_all(&paths.data).unwrap();
+        std::fs::write(paths.data.join(DOWNLOADS_CHOICE), link.to_str().unwrap()).unwrap();
+        assert_eq!(paths.downloads(), paths.default_downloads());
+    }
 
     #[test]
     fn nightly_paths_do_not_alias_stable_records_downloads_or_apps() {

@@ -14,6 +14,7 @@ fn migrate(install: Result<(), &str>, remove: Result<(), &str>) -> (Result<(), S
             ran.borrow_mut().push("install for this account");
             install.map_err(str::to_string)
         },
+        verified: &mut || true,
         remove_shared: &mut || {
             ran.borrow_mut().push("remove for everyone");
             remove.map_err(str::to_string)
@@ -72,4 +73,22 @@ fn a_package_of_the_installed_product_is_not_migrated() {
     assert!(!same_product(Some(installed), "{12345678-1234-1234-1234-123456789ABD}"));
     // Without the installed copy's code there is no telling, so nothing is migrated.
     assert!(same_product(None, installed));
+}
+
+#[test]
+fn an_unverified_install_never_triggers_shared_removal() {
+    let mut removed = false;
+    let result = run(Steps {
+        app: "PhotoCraft",
+        chosen: "0.15.0",
+        previous: "0.14.0",
+        install_for_user: &mut || Ok(()),
+        verified: &mut || false,
+        remove_shared: &mut || {
+            removed = true;
+            Ok(())
+        },
+    });
+    assert!(result.unwrap_err().contains("Check both installations"));
+    assert!(!removed);
 }

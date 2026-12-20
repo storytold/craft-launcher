@@ -27,6 +27,7 @@ fn held_back(priority: Priority) -> i64 {
         Priority::NotInstalled => 4,
         Priority::NightlyTrack => 6,
         Priority::Discovery => 8,
+        Priority::Stats => 10,
     }
 }
 

@@ -16,6 +16,25 @@ pub enum ViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// The catalog View button's single-click cycle (#1803, P1-1): Small, Medium, Large, Table, then
+/// Small again. The table keeps the icon size it was given; the next click starts again at Small.
+pub fn next_view(view: ViewMode, size: IconSize) -> (ViewMode, IconSize) {
+    match (view, size) {
+        (ViewMode::Table, _) => (ViewMode::Grid, IconSize::Small),
+        (ViewMode::Grid, IconSize::Small) => (ViewMode::Grid, IconSize::Medium),
+        (ViewMode::Grid, IconSize::Medium) => (ViewMode::Grid, IconSize::Large),
+        (ViewMode::Grid, IconSize::Large) => (ViewMode::Table, IconSize::Large),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -34,6 +53,8 @@ pub enum SortKey {
     #[serde(alias = "InspiredBy")]
     Suite,
     Name,
+    Description,
+    Publisher,
     Status,
     /// Installed version.
     Installed,
@@ -43,6 +64,10 @@ pub enum SortKey {
     Released,
     /// How often the app has been opened from here, most first.
     Frequent,
+    /// Installed apps first (ascending) or the ones not installed first (descending), then by name.
+    Installation,
+    /// The user's own order, made by dragging cards: `Settings::card_order`. It has no direction.
+    Custom,
 }
 
 impl SortKey {
@@ -89,10 +114,70 @@ impl CheckEvery {
 pub struct Settings {
     pub install_locations: artcraft_launcher_core::protocol::InstallLocations,
     pub view: ViewMode,
+    pub icon_size: IconSize,
+    pub compact_density: bool,
+    /// The gaps between buttons, cells and blocks, in percent of the density's own
+    /// (`density::SPACING`). The launcher's own, kept with the theme (`theme_layout`): suite
+    /// themes carry no spacing yet.
+    pub spacing_pct: u16,
+    /// How the parts of an Apps card are arranged (`card_style::CardLook`).
+    pub card_look: crate::card_style::CardLook,
+    /// The shape of the cards of the Apps and Nightly grids (`card_style::SHAPE`): 0 their own
+    /// shape, 50 square, 100 their own shape turned on its side.
+    pub card_shape_pct: u16,
+    /// The gap between those cards, in percent of the grid's own gap (`card_style::GAP`). At 0
+    /// the cards share their edges.
+    pub card_gap_pct: u16,
+    /// A card under the pointer takes its app's colour.
+    pub card_colour_hover: bool,
+    /// Cards show only the icon, the name and the buttons (`CardStyle::minimal`).
+    pub card_minimal: bool,
+    /// How the ArtCraft logo is drawn in the header.
+    pub logo: crate::brand::LogoStyle,
+    pub text_scale_pct: Option<u16>,
+    /// Also show a custom app icon on the person's own desktop and menu shortcuts to the app.
+    /// Off until asked for: it rewrites files outside the launcher's profile.
+    pub update_app_shortcuts: bool,
     pub filter: Filter,
     pub sort: SortKey,
     pub sort_descending: bool,
     pub theme: ThemeChoice,
+    /// A Use in all apps choice sent to the suite and not answered yet: the theme's id. Kept so a
+    /// launcher that quits before the answer follows the suite at its next start, if the suite
+    /// took the choice.
+    pub suite_handoff: Option<String>,
+    /// Where the colours come from: the suite theme (ThemeCraft), or one of the launcher's own.
+    pub theme_source: crate::theme_suite::ThemeSource,
+    /// The library theme the launcher shows on its own (`ThemeSource::Mine`): one saved from the
+    /// Theme page's editor with Use in launcher. Its id in the suite library.
+    pub own_theme: Option<String>,
+    /// The card layout and logo of each theme that does not have its theme's built-in ones, by
+    /// theme (`theme_layout`). The five settings above hold those of the theme that is showing.
+    pub theme_layouts: BTreeMap<String, crate::theme_layout::ThemeLayout>,
+    /// The theme the card layout and logo above belong to. `None` in settings saved before
+    /// themes carried them.
+    pub layout_theme: Option<String>,
+    /// Compact cards is kept by theme (`theme_layout`). False in settings saved while it was one
+    /// switch for every theme, until the first sync has given it to each theme.
+    pub card_minimal_by_theme: bool,
+    /// Spacing is kept by theme (`theme_layout`). False in settings saved while it was one
+    /// choice for every theme, until the first sync has given it to each theme.
+    pub spacing_by_theme: bool,
+    /// Card style is kept by theme (`theme_layout`). False in settings saved before it existed,
+    /// until the first sync has given the built-in themes their own.
+    pub card_look_by_theme: bool,
+    /// The library themes this launcher added from a theme file (Themes > Installed), by id. The
+    /// suite library does not record where a theme came from, so one added in another Craft app
+    /// is not here.
+    pub installed_themes: std::collections::BTreeSet<String>,
+    /// Compact cards was on, as one switch for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it on.
+    // shortcut: kept for good, since the settings cannot list the library to give each theme an
+    // entry. Drop it once theme files carry the card keys (`theme_layout`'s own shortcut).
+    pub card_minimal_before_themes: bool,
+    /// The Spacing chosen, as one choice for every theme, when it became each theme's own. A
+    /// theme of the person's own with no layout saved here (made in ThemeCraft) starts with it.
+    pub spacing_before_themes: Option<u16>,
     /// Interface language: `auto` (follow the system) or a language code from the registry
     /// (`en`, `ru`, `zh-CN`, `de`, `fr`, `pt-BR`, `pl`).
     pub language: String,
@@ -137,6 +222,8 @@ pub struct Settings {
     pub last_check: Option<i64>,
     /// Hide community apps from the catalog without changing their installation or update settings.
     pub hide_community_apps: bool,
+    /// The Extensions page's featured stage is put away (Hide in its heading row).
+    pub hide_featured_extensions: bool,
     /// Catalog ids of apps hidden from the main lists (`photocraft`, …).
     pub hidden: std::collections::BTreeSet<String>,
     /// The one-time notice that closing the window keeps the launcher in the tray has been shown.
@@ -145,6 +232,15 @@ pub struct Settings {
     pub launches: BTreeMap<String, u32>,
     /// Catalog ids pinned to the top of the grid/table, in the order the user chose.
     pub pinned: Vec<String>,
+    /// Catalog ids in the order the user dragged the cards into, for [`SortKey::Custom`]. The Apps
+    /// and Nightly pages share it. An id not listed goes after the listed ones.
+    pub card_order: Vec<String>,
+    /// The card order may change: drag marks show, and cards and pinned apps move. Off unless
+    /// the user unlocks it, so nothing moves by accident (Jeremy, 05/12: locked is the default).
+    pub card_order_unlocked: bool,
+    /// The Apps page lists the apps not installed in a section of their own at the bottom, as
+    /// pinned apps have theirs at the top (Settings > Appearance). Off: one list, installed or not.
+    pub group_not_installed: bool,
     /// Extra command-line flags each app is opened with (catalog id → the text as typed, split
     /// by [`args::split`](artcraft_launcher_core::args::split) at launch).
     pub launch_flags: BTreeMap<String, String>,
@@ -159,6 +255,7 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FontSettings {
+    pub favourites: std::collections::BTreeSet<String>,
     /// The sample text; empty for the preset.
     pub sample: String,
     /// `sentence`, `alphabet` or `numerals`.
@@ -170,7 +267,7 @@ pub struct FontSettings {
 
 impl Default for FontSettings {
     fn default() -> Self {
-        FontSettings { sample: String::new(), preset: "sentence".into(), size: 36, hide_download_note: false }
+        FontSettings { favourites: Default::default(), sample: String::new(), preset: "sentence".into(), size: 28, hide_download_note: false }
     }
 }
 
@@ -217,6 +314,11 @@ impl Settings {
         if !artcraft_launcher_core::release::ordinary_track_allowed(&artcraft_launcher_core::catalog::LAUNCHER, &self.launcher_version) {
             self.launcher_version = artcraft_launcher_core::protocol::VersionTrack::Stable;
         }
+    }
+
+    /// The card order is locked: no drag marks, and cards and pinned apps do not move.
+    pub fn order_locked(&self) -> bool {
+        !self.card_order_unlocked
     }
 
     /// Whether `id` is in the pinned list.
@@ -270,7 +372,7 @@ impl Settings {
     /// Display name for a language `code`: a language's name in itself, from the registry
     /// ([`LANGUAGES`](crate::i18n::LANGUAGES)). A language needing a CJK font is named in English,
     /// with its own name added only while `installed` — the CJK face in the current font stack — is
-    /// that language (no other face draws it); "Auto" for `auto` and unknown codes, like
+    /// that language (no other face draws it); "Automatic" for `auto` and unknown codes, like
     /// [`Lang::from_pref`](crate::i18n::Lang::from_pref).
     pub fn language_label(code: &str, installed: Option<crate::i18n::Lang>) -> String {
         match crate::i18n::Lang::from_code(code) {
@@ -279,16 +381,19 @@ impl Settings {
             }
             Some(lang) if lang.needs_cjk_font() => lang.english_name().to_string(),
             Some(lang) => lang.name().to_string(),
-            None => t("Auto").to_string(),
+            None => t("Automatic").to_string(),
         }
     }
 }
 
 /// Whether this process is running inside a Flatpak container sandbox.
+///
+/// Checks only `/.flatpak-info`, never `$FLATPAK_ID`, because Flatpak IDEs/terminals leak
+/// `$FLATPAK_ID` into host child processes.
 pub fn is_flatpak_sandbox() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists()
+        std::path::Path::new("/.flatpak-info").exists()
     }
     #[cfg(not(target_os = "linux"))]
     false
@@ -321,12 +426,34 @@ impl Default for Settings {
         Self {
             install_locations: Default::default(),
             view: ViewMode::Grid,
+            icon_size: IconSize::Medium,
+            compact_density: false,
+            spacing_pct: 100,
+            card_shape_pct: 0,
+            card_gap_pct: 100,
+            card_colour_hover: false,
+            card_minimal: false,
+            card_look: crate::card_style::CardLook::Modern,
+            logo: crate::brand::LogoStyle::AccentA,
+            text_scale_pct: None,
+            update_app_shortcuts: false,
             filter: Filter::All,
             sort: SortKey::Suite,
             sort_descending: false,
             theme: ThemeChoice::System,
+            suite_handoff: None,
+            theme_source: crate::theme_suite::ThemeSource::Suite,
+            own_theme: None,
+            theme_layouts: BTreeMap::new(),
+            layout_theme: None,
+            card_minimal_by_theme: false,
+            spacing_by_theme: false,
+            card_look_by_theme: false,
+            installed_themes: std::collections::BTreeSet::new(),
+            card_minimal_before_themes: false,
+            spacing_before_themes: None,
             language: "auto".to_string(),
-            close_to_tray: true,
+            close_to_tray: false,
             show_on_current_desktop: true,
             hide_from_dock_when_hidden: false,
             check_every: CheckEvery::Hour,
@@ -345,10 +472,14 @@ impl Default for Settings {
             notified: BTreeMap::new(),
             last_check: None,
             hide_community_apps: false,
+            hide_featured_extensions: false,
             hidden: std::collections::BTreeSet::new(),
             tray_hint_shown: false,
             launches: BTreeMap::new(),
             pinned: Vec::new(),
+            card_order: Vec::new(),
+            card_order_unlocked: false,
+            group_not_installed: false,
             launch_flags: BTreeMap::new(),
             fonts: FontSettings::default(),
             keep_shared_installs: std::collections::BTreeSet::new(),

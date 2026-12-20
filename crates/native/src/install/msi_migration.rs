@@ -28,15 +28,21 @@ pub(super) struct Steps<'a> {
     pub chosen: &'a str,
     pub previous: &'a str,
     pub install_for_user: &'a mut dyn FnMut() -> Result<(), String>,
+    pub verified: &'a mut dyn FnMut() -> bool,
     pub remove_shared: &'a mut dyn FnMut() -> Result<(), String>,
 }
 
 /// Installs the chosen version for this account, then removes the copy for everyone. A failed
 /// install stops before anything is removed.
 pub(super) fn run(steps: Steps<'_>) -> Result<(), String> {
-    let Steps { app, chosen, previous, install_for_user, remove_shared } = steps;
+    let Steps { app, chosen, previous, install_for_user, verified, remove_shared } = steps;
     if let Err(e) = install_for_user() {
         return Err(not_installed(app, chosen, previous, &reason(&e)));
+    }
+    if !verified() {
+        return Err(format!(
+            "The installer finished, but it was not safe to remove the shared copy of {app}. Check both installations before trying again."
+        ));
     }
     remove_shared().map_err(|e| not_removed(app, chosen, previous, &reason(&e)))
 }

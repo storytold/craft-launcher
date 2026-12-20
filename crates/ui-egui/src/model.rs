@@ -8,9 +8,23 @@ use artcraft_launcher_core::{CraftApp, Installed};
 
 use crate::i18n::t;
 
+/// Stable UI states shared by the catalog and the details sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferState {
+    Available,
+    Downloading,
+    Paused,
+    Interrupted,
+    Installing,
+    Ready,
+}
+
 #[derive(Clone, Debug)]
 pub struct AppEntry {
     pub app: &'static CraftApp,
+    pub(crate) downloads_label: Option<String>,
+    /// Lifetime downloads of every release of the app's own repo, once the backend has sent it.
+    pub(crate) downloads: Option<u64>,
     pub latest: Option<LatestRelease>,
     pub installed: Option<Installed>,
     /// Detection has answered at least once.
@@ -20,6 +34,7 @@ pub struct AppEntry {
     pub origin: Option<artcraft_launcher_core::protocol::Origin>,
     /// A download waiting to be resumed.
     pub paused: Option<PausedDownload>,
+    pub interrupted: bool,
     /// A finished download waiting for another try at installing it.
     pub ready: bool,
     /// The backend's word on whether an install of the latest release over the installed copy
@@ -30,8 +45,40 @@ pub struct AppEntry {
 }
 
 impl AppEntry {
+    pub fn transfer_state(&self) -> TransferState {
+        match self.job {
+            Some(JobPhase::Installing | JobPhase::Verifying | JobPhase::Waiting | JobPhase::Removing | JobPhase::Moving) => TransferState::Installing,
+            Some(_) => TransferState::Downloading,
+            None if self.interrupted => TransferState::Interrupted,
+            None if self.paused.is_some() => TransferState::Paused,
+            None if self.installed.is_some() => TransferState::Ready,
+            None => TransferState::Available,
+        }
+    }
+
+    pub fn transfer_progress(&self) -> Option<f32> {
+        let (done, total) = match self.job {
+            Some(JobPhase::Downloading { done, total } | JobPhase::Reconnecting { done, total }) => (done, total),
+            _ => self.paused.map(|p| (p.done, p.total))?,
+        };
+        (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0))
+    }
+
     pub fn new(app: &'static CraftApp) -> Self {
-        Self { app, latest: None, installed: None, detected: false, job: None, origin: None, paused: None, ready: false, installable: None }
+        Self {
+            app,
+            downloads_label: None,
+            downloads: None,
+            latest: None,
+            installed: None,
+            detected: false,
+            job: None,
+            origin: None,
+            paused: None,
+            interrupted: false,
+            ready: false,
+            installable: None,
+        }
     }
 
     pub fn release(&self) -> Option<&Release> {
@@ -91,6 +138,10 @@ impl AppEntry {
     /// channel.
     pub fn is_nightly_only(&self, platform: Option<Platform>, manage_apps: bool) -> bool {
         self.app.has_separate_nightly_channel() && self.status(platform, manage_apps) == AppStatus::NoRelease
+    }
+
+    pub fn installed_without_stable_release(&self) -> bool {
+        self.installed.is_some() && self.app.has_separate_nightly_channel() && matches!(self.latest, Some(LatestRelease::None))
     }
 
     pub fn installed_label(&self) -> Option<String> {
