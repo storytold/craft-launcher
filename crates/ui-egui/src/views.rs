@@ -1485,7 +1485,10 @@ impl LauncherUi {
                     if entry.installed_without_stable_release() {
                         ui.small(tl!("No stable release"));
                     } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
-                        if let Some(newer) = self.out_of_reach(&entry) {
+                        // A newer release this copy can't take, or the latest release a copy
+                        // ahead of it (a withdrawn pre-release) differs from: name it either
+                        // way, but only the first earns the can't-install hover.
+                        if let Some(newer) = self.out_of_reach(&entry).or_else(|| self.ahead_of_latest(&entry)) {
                             let style = ui.style().clone();
                             let mut job = egui::text::LayoutJob::default();
                             RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(

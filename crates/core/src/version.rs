@@ -126,6 +126,20 @@ pub fn is_update(latest: &Version, installed: &Version) -> bool {
     is_newer(latest, installed)
 }
 
+/// True when `installed` is ahead of `latest`: a local build, or a withdrawn or renumbered
+/// pre-release (an installed `0.27.1` RC after `0.27.0` became the official release). The mirror
+/// of [`is_update`]'s dropped-suffix rule applies: a numeric-only installed version matching a
+/// pre-release's numbers is that pre-release, not ahead of it.
+pub fn is_ahead(installed: &Version, latest: &Version) -> bool {
+    if installed.pre.is_empty()
+        && !latest.pre.is_empty()
+        && (latest.major, latest.minor, latest.patch) == (installed.major, installed.minor, installed.patch)
+    {
+        return false;
+    }
+    is_newer(installed, latest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +194,14 @@ mod tests {
         assert!(!is_update(&v("0.5.0"), &v("0.6.0")));
         // An MSI that recorded 0.3.0 for 0.3.0-rc.2 is not out of date against 0.3.0-rc.2.
         assert!(!is_update(&v("0.3.0-rc.2"), &v("0.3.0")));
+        // A withdrawn 0.27.1 RC is ahead of the official 0.27.0, suffix or not.
+        assert!(is_ahead(&v("0.27.1"), &v("0.27.0")));
+        assert!(is_ahead(&v("0.27.1-rc.1"), &v("0.27.0")));
+        assert!(!is_ahead(&v("0.27.0"), &v("0.27.0")));
+        assert!(!is_ahead(&v("0.27.0+abc"), &v("0.27.0")));
+        assert!(!is_ahead(&v("0.26.0"), &v("0.27.0")));
+        // The dropped-suffix copy above is not ahead of its own pre-release either.
+        assert!(!is_ahead(&v("0.3.0"), &v("0.3.0-rc.2")));
         assert!(is_stable(&v("1.0.0")) && !is_stable(&v("1.0.0-beta.1")));
     }
 }

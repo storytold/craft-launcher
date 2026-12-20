@@ -211,7 +211,7 @@ impl LauncherUi {
         let entry = self.entry(id)?;
         let installed = entry.installed.as_ref()?.version.as_ref()?;
         let tag = self.chosen_tag(entry)?;
-        version::parse(&tag).is_some_and(|chosen| version::is_newer(installed, &chosen)).then_some(tag)
+        version::parse(&tag).is_some_and(|chosen| version::is_ahead(installed, &chosen)).then_some(tag)
     }
 
     /// Whether version `tag` of `entry` can be installed now: `None` until the release on screen
@@ -240,7 +240,7 @@ impl LauncherUi {
         use artcraft_launcher_core::InstallSource::{Deb, Pacman, Rpm};
         let installed = entry.installed.as_ref()?;
         let have = installed.version.as_ref()?;
-        (matches!(installed.source, Deb | Rpm | Pacman) && version::parse(tag).is_some_and(|chosen| version::is_newer(have, &chosen))).then(|| {
+        (matches!(installed.source, Deb | Rpm | Pacman) && version::parse(tag).is_some_and(|chosen| version::is_ahead(have, &chosen))).then(|| {
             crate::fmt(tl!("Going back to an older version of {app} isn't available for this kind of install yet."), &[("app", entry.app.name)])
         })
     }
@@ -463,14 +463,25 @@ impl LauncherUi {
         pick_asset(r, &stems, platform, platform.download_kinds()).is_some_and(|(asset, _)| asset.sha256.is_some() || r.sums_asset().is_some())
     }
 
-    /// The newer release an installed copy is behind without it being an update, for a quiet note
-    /// beside its version: a version kept on purpose (its published list, fetched in the
-    /// background by [`request_pinned_lists`](Self::request_pinned_lists), has a newer stable
-    /// release), or a newer release the launcher can't install over this copy
-    /// ([`AppEntry::newer_out_of_reach`](crate::model::AppEntry::newer_out_of_reach)). It is never
-    /// an update: no badge, Update all or notification counts it.
+    /// The latest release to name beside an installed copy's version, for a quiet note: a version
+    /// kept on purpose behind a newer stable release (its published list is fetched in the
+    /// background by [`request_pinned_lists`](Self::request_pinned_lists)), a copy ahead of the
+    /// latest release ([`Self::ahead_of_latest`]), or a newer release the launcher can't install
+    /// over this copy ([`AppEntry::newer_out_of_reach`](crate::model::AppEntry::newer_out_of_reach)).
+    /// It is never an update: no badge, Update all or notification counts it.
     pub(crate) fn behind_latest(&self, entry: &crate::model::AppEntry) -> Option<String> {
-        self.kept_behind(entry).or_else(|| self.out_of_reach(entry))
+        self.kept_behind(entry).or_else(|| self.ahead_of_latest(entry)).or_else(|| self.out_of_reach(entry))
+    }
+
+    /// The latest release an installed copy is ahead of, following the latest release: a local
+    /// build, or a withdrawn pre-release renumbered above the official release (an installed
+    /// 0.27.1 RC once 0.27.0 shipped). Naming it beside the installed version is what tells the
+    /// person the official build differs; going back to it stays a by-name choice
+    /// ([`Self::going_back_to`]), never an automatic downgrade. A version kept on purpose, a
+    /// nightly, and a copy its repository updates are ahead on purpose, so none is noted.
+    pub(crate) fn ahead_of_latest(&self, entry: &crate::model::AppEntry) -> Option<String> {
+        let installed = entry.installed.as_ref().filter(|i| !i.externally_managed)?;
+        ahead(&self.version_track(entry.app.id), installed.version.as_ref()?, entry.release())
     }
 
     /// [`AppEntry::newer_out_of_reach`](crate::model::AppEntry::newer_out_of_reach), for an app
@@ -522,6 +533,15 @@ fn behind(track: &VersionTrack, installed: &version::Version, releases: &[Releas
     newest.version.as_ref().is_some_and(|v| version::is_newer(v, installed)).then(|| newest.version_label())
 }
 
+/// The latest release's label when `installed`, following the latest release, is ahead of it.
+fn ahead(track: &VersionTrack, installed: &version::Version, latest: Option<&Release>) -> Option<String> {
+    if *track != VersionTrack::Stable {
+        return None;
+    }
+    let latest = latest?;
+    latest.version.as_ref().is_some_and(|v| version::is_ahead(installed, v)).then(|| latest.version_label())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,6 +573,21 @@ mod tests {
         // Following the latest release or nightly is not keeping a version.
         assert_eq!(behind(&VersionTrack::Stable, &installed("0.16.0"), &releases), None);
         assert_eq!(behind(&VersionTrack::Nightly, &installed("0.16.0"), &releases), None);
+    }
+
+    #[test]
+    fn only_a_copy_ahead_of_the_latest_release_is_noted() {
+        let installed = |v: &str| version::parse(v).unwrap();
+        let latest = tagged("0.27.0", false);
+        // A withdrawn 0.27.1 RC following the latest release: the official build is named.
+        assert_eq!(ahead(&VersionTrack::Stable, &installed("0.27.1"), Some(&latest)), Some("0.27.0".to_string()));
+        // Current, behind, or no release known: nothing to say.
+        assert_eq!(ahead(&VersionTrack::Stable, &installed("0.27.0"), Some(&latest)), None);
+        assert_eq!(ahead(&VersionTrack::Stable, &installed("0.26.0"), Some(&latest)), None);
+        assert_eq!(ahead(&VersionTrack::Stable, &installed("0.27.1"), None), None);
+        // Kept on purpose or following nightly: ahead is the choice, not a note.
+        assert_eq!(ahead(&VersionTrack::Pinned("v0.27.1".into()), &installed("0.27.1"), Some(&latest)), None);
+        assert_eq!(ahead(&VersionTrack::Nightly, &installed("0.27.1"), Some(&latest)), None);
     }
     #[derive(Clone)]
     struct PickerRecorder(std::rc::Rc<std::cell::RefCell<Vec<artcraft_launcher_core::protocol::Command>>>);
