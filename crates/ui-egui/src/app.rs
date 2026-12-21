@@ -1856,7 +1856,7 @@ impl LauncherUi {
             (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
             _ => String::new(),
         };
-        let mut list: Vec<(usize, &AppEntry)> = self
+        let list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
             .enumerate()
@@ -1884,21 +1884,34 @@ impl LauncherUi {
         };
         let installed = |e: &AppEntry| e.installed.as_ref().and_then(|i| i.version.clone());
         let latest = |e: &AppEntry| e.release().and_then(|r| r.version.clone());
-        let (mut pinned, mut rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
+        let (mut pinned, rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
         // Keep the user's pin order, skipping ids that are not in the filtered set.
         pinned.sort_by_key(|(_, e)| self.settings.pinned.iter().position(|p| p == e.app.id).unwrap_or(usize::MAX));
-        rest.sort_by(|(ia, a), (ib, b)| {
+        // Working out an app's status picks a download from every asset of its latest release, so
+        // do it once per app here, not in the comparator on every comparison (#2139). Each entry
+        // carries its status rank and whether it is installed, when the sort or grouping needs them.
+        let needs_status = matches!(sort, SortKey::Status | SortKey::Installation) || self.settings.group_not_installed;
+        let mut rest: Vec<(usize, &AppEntry, u8, bool)> = rest
+            .into_iter()
+            .map(|(i, e)| {
+                if needs_status {
+                    let status = e.status(platform, manage);
+                    (i, e, crate::model::status_rank(&status), status.is_installed())
+                } else {
+                    (i, e, 0, false)
+                }
+            })
+            .collect();
+        rest.sort_by(|&(ia, a, rank_a, installed_a), &(ib, b, rank_b, installed_b)| {
             let ord = match sort {
-                SortKey::Suite => dir(ia.cmp(ib)),
+                SortKey::Suite => dir(ia.cmp(&ib)),
                 SortKey::Name => dir(a.app.name.cmp(b.app.name)),
                 SortKey::Description => {
                     let description = |e: &AppEntry| crate::i18n::tr_ctx(crate::i18n::current(), e.app.id, e.app.tagline);
                     dir(description(a).cmp(description(b)))
                 }
                 SortKey::Publisher => dir(a.app.publisher.cmp(b.app.publisher)),
-                SortKey::Status => {
-                    dir(crate::model::status_rank(&a.status(platform, manage)).cmp(&crate::model::status_rank(&b.status(platform, manage))))
-                }
+                SortKey::Status => dir(rank_a.cmp(&rank_b)),
                 SortKey::Installed => {
                     let (x, y) = (installed(a), installed(b));
                     opt(x.as_ref().zip(y.as_ref()).map(|(x, y)| x.cmp_precedence(y)), x.is_some(), y.is_some())
@@ -1916,10 +1929,7 @@ impl LauncherUi {
                     let (x, y) = (at(a), at(b));
                     opt(x.zip(y).map(|(x, y)| x.cmp(&y)), x.is_some(), y.is_some())
                 }
-                SortKey::Installation => {
-                    let missing = |e: &AppEntry| !e.status(platform, manage).is_installed();
-                    dir(missing(a).cmp(&missing(b))).then(a.app.name.cmp(b.app.name))
-                }
+                SortKey::Installation => dir((!installed_a).cmp(&!installed_b)).then(a.app.name.cmp(b.app.name)),
                 // The user's own order has no direction; cards it does not hold yet go last.
                 SortKey::Custom => {
                     let rank = |e: &AppEntry| crate::card_order::rank(&self.settings.card_order, e.app.id);
@@ -1927,17 +1937,15 @@ impl LauncherUi {
                 }
             };
             // Ties keep suite order.
-            ord.then(ia.cmp(ib))
+            ord.then(ia.cmp(&ib))
         });
         if self.settings.group_not_installed {
             // A stable partition, so each section keeps the sort in force.
-            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, e)| e.status(platform, manage).is_installed());
+            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|&(_, _, _, installed)| installed);
             rest = installed;
             rest.append(&mut missing);
         }
-        list = pinned;
-        list.append(&mut rest);
-        list.into_iter().map(|(_, e)| e.app.id).collect()
+        pinned.into_iter().map(|(_, e)| e.app.id).chain(rest.into_iter().map(|(_, e, _, _)| e.app.id)).collect()
     }
 
     /// Splits `ids` (as [`Self::visible_ids`] orders them) into the Apps page's sections: pinned,
