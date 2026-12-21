@@ -6135,9 +6135,8 @@ fn the_macos_title_bar_keeps_its_size_when_the_launcher_zooms() {
         snapshot(&mut h, &format!("macos-title-bar-zoomed-{name}"));
     }
     // The bar's controls still answer where they are drawn.
-    h.get_by_label("Settings").click();
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version");
+    open_settings_category(&mut h, "General");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Done");
 }
 
 #[test]
