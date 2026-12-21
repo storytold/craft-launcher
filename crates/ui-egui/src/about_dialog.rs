@@ -93,3 +93,72 @@ impl LauncherUi {
         close
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use artcraft_launcher_core::platform::Platform;
+    use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::app::{Dialog, Host, LauncherUi};
+    use crate::settings::Settings;
+
+    struct StubBackend;
+    impl Backend for StubBackend {
+        fn send(&mut self, _: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            1000
+        }
+    }
+
+    struct StubHost;
+    impl Host for StubHost {}
+
+    #[test]
+    fn settings_about_done_returns_to_settings() {
+        let mut backend = Some(StubBackend);
+        let mut harness =
+            Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1180.0, 900.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        let settings = Settings { language: "en".into(), notify: false, ..Default::default() };
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings));
+                    }
+                    if let Some(launcher) = state {
+                        launcher.logic(&ui.ctx().clone(), &mut StubHost);
+                        launcher.ui(ui, &mut StubHost);
+                    }
+                },
+                None,
+            );
+        harness.run_steps(5);
+        harness.get_by_label("Settings").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(Dialog::Settings)));
+
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "About").click();
+        harness.run_steps(3);
+        assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(Dialog::About)));
+
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Done").click();
+        harness.run_steps(3);
+        assert!(matches!(harness.state().as_ref().unwrap().dialog, Some(Dialog::Settings)), "Done on About must return to Settings, not the catalog");
+
+        harness.get_by_label("Done").click();
+        harness.run_steps(3);
+        assert!(harness.state().as_ref().unwrap().dialog.is_none(), "Done on Settings closes to the catalog");
+    }
+}

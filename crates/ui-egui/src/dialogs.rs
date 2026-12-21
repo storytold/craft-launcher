@@ -65,7 +65,9 @@ impl LauncherUi {
             return;
         }
         if close || response.should_close() || self.nightly.consent_open {
-            self.dialog = if matches!(&dialog, Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID) {
+            self.dialog = if matches!(&dialog, Dialog::About)
+                || matches!(&dialog, Dialog::UnlockVersion { app, .. } if app == artcraft_launcher_core::catalog::LAUNCHER_ID)
+            {
                 Some(Dialog::Settings)
             } else {
                 None
