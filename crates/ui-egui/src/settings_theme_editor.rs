@@ -32,6 +32,27 @@ const PART_GAP: f32 = 6.0;
 const SEED_GAP: f32 = 18.0;
 /// A hex field is wider than its text by its own margins; this is room to spare for them.
 const FIELD_SLACK: f32 = 16.0;
+/// The side of the colour picker's square, and the length of its hue bar and its sample. egui's
+/// own colour button sets a width for its popup; a popup of our own has to as well, or the
+/// picker draws at a slider's 100 points beside a row of R, G and B fields twice as wide.
+const PICKER_W: f32 = 240.0;
+/// What the picker's popup keeps of the window's height above and below its body: its own margin
+/// and border, and a gap to the window's edge.
+const PICKER_EDGE: f32 = 24.0;
+/// The most colours on one line.
+const SEEDS_PER_LINE: usize = 3;
+
+/// How the colours share a line `available` wide: how many go on it, and the width of each one's
+/// hex field. The colours on a line take its whole width between them, and the hex field has
+/// what the name and the well leave, so no room is left over at the end of the line and the hex
+/// value is not cut. A field is never narrower than [`HEX_W`], on a line too narrow for one colour.
+fn seed_grid(available: f32) -> (usize, f32) {
+    let fixed = SEED_NAME_W + WELL + FIELD_SLACK + 2.0 * PART_GAP;
+    let one = fixed + HEX_W;
+    let per_line = ((available + SEED_GAP) / (one + SEED_GAP)).floor().clamp(1.0, SEEDS_PER_LINE as f32) as usize;
+    let cell = (available - (per_line - 1) as f32 * SEED_GAP) / per_line as f32;
+    (per_line, (cell - fixed).floor().max(HEX_W))
+}
 
 fn color32(color: Rgba) -> Color32 {
     let [r, g, b, a] = color.0;
@@ -80,17 +101,26 @@ fn colour_well(ui: &mut Ui, swatch: Swatch, current: Rgba, t: &Tokens) -> Option
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .accessible_name(swatch.label())
         .frame(egui::Frame::new().fill(t.popover).stroke(t.hairline()).inner_margin(12))
-        .show(|ui| changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque));
+        .show(|ui| {
+            // A short window, or a high zoom, has less height than the picker. Its body scrolls
+            // then, so the hue bar and the fields under the square stay reachable.
+            let room = ui.ctx().content_rect().height() - 2.0 * PICKER_EDGE;
+            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                ui.spacing_mut().slider_width = PICKER_W;
+                changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque);
+            });
+        });
     (changed && rgba(color) != current).then(|| rgba(color))
 }
 
 /// The hex field beside a well: the keyboard's way to a colour. A valid `#rrggbb` applies as it is
 /// typed; anything else waits, and leaving the field shows the colour in force again.
-fn hex_field(ui: &mut Ui, swatch: Swatch, current: Rgba, label: egui::Id) -> Option<Rgba> {
+/// `width`: the field's own, from [`seed_grid`].
+fn hex_field(ui: &mut Ui, swatch: Swatch, current: Rgba, label: egui::Id, width: f32) -> Option<Rgba> {
     // The text typed so far, kept between frames while the field has the keyboard.
     let id = seed_id(swatch, "typed");
     let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| current.to_hex());
-    let field = egui::TextEdit::singleline(&mut text).id(seed_id(swatch, "hex")).char_limit(7).desired_width(HEX_W).font(egui::TextStyle::Monospace);
+    let field = egui::TextEdit::singleline(&mut text).id(seed_id(swatch, "hex")).char_limit(7).desired_width(width).font(egui::TextStyle::Monospace);
     let response = ui.add(field).labelled_by(label);
     let picked = response.changed().then(|| parse_hex(&text)).flatten();
     if response.has_focus() {
@@ -162,9 +192,9 @@ impl LauncherUi {
                 10.0,
                 |ui, _| {
                     // egui does not wrap a layout inside a wrapping line, so the colours are dealt
-                    // into lines here: as many as the card's width holds, three at most.
-                    let one = SEED_NAME_W + WELL + HEX_W + FIELD_SLACK + 2.0 * PART_GAP;
-                    let per_line = ((ui.available_width() + SEED_GAP) / (one + SEED_GAP)).floor().clamp(1.0, 3.0) as usize;
+                    // into lines here: as many as the card's width holds, three at most, sharing
+                    // the line's width (`seed_grid`).
+                    let (per_line, hex_w) = seed_grid(ui.available_width());
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing = vec2(SEED_GAP, 10.0);
                         for line in SWATCHES.chunks(per_line) {
@@ -175,7 +205,7 @@ impl LauncherUi {
                                         ui.spacing_mut().item_spacing.x = PART_GAP;
                                         let name = ui.add_sized(vec2(SEED_NAME_W, WELL), egui::Label::new(swatch.label()).truncate()).id;
                                         let well = colour_well(ui, swatch, current, &t);
-                                        let typed = hex_field(ui, swatch, current, name);
+                                        let typed = hex_field(ui, swatch, current, name, hex_w);
                                         if let Some(color) = well.or(typed) {
                                             picked = Some((swatch, color));
                                         }
@@ -263,6 +293,60 @@ impl LauncherUi {
                     });
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The colours on a line take its whole width: nothing is left over at its end, a hex field
+    /// is never narrower than its own width, and a line holds three colours at most.
+    #[test]
+    fn the_colours_share_the_whole_line() {
+        let fixed = SEED_NAME_W + WELL + FIELD_SLACK + 2.0 * PART_GAP;
+        for available in [150.0_f32, 204.0, 300.0, 425.0, 426.0, 590.0, 648.0, 900.0, 1400.0] {
+            let (per_line, hex_w) = seed_grid(available);
+            assert!((1..=SEEDS_PER_LINE).contains(&per_line), "{available}: {per_line}");
+            assert!(hex_w >= HEX_W, "{available}: the hex value has its room ({hex_w})");
+            let used = per_line as f32 * (fixed + hex_w) + (per_line - 1) as f32 * SEED_GAP;
+            if available >= fixed + HEX_W {
+                // Within a point a colour of the line's end: the widths are whole points.
+                assert!(used <= available && available - used < per_line as f32, "{available}: {used} of it used");
+            }
+        }
+        assert_eq!(seed_grid(590.0).0, 2, "the card in a 1280 window holds two");
+        assert!(seed_grid(590.0).1 > HEX_W + 60.0, "and they take the room a third would not fit in");
+        assert_eq!(seed_grid(648.0), (3, HEX_W));
+    }
+
+    /// In a window shorter than the picker (1360 by 500 at 170 % zoom), the fields under the
+    /// picker's square can be brought inside the window: the picker's body scrolls.
+    #[test]
+    fn the_whole_colour_picker_is_reachable_in_a_short_window() {
+        use egui_kittest::kittest::Queryable as _;
+        let screen = vec2(800.0, 294.0);
+        let current = Rgba::from_hex("#336699").expect("a colour");
+        let mut harness = egui_kittest::Harness::builder().with_size(screen).build_ui(|ui| {
+            let t = Tokens::get(ui.ctx());
+            // The well sits half way down, as in the editor: the picker fits neither over nor under it.
+            ui.add_space(screen.y / 2.0);
+            colour_well(ui, SWATCHES[0], current, &t);
+        });
+        harness.run();
+        harness.get_by_role(egui::accesskit::Role::ColorWell).click();
+        harness.run();
+        // The picker's popup is the one layer over the page. All of it is inside the window, so
+        // its body, which scrolls, can bring the hue bar and the fields into view.
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+        let popups: Vec<egui::Rect> = harness.ctx.memory(|memory| {
+            let layers = memory.areas().visible_layer_ids();
+            layers.iter().filter(|layer| layer.order != egui::Order::Background).filter_map(|layer| memory.area_rect(layer.id)).collect()
+        });
+        assert!(!popups.is_empty(), "the picker is open");
+        for popup in popups {
+            assert!(window.contains_rect(popup), "the picker {popup:?} is outside the {screen:?} window");
         }
     }
 }

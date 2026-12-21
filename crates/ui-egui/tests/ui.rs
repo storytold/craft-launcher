@@ -7958,12 +7958,21 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance offers the theme tiles (Match suite, ArtCraft, Legacy) without the flag.
+    // Appearance offers the launcher's own themes without a flag. Match suite follows ThemeCraft,
+    // so it waits for the ThemeCraft sync flag, and Modern is the theme that shows as chosen.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    for tile in ["Match suite · Theme", "ArtCraft · Theme", "Legacy · Theme"] {
-        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, tile).is_some(), "the theme tiles need no flag: {tile}");
+    for tile in ["Modern · Theme", "Classic · Theme"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, tile).is_some(), "the launcher's own themes need no flag: {tile}");
     }
+    assert!(
+        h.query_by_role_and_label(egui::accesskit::Role::Button, "Match suite · Theme").is_none(),
+        "Match suite must stay hidden when flag is off"
+    );
+    assert!(h.query_by_label("Match suite follows the theme chosen in ThemeCraft.").is_none(), "its note must stay hidden when flag is off");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.theme_pick().source, artcraft_launcher_ui_egui::theme_suite::ThemeSource::ArtCraft, "Modern shows as chosen");
+    assert_eq!(ui.settings.theme_source, artcraft_launcher_ui_egui::theme_suite::ThemeSource::Suite, "the setting is kept for when the flag is on");
 }
 
 #[test]
@@ -8983,6 +8992,8 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
+    // The Themes page's note about Match suite shows with the ThemeCraft sync flag.
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { themecraft_sync: true, ..Default::default() });
     open_settings_category(&mut h, "Appearance");
     let expanded =
         |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
@@ -9022,6 +9033,23 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     h.run_steps(4);
     assert!(settings_menu_tile(&h, "Display").is_none(), "Enter opens Storage");
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
+}
+
+/// The Classic theme's cards are square where they sit side by side, and keep their own height
+/// in a window of one column, where a square would be as tall as the window is wide.
+#[test]
+fn classic_cards_are_square_side_by_side_and_fit_a_single_column_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
+    h.set_size(egui::vec2(1440.0, 1000.0));
+    h.run_steps(6);
+    let card = h.get_by_label("PhotoCraft details").rect();
+    assert!((card.width() - card.height()).abs() <= 1.0, "square (1:1) beside its neighbours: {card:?}");
+    h.set_size(egui::vec2(720.0, 700.0));
+    h.run_steps(6);
+    let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
+    assert!(first.height() < first.width() * 0.6, "one column: the card keeps its own height: {first:?}");
+    assert!(first.bottom() < h.ctx.content_rect().bottom(), "the first card must fit with its buttons: {first:?}");
 }
 
 #[test]
@@ -9777,7 +9805,7 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
 
     // A theme of the person's own, made from a built-in: its tile is under Your themes, and its
     // row of actions is with it.
-    click_button(&mut h, "ArtCraft · Theme");
+    click_button(&mut h, "Modern · Theme");
     flip_switch(&mut h, "Compact cards");
     click_button(&mut h, "Save as new");
     let tile = copy_tile(&mut h);
@@ -9859,6 +9887,9 @@ fn theme_builder() -> Harness<'static, Option<LauncherUi>> {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(4);
+    // Match suite, the theme these tests start on, is offered with the ThemeCraft sync flag.
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { themecraft_sync: true, ..Default::default() });
+    h.run_steps(2);
     open_settings_page(&mut h, "Appearance", "Customize");
     h
 }
@@ -9940,7 +9971,7 @@ fn restore_defaults_puts_the_theme_back_to_its_own() {
     assert!(!ui.theme_has_unsaved_changes());
 
     // Another theme has other cards. A draft alone is Discard's to drop, not Restore defaults'.
-    click_button(&mut h, "Legacy · Theme");
+    click_button(&mut h, "Classic · Theme");
     let classic = saved(&h);
     assert_ne!(classic, own, "the theme brought its own card layout");
     flip_switch(&mut h, "Compact cards");
@@ -9995,7 +10026,7 @@ fn a_built_in_theme_is_never_saved_over() {
     let mut h = theme_builder();
     let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
     let saved = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
-    for tile in ["Match suite · Theme", "ArtCraft · Theme", "Legacy · Theme"] {
+    for tile in ["Match suite · Theme", "Modern · Theme", "Classic · Theme"] {
         click_button(&mut h, tile);
         flip_switch(&mut h, "Compact cards");
         h.get_by_label("Unsaved changes");
@@ -10004,7 +10035,7 @@ fn a_built_in_theme_is_never_saved_over() {
         click_button(&mut h, "Discard");
         assert_eq!(save_bar_buttons(&h), [""; 0], "{tile}: no draft, no bar");
     }
-    click_button(&mut h, "ArtCraft · Theme");
+    click_button(&mut h, "Modern · Theme");
     let built_in = saved(&h);
     flip_switch(&mut h, "Compact cards");
     click_button(&mut h, "Save as new");
@@ -10018,7 +10049,7 @@ fn a_built_in_theme_is_never_saved_over() {
     let copy = copy_tile(&mut h);
 
     // The built-in is as it came, and the person's own theme keeps what was saved.
-    click_button(&mut h, "ArtCraft · Theme");
+    click_button(&mut h, "Modern · Theme");
     assert_eq!(saved(&h), built_in);
     click_button(&mut h, &copy);
     assert!(saved(&h).card_minimal);
@@ -10052,7 +10083,7 @@ fn choosing_another_theme_with_unsaved_changes_asks_first() {
     assert_eq!(start, ThemeSource::Suite);
 
     flip_switch(&mut h, "Compact cards");
-    click_button(&mut h, "Legacy · Theme");
+    click_button(&mut h, "Classic · Theme");
     assert!(asking(&h), "the choice asks about the unsaved changes");
     assert_eq!(source(&h), start, "nothing changes before an answer");
     assert!(h.get_by_role_and_label(Role::Button, "Cancel · Match suite").accesskit_node().is_focused(), "focus goes to the safe answer");
@@ -10061,14 +10092,14 @@ fn choosing_another_theme_with_unsaved_changes_asks_first() {
     assert!(!asking(&h) && unsaved(&h) && source(&h) == start, "Cancel keeps the changes and the theme");
 
     // Escape answers Cancel, and Settings stays open behind the question.
-    click_button(&mut h, "Legacy · Theme");
+    click_button(&mut h, "Classic · Theme");
     assert!(asking(&h));
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
     assert!(!asking(&h) && unsaved(&h) && source(&h) == start, "Escape keeps the changes and the theme");
     assert!(h.query_by_label("Done").is_some(), "Settings stays open");
 
-    click_button(&mut h, "Legacy · Theme");
+    click_button(&mut h, "Classic · Theme");
     h.get_by_role_and_label(Role::Button, "Discard · Match suite").click();
     h.run_steps(4);
     assert!(!asking(&h) && !unsaved(&h), "Discard drops the changes");
@@ -10078,8 +10109,8 @@ fn choosing_another_theme_with_unsaved_changes_asks_first() {
 
     // Save as new: the changes go to a theme of the person's own, then the theme chosen shows.
     flip_switch(&mut h, "Compact cards");
-    click_button(&mut h, "ArtCraft · Theme");
-    h.get_by_role_and_label(Role::Button, "Save as new · Legacy").click();
+    click_button(&mut h, "Modern · Theme");
+    h.get_by_role_and_label(Role::Button, "Save as new · Classic").click();
     h.run_steps(8);
     assert!(!asking(&h) && !unsaved(&h));
     assert_eq!(source(&h), ThemeSource::ArtCraft, "the theme chosen is shown after the save");
