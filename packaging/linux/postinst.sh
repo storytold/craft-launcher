@@ -9,7 +9,8 @@
 # The files are byte for byte those at https://getartcraft.com/apt/artcraft.sources,
 # /rpm/artcraft.repo, /keys/artcraft.gpg and /keys/artcraft.asc, the same files ArtCraft Launcher
 # writes. A source or .repo that names the URL under any name, enabled or not, means it is
-# already set up, and nothing changes. Nothing is fetched while installing. To opt out, disable
+# already set up, and nothing changes. The key is embedded, and nothing is fetched while
+# installing; on dnf, the job's one refresh fetches the repository's metadata afterwards. To opt out, disable
 # the source (Enabled: no, enabled=0) rather than delete it: a deleted one comes back with the
 # next Craft package install or upgrade.
 #
@@ -156,10 +157,10 @@ artcraft_rpm_stable() {
 artcraft_rpm_later() {
   lock="$R/run/artcraft-rpm-setup"
   mkdir "$lock" 2>/dev/null || return 0
+  # The lock goes however the job ends, or every later install would skip setup until a reboot.
+  trap 'rmdir "$lock" 2>/dev/null' EXIT
+  trap 'exit 1' INT TERM
   artcraft_rpm_setup
-  rc=$?
-  rmdir "$lock"
-  return "$rc"
 }
 
 artcraft_rpm_setup() {
