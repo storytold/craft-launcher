@@ -104,6 +104,15 @@ impl LauncherUi {
                 self.version_combo_compact(ui, entry.app.id, entry.app, label.id);
             });
         });
+        if entry.installed.is_some() && self.settings.updates_ignored(entry.app.id) {
+            fact_row(ui, |ui| {
+                ui.label(RichText::new(tl!("Updates")).color(t.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(tl!("Ignored"));
+                    self.updates_ignored_indicator(ui, entry.app.id);
+                });
+            });
+        }
         let Some(tag) = self.pinned_version(entry.app.id).map(str::to_owned) else { return };
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.y = 6.0;

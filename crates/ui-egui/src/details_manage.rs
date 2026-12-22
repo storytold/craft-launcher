@@ -30,6 +30,7 @@ const GAP: f32 = 10.0;
 /// Something to do with an installed copy.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum InstalledAction {
+    IgnoreUpdates,
     LaunchOptions,
     Reveal,
     DesktopShortcut,
@@ -41,7 +42,12 @@ impl LauncherUi {
     /// What an installed copy of `entry` offers here, in menu order, each with its label.
     /// Uninstall is always last.
     pub(crate) fn installed_actions(&self, entry: &AppEntry, status: &AppStatus) -> Vec<(InstalledAction, &'static str)> {
-        let mut actions = vec![(InstalledAction::LaunchOptions, tl!("Launch options…")), (InstalledAction::Reveal, t(self.caps.reveal_label))];
+        let ignore = if self.settings.updates_ignored(entry.app.id) { tl!("Stop ignoring updates") } else { tl!("Ignore updates") };
+        let mut actions = vec![
+            (InstalledAction::IgnoreUpdates, ignore),
+            (InstalledAction::LaunchOptions, tl!("Launch options…")),
+            (InstalledAction::Reveal, t(self.caps.reveal_label)),
+        ];
         if self.caps.desktop_shortcuts {
             actions.push((InstalledAction::DesktopShortcut, tl!("Add desktop shortcut")));
         }
@@ -54,6 +60,7 @@ impl LauncherUi {
 
     pub(crate) fn run_installed(&mut self, action: InstalledAction, id: &str) {
         match action {
+            InstalledAction::IgnoreUpdates => self.toggle_ignore_updates(id),
             InstalledAction::LaunchOptions => {
                 let flags = self.settings.launch_flags.get(id).cloned().unwrap_or_default();
                 self.dialog = Some(Dialog::LaunchFlags { app: id.to_string(), flags });
@@ -103,17 +110,24 @@ impl LauncherUi {
             });
             fact_row(ui, |ui| {
                 name(ui, tl!("Updates"));
-                ui.with_layout(right, |ui| match self.settings.versions.get(id).cloned().unwrap_or_default() {
-                    VersionTrack::Stable => {
-                        ui.label(tl!("Latest release"));
-                    }
-                    VersionTrack::Nightly => {
-                        ui.label(tl!("Nightly"));
-                    }
-                    VersionTrack::Pinned(tag) => {
-                        // Right to left: the words, then the lock that offers to unpin.
-                        ui.label(crate::i18n::fmt(tl!("Pinned to {version}"), &[("version", &tag)]));
-                        self.version_lock(ui, id);
+                ui.with_layout(right, |ui| {
+                    if self.settings.updates_ignored(id) {
+                        ui.label(tl!("Ignored"));
+                        self.updates_ignored_indicator(ui, id);
+                    } else {
+                        match self.settings.versions.get(id).cloned().unwrap_or_default() {
+                            VersionTrack::Stable => {
+                                ui.label(tl!("Latest release"));
+                            }
+                            VersionTrack::Nightly => {
+                                ui.label(tl!("Nightly"));
+                            }
+                            VersionTrack::Pinned(tag) => {
+                                // Right to left: the words, then the lock that offers to unpin.
+                                ui.label(crate::i18n::fmt(tl!("Pinned to {version}"), &[("version", &tag)]));
+                                self.version_lock(ui, id);
+                            }
+                        }
                     }
                 });
             });
@@ -141,7 +155,7 @@ impl LauncherUi {
     pub(crate) fn detail_management(&mut self, ui: &mut Ui, entry: &AppEntry) {
         let t = Tokens::get(ui.ctx());
         let id = entry.app.id;
-        let status = entry.status(self.platform, self.caps.manage_apps);
+        let status = self.entry_status(entry);
         let actions = if entry.installed.is_some() && self.caps.manage_apps { self.installed_actions(entry, &status) } else { Vec::new() };
 
         if entry.installed.is_some() {

@@ -1072,3 +1072,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
 	Looking for developer builds…	Looking for developer builds…
 	No developer builds are available right now.	No developer builds are available right now.
+
+# Per-app ignore updates (English fallback until translated in craft-i18n).
+	Ignore updates	Ignore updates
+	Stop ignoring updates	Stop ignoring updates
+	Ignored	Ignored
+	Updates ignored for {app}. Click to stop ignoring updates.	Updates ignored for {app}. Click to stop ignoring updates.

@@ -32,7 +32,7 @@ impl LauncherUi {
     /// whether the app shows in its own colour (an app not installed is grey).
     pub(super) fn card_classic(&mut self, ui: &mut Ui, entry: &AppEntry, rect: Rect, icon_size: f32, lit: f32, in_colour: bool) {
         let (app, id) = (entry.app, entry.app.id);
-        let status = &entry.status(self.platform, self.caps.manage_apps);
+        let status = &self.entry_status(entry);
         let t = Tokens::get(ui.ctx());
         let style = crate::card_style::CardStyle::get(ui.ctx());
         let content = rect.shrink2(vec2(20.0, 0.0));
@@ -48,6 +48,9 @@ impl LauncherUi {
         top.spacing_mut().interact_size.y = 0.0;
         let link = format!("{} ↗", tl!("GitHub"));
         let link_w = widgets::hud_galley(&top, &link, t.muted).size().x;
+        if entry.installed.is_some() {
+            self.updates_ignored_indicator(&mut top, id);
+        }
         self.version_lock(&mut top, id);
         let behind = self.behind_latest(entry);
         let version = crate::card_parts::strip_version(entry, status, behind.as_deref());
