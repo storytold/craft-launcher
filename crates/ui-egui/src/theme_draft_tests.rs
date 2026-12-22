@@ -142,14 +142,28 @@ fn parts_take_the_picked_colour() {
     }
 }
 
+/// Exact colors goes on and off in every built-in theme, those with one mode among them, and draws
+/// Base as picked while it is on.
+#[test]
+fn exact_colours_work_in_a_theme_of_one_mode() {
+    let base = Rgba([0x1d, 0x3b, 0x2a, 0xff]);
+    assert!(builtins().iter().any(|theme| theme.variants != Variants::Both), "no built-in has one mode");
+    for theme in builtins() {
+        let seeded = set_seed(theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        let exact = set_exact(&seeded, true).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert!(is_exact(&exact), "{}", theme.name);
+        assert_eq!(drawn(&exact, Mode::Dark, family_token(Seed::Neutral)), base, "{}", theme.name);
+        let off = set_exact(&exact, false).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert!(!is_exact(&off), "{}", theme.name);
+    }
+}
+
 /// A picked part keeps its colour when Base changes, and the parts nobody picked follow the new
 /// Base. A theme's own pins, a built-in's among them, are not picks.
 #[test]
 fn a_new_base_keeps_the_picked_parts() {
     let (pick, base) = (Rgba([0x7a, 0x1f, 0x5c, 0xff]), Rgba([0x1d, 0x3b, 0x2a, 0xff]));
-    // A theme of one mode takes no part yet: `set_part` pins both modes, which its file refuses.
-    let both = builtins().iter().filter(|theme| theme.variants == craft_theme::Variants::Both).cloned();
-    for theme in both.chain([own(), suite_default_for_the_launcher()]) {
+    for theme in builtins().iter().cloned().chain([own(), suite_default_for_the_launcher()]) {
         let plain = set_seed(&theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{error}"));
         for part in Part::ALL {
             assert!(!is_picked(&theme, part), "{}: {part:?} is the theme's own", theme.name);
