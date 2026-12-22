@@ -259,7 +259,7 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
 /// reads on them all, as with buttons picked far from the page, it is held on those nobody picks,
 /// or else on the page: a picked surface is not moved for a text colour, and text on it is fitted
 /// where it is drawn ([`Tokens::ink_on`]). `own`: a palette of
-/// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 and 3:1 on
+/// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 on
 /// the page, so they are drawn as they are.
 ///
 /// A theme can pin surfaces no one colour reads on (white, black and a mid grey): then the panel
@@ -274,9 +274,9 @@ fn fit_page_text(t: &mut Tokens, own: bool) {
         // pick serves both modes.
         let (all, not_picked) = (all_surfaces(t), surfaces_not_picked(t));
         let tiers = [all.as_slice(), not_picked.as_slice(), page.as_slice()];
-        let (small, faint_min) = if own { (&tiers[2..], 3.0) } else { (&tiers[..], 4.5) };
+        let small = if own { &tiers[2..] } else { &tiers[..] };
         t.muted = fit_to(t.muted, small, 4.5, muted);
-        t.faint = fit_to(t.faint, small, faint_min, t.muted);
+        t.faint = fit_to(t.faint, small, 4.5, t.muted);
         for color in [&mut t.ink, &mut t.ink_strong] {
             *color = fit_to(*color, &tiers, 4.5, t.muted);
         }

@@ -186,7 +186,7 @@ impl Tokens {
             ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
             ink_strong: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
             muted: appearance_color(dark, 0xa0a3ac, 0x5b5f69),
-            faint: appearance_color(dark, 0x6e7380, 0x7b818e),
+            faint: appearance_color(dark, 0x7d8390, 0x6d717e),
             line: appearance_color(dark, 0x2b3039, 0xd3d8e2),
             line_strong: appearance_color(dark, 0x404957, 0xc9d0dd),
             table_divider: appearance_color(dark, 0x222630, 0xe7ebf1),
@@ -562,14 +562,15 @@ mod tests {
         }
     }
 
-    /// Legacy's faint text (version labels, the footer) reads at WCAG AA on the page and in wells.
+    /// The faint text (version labels, the footer) reads at WCAG AA on the page, in wells and on a
+    /// table row under the pointer.
     #[test]
-    fn legacy_faint_text_reads_at_aa_contrast() {
-        for dark in [true, false] {
-            let t = Tokens::of(Palette::Legacy, dark);
-            for (name, surface) in [("bg", t.bg), ("surface", t.surface), ("sunken", t.sunken)] {
+    fn faint_text_reads_at_aa_contrast() {
+        for t in every_palette() {
+            let page = [("bg", t.bg), ("surface", t.surface), ("table header", t.table_header), ("context", t.context_surface)];
+            for (name, surface) in page.into_iter().chain([("sunken", t.sunken), ("row", t.table_row_hover)]) {
                 let ratio = contrast(t.faint, surface);
-                assert!(ratio >= 4.5, "faint on {name} is {ratio:.2}:1 (dark: {dark})");
+                assert!(ratio >= 4.5, "{:?}: faint on {name} is {ratio:.2}:1 (dark: {})", t.palette, t.dark);
             }
         }
     }
