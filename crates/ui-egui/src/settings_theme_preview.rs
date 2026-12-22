@@ -271,16 +271,12 @@ impl LauncherUi {
         });
         ui.add_space(gap);
         ui.horizontal(|ui| {
-            let width = ui.available_width() - toggle::TRACK.x - 2.0 * ui.spacing().item_spacing.x;
+            let width = (ui.available_width() - toggle::TRACK.x - 2.0 * ui.spacing().item_spacing.x).max(0.0);
             let field = ui.add(egui::TextEdit::singleline(&mut sample.text).hint_text(tl!("Search apps")).desired_width(width));
             ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(tl!("Field")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (track, mut switch) = ui.allocate_exact_size(toggle::TRACK, egui::Sense::click());
-                if switch.clicked() {
-                    sample.on = !sample.on;
-                    switch.mark_changed();
-                }
-                switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, sample.on, tl!("Switch")));
+                toggle::answer(ui, &mut switch, &mut sample.on, tl!("Switch"));
                 toggle::paint_track(ui, &switch, track, sample.on, t);
                 switch.on_hover_cursor(egui::CursorIcon::PointingHand);
             });
