@@ -292,8 +292,8 @@ pub struct LauncherUi {
     pub(crate) launcher_update: Option<Release>,
     pub(crate) version_lists: std::collections::HashMap<String, Result<Vec<Release>, String>>,
     pub(crate) version_requests: std::collections::HashSet<String>,
-    /// The version lists that had failed when the last check ended: a page that shows one asks for
-    /// it again.
+    /// The version lists that had failed when the last check ended: a page or dialog that shows one
+    /// asks for it again.
     version_retries: std::collections::HashSet<String>,
     /// While the Choose version dialog is open: its app and the choice it had before, put back
     /// unless the dialog's Install keeps the new one.
@@ -926,8 +926,8 @@ impl LauncherUi {
             && !crate::settings::is_flatpak_sandbox()
     }
 
-    /// Asks for the version list of `id`, for a page that shows it: once, and once more after each
-    /// check for updates while it can't be fetched.
+    /// Asks for the version list of `id`, for a page or dialog that shows it: once, and once more
+    /// after each check for updates while it can't be fetched.
     pub(crate) fn request_versions(&mut self, id: &str) {
         if self.version_retries.remove(id) && self.version_lists.get(id).is_some_and(|list| list.is_err()) {
             self.version_lists.remove(id);

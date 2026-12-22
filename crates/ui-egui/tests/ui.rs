@@ -625,6 +625,23 @@ fn a_version_list_that_failed_is_asked_for_again_after_the_next_check() {
     assert_eq!(asked(), [2, 1], "a list that is in is kept");
 }
 
+/// The Choose version dialog can stay open over a check, with no page of the app behind it.
+#[test]
+fn the_version_dialog_asks_again_for_a_failed_list_after_a_check_too() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let latest = release("photocraft", "0.5.0", NOW);
+    let (mut h, sent, queue) = version_menu(latest.clone(), vec![latest]);
+    queue.borrow_mut().push(Event::Versions { app: "photocraft".into(), result: Err("no connection".into()) });
+    h.run_steps(3);
+    h.get_by_label("no connection");
+    sent.borrow_mut().clear();
+    queue.borrow_mut().push(Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None });
+    h.run_steps(3);
+    assert!(h.query_by_label("no connection").is_none(), "the old failure is still shown after a check");
+    let asked = sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")).count();
+    assert_eq!(asked, 1, "the dialog asks once more");
+}
+
 /// The suite (PhotoCraft 0.4.1 installed) with `latest` as PhotoCraft's checked release and
 /// `answer` as its published versions, opened on PhotoCraft's expanded version menu.
 fn version_menu(latest: Release, answer: Vec<Release>) -> VersionsHarness {
