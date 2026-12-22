@@ -224,8 +224,11 @@ impl FontsTab {
             match self.installer.add_user_source(&url) {
                 Ok(()) => {
                     self.sources.url.clear();
-                    // It may have failed before it was removed, also in a download that ended after that.
-                    self.sources.failures.retain(|problem| problem.source != url);
+                    // A source that was removed doesn't come back with its old reason, even one that
+                    // a download brought in after the removal. One still in the list keeps its own.
+                    if !user.iter().any(|source| source.url == url) {
+                        self.sources.failures.retain(|problem| problem.source != url);
+                    }
                     self.sources.message = (!allowed).then(|| (false, tl!("Added. It downloads once downloads are allowed.").to_owned()));
                     self.sources_changed();
                     self.fetch_sources(ui.ctx(), now);

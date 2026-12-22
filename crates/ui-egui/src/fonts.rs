@@ -507,7 +507,10 @@ mod tests {
             self.added.lock().unwrap().clone()
         }
         fn add_user_source(&self, url: &str) -> Result<(), StoreError> {
-            self.added.lock().unwrap().push(UserSource { url: url.into(), added_at: 0, last_sha256: None });
+            let mut added = self.added.lock().unwrap();
+            if !added.iter().any(|source| source.url == url) {
+                added.push(UserSource { url: url.into(), added_at: 0, last_sha256: None });
+            }
             Ok(())
         }
         fn remove_user_source(&self, url: &str) -> Result<(), StoreError> {
@@ -562,15 +565,18 @@ mod tests {
         h.run_steps(3);
         assert_eq!(reasons(&h), 1, "removing one source changed what the other says");
 
-        // Added again while downloads are off, it waits for its first download like a new one.
+        // Added again while downloads are off, it waits for its first download like a new one. The
+        // other is still in the list, so adding it changes nothing.
         h.state_mut().set_downloads_allowed(false).unwrap();
-        h.get_by_label("Index address").focus();
-        h.step();
-        h.get_by_label("Index address").type_text("https://b.example/index.json");
-        h.run_steps(2);
-        h.get_by_label("Add").click();
-        h.run_steps(3);
-        assert_eq!((reasons(&h), h.query_all_by_label("not downloaded yet").count()), (1, 1), "the source added again gives its old reason");
+        for (url, waiting) in [("https://a.example/index.json", 0), ("https://b.example/index.json", 1)] {
+            h.get_by_label("Index address").focus();
+            h.step();
+            h.get_by_label("Index address").type_text(url);
+            h.run_steps(2);
+            h.get_by_label("Add").click();
+            h.run_steps(3);
+            assert_eq!((reasons(&h), h.query_all_by_label("not downloaded yet").count()), (1, waiting), "after adding {url}");
+        }
         h.state_mut().set_downloads_allowed(true).unwrap();
         h.run_steps(2);
 
