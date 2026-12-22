@@ -9,7 +9,8 @@
 # The files are byte for byte those at https://getartcraft.com/apt/artcraft.sources and
 # /keys/artcraft.gpg, the same files ArtCraft Launcher writes. A source that names the URL under
 # any name, enabled or not, means it is already set up, and nothing changes. Nothing is fetched
-# while installing.
+# while installing. To opt out, disable the source (Enabled: no) rather than delete it: a deleted
+# source comes back with the next Craft .deb install or upgrade.
 #
 # rpm gets no repository from here: rpm refuses a key import while it runs the transaction that
 # runs this script, dnf5 checks repository metadata against a keyring of its own, and zypper
@@ -96,6 +97,8 @@ artcraft_apt() {
   [ -d "$R/etc/apt/keyrings" ] || install -d -m 0755 "$R/etc/apt/keyrings" || return 1
   # The keyring first, so the source never names a keyring that is missing.
   artcraft_key_gpg | artcraft_put "$R/etc/apt/keyrings/artcraft.gpg" || return 1
+  # A keyring already there under that name that is not this key: no source that names it.
+  artcraft_key_gpg | cmp -s - "$R/etc/apt/keyrings/artcraft.gpg" || return 0
   artcraft_apt_sources | artcraft_put "$R/etc/apt/sources.list.d/artcraft.sources"
 }
 
