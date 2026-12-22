@@ -35,6 +35,7 @@ use artcraft_launcher_native::{NativeBackend, login};
 use artcraft_launcher_ui_egui::i18n;
 use artcraft_launcher_ui_egui::theme::Tokens;
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings, TitleBar};
+use craft_window::{Prefix, policy};
 use eframe::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
 
 const APP_ID: &str = "ai.storyteller.artcraft-launcher";
@@ -250,8 +251,9 @@ fn main() -> ExitCode {
 
 /// The native window and renderer setup. `hidden` only sets the initial visibility; the shell
 /// shows the window after a tray start. `backends` overrides wgpu's backend list for this attempt
-/// (`StartupBackends`). Non-macOS windows are undecorated because the header draws the title bar,
-/// while macOS keeps its bundle icon and hides the system title. Window state persists to the
+/// (`StartupBackends`). Non-macOS windows are undecorated because the header draws the title bar
+/// (unless the user asked for the system's, see `title_bar`), while macOS keeps its bundle icon and
+/// hides the system title. Window state persists to the
 /// portable-aware settings path, system font fallback is off so the deliberate bundled faces stay
 /// in charge, and wgpu limits are clamped to the adapter so a short adapter cannot fail device
 /// creation.
@@ -265,11 +267,11 @@ fn native_options(hidden: bool, backends: Option<eframe::wgpu::Backends>) -> efr
         .with_min_inner_size(MIN_WINDOW_SIZE)
         .with_clamp_size_to_monitor_size(true)
         .with_visible(!hidden);
-    // The header is the title bar (see `DesktopHost::title_bar`).
-    viewport = if cfg!(target_os = "macos") {
-        viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
-    } else {
-        viewport.with_decorations(false)
+    // Unless the system draws it, the header is the title bar (see `DesktopHost::title_bar`).
+    viewport = match title_bar() {
+        TitleBar::MacOs => viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false),
+        TitleBar::Custom => viewport.with_decorations(false),
+        TitleBar::Native => viewport,
     };
     // On macOS the bundle's .icns is the icon. Any icon given to eframe (its egui logo when none
     // is) replaces it in the Dock at runtime with a raw bitmap, which skips the system's icon
@@ -835,8 +837,29 @@ struct DesktopHost {
 /// The title bar the header draws for the window `native_options` builds. That window keeps the
 /// system's traffic lights on macOS and has no decorations elsewhere, so every host that draws in
 /// it (the launcher and the mock preview) must answer the same, or macOS shows two sets of controls.
+/// The environment is read once, so the window and the header can't disagree.
 fn title_bar() -> TitleBar {
-    if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
+    static TITLE_BAR: OnceLock<TitleBar> = OnceLock::new();
+    *TITLE_BAR.get_or_init(|| {
+        let value = |prefix: Prefix| std::env::var(prefix.var_name()).ok();
+        title_bar_for(policy::Os::current(), value(Prefix::new("ARTCRAFT_LAUNCHER")).as_deref(), value(Prefix::default()).as_deref())
+    })
+}
+
+/// Who draws the title bar on `os`, given `ARTCRAFT_LAUNCHER_TITLEBAR` (`own`) and
+/// `CRAFT_TITLEBAR` (`shared`, read when `own` is unset). craft-window reads the values, so they
+/// mean what they mean in the Craft apps. The desktop is not asked: without an override the header
+/// is the title bar on all of them. macOS has one look, so the override does nothing there.
+fn title_bar_for(os: policy::Os, own: Option<&str>, shared: Option<&str>) -> TitleBar {
+    if os.is_mac() {
+        return TitleBar::MacOs;
+    }
+    let desktop = policy::Desktop { kind: policy::DesktopKind::Other, ssd: None, gtk_theme: None, icon_theme: None };
+    let (runtime, backend, window) = (policy::Runtime::Native, policy::Backend::default(), policy::WindowKind::Main);
+    match policy::decide(os, runtime, backend, &desktop, window, policy::TitleBarPref::Integrated, own.or(shared)).overridden {
+        Some(false) => TitleBar::Native,
+        Some(true) | None => TitleBar::Custom,
+    }
 }
 
 impl Host for DesktopHost {
@@ -1791,6 +1814,22 @@ mod tests {
         // Clamps both axes on a smaller 1024 x 768 display.
         let small = clamp_window_to_monitor(default, egui::vec2(1024.0, 768.0)).unwrap();
         assert!(small.x <= 1024.0 && small.y < 768.0);
+    }
+
+    /// `system` hands the title bar to the desktop, as in the Craft apps: the launcher's own
+    /// variable wins over the shared one, and anything else leaves the header as the title bar.
+    #[test]
+    fn the_titlebar_variables_hand_the_title_bar_to_the_system() {
+        for os in [policy::Os::Linux, policy::Os::Windows] {
+            assert_eq!(title_bar_for(os, None, None), TitleBar::Custom);
+            assert_eq!(title_bar_for(os, None, Some("system")), TitleBar::Native, "the shared variable is enough");
+            assert_eq!(title_bar_for(os, Some("system"), None), TitleBar::Native, "and so is the launcher's own");
+            assert_eq!(title_bar_for(os, Some("system"), Some("app")), TitleBar::Native);
+            assert_eq!(title_bar_for(os, Some("app"), Some("system")), TitleBar::Custom);
+            assert_eq!(title_bar_for(os, None, Some("sytem")), TitleBar::Custom);
+        }
+        // macOS keeps its traffic lights over the header.
+        assert_eq!(title_bar_for(policy::Os::Mac, Some("system"), Some("system")), TitleBar::MacOs);
     }
 
     /// The failure dialog speaks the saved preference. A start that never got a frame has set no
