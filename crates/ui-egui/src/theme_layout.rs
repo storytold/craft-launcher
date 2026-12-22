@@ -68,11 +68,9 @@ impl ThemeLayout {
         logo: LogoStyle::AccentA,
         spacing_pct: 100,
     };
-    /// Joined, square (1:1) Classic cards: the grid the launcher had before the design system.
-    /// In a window of one column a card keeps its own height (`card_parts::card_row_height`),
-    /// so the first card still fits with its buttons.
-    pub const CLASSIC: Self =
-        Self { card_look: CardLook::Classic, card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
+    /// Joined Classic cards at their own height: the grid the launcher had before the design
+    /// system, whose cards were one height at every width (`card_parts::card_row_height`).
+    pub const CLASSIC: Self = Self { card_look: CardLook::Classic, card_shape_pct: 0, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
 
     /// The layout of a built-in choice of the Theme page. `None` for a theme of the person's own.
     pub fn built_in(source: ThemeSource) -> Option<Self> {
@@ -163,14 +161,14 @@ impl Settings {
     /// settings from an older launcher, whose values are kept as their theme's.
     /// `follows_suite`: the ThemeCraft sync flag ([`Self::layout_key`]).
     pub fn sync_theme_layout(&mut self, follows_suite: bool) {
-        // The 0.21.1 candidates gave the built-in Classic theme content-sized cards and stored
-        // that height in the active fields. The theme is square again, so only that untouched
-        // built-in value follows it. Never touch a saved override or the layout of a personal theme.
+        // The 0.21.1 candidates gave the built-in Classic theme square cards and stored that
+        // height in the active fields. The cards have their own height again, as in v0.20.9, so
+        // only that untouched built-in value follows it. Never touch a saved override or the layout of a personal theme.
         if self.theme_source == ThemeSource::Legacy
             && self.layout_theme.as_deref() == Some("legacy")
             && !self.theme_layouts.contains_key("legacy")
             && (!self.card_look_by_theme || self.card_look == CardLook::Classic)
-            && self.card_shape_pct == 0
+            && self.card_shape_pct == crate::card_style::SQUARE
             && self.card_gap_pct == 0
             && self.card_colour_hover
         {
@@ -339,9 +337,8 @@ mod tests {
     }
 
     #[test]
-    fn the_classic_theme_has_square_cards() {
-        assert_eq!(ThemeLayout::CLASSIC.card_shape_pct, crate::card_style::SQUARE);
-        assert_eq!(on(ThemeSource::Legacy).card_shape_pct, crate::card_style::SQUARE);
+    fn the_classic_themes_cards_have_their_own_height() {
+        assert_eq!(on(ThemeSource::Legacy).card_shape_pct, *crate::card_style::SHAPE.start());
     }
 
     /// Without the ThemeCraft sync flag Match suite shows as Modern, so it has Modern's layout:
@@ -395,19 +392,19 @@ mod tests {
         assert_eq!(again.logo, chosen, "with the flag on");
     }
 
-    /// The 0.21.1 candidates stored a content-sized height for the built-in Classic theme. That
-    /// value becomes square again; a height the person saved for the theme stays.
+    /// The 0.21.1 candidates stored a square height for the built-in Classic theme. That value
+    /// becomes the cards' own again; a height the person saved for the theme stays.
     #[test]
-    fn only_the_unsaved_classic_default_gets_its_square_height_back() {
+    fn only_the_unsaved_classic_default_gets_its_own_height_back() {
         for saved in [false, true] {
             let mut settings = on(ThemeSource::Legacy);
-            settings.card_shape_pct = 0;
+            settings.card_shape_pct = crate::card_style::SQUARE;
             if saved {
                 let layout = ThemeLayout::of(&settings);
                 settings.theme_layouts.insert("legacy".into(), layout);
             }
             settings.sync_theme_layout(true);
-            assert_eq!(settings.card_shape_pct, if saved { 0 } else { crate::card_style::SQUARE });
+            assert_eq!(settings.card_shape_pct, if saved { crate::card_style::SQUARE } else { 0 });
         }
     }
 
