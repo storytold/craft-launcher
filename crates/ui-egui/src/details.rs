@@ -457,7 +457,7 @@ impl LauncherUi {
     }
 
     /// The facts of the latest release in cells, then its notes.
-    fn release_section(&self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, per_row: usize) {
+    fn release_section(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, t: &Tokens, per_row: usize) {
         widgets::eyebrow(ui, "02", tl!("Latest release"));
         ui.add_space(4.0);
         let Some(r) = entry.release() else {
@@ -521,7 +521,9 @@ impl LauncherUi {
         }
         ui.add_space(4.0);
         widgets::eyebrow(ui, "03", tl!("What's Changed"));
-        crate::notes::show_in_details(ui, &r.notes);
+        if let Some(notes) = self.release_notes(ui, entry.app.id, r) {
+            crate::notes::show_in_details(ui, &notes);
+        }
     }
 
     /// The current screenshot, large, below the header; ‹ › flip through them, a click or Esc closes it.

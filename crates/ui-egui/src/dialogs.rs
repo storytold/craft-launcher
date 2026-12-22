@@ -173,10 +173,8 @@ impl LauncherUi {
             *ui.visuals_mut() = saved;
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if release.notes.is_empty() {
-                    ui.label(tl!("These notes weren't fetched (GitHub's request limit was reached). They're on the release page."));
-                } else {
-                    crate::notes::show_scaled(ui, &release.notes, self.notes_zoom);
+                if let Some(notes) = self.release_notes(ui, id, &release) {
+                    crate::notes::show_scaled(ui, &notes, self.notes_zoom);
                 }
             });
         });

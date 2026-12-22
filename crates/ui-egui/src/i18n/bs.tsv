@@ -247,7 +247,7 @@ month	Dec	dec
 	Open ArtCraft Launcher to update.	Otvorite ArtCraft Launcher za ažuriranje.
 	{name} {v} is available	Dostupno je {name} {v}
 	{count} updates are available	Dostupno je ažuriranja: {count}
-	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Ove bilješke nisu preuzete (dostignuto je ograničenje zahtjeva GitHuba). Nalaze se na stranici izdanja.
+	These notes weren't fetched. They're on the release page.	Ove bilješke nisu preuzete. Nalaze se na stranici izdanja.
 	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Kad je uključeno, otvaranje pokretača iz trake menija dovodi njegov prozor na radnu površinu na kojoj se nalazite. Kad je isključeno, macOS vas prebacuje na radnu površinu na kojoj je bio prozor.
 	Couldn't change the login item: {e}	Nije moguće promijeniti stavku prijave: {e}
 column	App	Aplikacija

@@ -938,6 +938,45 @@ impl LauncherUi {
         self.request_versions(id);
     }
 
+    /// Opens an app's release notes. A version list that failed, or that is older than the release,
+    /// is asked for again when the notes have to come from it.
+    pub(crate) fn open_notes(&mut self, id: &str) {
+        let missing = self.entry(id).and_then(AppEntry::release).is_some_and(|release| {
+            release.notes.trim().is_empty()
+                && !matches!(self.version_lists.get(id), Some(Ok(list)) if list.iter().any(|listed| listed.tag == release.tag))
+        });
+        if missing {
+            self.version_lists.remove(id);
+        }
+        self.dialog = Some(Dialog::Notes(id.to_string()));
+    }
+
+    /// The notes of `release`, or `None` after saying in `ui` why there are none to show yet. The
+    /// signed catalog and GitHub's release pages name a release without its notes, so those come
+    /// from the version list. The browser reads each release with its notes and has no such list.
+    pub(crate) fn release_notes(&mut self, ui: &mut egui::Ui, id: &str, release: &Release) -> Option<String> {
+        if !release.notes.trim().is_empty() || !self.caps.manage_apps {
+            return Some(release.notes.clone());
+        }
+        self.request_versions(id);
+        let why = match self.version_lists.get(id) {
+            None => {
+                ui.label(tl!("Checking…"));
+                return None;
+            }
+            Some(Err(why)) => Some(why),
+            Some(Ok(list)) => match list.iter().find(|listed| listed.tag == release.tag) {
+                Some(listed) => return Some(listed.notes.clone()),
+                None => None,
+            },
+        };
+        ui.label(tl!("These notes weren't fetched. They're on the release page."));
+        if let Some(why) = why {
+            ui.label(why);
+        }
+        None
+    }
+
     /// Asks to install `id`. On a host that supports custom folders and for an app that is not
     /// installed, it opens the folder dialog and sends nothing until that is confirmed; otherwise
     /// it queues `Install` immediately, including for an already installed app (update/reinstall).

@@ -6230,6 +6230,70 @@ fn long_notes_get_a_taller_card_when_zoomed() {
     assert!((bottom(&h) - usual).abs() < 0.5, "reset left the card at {}, was {usual}", bottom(&h));
 }
 
+/// PhotoCraft 0.5.0 with `notes`.
+fn photocraft_with_notes(notes: &str) -> Release {
+    Release { notes: notes.into(), ..signed_photocraft("0.5.0") }
+}
+
+/// PhotoCraft's release notes, opened from its menu.
+fn open_photocraft_notes(h: &mut Harness<'_, Option<LauncherUi>>) {
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Release notes").click();
+    h.run_steps(4);
+}
+
+#[test]
+/// The signed catalog lists a release without its notes: they come from the version list, wherever
+/// the release's notes are shown (#1729).
+fn notes_the_catalog_leaves_out_come_from_the_version_list() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let (mut h, sent, _) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![photocraft_with_notes("* Sharper masks")]);
+    open_photocraft_notes(&mut h);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")));
+    assert!(h.query_by_label_contains("Sharper masks").is_some(), "the dialog shows the notes");
+    // The details page has its own layout when it is wide.
+    for width in [1180.0, 1600.0] {
+        let (mut h, _, _) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![photocraft_with_notes("* Sharper masks")]);
+        h.set_size(egui::vec2(width, 1000.0));
+        h.run_steps(8);
+        h.get_by_label("PhotoCraft details").scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label("PhotoCraft details").click();
+        h.run_steps(30);
+        assert!(h.query_by_label_contains("Sharper masks").is_some(), "the details page shows the notes at {width}");
+    }
+}
+
+#[test]
+/// Notes that can't be shown give the real reason, and opening them again asks again (#1729).
+fn notes_that_were_not_fetched_say_why_and_are_asked_for_again() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let (mut h, _, queue) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![photocraft_with_notes("* Sharper masks")]);
+    open_photocraft_notes(&mut h);
+    queue.borrow_mut().push(Event::Versions { app: "photocraft".into(), result: Err("no connection".into()) });
+    h.run_steps(4);
+    assert!(h.query_by_label("no connection").is_some(), "the reason is shown");
+    assert!(h.query_by_label_contains("request limit").is_none(), "no limit was reached");
+    h.get_by_label("Close").click();
+    h.run_steps(4);
+    open_photocraft_notes(&mut h);
+    assert!(h.query_by_label_contains("Sharper masks").is_some(), "a second look gets the notes");
+}
+
+#[test]
+/// "No notes were published" is said only of a release GitHub lists without notes; one that is
+/// not in the list yet may have some.
+fn a_release_missing_from_the_version_list_is_not_called_one_without_notes() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    for (listed, published) in [(photocraft_with_notes(""), true), (signed_photocraft("0.4.0"), false)] {
+        let (mut h, _, _) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![listed]);
+        open_photocraft_notes(&mut h);
+        assert_eq!(h.query_by_label("No notes were published with this release.").is_some(), published);
+        assert_eq!(h.query_by_label_contains("These notes weren't fetched").is_some(), !published);
+    }
+}
+
 #[test]
 fn command_m_minimizes_the_mac_window_only() {
     use artcraft_launcher_ui_egui::TitleBar;

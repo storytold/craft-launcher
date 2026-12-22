@@ -292,7 +292,7 @@ month	Dec	12月
 	Open ArtCraft Launcher to update.	更新するには ArtCraft Launcher を開いてください。
 	{name} {v} is available	{name} {v} が利用可能です
 	{count} updates are available	{count} 件の更新があります
-	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	このリリースノートは取得できませんでした（GitHub のリクエスト上限に達しました）。リリースページにあります。
+	These notes weren't fetched. They're on the release page.	このリリースノートは取得できませんでした。リリースページにあります。
 	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	オンにすると、メニューバーからランチャーを開いたときにウィンドウが現在のデスクトップに表示されます。オフにすると、macOS はウィンドウがあったデスクトップに切り替えます。
 	Couldn't change the login item: {e}	ログイン項目を変更できませんでした: {e}
 

@@ -286,7 +286,7 @@ month	Dec	дек.
 	Open ArtCraft Launcher to update.	Откройте ArtCraft Launcher, чтобы обновить.
 	{name} {v} is available	Доступно обновление {name} {v}
 	{count} updates are available	Доступны обновления ({count})
-	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Заметки не были загружены (достигнут лимит запросов GitHub). Они есть на странице релиза.
+	These notes weren't fetched. They're on the release page.	Заметки не были загружены. Они есть на странице релиза.
 	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Когда включено, открытие лаунчера из строки меню переносит его окно на текущий рабочий стол. Когда выключено, macOS переключает вас на рабочий стол, где находилось окно.
 	Couldn't change the login item: {e}	Не удалось изменить пункт автозагрузки: {e}
 

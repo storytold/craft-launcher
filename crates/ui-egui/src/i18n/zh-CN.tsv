@@ -185,7 +185,7 @@ month	Dec	12月
 	Open ArtCraft Launcher to update.	打开 ArtCraft Launcher 进行更新。
 	{name} {v} is available	{name} {v} 已可更新
 	{count} updates are available	有 {count} 个可用更新
-	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	未能获取更新说明（已达到 GitHub 请求上限）。可前往版本发布页面查看。
+	These notes weren't fetched. They're on the release page.	未能获取更新说明。可前往版本发布页面查看。
 	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	开启后，从菜单栏打开启动器时，窗口会显示在当前桌面。关闭后，macOS 会切换到窗口原来所在的桌面。
 	Couldn't change the login item: {e}	无法更改登录启动项：{e}
 column	App	应用

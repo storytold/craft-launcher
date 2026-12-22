@@ -277,7 +277,7 @@ month	Dec	dez.
 	Open ArtCraft Launcher to update.	Abra o ArtCraft Launcher para atualizar.
 	{name} {v} is available	{name} {v} está disponível
 	{count} updates are available	{count} atualizações estão disponíveis
-	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Estas notas não foram carregadas (o limite de requisições do GitHub foi atingido). Elas estão na página de lançamentos.
+	These notes weren't fetched. They're on the release page.	Estas notas não foram carregadas. Elas estão na página de lançamentos.
 	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Quando ativado, abrir o launcher pela barra de menus traz a janela para a área de trabalho atual. Quando desativado, o macOS alterna para a área de trabalho onde a janela estava.
 	Couldn't change the login item: {e}	Não foi possível alterar o item de inicialização no login: {e}
 

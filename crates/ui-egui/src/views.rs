@@ -2428,7 +2428,7 @@ impl LauncherUi {
                 self.menu_open(ui, &id);
             }
             if entry.release().is_some() && ui.button(tl!("Release notes")).clicked() {
-                self.dialog = Some(Dialog::Notes(id.clone()));
+                self.open_notes(&id);
                 ui.close();
             }
             if ui.button(tl!("Choose version")).clicked() {

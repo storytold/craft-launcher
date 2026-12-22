@@ -65,7 +65,9 @@ impl LauncherUi {
                         None => channel(release).to_owned(),
                     };
                     ui.small(RichText::new(released).color(t.muted));
-                    crate::notes::show_in_details(ui, &release.notes);
+                    if let Some(notes) = self.release_notes(ui, entry.app.id, release) {
+                        crate::notes::show_in_details(ui, &notes);
+                    }
                 }
             });
             ui.vertical(|ui| {
