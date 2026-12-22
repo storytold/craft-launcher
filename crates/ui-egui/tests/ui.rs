@@ -9035,16 +9035,21 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
-/// The Classic theme's cards are square where they sit side by side, and keep their own height
-/// in a window of one column, where a square would be as tall as the window is wide.
+/// The Classic theme's cards are one height at every window width, as they were before the design
+/// system, and wider than tall. In a window of one column the first one fits with its buttons.
 #[test]
-fn classic_cards_are_square_side_by_side_and_fit_a_single_column_window() {
+fn classic_cards_are_one_height_at_every_width_and_fit_a_single_column_window() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
-    h.set_size(egui::vec2(1440.0, 1000.0));
-    h.run_steps(6);
-    let card = h.get_by_label("PhotoCraft details").rect();
-    assert!((card.width() - card.height()).abs() <= 1.0, "square (1:1) beside its neighbours: {card:?}");
+    let cards = [982.0, 1280.0, 1920.0, 2560.0].map(|width| {
+        h.set_size(egui::vec2(width, 1000.0));
+        h.run_steps(6);
+        h.get_by_label("PhotoCraft details").rect()
+    });
+    for card in cards {
+        assert!((card.height() - cards[0].height()).abs() <= 1.0, "one height at every width: {cards:?}");
+        assert!(card.width() > card.height(), "wider than tall: {card:?}");
+    }
     h.set_size(egui::vec2(720.0, 700.0));
     h.run_steps(6);
     let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
@@ -9641,7 +9646,7 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
 }
 
 /// A Classic card says what a Modern card says of an app not installed (the size of its
-/// download, before Install), and its menu has the same links: the strip links only to the
+/// download, in the texts above the buttons), and its menu has the same links: the strip links only to the
 /// repository.
 #[test]
 fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
@@ -9649,7 +9654,13 @@ fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1400.0));
     h.run_steps(4);
-    let sizes = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains(" MB").count();
+    // Cards of apps not installed that show a size. A Classic card with an update shows one too.
+    let sizes = |h: &Harness<'_, Option<LauncherUi>>| {
+        let rects = |nodes: Vec<egui_kittest::Node<'_>>| nodes.into_iter().map(|node| node.rect()).collect::<Vec<_>>();
+        let (installs, shown) = (rects(h.query_all_by_label("Install").collect()), rects(h.query_all_by_label_contains(" MB").collect()));
+        let cards = rects(h.query_all_by_label_contains(" details").collect());
+        cards.iter().filter(|card| [&installs, &shown].iter().all(|parts| parts.iter().any(|part| card.contains_rect(*part)))).count()
+    };
     let modern = sizes(&h);
     assert!(modern > 0, "a Modern card not installed shows the size of its download");
 
@@ -9657,12 +9668,31 @@ fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
     h.run_steps(4);
     assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
     let install = h.get_all_by_label("Install").next().unwrap().rect();
-    let size = h.get_all_by_label_contains(" MB").find(|n| (n.rect().center().y - install.center().y).abs() < 4.0).unwrap().rect();
-    assert!(size.right() <= install.left(), "the size is before Install, in its row: {size:?} then {install:?}");
+    let size = h.get_all_by_label_contains(" MB").map(|n| n.rect()).find(|size| install.x_range().contains(size.left() + 1.0)).unwrap();
+    assert!(size.bottom() <= install.top(), "the size is in the texts, above Install: {size:?} then {install:?}");
     h.get_by_label("More actions for PhotoCraft").click();
     h.run_steps(3);
     for link in ["Website", "GitHub repository", "All releases"] {
         assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, link).is_some(), "{link}");
+    }
+}
+
+/// On a Classic card a first install says "Installing…" in the row of actions, with no badge above
+/// it that still offers the app. A download keeps its badge.
+#[test]
+fn a_classic_cards_badge_never_contradicts_its_running_job() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    for (phase, badge) in [(JobPhase::Installing, None), (JobPhase::Downloading { done: 1, total: 4 }, Some("Downloading…"))] {
+        let mut events = events();
+        events.push(Event::Progress { app: "vectorcraft".into(), phase });
+        let (mut h, _) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.set_size(egui::vec2(1280.0, 3000.0));
+        h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+        h.run_steps(4);
+        let card = h.get_by_label("VectorCraft details").rect();
+        let shown = |label: &str| h.query_all_by_label(label).any(|node| card.contains_rect(node.rect()));
+        assert!(!shown("Available to install"), "{phase:?}");
+        assert!(badge.is_none_or(shown), "{phase:?}");
     }
 }
 
