@@ -73,12 +73,12 @@ fn header(ui: &mut Ui, logo: crate::brand::LogoStyle, t: &Tokens) {
     });
 }
 
-/// A line in the text colours: body, muted, and the accent as links have it. One label, so a screen
+/// A line in the text colours: headings, body, and the accent as links have it. One label, so a screen
 /// reader reads it once.
 fn text_sample(ui: &mut Ui, t: &Tokens) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut job = egui::text::LayoutJob::default();
-    for (i, (text, color)) in [(tl!("Text"), t.ink), (tl!("Muted"), t.muted), (tl!("Accent"), t.accent_ink)].into_iter().enumerate() {
+    for (i, (text, color)) in [(tl!("Headings"), t.ink), (tl!("Body"), t.muted), (tl!("Accent"), t.accent_ink)].into_iter().enumerate() {
         job.append(text, if i == 0 { 0.0 } else { 16.0 }, egui::TextFormat::simple(font.clone(), color));
     }
     ui.label(job);

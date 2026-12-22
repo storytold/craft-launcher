@@ -1007,9 +1007,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio za vinil, šablone i las
 	The theme was not renamed: {error}	The theme was not renamed: {error}
 	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Accent and Base shape the whole theme. Header, Buttons, Cards, Text and Muted keep your pick until a new Base resets them. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons, Cards, Text and Muted keep your pick until a new Base resets them. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.
-	Text	Text
-	Muted	Muted
+	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.
+	Headings	Headings
+	Body	Body
 	How round	How round
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
