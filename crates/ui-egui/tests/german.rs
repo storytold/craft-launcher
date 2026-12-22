@@ -12,7 +12,7 @@ use artcraft_launcher_core::{Arch, Installed, Os, PackageKind, Platform, SUITE, 
 use artcraft_launcher_ui_egui::settings::ViewMode;
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const NOW: i64 = 1_791_500_000;
 
@@ -230,7 +230,100 @@ fn german_switches_persists_and_keeps_install_actions() {
         main_buttons_fit_the_narrowest_window(language.code);
     }
     a_table_update_keeps_open_and_update_clear_of_the_menu();
+    // At the smaller width the Polish choice does not fit beside Update all, so it wraps.
+    for (language, width) in [("de", 900.0), ("pl", 900.0), ("de", 720.0), ("pl", 720.0)] {
+        the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(language, width);
+    }
     classic_cards_show_every_part_at_the_largest_text_size();
+}
+
+/// Under 1024 px the joined choice has narrower cells. There, at the largest Text size and with the
+/// labels of `language`, its two cells stay joined and every part stays inside the preview. The
+/// keyboard works the samples, and they save nothing and start nothing.
+fn the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(language: &str, width: f32) {
+    use artcraft_launcher_ui_egui::i18n::t;
+    use egui::accesskit::{Role, Toggled};
+    type H = Harness<'static, Option<LauncherUi>>;
+    let (mut h, sent) = harness_language(ViewMode::Grid, egui::Theme::Dark, true, language, Vec::new());
+    h.set_size(egui::vec2(width, 1400.0));
+    h.run_steps(4);
+    h.get_by_label(t("Settings")).click();
+    h.run_steps(3);
+    let page = |h: &mut H, name: &'static str| {
+        h.query_all_by_role_and_label(Role::Button, t(name)).find(|node| node.rect().top() > 62.0).expect("a settings page").click();
+        h.run_steps(4);
+    };
+    page(&mut h, "Appearance");
+    page(&mut h, "Display");
+    h.get_by_role_and_label(Role::ComboBox, t("Text size")).click();
+    h.run_steps(3);
+    h.get_by_label("125%").click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    page(&mut h, "Customize");
+    h.get_by_role_and_label(Role::ProgressIndicator, t("Downloading")).scroll_to_me();
+    h.run_steps(6);
+    snapshot(&mut h, &format!("preview-{language}-125-{width}"));
+
+    /// The smallest outlined box painted around `part`, but for its own.
+    fn box_around(h: &H, part: egui::Rect) -> egui::Rect {
+        fn boxes(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| boxes(shape, out)),
+                egui::Shape::Rect(rect) if !rect.stroke.is_empty() => out.push(rect.rect),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        h.output().shapes.iter().for_each(|clipped| boxes(&clipped.shape, &mut found));
+        let around = found.into_iter().filter(|rect| rect.contains_rect(part) && rect.width() > part.width() + 8.0);
+        around.min_by(|a, b| a.area().total_cmp(&b.area())).expect("a box around the part")
+    }
+    let column = h.get_by_role_and_label(Role::ProgressIndicator, t("Downloading")).rect();
+    let field = h.get_by_role_and_label(Role::TextInput, t("Field")).rect();
+    // Other controls have the same names: a sample is over the column, the nearest above its field.
+    fn sample<'a>(h: &'a H, column: egui::Rect, field: egui::Rect, label: &'static str) -> egui_kittest::Node<'a> {
+        h.query_all_by_role_and_label(Role::Button, t(label))
+            .filter(|node| column.x_range().contains(node.rect().center().x) && node.rect().bottom() <= field.top())
+            .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap_or_else(|| panic!("{label} is in the preview"))
+    }
+    // The Logo box is as wide as the preview's and none of the samples is in it, so a sample that is
+    // too wide cannot move the bounds it is held to, as it could the progress bar's.
+    let logo = h.get_by_label(t("Wordmark, accent A")).rect();
+    let inside = box_around(&h, logo).shrink(20.0);
+    let switch = h.get_by_role_and_label(Role::Switch, t("Switch")).rect();
+    let buttons = ["Primary", "Secondary", "Danger", "Update all", "All", "Installed"].map(|label| (label, sample(&h, column, field, label).rect()));
+    for (label, part) in buttons.into_iter().chain([("Downloading", column), ("Field", field), ("Switch", switch)]) {
+        assert!(
+            part.left() >= inside.left() - 1.0 && part.right() <= inside.right() + 1.0,
+            "{language}, {width}: {label} {part:?} is outside {inside:?}"
+        );
+    }
+    assert!(
+        field.right() <= switch.left() + 1.0 || switch.right() <= field.left() + 1.0,
+        "{language}, {width}: the field {field:?} and the switch {switch:?} overlap"
+    );
+    assert!(field.y_range().contains(switch.center().y), "{language}, {width}: the field {field:?} and the switch {switch:?} are on two rows");
+    let [all, installed] = ["All", "Installed"].map(|label| sample(&h, column, field, label).rect());
+    assert!(
+        (all.center().y - installed.center().y).abs() <= 1.0 && (installed.left() - all.right()).abs() <= 1.5,
+        "{language}, {width}: the two cells are joined: {all:?} {installed:?}"
+    );
+
+    let settings = h.state().as_ref().unwrap().settings.clone();
+    sent.borrow_mut().clear();
+    for label in ["Installed", "Update all"] {
+        sample(&h, column, field, label).focus();
+        h.run_steps(3);
+        assert!(sample(&h, column, field, label).accesskit_node().is_focused(), "{language}, {width}: {label} takes the focus");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+    }
+    assert_eq!(sample(&h, column, field, "Installed").accesskit_node().toggled(), Some(Toggled::True), "{language}, {width}: Enter chooses the cell");
+    let launcher = h.state().as_ref().unwrap();
+    assert!(launcher.settings == settings && !launcher.theme_has_unsaved_changes(), "{language}, {width}: the samples save nothing");
+    assert!(sent.borrow().is_empty(), "{language}, {width}: the samples start nothing: {:?}", sent.borrow());
 }
 
 /// At the largest Text size, on narrow and wide Classic cards, with German's longer labels: the

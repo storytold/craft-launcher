@@ -10,6 +10,7 @@ use egui::{Color32, CornerRadius, Galley, Rect, Response, RichText, Sense, Strok
 
 use crate::theme::{self, Tokens};
 use crate::theme_shape as shape;
+use crate::update_look::UpdateLook;
 
 /// Whether the Georgian face in use draws Mtavruli (U+1C90–U+1CBF), the capitals Unicode maps
 /// Georgian letters to. Set when the face loads; until then, and without one, Georgian stays as
@@ -345,7 +346,7 @@ fn window_button(ui: &mut Ui, button: WindowButton, height: f32, sense: Sense) -
     let (fill, ink) = match (button, resp.hovered()) {
         (WindowButton::Close, true) => (Color32::from_rgb(0xc4, 0x2b, 0x1c), Color32::WHITE),
         (_, true) => (t.line, t.ink_strong),
-        (_, false) => (Color32::TRANSPARENT, t.muted),
+        (_, false) => (Color32::TRANSPARENT, t.muted_on(t.top_bar)),
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::ZERO, fill);
@@ -515,10 +516,10 @@ pub enum Kind {
     Consent,
     /// Raised control surface.
     Primary,
-    /// Installs an update, on a card and in the details page: as [`Kind::Primary`], and solid in
-    /// the Classic theme ([`classic_update_look`]).
+    /// Installs an update, on a card and in the details page: as [`Kind::Primary`], or solid
+    /// where the theme says so ([`UpdateLook`]).
     Update,
-    /// Update all in the toolbar: as [`Kind::Toolbar`], and solid in the Classic theme.
+    /// Update all in the toolbar: as [`Kind::Toolbar`], or solid where the theme says so.
     ToolbarUpdate,
     /// A toolbar control joined to icon boxes (Update all beside refresh): the raised surface
     /// with the hairline those boxes have, not the strong border (Jeremy, 05/12).
@@ -571,7 +572,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     let enabled = ui.is_enabled();
     let hovered = resp.hovered() && enabled;
     let pressed = enabled && resp.is_pointer_button_down_on();
-    let (fill, border, color) = button_look(&t, kind, hovered, pressed);
+    let (fill, border, color) = button_look(&t, UpdateLook::get(ui.ctx()), kind, hovered, pressed);
     ui.painter().rect(rect, shape::corner(t.shape.button, rect), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     shape::paint_bevel(ui.painter(), rect, t.shape.button, &t);
     paint_centred(ui, rect, galley, color);
@@ -580,45 +581,34 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-/// The look of a button of `kind`: fill, edge, text.
-fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
-    if let Some(look) = classic_update_look(t, kind, hovered, pressed) {
+/// What a button that installs an update lies on, by `kind`: the page for the toolbar's, and the
+/// card surface for all others. A card, a row of the catalogue (it has no fill of its own under the
+/// pointer), the details page and the theme preview are all filled with it, and only a card's
+/// colour hover changes it: by no more than these two, whatever the app's colour.
+pub(crate) fn update_surfaces(t: &Tokens, kind: Kind) -> [Color32; 2] {
+    if kind == Kind::ToolbarUpdate { [t.bg; 2] } else { crate::card_style::washed_surfaces(t.surface) }
+}
+
+/// The look of a button of `kind`: fill, edge, text. `update`: the theme's look for the buttons
+/// that install an update.
+pub(crate) fn button_look(t: &Tokens, update: UpdateLook, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
+    if matches!(kind, Kind::Update | Kind::TableUpdate | Kind::ToolbarUpdate)
+        && let Some(look) = update.colours(t, &update_surfaces(t, kind), hovered, pressed)
+    {
         return look;
     }
     match kind {
-        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
-        Kind::Danger => (t.surface, t.line_strong, t.bad),
-        _ if pressed => (t.pressed, t.accent, t.ink),
-        _ if hovered => (t.hover, t.hover_border, t.ink),
+        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, crate::theme_map::readable(t.bad, t.danger_hover)),
+        Kind::Danger => (t.surface, t.line_strong, crate::theme_map::readable(t.bad, t.surface)),
+        _ if pressed => (t.pressed, t.accent, t.ink_on(t.pressed)),
+        _ if hovered => (t.hover, t.hover_border, t.ink_on(t.hover)),
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
-        Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
+        Kind::TableAction => (t.table_action, t.table_action_border, t.ink_on(t.table_action)),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
-        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.ink),
-        Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.ink),
-        Kind::Secondary => (t.surface, t.line_strong, t.ink),
+        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.ink_on(t.control)),
+        Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.ink_on(t.control)),
+        Kind::Secondary => (t.surface, t.line_strong, t.ink_on(t.surface)),
     }
-}
-
-/// The Classic theme's mark on a button that installs an update (Update on a card, in the table
-/// and on Nightly, and Update all): solid, white in the dark and black in the light, with the
-/// text inverted so it reads (Jeremy, 19/12/2026). The launcher before the design system had
-/// this button solid. `None` for every other button and theme, which keep their own look.
-///
-/// Under the pointer and pressed the fill steps towards the page, so the button still answers.
-fn classic_update_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> Option<(Color32, Color32, Color32)> {
-    let installs_update = matches!(kind, Kind::Update | Kind::TableUpdate | Kind::ToolbarUpdate);
-    if !installs_update || t.palette != theme::Palette::Legacy {
-        return None;
-    }
-    let towards_page = if pressed {
-        0.30
-    } else if hovered {
-        0.15
-    } else {
-        0.0
-    };
-    let fill = t.invert_bg.lerp_to_gamma(t.bg, towards_page);
-    Some((fill, fill, t.invert_fg))
 }
 
 /// The house focus ring: 2 px, outside the control, with the theme's control corners (#1803, P0-4). It is drawn on a sublayer
@@ -832,6 +822,17 @@ fn cells_styled<T: PartialEq + Copy>(
     changed
 }
 
+/// The room a cell of [`cells`] gives its label, left and right together.
+fn cell_pad(ui: &Ui) -> f32 {
+    if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 }
+}
+
+/// How wide [`cells`] draws joined options with these `labels` and no counts, for a wrapping row
+/// that must keep them together.
+pub(crate) fn cells_width(ui: &Ui, labels: &[&str]) -> f32 {
+    labels.iter().map(|label| button_label(ui, label).size().x + cell_pad(ui)).sum()
+}
+
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
 fn paint_cell<T: PartialEq + Copy>(
@@ -858,8 +859,7 @@ fn paint_cell<T: PartialEq + Copy>(
     let size = if let Some(minimum) = minimum {
         vec2((content + 24.0).max(minimum.x), minimum.y)
     } else {
-        let pad = if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 };
-        vec2(content + pad, crate::density::control_h(ui))
+        vec2(content + cell_pad(ui), crate::density::control_h(ui))
     };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {
@@ -1139,17 +1139,15 @@ pub fn menu_separator(ui: &mut Ui) {
 /// Returns the "…" button, so a dialog opened from the menu can give focus back to it.
 pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> Response {
     let t = Tokens::get(ui.ctx());
-    let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
+    let in_table = size == crate::density::table_control_h(ui);
+    let tint = if in_table { t.muted_on(t.table_action) } else { t.muted };
+    let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(tint);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().interact_size.y = size;
             ui.spacing_mut().button_padding = vec2(4.0, 4.0);
-            let btn = if size == crate::density::table_control_h(ui) {
-                btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border))
-            } else {
-                btn
-            };
+            let btn = if in_table { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
             ui.add(btn)
         })
         .inner;
@@ -1380,40 +1378,22 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 mod tests {
     use super::*;
 
-    /// On the Classic theme a button that installs an update is solid: white in the dark and
-    /// black in the light, with text that reads on it, at rest, under the pointer and pressed.
-    /// Other buttons, and every button of the Modern theme, keep their look.
+    /// With solid Update buttons, those that install an update are filled and no other button
+    /// changes. Outlined, they look like the buttons around them.
     #[test]
-    fn the_classic_theme_fills_the_buttons_that_install_an_update() {
-        use theme::Palette;
-        // WCAG relative luminance and contrast ratio.
-        let luminance = |c: Color32| {
-            let channel = |v: u8| {
-                let v = f32::from(v) / 255.0;
-                if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
-        };
-        let contrast = |a: Color32, b: Color32| (luminance(a).max(luminance(b)) + 0.05) / (luminance(a).min(luminance(b)) + 0.05);
-        let updates = [Kind::Update, Kind::TableUpdate, Kind::ToolbarUpdate];
-        for dark in [false, true] {
-            let t = Tokens::of(Palette::Legacy, dark);
-            let solid = if dark { Color32::WHITE } else { Color32::from_rgb(0x10, 0x10, 0x14) };
-            for kind in updates {
-                assert_eq!(button_look(&t, kind, false, false), (solid, solid, t.invert_fg), "{kind:?}, dark: {dark}");
-                for (hovered, pressed) in [(true, false), (true, true)] {
-                    let (fill, _, text) = button_look(&t, kind, hovered, pressed);
-                    assert_ne!(fill, solid, "{kind:?}: the button answers the pointer");
-                    assert!(contrast(fill, text) >= 4.5, "{kind:?}, dark: {dark}: the text reads");
-                }
+    fn only_the_buttons_that_install_an_update_are_solid() {
+        let (solid, outlined) = (UpdateLook::Solid(None), UpdateLook::Outlined);
+        for t in theme::Palette::ALL.into_iter().flat_map(|palette| [true, false].map(|dark| Tokens::of(palette, dark))) {
+            let look = |update, kind| button_look(&t, update, kind, false, false);
+            for kind in [Kind::Update, Kind::TableUpdate, Kind::ToolbarUpdate] {
+                assert_eq!(look(solid, kind).0, t.invert_bg, "{kind:?}");
             }
-            for kind in [Kind::Primary, Kind::Toolbar, Kind::Secondary, Kind::TableAction] {
-                assert_eq!(button_look(&t, kind, false, false).2, t.ink, "{kind:?} is not an update");
+            for kind in [Kind::Primary, Kind::Toolbar, Kind::Secondary, Kind::TableAction, Kind::Consent, Kind::Danger] {
+                assert_eq!(look(solid, kind), look(outlined, kind), "{kind:?} is not an update");
             }
-            let modern = Tokens::of(Palette::ArtCraft, dark);
-            assert_eq!(button_look(&modern, Kind::Update, false, false), button_look(&modern, Kind::Primary, false, false));
-            assert_eq!(button_look(&modern, Kind::ToolbarUpdate, false, false), button_look(&modern, Kind::Toolbar, false, false));
-            assert_eq!(button_look(&modern, Kind::TableUpdate, false, false).0, modern.table_update);
+            assert_eq!(look(outlined, Kind::Update), look(outlined, Kind::Primary));
+            assert_eq!(look(outlined, Kind::ToolbarUpdate), look(outlined, Kind::Toolbar));
+            assert_eq!(look(outlined, Kind::TableUpdate).0, t.table_update);
         }
     }
 

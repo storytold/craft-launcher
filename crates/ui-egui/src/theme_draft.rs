@@ -9,7 +9,7 @@
 //!   the accent's derived colours; the other seeds clear their colour families.
 //! - A theme that is not the user's own (a built-in, the launcher's own) is never changed: the first
 //!   edit makes a copy with a new `user.` id ([`copy_named`]).
-//! - The header, the buttons and the cards have no seed: the editor pins their colours as picked
+//! - The header, the buttons, the cards and the text have no seed: the editor pins their colours as picked
 //!   ([`Part`]).
 //! - The launcher draws a theme's shape unless the theme gives the launcher a shape of its own (the
 //!   suite default does, to keep it square); Corners, the roundness and Edges read and change the
@@ -23,6 +23,9 @@ use craft_theme::format::FormatErrors;
 use craft_theme::{
     AppId, Appearance, ColorToken, Contrast, EdgeSeed, Mode, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize, ThemeDef, ThemeId,
 };
+use std::borrow::Cow;
+
+use crate::theme_map::Kept;
 
 /// The seeds the editor shows, in its order: the two that shape the whole theme, then the four
 /// status colours.
@@ -37,6 +40,11 @@ pub enum Part {
     Buttons,
     /// Cards and the boxes on a page (`surface.panel`).
     Cards,
+    /// Body text and headings (`text.normal`).
+    Text,
+    /// Secondary text (`text.muted`), and with it the faint text of small labels (`text.faint`),
+    /// which would else stay the old colour beside it.
+    Muted,
 }
 
 impl Part {
@@ -45,15 +53,20 @@ impl Part {
             Self::Header => crate::i18n::t("Header"),
             Self::Buttons => crate::i18n::t("Buttons"),
             Self::Cards => crate::i18n::t("Cards"),
+            Self::Text => crate::i18n::t("Text"),
+            Self::Muted => crate::i18n::t("Muted"),
         }
     }
 
-    fn token(self) -> Option<ColorToken> {
-        ColorToken::from_path(match self {
-            Self::Header => "surface.chrome",
-            Self::Buttons => "surface.control",
-            Self::Cards => "surface.panel",
-        })
+    /// The token this colour is read from, and those pinned with it.
+    fn tokens(self) -> &'static [ColorToken] {
+        match self {
+            Self::Header => &[ColorToken::SurfaceChrome],
+            Self::Buttons => &[ColorToken::SurfaceControl],
+            Self::Cards => &[ColorToken::SurfacePanel],
+            Self::Text => &[ColorToken::TextNormal],
+            Self::Muted => &[ColorToken::TextMuted, ColorToken::TextFaint],
+        }
     }
 }
 
@@ -65,13 +78,15 @@ pub enum Swatch {
 }
 
 /// The editor's colours, in its order: the two seeds that shape the whole theme, the header, the
-/// buttons and the cards, then the four status colours.
-pub const SWATCHES: [Swatch; 9] = [
+/// buttons, the cards and the text, then the four status colours.
+pub const SWATCHES: [Swatch; 11] = [
     Swatch::Seed(Seed::Accent),
     Swatch::Seed(Seed::Neutral),
     Swatch::Part(Part::Header),
     Swatch::Part(Part::Buttons),
     Swatch::Part(Part::Cards),
+    Swatch::Part(Part::Text),
+    Swatch::Part(Part::Muted),
     Swatch::Seed(Seed::Good),
     Swatch::Seed(Seed::Warn),
     Swatch::Seed(Seed::Bad),
@@ -91,8 +106,10 @@ impl Swatch {
         match self {
             Self::Seed(seed) => Some(seed_color(theme, seed, mode)),
             Self::Part(part) => {
-                let token = part.token()?;
-                Some(craft_theme::resolve(theme, standard(mode), launcher().as_ref()).tokens.color(token))
+                let token = part.tokens().first()?;
+                let of_text = matches!(part, Part::Text | Part::Muted);
+                let theme = text_theme(theme).filter(|_| of_text).map_or(Cow::Borrowed(theme), Cow::Owned);
+                Some(craft_theme::resolve(&theme, standard(mode), launcher().as_ref()).tokens.color(*token))
             }
         }
     }
@@ -119,13 +136,14 @@ pub fn drawn_color(theme: &ThemeDef, mode: Mode, path: &str) -> Option<Rgba> {
 
 /// `theme` with `part` pinned to `color` in both modes, in the theme's own layer. It is cleared from
 /// every layer first, so no app or high contrast pin hides it. A new Base clears it again: it is a
-/// surface colour ([`set_seed`]).
+/// surface or text colour ([`set_seed`]).
 pub fn set_part(theme: &ThemeDef, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
-    let Some(token) = part.token() else { return Ok(theme.clone()) };
     let mut out = theme.clone();
-    clear_pins(&mut out, |own| own == token);
-    out.pins.light.colors.insert(token, color);
-    out.pins.dark.colors.insert(token, color);
+    clear_pins(&mut out, |own| part.tokens().contains(&own));
+    for &token in part.tokens() {
+        out.pins.light.colors.insert(token, color);
+        out.pins.dark.colors.insert(token, color);
+    }
     out.validate()?;
     Ok(out)
 }
@@ -277,6 +295,28 @@ pub fn set_exact(theme: &ThemeDef, exact: bool) -> Result<ThemeDef, FormatErrors
     }
     out.validate()?;
     Ok(out)
+}
+
+/// The theme an exact `theme` takes its text colours from: itself, tuned. `None` for a theme that is
+/// not exact, which is its own.
+///
+/// The suite tunes text nobody picked to the pinned page. A white Base is a white page in the dark
+/// mode too, over dark cards, and the text became one mid grey on both, so turning Exact colors on
+/// lost the text colours the editor showed (Jeremy, 22/12/2026). A picked text colour is pinned,
+/// so it is the same in both themes.
+pub(crate) fn text_theme(theme: &ThemeDef) -> Option<ThemeDef> {
+    is_exact(theme).then(|| set_exact(theme, false).ok()).flatten()
+}
+
+/// The text colours an exact `theme` keeps as picked: pinned to one colour in both modes, as
+/// [`set_part`] does. The suite's and the launcher's own pins differ by mode and are still fitted.
+pub(crate) fn kept_text(theme: &ThemeDef) -> Kept {
+    let exact = is_exact(theme);
+    let picked = |part: Part| {
+        let pins = |mode| part.tokens().iter().map(move |token| theme.pins.get(mode).colors.get(token));
+        exact && pins(Mode::Light).all(|pin| pin.is_some()) && pins(Mode::Light).eq(pins(Mode::Dark))
+    };
+    Kept { text: picked(Part::Text), muted: picked(Part::Muted) }
 }
 
 /// The corner presets: square, or the suite's standard radii, which follow Density; how round
