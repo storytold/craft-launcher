@@ -959,9 +959,14 @@ impl LauncherUi {
             return Some(release.notes.clone());
         }
         self.request_versions(id);
+        // The answer comes in away from the focus, so a screen reader is told.
+        let mut say = |text: &str| {
+            let said = ui.label(text);
+            ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        };
         let why = match self.version_lists.get(id) {
             None => {
-                ui.label(tl!("Checking…"));
+                say(tl!("Checking…"));
                 return None;
             }
             Some(Err(why)) => Some(why),
@@ -970,9 +975,9 @@ impl LauncherUi {
                 None => None,
             },
         };
-        ui.label(tl!("These notes weren't fetched. They're on the release page."));
+        say(tl!("These notes weren't fetched. They're on the release page."));
         if let Some(why) = why {
-            ui.label(why);
+            say(why);
         }
         None
     }

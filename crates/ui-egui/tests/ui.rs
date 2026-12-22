@@ -6273,7 +6273,9 @@ fn notes_that_were_not_fetched_say_why_and_are_asked_for_again() {
     open_photocraft_notes(&mut h);
     queue.borrow_mut().push(Event::Versions { app: "photocraft".into(), result: Err("no connection".into()) });
     h.run_steps(4);
-    assert!(h.query_by_label("no connection").is_some(), "the reason is shown");
+    for said in ["These notes weren't fetched. They're on the release page.", "no connection"] {
+        assert_eq!(h.get_by_label(said).accesskit_node().live(), egui::accesskit::Live::Polite, "{said:?} is shown and announced");
+    }
     assert!(h.query_by_label_contains("request limit").is_none(), "no limit was reached");
     h.get_by_label("Close").click();
     h.run_steps(4);
