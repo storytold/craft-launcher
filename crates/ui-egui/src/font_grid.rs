@@ -99,9 +99,11 @@ fn preview_face(catalog: &Catalog, face: &FaceInfo) -> Option<egui::FontData> {
     let alone = face.path.as_deref().map(|path| read_single_face(path, face.index, MAX_INSTALLED_PREVIEW));
     let mut data = match alone {
         Some(Ok(bytes)) => egui::FontData::from_owned(bytes),
-        // Not in a plain font file: in a Mac suitcase, or added as bytes.
+        // Not in a plain font file: in a Mac suitcase, or added as bytes. Or the file was damaged since
+        // the scan, and egui panics on a font that it can't parse.
         None | Some(Err(FontFileError::NotAFont)) => {
             let loaded = catalog.load(face).ok().filter(|loaded| loaded.bytes.len() as u64 <= MAX_INSTALLED_PREVIEW)?;
+            skrifa::FontRef::from_index(&loaded.bytes, loaded.index).ok()?;
             let mut data = egui::FontData::from_owned(loaded.bytes.to_vec());
             data.index = loaded.index;
             data

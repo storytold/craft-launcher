@@ -285,6 +285,11 @@ fn collection(fonts: &[Vec<u8>], over: u64) -> Vec<u8> {
 /// The font the page registers to preview the installed `family`, with `files` as the installed
 /// fonts, in a folder named for `name`.
 fn installed_preview_of(name: &str, family: &str, files: &[Vec<u8>]) -> Option<Arc<egui::FontData>> {
+    preview_after(name, family, files, |_| {})
+}
+
+/// [`installed_preview_of`] when `change` was made to the files after the scan that found them.
+fn preview_after(name: &str, family: &str, files: &[Vec<u8>], change: impl FnOnce(&[std::path::PathBuf])) -> Option<Arc<egui::FontData>> {
     let dir = std::env::temp_dir().join(format!("font-grid-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -292,9 +297,10 @@ fn installed_preview_of(name: &str, family: &str, files: &[Vec<u8>]) -> Option<A
     for (path, bytes) in paths.iter().zip(files) {
         std::fs::write(path, bytes).unwrap();
     }
-    let catalog = Arc::new(Catalog::of_files(paths));
+    let catalog = Arc::new(Catalog::of_files(paths.clone()));
     catalog.rescan();
     assert!(catalog.styles(family).len() > 1, "{family} is not installed in more than one style");
+    change(&paths);
     let item = LibraryFamily {
         family: family.to_owned(),
         source_id: String::new(),
@@ -357,5 +363,14 @@ fn a_family_whose_regular_is_over_the_size_limit_is_previewed_in_another_style()
     regular[record + 4..record + 8].copy_from_slice(&length.to_be_bytes());
     let light = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
     let preview = installed_preview_of("over-the-limit", "Ubuntu", &[light, regular]).expect("the family is drawn in the interface font");
+    assert!(weight((*preview.font).as_ref()) < 400);
+}
+
+/// egui panics on a font that it can't parse, which would end the launcher.
+#[test]
+fn a_family_whose_regular_was_damaged_since_the_scan_is_previewed_in_another_style() {
+    let light = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
+    let damage = |paths: &[std::path::PathBuf]| std::fs::write(&paths[1], [0; 4096]).unwrap();
+    let preview = preview_after("damaged", "Ubuntu", &[light, ubuntu_roman()], damage).expect("the family is drawn in the interface font");
     assert!(weight((*preview.font).as_ref()) < 400);
 }
