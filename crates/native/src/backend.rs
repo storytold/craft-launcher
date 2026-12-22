@@ -215,13 +215,6 @@ impl Drop for BusyGuard {
             BusyFlag::Detecting => &self.shared.detecting,
         };
         flag.store(false, Ordering::SeqCst);
-        // A check that panicked can't say that it is over, and the window would keep its refresh
-        // button off until a restart (#1577). It sees this on its next frame: the waker may be what
-        // panicked, and a second panic in here would end the launcher.
-        if matches!(self.flag, BusyFlag::Checking) && std::thread::panicking() {
-            let ended = Event::CheckFinished { at: crate::now(), source: Source::Cache, rate_limited_until: None };
-            self.shared.events.lock().unwrap_or_else(PoisonError::into_inner).push(ended);
-        }
     }
 }
 
@@ -6269,8 +6262,6 @@ prerelease = true
         backend.check(true);
         woke.recv_timeout(Duration::from_secs(2)).unwrap();
         wait_until(|| !backend.shared.checking.load(Ordering::SeqCst));
-        // The window hears of it as well.
-        wait_until(|| backend.shared.events.lock().unwrap().iter().any(|e| matches!(e, Event::CheckFinished { .. })));
     }
 
     #[test]

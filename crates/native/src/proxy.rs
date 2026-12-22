@@ -280,16 +280,16 @@ mod tests {
     }
 
     /// Accepts one SOCKS5 connection, answers its HTTP request itself, and returns what it was
-    /// asked for: version, command, a reserved byte, address type, IPv4 address and port.
-    fn answer_one_socks5_request(listener: std::net::TcpListener) -> std::io::Result<[u8; 10]> {
+    /// sent before that: the greeting (version, number of ways to sign in, the way), then version,
+    /// command, a reserved byte, address type, IPv4 address and port.
+    fn answer_one_socks5_request(listener: std::net::TcpListener) -> std::io::Result<[u8; 13]> {
         use std::io::{Read, Write};
 
         let (mut client, _) = listener.accept()?;
-        // Version 5, one method: no authentication.
-        client.read_exact(&mut [0; 3])?;
+        let mut asked = [0; 13];
+        client.read_exact(&mut asked[..3])?;
         client.write_all(&[5, 0])?;
-        let mut asked = [0; 10];
-        client.read_exact(&mut asked)?;
+        client.read_exact(&mut asked[3..])?;
         client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
         let mut request = Vec::new();
         while !request.ends_with(b"\r\n\r\n") {
@@ -326,7 +326,8 @@ mod tests {
         let said = String::from_utf8_lossy(&child.stdout);
         // Counted, since a process that ran no test ends well too, and nobody would reach the server.
         assert!(child.status.success() && said.contains("1 passed"), "the request through the proxy failed: {said}");
-        // Version 5, CONNECT (1), reserved, IPv4 (1), 192.0.2.1, and 8080 in two bytes.
-        assert_eq!(served.join().unwrap().unwrap(), [5, 1, 0, 1, 192, 0, 2, 1, 0x1f, 0x90]);
+        // Version 5, one way to sign in, none (0); then version 5, CONNECT (1), reserved, IPv4 (1),
+        // 192.0.2.1, and 8080 in two bytes.
+        assert_eq!(served.join().unwrap().unwrap(), [5, 1, 0, 5, 1, 0, 1, 192, 0, 2, 1, 0x1f, 0x90]);
     }
 }
