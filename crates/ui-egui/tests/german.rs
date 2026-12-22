@@ -304,6 +304,7 @@ fn the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(lang
         field.right() <= switch.left() + 1.0 || switch.right() <= field.left() + 1.0,
         "{language}, {width}: the field {field:?} and the switch {switch:?} overlap"
     );
+    assert!(field.y_range().contains(switch.center().y), "{language}, {width}: the field {field:?} and the switch {switch:?} are on two rows");
     let [all, installed] = ["All", "Installed"].map(|label| sample(&h, column, field, label).rect());
     assert!(
         (all.center().y - installed.center().y).abs() <= 1.0 && (installed.left() - all.right()).abs() <= 1.5,
