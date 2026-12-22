@@ -73,9 +73,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, St
 #[derive(Debug)]
 pub(crate) struct RunOutput {
     pub success: bool,
-    /// Read only by the macOS Gatekeeper verifier; other targets keep the field for the shared
-    /// command runner and its tests.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// The exit code, or `None` when a signal ended the helper.
     pub code: Option<i32>,
     pub status: String,
     pub stdout: String,
@@ -1087,23 +1085,77 @@ mod desktop_shortcut_tests {
 
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
 pub fn is_running(path: &Path) -> bool {
+    asked_running(path, false).unwrap_or(false)
+}
+
+/// [`is_running`], with `None` when the system gave no answer: the list of processes could not
+/// be asked for, or did not come in time. A caller about to remove a program's files must not
+/// read that as "not running".
+pub fn is_running_checked(path: &Path) -> Option<bool> {
+    asked_running(path, true)
+}
+
+/// Asks the system whether a process started from inside `path` is running. Inside a Flatpak
+/// sandbox `sure` asks the host's `pgrep` for a count, which tells "none found" from a host that
+/// was not reached; [`is_running`] reads both as "not running" and asks as it always did.
+fn asked_running(path: &Path, sure: bool) -> Option<bool> {
     if cfg!(windows) {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
+        let name = path.file_name().and_then(OsStr::to_str)?;
         let filter = format!("IMAGENAME eq {name}");
-        let Ok(tasklist) = windows_system_program(r"System32\tasklist.exe") else { return false };
+        let tasklist = windows_system_program(r"System32\tasklist.exe").ok()?;
         let mut cmd = command(tasklist);
         cmd.args(["/FI", &filter, "/NH", "/FO", "CSV"]);
-        run_command(cmd, "tasklist", Duration::from_secs(5)).ok().is_some_and(|out| out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
+        Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let Some(p) = path.to_str() else { return false };
-        let pattern = pgrep_pattern(p);
+        let pattern = pgrep_pattern(path.to_str()?);
         // pgrep exits 0 when something matches. It never matches itself, and the pattern
         // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
-            capture("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).is_some()
+            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
+            if sure {
+                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
+                // found". The count is in the same call's output, and only `pgrep` writes one.
+                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
+            } else {
+                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
+            }
         } else {
-            capture("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).is_some()
+            pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
         }
+    }
+}
+
+/// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
+/// or none (a signal ended it), is no answer: the pattern was refused or the list was not read.
+fn pgrep_answer(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+/// What `pgrep -c` wrote: the number of processes that matched, `0` when none did. Anything
+/// else, or nothing, is no answer: `pgrep` did not run, or it does not know `-c`.
+fn pgrep_count(stdout: &str) -> Option<bool> {
+    stdout.trim().parse::<u64>().ok().map(|matched| matched > 0)
+}
+
+#[cfg(test)]
+mod pgrep_tests {
+    use super::*;
+
+    /// A host that was not reached and "none found" both end with exit code 1. Only the count
+    /// tells them apart, so a caller about to remove a program's files is not told "not running"
+    /// by a query that never ran.
+    #[test]
+    fn a_count_that_was_not_written_is_no_answer() {
+        assert_eq!(pgrep_answer(Some(1)), Some(false), "the exit code alone cannot tell");
+        assert_eq!(pgrep_count(""), None, "the host was not reached");
+        assert_eq!(pgrep_count("pgrep: invalid option -- 'c'\n"), None);
+        assert_eq!(pgrep_count("0\n"), Some(false));
+        assert_eq!(pgrep_count("2\n"), Some(true));
     }
 }
 

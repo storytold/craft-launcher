@@ -211,3 +211,17 @@ fn the_page_takes_in_the_indexes_once_their_read_has_ended() {
     assert!(grid.index.is_some() && !grid.families.is_empty(), "the page never took in the indexes");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_preview_still_being_fetched_outlasts_a_font_change() {
+    let (fetching, shown) = ("library-preview/Abel".to_string(), "library-preview/Lato".to_string());
+    let mut grid = FontGrid::default();
+    let preview = PreviewKey::new(&"a".repeat(64), Instance::List, Subset::Ascii).unwrap();
+    grid.pending_previews.insert(preview.clone(), fetching.clone());
+    grid.preview_fonts.ask(&fetching);
+    grid.preview_fonts.hold(&shown, 32, 1);
+    grid.fonts_replaced();
+    assert_eq!(grid.pending_previews.get(&preview), Some(&fetching), "its result would be thrown away when it arrives");
+    assert!(!grid.preview_fonts.may_ask(&fetching, 2), "it would be fetched twice");
+    assert!(grid.preview_fonts.may_ask(&shown, 2), "a face the new fonts no longer hold must be asked for again");
+}

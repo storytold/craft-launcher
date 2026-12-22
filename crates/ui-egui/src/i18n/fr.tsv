@@ -670,8 +670,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Sort available: {order}	Sort available: {order}
 	No stable release	No stable release
 	Featured	Featured
-	Follow the system or choose a mode.	Follow the system or choose a mode.
-	Launcher color palette.	Launcher color palette.
+	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
 	Logo	Logo
 	The ArtCraft logo in the header.	The ArtCraft logo in the header.
 	Wordmark	Wordmark
@@ -768,7 +767,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Up to date · checked {ago}	Up to date · checked {ago}
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Sets app icon size on cards in Apps and Nightly.	Sets app icon size on cards in Apps and Nightly.
+	Group apps not installed	Group apps not installed
+	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Layout	Layout
+	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
 	Custom icon	Custom icon
 	Default icon	Default icon
@@ -966,3 +968,132 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio de vinyle, pochoirs et d
 	Themes	Themes
 	Show	Show
 	Hide	Hide
+	Match suite	Match suite
+	{name} copy	{name} copy
+	The copy could not be given an id.	The copy could not be given an id.
+	That change would make the theme invalid: {error}	That change would make the theme invalid: {error}
+	The theme shown has no file to edit. Choose another theme above.	The theme shown has no file to edit. Choose another theme above.
+	Colors	Colors
+	Header	Header
+	Buttons	Buttons
+	Corners	Corners
+	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
+	Edges	Edges
+	Flat, or a fine bevel on controls and cards.	Flat, or a fine bevel on controls and cards.
+	Unsaved changes	Unsaved changes
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
+	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.
+	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
+	Discard	Discard
+	Saving…	Saving…
+	Accent	Accent
+	Base	Base
+	Success	Success
+	Warning	Warning
+	Error	Error
+	Info	Info
+	Square	Square
+	Rounded	Rounded
+	Flat	Flat
+	Bevel	Bevel
+	My theme	My theme
+	There is nothing to save.	There is nothing to save.
+	A save is still on its way.	A save is still on its way.
+	The theme was not saved: {error}	The theme was not saved: {error}
+	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
+	Exact colors	Exact colors
+	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
+	Your themes	Your themes
+	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
+	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
+	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
+	Renamed in every Craft app.	Renamed in every Craft app.
+	New name for {name}	New name for {name}
+	Delete {name} from every Craft app? This cannot be undone.	Delete {name} from every Craft app? This cannot be undone.
+	Delete	Delete
+	Shown in every Craft app	Shown in every Craft app
+	Shown in the launcher	Shown in the launcher
+	Saved	Saved
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	Every Craft app shows this theme. Choose another in ThemeCraft first.
+	Rename	Rename
+	A sample of this button style. It does nothing.	A sample of this button style. It does nothing.
+	Primary	Primary
+	Secondary	Secondary
+	Danger	Danger
+	Field	Field
+	Switch	Switch
+	A change is still on its way.	A change is still on its way.
+	A theme needs a name.	A theme needs a name.
+	That theme is no longer in your themes.	That theme is no longer in your themes.
+	The theme was not renamed: {error}	The theme was not renamed: {error}
+	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
+	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
+	How round	How round
+	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
+	{size} pt	{size} pt
+	Spacing	Spacing
+	Card style	Card style
+	Classic	Classic
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
+	Modern	Modern
+	GitHub: {name}	GitHub: {name}
+	Card height	Card height
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
+	Square cards (1:1).	Square cards (1:1).
+	In a window one column wide, a card keeps its own height.	In a window one column wide, a card keeps its own height.
+	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
+	Between the original shape and square.	Between the original shape and square.
+	Taller than square.	Taller than square.
+	Card gap	Card gap
+	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Room between cards in Apps and Nightly. At 0% the cards share their edges.
+	Color on hover	Color on hover
+	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
+	Compact cards	Compact cards
+	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.
+	Restore defaults	Restore defaults
+	Customize	Customize
+	Display	Display
+	Add a theme	Add a theme
+	Add theme from file	Add theme from file
+	Added to the themes of every Craft app.	Added to the themes of every Craft app.
+	Built-in	Built-in
+	Built-in. Customize it, then Save as new makes a theme of your own.	Built-in. Customize it, then Save as new makes a theme of your own.
+	Export	Export
+	Follow the system or choose a mode. The same for every theme.	Follow the system or choose a mode. The same for every theme.
+	In the whole launcher	In the whole launcher
+	Installed themes	Installed themes
+	It is checked, then added as a theme of its own in every Craft app.	It is checked, then added as a theme of its own in every Craft app.
+	None yet. Add a theme file someone shared with you.	None yet. Add a theme file someone shared with you.
+	Room between buttons, cells and sections.	Room between buttons, cells and sections.
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.
+	That file is too large to be a theme.	That file is too large to be a theme.
+	The theme file was not saved: {error}	The theme file was not saved: {error}
+	Theme file saved.	Theme file saved.
+	Themes added from a file someone shared.	Themes added from a file someone shared.
+	The theme was not added: {error}	The theme was not added: {error}
+	The theme was not exported: {error}	The theme was not exported: {error}
+	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
+	In Apps and Nightly	In Apps and Nightly
+	Save as new	Save as new
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.
+	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
+	This theme was deleted in another Craft app. Save as new keeps your changes.	This theme was deleted in another Craft app. Save as new keeps your changes.
+	Saved to your themes and shown in the launcher.	Saved to your themes and shown in the launcher.
+	Save your theme changes?	Save your theme changes?
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
+	{name} has changes that are not saved. Leaving without saving drops them.	{name} has changes that are not saved. Leaving without saving drops them.
+	Cards	Cards
+	The theme was not deleted: {error}	The theme was not deleted: {error}
+
+# Empty Nightly page (English fallback until translated in craft-i18n).
+	Check again	Check again
+	Check for updates to find developer builds.	Check for updates to find developer builds.
+	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
+	Looking for developer builds…	Looking for developer builds…
+	No developer builds are available right now.	No developer builds are available right now.

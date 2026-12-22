@@ -20,7 +20,7 @@ use crate::RuntimeFolder;
 use crate::app::{Host, LauncherUi, UiAction};
 use crate::i18n::fmt;
 use crate::settings::Settings;
-use crate::settings_dialog::{context_card, note, setting_row};
+use crate::settings_dialog::{CONTROL_W, context_card, note, section_heading, setting_row};
 use crate::settings_general::{fact, rows_card, switch_row};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
@@ -38,11 +38,8 @@ fn reset_settings(current: &Settings) -> Settings {
 
 impl LauncherUi {
     pub(crate) fn settings_advanced(&mut self, ui: &mut Ui, host: &mut dyn Host) {
-        let t = Tokens::get(ui.ctx());
-        self.settings_nightly(ui, &t);
-        ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Network"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
-        ui.add_space(10.0);
+        self.settings_nightly(ui);
+        section_heading(ui, tl!("Network"), "");
         rows_card(ui, |ui| {
             let help = if cfg!(target_os = "windows") {
                 tl!("Uses the Windows setting unless you set one.")
@@ -52,61 +49,42 @@ impl LauncherUi {
             setting_row(ui, tl!("Proxy"), help, |ui, label| {
                 // One choice only: the launcher has no proxy setting of its own (`native::proxy`).
                 let mut system = true;
-                crate::settings_dialog::picker(ui, "settings-proxy", tl!("System"), 110.0, label, |ui| {
+                crate::settings_dialog::picker(ui, "settings-proxy", tl!("System"), CONTROL_W, label, |ui| {
                     ui.selectable_value(&mut system, true, tl!("System"));
                 });
             });
         });
-        ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Reset"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
-        ui.add_space(10.0);
+        section_heading(ui, tl!("Reset"), "");
         rows_card(ui, |ui| self.reset_row(ui, host));
-        ui.add_space(14.0);
     }
 
-    /// Independent nightly discovery; the ordinary beta/RC filter stays in Updates.
-    fn settings_nightly(&mut self, ui: &mut Ui, t: &Tokens) {
+    /// Independent nightly discovery; the ordinary beta/RC filter stays in Updates. One card: the
+    /// Nightly row, and the MCP row under it where agents can be used.
+    fn settings_nightly(&mut self, ui: &mut Ui) {
         let enabled = self.settings.nightly_enabled;
         // Where builds can't be verified yet, nothing is offered to download; a choice
         // already on can still be turned off.
         let available = self.nightly.available();
         let mut clicked = None;
         let label = if enabled { tl!("Turn off Nightly builds") } else { tl!("Enable Nightly builds…") };
-        // The text keeps clear of the button: it wraps before the button's width and the same
-        // gap a switch row leaves before its switch.
-        let reserved = widgets::button_width(ui, label, 0.0) + 24.0;
+        let (name, help) = match (enabled, available) {
+            (true, _) => (tl!("Nightly builds are on"), tl!("Turning this off keeps installed Nightly copies and their data.")),
+            (false, true) => (tl!("Nightly builds are off"), tl!("Experimental apps with separate installations, settings and data.")),
+            (false, false) => (tl!("Nightly builds are off"), tl!("Developer builds aren't available on this platform yet.")),
+        };
         rows_card(ui, |ui| {
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width((ui.available_width() - reserved).max(0.0));
-                    ui.label(widgets::heading(
-                        if enabled { tl!("Nightly builds are on") } else { tl!("Nightly builds are off") },
-                        crate::settings_dialog::scaled(ui, 15.0),
-                        t.ink,
-                    ));
-                    ui.add_space(6.0);
-                    note(ui, tl!("Experimental apps with separate installations, settings and data."));
-                    ui.add_space(5.0);
-                    note(ui, tl!("Turning this off keeps installed Nightly copies and their data."));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let button = ui.add_enabled_ui(available || enabled, |ui| widgets::button(ui, label, Kind::Secondary, 0.0)).inner;
-                    if button.clicked() {
-                        clicked = Some(button.id);
-                    }
-                });
+            setting_row(ui, name, help, |ui, _| {
+                let button = ui.add_enabled_ui(available || enabled, |ui| widgets::button(ui, label, Kind::Secondary, 0.0)).inner;
+                if button.clicked() {
+                    clicked = Some(button.id);
+                }
             });
-            if !available {
-                ui.add_space(6.0);
+            if enabled && !available {
                 note(ui, tl!("Developer builds aren't available on this platform yet."));
+                ui.add_space(12.0);
             }
-            ui.add_space(14.0);
-        });
-        // Without the `AI-MCP` flag nothing about MCP connections is shown, this row included.
-        if self.mcp_agents.flag_on {
-            ui.add_space(10.0);
-            rows_card(ui, |ui| {
+            // Without the `AI-MCP` flag nothing about MCP connections is shown, this row included.
+            if self.mcp_agents.flag_on {
                 // Nightly apps take no agent connections yet, so the switch stays off and can't be
                 // turned on: it shows where the choice will be, and says so once Nightly is on.
                 let help = if enabled {
@@ -116,8 +94,8 @@ impl LauncherUi {
                 };
                 let mut off = false;
                 ui.add_enabled_ui(false, |ui| switch_row(ui, &mut off, tl!("Allow MCP connections for Nightly apps"), help));
-            });
-        }
+            }
+        });
         if let Some(id) = clicked {
             if enabled {
                 self.act(UiAction::NightlyConsent(false));

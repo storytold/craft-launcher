@@ -54,8 +54,8 @@ A private checksum-bound archive copy is verified before unpack, and rechecked b
 extraction and before any old files move. Missing tooling/trust or any error refuses.
 No cryptographic packet parser or new dependency was added.
 
-Windows preserves the strict flat inventory: only `photocraft.exe` plus the explicitly
-permitted textual notices. The staged EXE is held without write/delete sharing through
+Windows preserves a strict flat inventory: the GUI EXE, an optional matching CLI EXE,
+and explicitly permitted textual notices. Each staged EXE is held without write/delete sharing through
 verification and copy/commit. Existing verifysign is used with explicit native chain
 revocation, not convenience defaults. A fixed non-elevated read-only system PowerShell
 query requires Valid embedded Authenticode, a timestamp certificate and case-sensitive
@@ -75,6 +75,10 @@ exact full version/architecture and existing assessment policy. The team is
 `nightly_trust::MAC_TEAM`; new installs are admitted only while it is set and equals
 stable PhotoCraft's Developer ID team, and the stable Mac checks (`codesign`, then
 `spctl --assess` at `/usr/sbin/spctl`) run before the copy is swapped in and on every Open.
+
+The optional macOS CLI must have exactly the Nightly target architecture and the expected
+Developer ID signature. On Linux, the optional CLI must be executable and an x86_64 ELF;
+the package signature and inventory checks still apply.
 
 ## Evidence limits and fixtures
 

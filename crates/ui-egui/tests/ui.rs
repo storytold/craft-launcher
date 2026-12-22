@@ -426,6 +426,18 @@ fn open_settings_category(h: &mut Harness<'_, Option<LauncherUi>>, category: &st
     }
 }
 
+/// Opens Settings on `category`, then on its page `page` in the side menu (`settings_nav`).
+fn open_settings_page(h: &mut Harness<'_, Option<LauncherUi>>, category: &str, page: &str) {
+    open_settings_category(h, category);
+    settings_menu_tile(h, page).unwrap_or_else(|| panic!("settings page {page} not found")).click();
+    h.run_steps(4);
+}
+
+/// A button of the Settings side menu, below the header.
+fn settings_menu_tile<'a>(h: &'a Harness<'_, Option<LauncherUi>>, label: &'a str) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by_role_and_label(egui::accesskit::Role::Button, label).find(|node| node.rect().top() > 62.0)
+}
+
 #[test]
 fn app_and_launcher_offer_version_choices_without_starting_an_install() {
     let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
@@ -1656,8 +1668,11 @@ fn a_narrow_settings_row_keeps_its_control_clear_of_its_label() {
         .expect("the install-format chooser is on screen")
         .rect();
     assert!(!label.intersects(combo), "the label {label:?} overlaps its combo box {combo:?}");
+    // On one row the name and its help line are centred on the control, so the control's height
+    // spans the name; stacked, the control is under them.
+    let one_row = combo.top() <= label.center().y && combo.bottom() >= label.center().y;
     assert!(
-        (label.center().y - combo.center().y).abs() < 2.0 && combo.left() >= label.right() + 4.0 || combo.top() >= label.bottom() + 4.0,
+        one_row && combo.left() >= label.right() + 4.0 || combo.top() >= label.bottom() + 4.0,
         "the label {label:?} and its combo box {combo:?} must keep a clear gap, on one row or stacked"
     );
 }
@@ -3057,17 +3072,26 @@ fn pin_toggle_button_pins_and_unpins() {
 #[test]
 /// Hidden apps do not show a pin toggle (Pin to top stays out of their menu too).
 fn hidden_app_has_no_pin_toggle_button() {
-    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
-    h.run_steps(6);
-    h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
-    h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
-    assert!(h.query_by_label("Pin PhotoCraft to top").is_none());
-    assert!(h.query_by_label("Unpin PhotoCraft").is_none());
-    h.get_by_label("More actions for PhotoCraft").click();
-    h.run_steps(3);
-    assert!(h.query_by_label("Pin to top").is_none());
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    // A Classic card has Pin in its row of actions, a Modern one in its menu: neither offers it.
+    for look in [CardLook::Modern, CardLook::Classic] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1280.0, 1000.0));
+        h.state_mut().as_mut().unwrap().settings.card_look = look;
+        h.run_steps(6);
+        if look == CardLook::Classic {
+            h.get_by_label("Pin PhotoCraft to top");
+        }
+        h.state_mut().as_mut().unwrap().settings.hidden.insert("photocraft".into());
+        h.state_mut().as_mut().unwrap().settings.filter = artcraft_launcher_ui_egui::settings::Filter::Hidden;
+        h.run_steps(4);
+        h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft");
+        assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "{look:?}");
+        assert!(h.query_by_label("Unpin PhotoCraft").is_none(), "{look:?}");
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Pin to top").is_none(), "{look:?}");
+    }
 }
 
 #[test]
@@ -3684,6 +3708,121 @@ fn the_current_desktop_setting_is_only_offered_where_the_os_has_desktops() {
     assert!(h.query_by_label("Open on the current desktop").is_none());
     // On by default for everyone; macOS shows it in Settings (DesktopHost::has_desktops).
     assert!(Settings::default().show_on_current_desktop);
+}
+
+#[test]
+/// A message a job leaves to be acknowledged is a popup that only OK takes away, and the job's
+/// own result does not say it a second time as a toast.
+fn a_message_to_acknowledge_stays_until_ok() {
+    let kept = "PhotoCraft was moved to D:\\Apps. The old copy was left there whole.";
+    let mut evs = events();
+    evs.push(Event::Acknowledge { app: "photocraft".into(), message: kept.into() });
+    evs.push(Event::JobFinished { app: "photocraft".into(), result: Ok(kept.into()) });
+    let mut backend = Some(Fake {
+        events: evs,
+        sent: Rc::new(RefCell::new(Vec::new())),
+        manage: true,
+        pictures: Rc::default(),
+        asked: Vec::new(),
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    });
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), Settings { language: "en".into(), notify: false, ..Settings::default() }));
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(6);
+    assert_eq!(h.query_all_by_label(kept).count(), 1, "the popup says it, and no toast repeats it");
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(kept).is_none());
+}
+
+/// A backend whose events in `later` arrive at the next poll after the test puts them there.
+struct Later {
+    inner: Fake,
+    later: Rc<RefCell<Vec<Event>>>,
+}
+impl Backend for Later {
+    fn send(&mut self, command: Command) {
+        self.inner.send(command);
+    }
+    fn poll(&mut self) -> Vec<Event> {
+        let mut out = self.inner.poll();
+        out.append(&mut self.later.borrow_mut());
+        out
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+    fn platform(&self) -> Option<Platform> {
+        self.inner.platform()
+    }
+    fn now(&self) -> i64 {
+        self.inner.now()
+    }
+}
+
+#[test]
+/// Settings > Storage is where a move starts, so a message that waits to be acknowledged shows
+/// over Settings, and Escape closes neither of them.
+fn a_message_to_acknowledge_shows_over_settings() {
+    let kept = "PhotoCraft was moved to D:\\Apps. The old copy was left there whole.";
+    let later = Rc::new(RefCell::new(Vec::new()));
+    let mut backend = Some(Later {
+        inner: Fake {
+            events: events(),
+            sent: Rc::new(RefCell::new(Vec::new())),
+            manage: true,
+            pictures: Rc::default(),
+            asked: Vec::new(),
+            downloads: Default::default(),
+            clock: Rc::new(Cell::new(NOW)),
+        },
+        later: later.clone(),
+    });
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), Settings { language: "en".into(), notify: false, ..Settings::default() }));
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(6);
+    open_settings_category(&mut h, "Storage");
+    let in_settings = |h: &Harness<'_, Option<LauncherUi>>| {
+        h.get_all_by_role_and_label(egui::accesskit::Role::Button, "Storage").any(|node| node.rect().top() > 62.0)
+    };
+    assert!(in_settings(&h));
+    later.borrow_mut().push(Event::Acknowledge { app: "photocraft".into(), message: kept.into() });
+    later.borrow_mut().push(Event::JobFinished { app: "photocraft".into(), result: Ok(kept.into()) });
+    h.run_steps(6);
+    assert_eq!(h.query_all_by_label(kept).count(), 1, "the popup shows over Settings, and no toast repeats it");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label(kept).count(), 1, "Escape does not acknowledge it");
+    assert!(in_settings(&h), "and does not close Settings beneath it");
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(kept).is_none());
+    assert!(in_settings(&h), "OK closes only the popup");
 }
 
 #[test]
@@ -5686,6 +5825,132 @@ fn unknown_download_sizes_are_not_presented_as_one_kilobyte() {
 }
 
 #[test]
+fn details_and_download_menu_omit_unknown_download_sizes_instead_of_one_kilobyte() {
+    use artcraft_launcher_core::PackageKind;
+    struct LinuxArch(Fake);
+    impl Backend for LinuxArch {
+        fn send(&mut self, c: Command) {
+            self.0.send(c);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            self.0.poll()
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.0.capabilities()
+        }
+        fn platform(&self) -> Option<Platform> {
+            Some(Platform { os: Os::Linux, arch: Arch::X64 })
+        }
+        fn now(&self) -> i64 {
+            self.0.now()
+        }
+        fn download_size(&self, app: &str) -> Option<(PackageKind, u64)> {
+            (app == "vectorcraft").then_some((PackageKind::ArchPkg, 0)).or_else(|| self.0.download_size(app))
+        }
+    }
+
+    let mut ev = events();
+    let mut r = release("vectorcraft", "0.25.3", NOW);
+    r.notes.clear();
+    r.assets = ["linux-x86_64.AppImage", "linux-x86_64.pkg.tar.zst", "linux-x86_64.tar.gz"]
+        .into_iter()
+        .map(|suffix| Asset {
+            name: format!("vectorcraft-0.25.3-{suffix}"),
+            size: 0,
+            url: format!("https://github.com/storytold/vectorcraft/releases/download/v0.25.3/vectorcraft-0.25.3-{suffix}"),
+            sha256: None,
+        })
+        .collect();
+    for event in &mut ev {
+        if let Event::Latest { app, latest, .. } = event
+            && app == "vectorcraft"
+        {
+            *latest = LatestRelease::Found(r.clone());
+        }
+    }
+
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let mut backend = Some(LinuxArch(Fake {
+        events: ev,
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: Vec::new(),
+        downloads: std::collections::BTreeMap::new(),
+        clock: Rc::new(Cell::new(NOW)),
+    }));
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1120.0, 760.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), Settings { notify: false, ..Settings::default() }));
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(4);
+    h.get_by_label("VectorCraft details").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("VectorCraft details").click();
+    h.run_steps(10);
+    h.get_by_label("Latest release").scroll_to_me();
+    h.run_steps(5);
+    snapshot(&mut h, "bug1-details-narrow");
+    assert!(h.query_by_label("1 KB").is_none(), "details Download fact must not present 0 bytes as 1 KB");
+    assert!(h.query_by_label("Download").is_none(), "details Download fact must be omitted when size is unknown");
+
+    h.set_size(egui::vec2(1366.0, 736.0));
+    h.run_steps(10);
+    snapshot(&mut h, "bug1-details-wide");
+    assert!(h.query_by_label("1 KB").is_none(), "wide details App size must not present 0 bytes as 1 KB");
+    assert!(h.query_by_label("App size").is_none(), "wide details App size must be omitted when size is unknown");
+    h.check_accessibility();
+}
+
+#[test]
+fn manual_download_menu_omits_unknown_download_sizes_instead_of_one_kilobyte() {
+    let mut r = release("vectorcraft", "0.25.3", NOW);
+    r.assets = ["linux-x86_64.AppImage", "linux-x86_64.pkg.tar.zst", "linux-x86_64.tar.gz"]
+        .into_iter()
+        .map(|suffix| Asset {
+            name: format!("vectorcraft-0.25.3-{suffix}"),
+            size: 0,
+            url: format!("https://github.com/storytold/vectorcraft/releases/download/v0.25.3/vectorcraft-0.25.3-{suffix}"),
+            sha256: None,
+        })
+        .collect();
+    let ev = vec![
+        Event::Latest { app: "vectorcraft".into(), latest: LatestRelease::Found(r), from: Origin::ArtCraftApi },
+        Event::Detected { app: "vectorcraft".into(), installed: None },
+        Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None },
+    ];
+    let (mut h, _) = harness_full(
+        ev,
+        ViewMode::Grid,
+        egui::Theme::Dark,
+        false,
+        1.0,
+        artcraft_launcher_ui_egui::TitleBar::Native,
+        Rc::default(),
+        Some(Platform { os: Os::Linux, arch: Arch::X64 }),
+        None,
+    );
+    h.run_steps(4);
+    h.get_by_label("More actions for VectorCraft").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("More actions for VectorCraft").click();
+    h.run_steps(4);
+    h.get_by_label("Arch package (.pkg.tar.zst)");
+    assert!(h.query_by_label_contains("1 KB").is_none(), "download menu must not present 0 bytes as 1 KB");
+    h.check_accessibility();
+}
+
+#[test]
 fn download_size_preview_uses_the_managed_plan_or_manual_platform_formats() {
     use artcraft_launcher_core::PackageKind;
     struct Windows(Fake, Option<(PackageKind, u64)>);
@@ -6002,13 +6267,14 @@ fn an_occupied_folder_asks_before_replacing_it() {
 }
 
 #[test]
-fn available_apps_keep_their_brand_icon_before_and_after_hover() {
+fn an_app_not_installed_has_a_grey_icon_before_and_after_hover() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1180.0, 1100.0));
     h.run_steps(8);
-    let icon = h.get_by_label("CADCraft icon").rect();
-    // The most colourful pixel in the icon: how far apart its red, green and blue are.
-    let colour = |h: &mut Harness<'_, Option<LauncherUi>>| {
+    let installed = h.get_by_label("PhotoCraft icon").rect();
+    let missing = h.get_by_label("CADCraft icon").rect();
+    // The most colourful pixel in an icon: how far apart its red, green and blue are.
+    let colour = |h: &mut Harness<'_, Option<LauncherUi>>, icon: egui::Rect| {
         let image = h.render().unwrap();
         let mut most = 0_i32;
         for y in icon.top() as u32..icon.bottom() as u32 {
@@ -6020,13 +6286,12 @@ fn available_apps_keep_their_brand_icon_before_and_after_hover() {
         }
         most
     };
-    assert!(colour(&mut h) > 40, "the available app has its brand colours");
-    h.hover_at(icon.center());
+    let brand = colour(&mut h, installed);
+    assert!(brand > 40, "the installed app has its brand colours");
+    assert!(colour(&mut h, missing) * 4 < brand, "the app not installed is grey");
+    h.hover_at(missing.center());
     h.run_steps(8);
-    assert!(colour(&mut h) > 40);
-    h.hover_at(egui::pos2(5.0, 400.0));
-    h.run_steps(8);
-    assert!(colour(&mut h) > 40);
+    assert!(colour(&mut h, missing) * 4 < brand, "hovering does not bring the colours back");
 }
 
 /// Whether `text` is painted inside `area` (a combo box's caption has no node of its own).
@@ -6064,6 +6329,43 @@ fn the_sort_offers_name_both_ways_recently_updated_and_frequently_used() {
     let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Frequently used, Sort").rect();
     assert!(painted_text_in(&h, sort, "Frequently used"), "the button follows the new order");
     assert!((sort.width() - width).abs() < 0.5, "the button keeps its width: {width} vs {}", sort.width());
+}
+
+#[test]
+/// "Group apps not installed" (Settings > Appearance) puts the apps not installed after the rest
+/// under a heading of their own, in the grid and the table alike, even under a sort that would put
+/// them first. A pinned app stays first, installed or not. Off, the page is one list again.
+fn grouping_puts_the_apps_not_installed_last_under_their_own_heading() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 3000.0));
+        h.run_steps(6);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        let missing = ids.iter().copied().filter(|id| !ui.is_installed_for_test(id)).collect::<Vec<_>>();
+        assert!(missing.len() >= 2 && missing.len() < ids.len(), "{view:?}: the fixture has both kinds: {ids:?}");
+        let pinned = missing[0];
+        {
+            let settings = &mut h.state_mut().as_mut().unwrap().settings;
+            (settings.sort, settings.sort_descending) = (SortKey::Installation, true);
+            settings.pin_app(pinned);
+            settings.group_not_installed = true;
+        }
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        let ids = ui.visible_ids_for_test();
+        assert_eq!(ids[0], pinned, "{view:?}: the pinned app leads: {ids:?}");
+        let installed: Vec<bool> = ids[1..].iter().map(|id| ui.is_installed_for_test(id)).collect();
+        assert_eq!(installed.windows(2).filter(|w| w[0] != w[1]).count(), 1, "{view:?}: installed, then not installed: {ids:?}");
+        assert!(installed[0], "{view:?}: the installed apps come before the rest: {ids:?}");
+        assert!(h.query_by_label("Not installed").is_some(), "{view:?}: the apps not installed have a heading");
+        h.state_mut().as_mut().unwrap().settings.group_not_installed = false;
+        h.run_steps(4);
+        let ui = h.state().as_ref().unwrap();
+        assert!(!ui.is_installed_for_test(ui.visible_ids_for_test()[1]), "{view:?}: off, the sort puts them first again");
+        assert!(h.query_by_label("Not installed").is_none(), "{view:?}: off, no heading");
+    }
 }
 
 #[test]
@@ -6575,8 +6877,14 @@ fn header_fits_the_gear_the_bell_and_the_pre_release_switch() {
             }
             for (i, (a, ra)) in controls.iter().enumerate() {
                 for (b, rb) in &controls[i + 1..] {
-                    assert!(!ra.shrink(0.5).intersects(rb.shrink(0.5)), "{a} overlaps {b} at {width}: {ra:?} {rb:?}");
+                    // The bell and gear are a joined pair: they share their 1-point edge.
+                    assert!(!ra.shrink(1.0).intersects(rb.shrink(1.0)), "{a} overlaps {b} at {width}: {ra:?} {rb:?}");
                 }
+            }
+            let bell = controls[1].1;
+            // An inline search field stops short of the bell instead of running into it.
+            if let Some(search) = h.query_all_by_label("Search apps").map(|n| n.rect()).find(|r| r.center().y < bell.bottom()) {
+                assert!(search.right() + 8.0 <= bell.left(), "search runs into the bell at {width}: {search:?} {bell:?}");
             }
             let name = format!("header-{}-{}", if theme == egui::Theme::Dark { "dark" } else { "light" }, width as u32);
             snapshot(&mut h, &name);
@@ -7124,6 +7432,8 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
     h.run_steps(4);
+    // Font hits that join during the Down presses below would leave the focus short of the last result.
+    wait_for_fonts(&mut h);
     assert!(search_results(&h).is_some(), "the results must be open");
     for _ in 0..40 {
         h.key_press(egui::Key::ArrowDown);
@@ -7648,11 +7958,21 @@ fn feature_flags_default_off_hide_their_pages_on_stable() {
     assert!(h.query_by_label("Extensions").is_none(), "Settings -> Extensions must stay hidden when flag is off");
     assert!(h.query_by_label("API & Local Models").is_none(), "Settings -> API & Local Models must stay hidden when flag is off");
 
-    // Appearance keeps static "ArtCraft" theme and hides the ThemeCraft "Open Extensions" button.
+    // Appearance offers the launcher's own themes without a flag. Match suite follows ThemeCraft,
+    // so it waits for the ThemeCraft sync flag, and Modern is the theme that shows as chosen.
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme").is_none(), "Theme dropdown stays gated off");
-    assert!(h.query_by_label("Open Extensions").is_none(), "Appearance ThemeCraft CTA stays hidden when Extensions flag is off");
+    for tile in ["Modern · Theme", "Classic · Theme"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, tile).is_some(), "the launcher's own themes need no flag: {tile}");
+    }
+    assert!(
+        h.query_by_role_and_label(egui::accesskit::Role::Button, "Match suite · Theme").is_none(),
+        "Match suite must stay hidden when flag is off"
+    );
+    assert!(h.query_by_label("Match suite follows the theme chosen in ThemeCraft.").is_none(), "its note must stay hidden when flag is off");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.theme_pick().source, artcraft_launcher_ui_egui::theme_suite::ThemeSource::ArtCraft, "Modern shows as chosen");
+    assert_eq!(ui.settings.theme_source, artcraft_launcher_ui_egui::theme_suite::ThemeSource::Suite, "the setting is kept for when the flag is on");
 }
 
 #[test]
@@ -7716,13 +8036,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
     h.get_by_label("Add a community app");
     h.get_by_label("Open Extensions");
 
-    // Open Settings from Nightly: the Appearance CTA must return to Stable Extensions.
-    h.state_mut().as_mut().unwrap().settings.nightly_enabled = true;
-    h.run_steps(4);
-    h.get_by_label("Nightly").click();
-    h.run_steps(4);
-    h.get_by_label("Nightly settings"); // The Nightly page has no title; its toolbar marks it.
-    // Wide Settings shows API & Local Models, Extensions, and the Theme dropdown in Appearance. MCP
+    // Wide Settings shows API & Local Models, Extensions, and the theme tiles in Appearance. MCP
     // connections has its own flag (`AI-MCP`), which the backend reports with the agents state.
     h.get_by_label("Settings").click();
     h.run_steps(6);
@@ -7735,11 +8049,7 @@ fn feature_flags_enable_extensions_ai_connections_and_themecraft_sync() {
 
     h.get_by_label("Appearance").click();
     h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Theme");
-    h.get_by_label("Open Extensions").click();
-    h.run_steps(4);
-    assert_eq!(h.state().as_ref().unwrap().page(), artcraft_launcher_ui_egui::Page::Extensions);
-    assert!(h.query_by_label("Nightly settings").is_none(), "the Nightly page must no longer be active");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Match suite · Theme");
 }
 
 #[test]
@@ -8134,7 +8444,8 @@ fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     for (i, rect) in rects.iter().enumerate() {
         assert!(rect.left() >= 0.0 && rect.right() <= 360.5, "{} {rect:?}", controls[i]);
         for other in rects.iter().skip(i + 1) {
-            assert!(!rect.shrink(0.5).intersects(other.shrink(0.5)), "{rect:?} {other:?}");
+            // The bell and gear are a joined pair: they share their 1-point edge.
+            assert!(!rect.shrink(1.0).intersects(other.shrink(1.0)), "{rect:?} {other:?}");
         }
     }
     h.get_by_label("Browse…").click();
@@ -8150,6 +8461,41 @@ fn compact_header_menu_keeps_all_pages_and_window_controls_reachable() {
     h.get_by_label("Apps").click();
     h.run_steps(4);
     h.get_by_label("View");
+}
+
+/// Settings > Appearance > App icons: the list of apps scrolls inside the page's column, and in a
+/// short window the column scrolls too. Tab to the last app's button scrolls what has to move, so
+/// the button is whole in view and not under the edge of the list or of the page.
+#[test]
+fn tab_brings_the_last_app_icons_row_into_view() {
+    for height in [820.0, 560.0, 440.0] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1280.0, height));
+        h.run_steps(4);
+        open_settings_category(&mut h, "Appearance");
+        settings_menu_tile(&h, "App icons").expect("the App icons page").click();
+        h.run_steps(4);
+        let buttons: Vec<String> =
+            h.query_all_by_label_contains("Set icon · ").map(|node| node.accesskit_node().label().unwrap_or_default().to_string()).collect();
+        let (first, last) = (buttons.first().expect("a row").clone(), buttons.last().expect("a row").clone());
+        let top_before = h.get_by_label(&last).rect().top();
+        h.get_by_label(&first).focus();
+        h.run_steps(3);
+        for _ in 0..buttons.len() {
+            if focused_label(&h) == last {
+                break;
+            }
+            h.key_press(egui::Key::Tab);
+            h.run_steps(3);
+        }
+        assert_eq!(focused_label(&h), last, "height {height}: Tab reaches the last row");
+        assert!(h.get_by_label(&last).rect().top() < top_before, "height {height}: the last row started out of view");
+        // What can be pointed at is the part inside every scroll area's view: all of the button.
+        let focused = h.ctx.memory(|m| m.focused()).expect("a focused control");
+        let button = h.ctx.read_response(focused).expect("the focused button");
+        assert!(button.interact_rect.height() > button.rect.height() - 0.5, "height {height}: {:?} of {:?}", button.interact_rect, button.rect);
+        assert!(button.rect.top() >= 0.0 && button.rect.bottom() <= height, "height {height}: {:?}", button.rect);
+    }
 }
 
 #[test]
@@ -8375,6 +8721,36 @@ fn arrow_keys_on_a_drag_mark_move_the_card_and_make_the_order_custom() {
     assert_eq!(h.state().as_ref().unwrap().visible_ids_for_test(), before);
 }
 
+/// With "Group apps not installed" on, a card moves only within its own section: the arrow that
+/// would take the first app not installed across its heading moves nothing and leaves the sort as
+/// it was, and the other arrow moves it among the apps not installed.
+#[test]
+fn with_grouping_on_a_card_moves_only_within_its_section() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 3000.0));
+    unlock_card_order(&mut h);
+    h.state_mut().as_mut().unwrap().settings.group_not_installed = true;
+    h.run_steps(6);
+    let ui = h.state().as_ref().unwrap();
+    let before = ui.visible_ids_for_test();
+    let sort = ui.settings.sort;
+    let at = before.iter().position(|id| !ui.is_installed_for_test(id)).expect("the fixture has apps not installed");
+    assert!(at > 0 && before.get(at + 1).is_some_and(|id| !ui.is_installed_for_test(id)), "installed apps, then two not installed: {before:?}");
+    let marks = drag_marks(&h);
+    assert_eq!(marks.len(), before.len(), "every card is on screen with its mark");
+    h.query_all_by_label_contains("Reorder ").find(|n| n.rect() == marks[at]).unwrap().focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowLeft);
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.visible_ids_for_test(), before, "no card crossed the heading");
+    assert_eq!(ui.settings.sort, sort, "a move that cannot happen leaves the sort as it was");
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(4);
+    let after = h.state().as_ref().unwrap().visible_ids_for_test();
+    assert_eq!((after[at], after[at + 1]), (before[at + 1], before[at]), "it moves among the apps not installed");
+}
+
 /// Dragging a card by its mark moves it to the slot under the middle of the lifted card. Escape
 /// during the drag puts back both the order and the sort it started from; a release keeps them.
 #[test]
@@ -8563,23 +8939,27 @@ fn reset_leaves_the_cache_alone_while_a_download_needs_it() {
 }
 
 /// Settings > Appearance offers the header's logo styles as a grid of tiles: a click on a tile
-/// chooses its style.
+/// chooses its style for the theme's draft, which the header shows, and saves nothing yet.
 #[test]
 fn appearance_logo_grid_chooses_the_header_logo_style() {
     use artcraft_launcher_ui_egui::brand::LogoStyle;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(6);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Customize");
     assert_ne!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the test must change the style");
     // A grid, not a column: the second tile is beside the first, and a later one is under it.
     let tile = |label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
     let [first, second, last] = [LogoStyle::ALL[0], LogoStyle::ALL[1], LogoStyle::ALL[LogoStyle::ALL.len() - 1]].map(|style| tile(style.label()));
     assert!(second.left() >= first.right() && second.top() < first.bottom(), "the second tile is beside the first: {first:?} {second:?}");
     assert!(last.top() >= first.bottom(), "the tiles wrap to a second row: {first:?} {last:?}");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").scroll_to_me();
+    h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "A mark").click();
     h.run_steps(3);
-    assert_eq!(h.state().as_ref().unwrap().settings.logo, LogoStyle::Mark, "the clicked tile's style is chosen");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.theme_layout_shown().logo, LogoStyle::Mark, "the clicked tile's style is chosen");
+    assert_ne!(ui.settings.logo, LogoStyle::Mark, "it is part of the draft, not saved by the click");
 }
 
 /// Density (Settings > Appearance) changes the whole launcher, not only the cards: in Compact a
@@ -8604,6 +8984,256 @@ fn compact_density_makes_table_controls_and_rows_shorter() {
     assert!(compact_row < comfortable_row, "Compact rows are shorter: {compact_row} against {comfortable_row}");
 }
 
+/// Appearance opens like a dropdown in the Settings side menu: while it is open its pages (Themes,
+/// Customize, Display, App icons) show under it and it reports itself expanded. It opens on Theme, each page
+/// shows only its own rows, and opening it again after another category starts on Theme again.
+#[test]
+fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 820.0));
+    h.run_steps(4);
+    // The Themes page's note about Match suite shows with the ThemeCraft sync flag.
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { themecraft_sync: true, ..Default::default() });
+    open_settings_category(&mut h, "Appearance");
+    let expanded =
+        |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "Appearance").expect("Appearance").accesskit_node().data().is_expanded();
+    assert_eq!(expanded(&h), Some(true), "open, Appearance reports its pages shown");
+    // A text only the Themes page has, one only Display has, and one only App icons has.
+    let (mode, density, icons) = ("Match suite follows the theme chosen in ThemeCraft.", "Comfortable gives controls more room.", "Custom app icons");
+    let tile = settings_menu_tile(&h, "Themes").expect("the Themes page").rect();
+    assert!(tile.top() > settings_menu_tile(&h, "Appearance").unwrap().rect().bottom() - 0.5, "the pages hang under Appearance");
+    assert!(h.query_by_label(mode).is_some() && h.query_by_label(density).is_none(), "Appearance opens on Theme");
+    for (page, shown, hidden) in [("Display", density, mode), ("App icons", icons, density)] {
+        settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} page")).click();
+        h.run_steps(4);
+        assert!(h.query_by_label(shown).is_some() && h.query_by_label(hidden).is_none(), "{page} shows its own rows only");
+    }
+    settings_menu_tile(&h, "Updates").expect("Updates").click();
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Display").is_none(), "closed, Appearance shows no pages");
+    assert_eq!(expanded(&h), Some(false));
+    settings_menu_tile(&h, "Appearance").expect("Appearance").click();
+    h.run_steps(4);
+    assert!(h.query_by_label(mode).is_some(), "opened again, Appearance starts on Theme");
+    // By keyboard: the pages are the focus stops right after their category, and Enter opens one.
+    settings_menu_tile(&h, "Appearance").expect("Appearance").focus();
+    h.run_steps(2);
+    for page in ["Themes", "Customize", "Display"] {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        assert!(settings_menu_tile(&h, page).is_some_and(|tile| tile.is_focused()), "Tab reaches {page}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by_label(density).is_some() && h.query_by_label(mode).is_none(), "Enter opens Display");
+    // Opening a category below takes the pages away above it. It keeps the focus all the same.
+    settings_menu_tile(&h, "Storage").expect("Storage").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(settings_menu_tile(&h, "Display").is_none(), "Enter opens Storage");
+    assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
+}
+
+/// The Classic theme's cards are square where they sit side by side, and keep their own height
+/// in a window of one column, where a square would be as tall as the window is wide.
+#[test]
+fn classic_cards_are_square_side_by_side_and_fit_a_single_column_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
+    h.set_size(egui::vec2(1440.0, 1000.0));
+    h.run_steps(6);
+    let card = h.get_by_label("PhotoCraft details").rect();
+    assert!((card.width() - card.height()).abs() <= 1.0, "square (1:1) beside its neighbours: {card:?}");
+    h.set_size(egui::vec2(720.0, 700.0));
+    h.run_steps(6);
+    let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
+    assert!(first.height() < first.width() * 0.6, "one column: the card keeps its own height: {first:?}");
+    assert!(first.bottom() < h.ctx.content_rect().bottom(), "the first card must fit with its buttons: {first:?}");
+}
+
+#[test]
+fn the_first_legacy_card_fits_a_single_column_window() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
+    h.set_size(egui::vec2(720.0, 700.0));
+    h.run_steps(6);
+    let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
+    assert!(first.bottom() < h.ctx.content_rect().bottom(), "the first card must fit with its buttons: {first:?}");
+}
+
+/// In a window too short for the Live preview and the save bar together, the bar keeps its
+/// place under the column, in view, and the preview scrolls above it.
+#[test]
+fn the_save_bar_stays_in_view_in_a_short_window() {
+    let mut h = theme_builder();
+    h.set_size(egui::vec2(1280.0, 700.0));
+    h.run_steps(4);
+    flip_switch(&mut h, "Compact cards");
+    h.run_steps(8);
+    for width in [1280.0, 720.0, 560.0] {
+        h.set_size(egui::vec2(width, 700.0));
+        h.run_steps(8);
+        for label in ["Discard", "Save as new"] {
+            let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+            assert!(h.ctx.content_rect().contains_rect(rect), "{label} out of view at {width}: {rect:?}");
+        }
+    }
+}
+
+/// Leaving Appearance with theme changes unsaved asks first, by the Done arrow or by another
+/// category. Cancel stays with the changes; Discard drops them and goes where the click led.
+#[test]
+fn leaving_appearance_with_unsaved_theme_changes_asks_first() {
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let unsaved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_has_unsaved_changes();
+    let asking = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Save your theme changes?").is_some();
+    let in_settings = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Done").is_some();
+    let answer = |h: &mut Harness<'_, Option<LauncherUi>>, label: &str| {
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run_steps(4);
+    };
+
+    flip_switch(&mut h, "Compact cards");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+    assert!(asking(&h) && in_settings(&h), "the Done arrow asks, and Settings stays open behind the question");
+    answer(&mut h, "Cancel · Match suite");
+    assert!(!asking(&h) && unsaved(&h) && in_settings(&h), "Cancel keeps the changes and the page");
+    assert!(h.query_by_label("Compact cards").is_some(), "Cancel stays on Customize");
+
+    settings_menu_tile(&h, "General").expect("General in the menu").click();
+    h.run_steps(4);
+    assert!(asking(&h) && h.query_by_label("Compact cards").is_some(), "another category asks, with Customize still behind");
+    answer(&mut h, "Discard · Match suite");
+    assert!(!asking(&h) && !unsaved(&h), "Discard drops the changes");
+    assert!(in_settings(&h) && h.query_by_label("Compact cards").is_none(), "and opens the category that was clicked");
+
+    open_settings_page(&mut h, "Appearance", "Customize");
+    flip_switch(&mut h, "Compact cards");
+    h.get_by_label("Done").click();
+    h.run_steps(4);
+    assert!(asking(&h));
+    answer(&mut h, "Discard · Match suite");
+    assert!(!unsaved(&h) && !in_settings(&h), "Discard after the Done arrow leaves Settings");
+}
+
+/// The Theme page's editor works on a draft: a colour typed into a hex field restyles the window
+/// at once as unsaved changes, the Theme setting stays as it was, and Discard brings the shown
+/// theme back. The save bar is there only while there is a draft, and on a built-in theme it has
+/// no Save: Save as new and Discard are the two buttons.
+#[test]
+fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Customize");
+    let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
+    let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
+    let (before, source) = (accent(&h), h.state().as_ref().unwrap().settings.theme_source);
+    assert_eq!(save_bar_buttons(&h), [""; 0], "no save bar before an edit");
+    // The side menu's Customize row says when changes wait there.
+    let waiting = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::Button, "Customize").accesskit_node().description();
+    assert_eq!(waiting(&h), None);
+    assert!(h.query_by_label("No changes").is_none() && h.query_by_label("Unsaved changes").is_none());
+    h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Accent").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("#2a9d4b");
+    h.run_steps(4);
+    assert_ne!(accent(&h), before, "the typed accent shows at once");
+    h.get_by_label("Unsaved changes");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "a built-in theme is never saved over");
+    assert!(!off(&h, "Save as new") && !off(&h, "Discard"), "an edit can be saved as a new theme, or dropped");
+    // The bar is in the column beside the page, under the preview, so it does not scroll away.
+    let (discard, preview) = (h.get_by_role_and_label(Role::Button, "Discard").rect(), h.get_by_label("Live preview").rect());
+    let field = h.get_by_role_and_label(Role::TextInput, "Accent").rect();
+    assert_eq!(waiting(&h).as_deref(), Some("Unsaved changes"), "the menu does not say that changes wait on Customize");
+    assert!(discard.left() > field.right() && discard.top() > preview.bottom(), "the save bar is not under the Live preview: {discard:?}");
+    assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
+    // The first edit adds the Name row above the colours; the field keeps the keyboard.
+    let first = accent(&h);
+    h.key_press(egui::Key::Backspace);
+    h.key_press(egui::Key::Backspace);
+    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("ff");
+    h.run_steps(4);
+    assert_ne!(accent(&h), first, "a second colour typed in the same field shows too");
+    // A name of two words: the space typed before the second word stays.
+    h.get_by_role_and_label(Role::TextInput, "Name").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Name").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    for typed in ["Moss ", "green"] {
+        h.get_by_role_and_label(Role::TextInput, "Name").type_text(typed);
+        h.run_steps(2);
+    }
+    assert!(h.query_all_by_label("Moss green").next().is_some(), "the theme did not take the name as typed");
+    // Even in a short window a long draft name must leave the pinned actions reachable.
+    h.get_by_role_and_label(Role::TextInput, "Name").type_text(&" evergreen".repeat(20));
+    h.set_size(egui::vec2(1280.0, 700.0));
+    h.run_steps(8);
+    let save = h.get_by_role_and_label(Role::Button, "Save as new").rect();
+    assert!(save.top() > 0.0 && save.bottom() < 700.0, "a long name pushed Save out of reach: {save:?}");
+    h.get_by_role_and_label(Role::Button, "Discard").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Discard").click();
+    h.run_steps(4);
+    assert_eq!(accent(&h), before, "Discard shows the theme as it was");
+    assert!(h.query_by_label("Unsaved changes").is_none());
+    assert_eq!(save_bar_buttons(&h), [""; 0], "the bar goes with the draft");
+    assert_eq!(waiting(&h), None, "the menu's mark goes with the draft");
+}
+
+/// Every Settings page has the same shell, so the side menu stays where it is from page to page,
+/// on a wide window too. The Theme page once widened the shell for two columns, and the menu
+/// jumped left whenever it opened (a page may scroll, the shell does not widen).
+#[test]
+fn the_settings_menu_stays_put_from_page_to_page() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(2000.0, 1104.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    let menu = |h: &Harness<'_, Option<LauncherUi>>| settings_menu_tile(h, "General").expect("the General tile").rect();
+    let on_theme = menu(&h);
+    for page in ["Customize", "Display", "App icons", "Updates", "Advanced"] {
+        settings_menu_tile(&h, page).unwrap_or_else(|| panic!("the {page} tile")).click();
+        h.run_steps(4);
+        let moved = menu(&h);
+        assert!((moved.left() - on_theme.left()).abs() < 0.5, "the menu moved between Theme and {page}: {on_theme:?} {moved:?}");
+    }
+}
+
+/// The Settings side menu is one joined list while corners are square. Rounded corners part its
+/// buttons, so they never touch, and Spacing widens the gap.
+#[test]
+fn rounded_corners_part_the_settings_side_menu_by_the_spacing() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 1000.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Customize");
+    let gap = |h: &Harness<'_, Option<LauncherUi>>| {
+        let (general, updates) = (h.get_by_role_and_label(Role::Button, "General").rect(), h.get_by_role_and_label(Role::Button, "Updates").rect());
+        updates.top() - general.bottom()
+    };
+    assert!(gap(&h).abs() < 0.5, "square corners keep the joined list: {}", gap(&h));
+    h.get_by_role_and_label(Role::Button, "Rounded").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Rounded").click();
+    h.run_steps(4);
+    h.get_by_label("Unsaved changes");
+    let rounded = gap(&h);
+    assert!(rounded >= 1.0, "rounded buttons touch: {rounded}");
+    h.state_mut().as_mut().unwrap().settings.spacing_pct = 200;
+    h.run_steps(4);
+    assert!(gap(&h) > rounded, "Spacing did not widen the menu's gaps: {rounded} to {}", gap(&h));
+}
+
 /// Choosing Compact in Settings > Appearance changes the page it is on at once: the Density
 /// control itself is shorter, and choosing Comfortable gives it its room back.
 #[test]
@@ -8611,7 +9241,7 @@ fn choosing_compact_in_settings_makes_its_own_control_shorter() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Display");
     let height = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().height();
     let comfortable = height(&h, "Compact");
     h.get_by_label("Compact").click();
@@ -8632,26 +9262,37 @@ fn appearance_controls_never_cover_their_rows_text() {
     h.set_size(egui::vec2(1280.0, 900.0));
     h.run_steps(4);
     open_settings_category(&mut h, "Appearance");
-    // The help under each row's name: the widest part of the row's text.
-    let helps = [
-        "Follow the system or choose a mode.",
-        "Comfortable gives controls more room.",
-        "Scales text only. Controls and icons stay the same size.",
-        "Sets app icon size on cards in Apps and Nightly.",
+    // The help under each row's name, the widest part of the row's text, page by page.
+    let pages: [(&str, &[&str]); 2] = [
+        // The chosen theme's row of actions: its state line beside its Customize button.
+        ("Themes", &["Built-in. Customize it, then Save as new makes a theme of your own."]),
+        (
+            "Display",
+            &[
+                "Follow the system or choose a mode. The same for every theme.",
+                "Comfortable gives controls more room.",
+                "Scales text only. Controls and icons stay the same size.",
+                "Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.",
+            ],
+        ),
     ];
-    // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
-    for width in (660..=1200).step_by(20) {
-        h.set_size(egui::vec2(width as f32, 900.0));
+    for (page, helps) in pages {
+        settings_menu_tile(&h, page).expect("the Appearance page").click();
         h.run_steps(4);
-        let controls: Vec<egui::Rect> = h
-            .query_all_by_role(egui::accesskit::Role::Button)
-            .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
-            .map(|node| node.rect())
-            .collect();
-        for help in helps {
-            let text = h.get_by_label(help).rect();
-            for control in &controls {
-                assert!(!control.shrink(0.5).intersects(text), "at {width} points a control {control:?} covers {help:?} {text:?}");
+        // Both Settings layouts: two columns (from 640 points of page) and three (from 1040).
+        for width in (660..=1200).step_by(20) {
+            h.set_size(egui::vec2(width as f32, 900.0));
+            h.run_steps(4);
+            let controls: Vec<egui::Rect> = h
+                .query_all_by_role(egui::accesskit::Role::Button)
+                .chain(h.query_all_by_role(egui::accesskit::Role::ComboBox))
+                .map(|node| node.rect())
+                .collect();
+            for help in helps {
+                let text = h.get_by_label(help).rect();
+                for control in &controls {
+                    assert!(!control.shrink(0.5).intersects(text), "{page}: at {width} points a control {control:?} covers {help:?} {text:?}");
+                }
             }
         }
     }
@@ -8670,7 +9311,7 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Display");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8678,17 +9319,18 @@ fn a_compact_settings_row_grows_to_hold_help_that_wraps() {
     h.get_by_label("125%").click();
     h.run_steps(4);
     assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
-    let mut wrapped = false;
+    // The help's height at each width: the least is one line, and a wrapped help is taller.
+    let mut heights = Vec::new();
     for width in (760..=1280).step_by(20) {
         h.set_size(egui::vec2(width as f32, 820.0));
         h.run_steps(4);
         let help = h.get_by_label("Scales text only. Controls and icons stay the same size.").rect();
-        let one_line = h.get_by_label("Launcher color palette.").rect().height();
         let next = h.get_by_label("Icon size").rect();
         assert!(help.bottom() <= next.top(), "at {width} wide the help ends at {} and the next row starts at {}", help.bottom(), next.top());
-        wrapped |= help.height() > one_line * 1.5;
+        heights.push(help.height());
     }
-    assert!(wrapped, "no width made the help wrap, so the rows were never under test");
+    let one_line = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(heights.iter().any(|height| *height > one_line * 1.5), "no width made the help wrap, so the rows were never under test");
 }
 
 /// A "Storage locations" row is as tall as its name and folder need. Its buttons are in the
@@ -8700,7 +9342,7 @@ fn a_compact_storage_location_holds_its_folder_at_the_largest_text_size() {
     let (mut h, _) = folder_harness(picked);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(8);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Display");
     h.get_by_label("Compact").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
@@ -8734,7 +9376,7 @@ fn the_frame_that_chooses_compact_is_drawn_compact() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Display");
     let comfortable = h.get_by_label("Compact").rect().height();
     h.get_by_label("Compact").click();
     for _ in 0..4 {
@@ -8755,7 +9397,7 @@ fn escape_in_settings_dropdown_closes_only_the_dropdown() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 820.0));
     h.run_steps(4);
-    open_settings_category(&mut h, "Appearance");
+    open_settings_page(&mut h, "Appearance", "Display");
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Text size").click();
     h.run_steps(4);
     h.get_by_label("125%");
@@ -8807,4 +9449,674 @@ fn nightly_settings_button_opens_advanced_settings_category() {
 
     // Advanced shows the Developer builds (Nightly) section; Appearance does not.
     h.get_by_label("Turn off Nightly builds");
+}
+
+/// Settings > Appearance > Layout: Card height makes the cards of the Apps grid taller, and a
+/// Card gap of 0 has neighbouring cards share one edge, in a row and from row to row.
+#[test]
+fn card_height_and_gap_reshape_the_apps_grid() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1440.0, 1000.0));
+    h.run_steps(4);
+    // The first card, and how far its nearest neighbours are to the right and below.
+    let grid = |h: &Harness<'_, Option<LauncherUi>>| {
+        // Every card with a details page is a button named "<app> details".
+        let cards: Vec<egui::Rect> = h.query_all_by_label_contains(" details").map(|card| card.rect()).collect();
+        let first = *cards.iter().min_by(|a, b| (a.top(), a.left()).partial_cmp(&(b.top(), b.left())).unwrap()).expect("cards");
+        let nearest = |gaps: Vec<f32>| gaps.into_iter().fold(f32::INFINITY, f32::min);
+        let right = nearest(
+            cards.iter().filter(|c| (c.top() - first.top()).abs() < 1.0 && c.left() > first.left()).map(|c| c.left() - first.right()).collect(),
+        );
+        let below = nearest(
+            cards.iter().filter(|c| (c.left() - first.left()).abs() < 1.0 && c.top() > first.top()).map(|c| c.top() - first.bottom()).collect(),
+        );
+        assert!(right.is_finite() && below.is_finite(), "the grid has a second column and a second row");
+        (first, right, below)
+    };
+    let (card, right, below) = grid(&h);
+    assert!(right > 1.0 && below > 1.0, "cards start apart: {right} {below}");
+    let details = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft details");
+    let about = details.paragraphs().next().expect("PhotoCraft has a paragraph about it");
+    assert!(h.query_by_label(about).is_none(), "a card of the usual height shows its tagline only");
+
+    h.state_mut().as_mut().unwrap().settings.card_gap_pct = 0;
+    h.run_steps(4);
+    let (joined, right, below) = grid(&h);
+    assert!(right <= 0.0 && right > -2.0, "neighbours in a row share an edge: {right}");
+    assert!(below <= 0.0 && below > -2.0, "rows share an edge: {below}");
+    assert!(joined.width() >= card.width(), "the room the gaps took goes to the cards");
+
+    h.state_mut().as_mut().unwrap().settings.card_shape_pct = 25;
+    h.run_steps(4);
+    let (tall, _, below) = grid(&h);
+    assert!(tall.height() > joined.height() * 1.3, "the cards are taller: {} from {}", tall.height(), joined.height());
+    assert!(below <= 0.0 && below > -2.0, "taller rows still share an edge: {below}");
+    // The text follows the card: the room is used for the paragraph about the app, inside the
+    // card, and the details page's headline stays on that page.
+    let text = h.get_by_label(about).rect();
+    let photocraft = h.get_by_label("PhotoCraft details").rect();
+    assert!(photocraft.contains_rect(text), "the paragraph is inside its card: {text:?} in {photocraft:?}");
+    assert!(h.query_by_label(details.headline).is_none(), "a card shows two texts, not three");
+    let icon_before = h.get_by_label("PhotoCraft icon").rect().size();
+
+    // Half way, the cards are square, and stay square when the window changes their width.
+    h.state_mut().as_mut().unwrap().settings.card_shape_pct = 50;
+    let mut widths = Vec::new();
+    for window in [1440.0, 1280.0] {
+        h.set_size(egui::vec2(window, 1000.0));
+        h.run_steps(4);
+        let (square, _, _) = grid(&h);
+        assert!((square.width() - square.height()).abs() <= 1.0, "square at {window}: {square:?}");
+        widths.push(square.width());
+    }
+    assert!((widths[0] - widths[1]).abs() > 1.0, "the two windows give cards of different widths");
+
+    // At the end of the slider the cards are taller than wide, and each keeps its parts inside:
+    // the icon, the text and the button.
+    h.state_mut().as_mut().unwrap().settings.card_shape_pct = 100;
+    h.run_steps(4);
+    let (portrait, _, _) = grid(&h);
+    assert!(portrait.height() > portrait.width() * 1.5, "{portrait:?}");
+    let photocraft = h.get_by_label("PhotoCraft details").rect();
+    let icon = h.get_by_label("PhotoCraft icon").rect();
+    // The icon does not grow to fill the room: it keeps the size Icon size gives it.
+    assert!(photocraft.contains_rect(icon), "the icon is inside its card: {icon:?} in {photocraft:?}");
+    assert!((icon.size() - icon_before).length() < 0.5, "the icon kept its size: {:?} from {icon_before:?}", icon.size());
+    let text = h.get_by_label(about).rect();
+    assert!(photocraft.contains_rect(text) && text.top() >= icon.bottom(), "the text is under the icon: {text:?} under {icon:?}");
+}
+
+/// The card controls are on the Customize page, with the theme they belong to, and not on Display.
+/// The live preview's sample card follows them.
+#[test]
+fn the_theme_page_offers_the_card_options() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Customize");
+    for label in ["Card height", "Card gap"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, label);
+    }
+    // The live preview's sample card follows: a taller card pushes the parts under it down, and a
+    // wider gap pushes them further.
+    let parts_top = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_label("Primary").rect().top();
+    let usual = parts_top(&h);
+    h.state_mut().as_mut().unwrap().settings.card_shape_pct = 50;
+    h.run_steps(4);
+    let tall = parts_top(&h);
+    assert!(tall > usual, "the sample card grew with Card height: {usual} to {tall}");
+    h.state_mut().as_mut().unwrap().settings.card_gap_pct = 200;
+    h.run_steps(4);
+    assert!(parts_top(&h) > tall, "the second card moved away with Card gap");
+
+    // The switch changes the theme's draft, which the window draws. Nothing is saved by the click.
+    h.get_by_label("Color on hover").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Color on hover").click();
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert!(ui.theme_layout_shown().card_colour_hover, "the draft has the colour on hover");
+    assert!(!ui.settings.card_colour_hover, "the click saved nothing");
+    assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).colour_hover, "the window draws the draft");
+
+    // Card style is the theme's as well: Classic changes the draft, and saves nothing.
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    h.get_by_label("Classic").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Classic").click();
+    h.run_steps(4);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown().card_look, ui.settings.card_look), (CardLook::Classic, CardLook::Modern));
+    assert_eq!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).look, CardLook::Classic, "the window draws the draft");
+
+    // Spacing is the theme's too: on Customize, through the same draft.
+    h.get_by_role_and_label(egui::accesskit::Role::Slider, "Spacing");
+    open_settings_page(&mut h, "Appearance", "Display");
+    for label in ["Card height", "Card gap", "Color on hover", "Compact cards", "Restore defaults", "Spacing", "Group apps not installed"] {
+        assert!(h.query_by_label(label).is_none(), "Display keeps only what is the same for every theme, not {label}");
+    }
+    for label in ["Mode", "Density", "Text size", "Icon size"] {
+        h.get_by_label(label);
+    }
+    // How Apps is grouped is behaviour, not look: it is on General. The draft made above is
+    // asked about on the way out of Appearance.
+    settings_menu_tile(&h, "General").expect("General").click();
+    h.run_steps(4);
+    h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Discard · "))).click();
+    h.run_steps(4);
+    h.get_by_label("Group apps not installed");
+}
+
+/// Compact cards gives minimal cards on Apps: the icon, the name and the buttons stay, the
+/// description and the publisher's line go. Off brings them back.
+#[test]
+fn compact_cards_show_only_icon_name_and_buttons() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").expect("PhotoCraft").tagline;
+    let texts = |h: &Harness<'_, Option<LauncherUi>>| (h.query_all_by_label(tagline).count(), h.query_all_by_label_contains("By ArtCraft").count());
+    let (taglines, bylines) = texts(&h);
+    assert!(taglines > 0 && bylines > 0, "cards show their description and publisher");
+    let buttons = h.query_all_by_role(egui::accesskit::Role::Button).count();
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    assert_eq!(texts(&h), (0, 0), "minimal cards show neither");
+    h.get_by_label("PhotoCraft icon");
+    h.get_by_label("PhotoCraft details");
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::Button).count(), buttons, "every button is still there");
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = false;
+    h.run_steps(4);
+    assert_eq!(texts(&h), (taglines, bylines));
+}
+
+/// A Compact card has its name centred on the icon beside it (Nightly's own test is in
+/// `nightly.rs`). A card with its description has the name at the top of the icon, above the
+/// icon's centre.
+#[test]
+fn a_compact_cards_name_is_centred_on_its_icon() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    // How far the name's centre is under the icon's, for the name that is beside `icon`.
+    let offset = |h: &Harness<'_, Option<LauncherUi>>, icon: &str| {
+        let icon = h.get_by_label(icon).rect();
+        let name = h
+            .query_all_by_label("PhotoCraft")
+            .map(|name| name.rect())
+            .find(|name| name.left() >= icon.right() && name.left() < icon.right() + 40.0 && name.intersects(icon.expand2(egui::vec2(400.0, 0.0))))
+            .expect("the name beside the icon");
+        (name.center().y - icon.center().y, name.height(), icon.height())
+    };
+    let (full, _, _) = offset(&h, "PhotoCraft icon");
+    assert!(full < -4.0, "with a description the name is above the icon's centre: {full}");
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    let (compact, name_h, icon_h) = offset(&h, "PhotoCraft icon");
+    assert!(compact.abs() <= 1.5, "the name is centred on the icon: {compact}");
+    assert!(name_h < icon_h, "the name is its own height, not the icon's: {name_h} in {icon_h}");
+}
+
+/// A Classic card says what a Modern card says of an app not installed (the size of its
+/// download, before Install), and its menu has the same links: the strip links only to the
+/// repository.
+#[test]
+fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1400.0));
+    h.run_steps(4);
+    let sizes = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains(" MB").count();
+    let modern = sizes(&h);
+    assert!(modern > 0, "a Modern card not installed shows the size of its download");
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
+    let install = h.get_all_by_label("Install").next().unwrap().rect();
+    let size = h.get_all_by_label_contains(" MB").find(|n| (n.rect().center().y - install.center().y).abs() < 4.0).unwrap().rect();
+    assert!(size.right() <= install.left(), "the size is before Install, in its row: {size:?} then {install:?}");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    for link in ["Website", "GitHub repository", "All releases"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, link).is_some(), "{link}");
+    }
+}
+
+/// Card style: a Classic card has the repository link along its top and Pin in its row of
+/// actions, where a Modern card keeps Pin in its menu. It is a taller card, and Pin works there.
+#[test]
+fn a_classic_card_has_the_link_on_top_and_pin_beside_the_main_button() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.run_steps(4);
+    assert!(h.query_by_label("Pin PhotoCraft to top").is_none(), "a Modern card keeps Pin in its menu");
+    assert!(h.query_by_label("GitHub: PhotoCraft").is_none());
+    let modern = h.get_by_label("PhotoCraft details").rect();
+
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    let card = h.get_by_label("PhotoCraft details").rect();
+    assert!(card.height() > modern.height(), "the strip makes the card taller: {} then {}", modern.height(), card.height());
+    let icon = h.get_by_label("PhotoCraft icon").rect();
+    let link = h.get_by_role_and_label(Role::Link, "GitHub: PhotoCraft").rect();
+    assert!(card.contains_rect(link) && link.bottom() <= icon.top(), "the link is in the card, above the icon: {link:?} {icon:?}");
+    assert!(link.center().x > card.center().x, "the link is at the right of the strip");
+    let pin = h.get_by_label("Pin PhotoCraft to top").rect();
+    assert!(card.contains_rect(pin) && pin.top() >= icon.bottom(), "Pin is in the card, under the icon: {pin:?}");
+    // The other parts of a card are still there, each inside the card.
+    for label in ["PhotoCraft icon", "More actions for PhotoCraft"] {
+        let part = h.query_all_by_label(label).map(|part| part.rect()).find(|part| card.contains_rect(*part));
+        let part = part.unwrap_or_else(|| panic!("{label} is in the Classic card"));
+        if label != "PhotoCraft icon" {
+            assert!(
+                (part.center().y - pin.center().y).abs() <= 1.5 && part.left() >= pin.right(),
+                "{label} is in Pin's row, after it: {part:?} {pin:?}"
+            );
+        }
+    }
+    // At its own height the card has room for the whole date line: it is clear of the buttons by
+    // half a line or more, so no part of it is cut.
+    let date = h.query_all_by_label_contains("Last updated").map(|date| date.rect()).find(|date| card.contains_rect(*date));
+    let date = date.expect("the date of the last release is in the Classic card");
+    assert!(pin.top() - date.bottom() >= date.height() / 2.0, "the date is whole, above the buttons: {date:?} {pin:?}");
+    h.get_by_label("Pin PhotoCraft to top").click();
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().settings.is_pinned("photocraft"));
+    assert!(h.query_by_label("Unpin PhotoCraft").is_some(), "the button now offers to unpin");
+}
+
+/// Compact cards on a Classic card, as its switch says while the style is Classic: the strip
+/// stays, with its link above the icon, and the texts a Compact card drops are gone.
+#[test]
+fn a_compact_classic_card_keeps_its_strip_and_drops_the_other_texts() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1000.0));
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.run_steps(4);
+    let tagline = artcraft_launcher_core::CraftApp::by_id("photocraft").expect("PhotoCraft").tagline;
+    let texts = |h: &Harness<'_, Option<LauncherUi>>| {
+        [
+            h.query_all_by_label(tagline).count(),
+            h.query_all_by_label_contains("By ArtCraft").count(),
+            h.query_all_by_label_contains("Last updated").count(),
+        ]
+    };
+    assert!(texts(&h).iter().all(|count| *count > 0), "a Classic card shows its tagline, publisher and date: {:?}", texts(&h));
+    let buttons = h.query_all_by_role(Role::Button).count();
+    let links = h.query_all_by_role(Role::Link).count();
+
+    h.state_mut().as_mut().unwrap().settings.card_minimal = true;
+    h.run_steps(4);
+    assert_eq!(texts(&h), [0, 0, 0], "a Compact card shows none of them");
+    let (link, icon) = (h.get_by_role_and_label(Role::Link, "GitHub: PhotoCraft").rect(), h.get_by_label("PhotoCraft icon").rect());
+    assert!(link.bottom() <= icon.top(), "the strip is still above the icon: {link:?} {icon:?}");
+    assert_eq!(h.query_all_by_role(Role::Link).count(), links, "every card keeps its link");
+    assert_eq!(h.query_all_by_role(Role::Button).count(), buttons, "every button is still there");
+}
+
+/// The Themes page is a gallery in three groups. A theme of the person's own is exported to a
+/// file the shell saves, and a theme file is added as a theme of its own under Installed, chosen
+/// at once. A file that is no theme adds nothing.
+#[test]
+fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    #[derive(Default)]
+    struct Files {
+        saved: Vec<(String, Vec<u8>)>,
+        open: Option<Vec<u8>>,
+    }
+    struct FileHost(Rc<RefCell<Files>>);
+    impl Host for FileHost {
+        fn theme_files_supported(&self) -> bool {
+            true
+        }
+        fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.0.borrow_mut().open.take())
+        }
+        fn save_theme_file(&mut self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+            self.0.borrow_mut().saved.push((name.to_owned(), bytes.to_vec()));
+            Ok(true)
+        }
+    }
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let files = Rc::new(RefCell::new(Files::default()));
+    let mut backend = Some(Fake {
+        events: vec![],
+        sent: Rc::default(),
+        manage: true,
+        pictures: Rc::default(),
+        asked: vec![],
+        downloads: Default::default(),
+        clock: Rc::new(Cell::new(NOW)),
+    });
+    let mut host = FileHost(files.clone());
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1280.0, 1400.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if let Some(backend) = backend.take() {
+                *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), Settings { notify: false, ..Default::default() }));
+            }
+            if let Some(launcher) = state {
+                launcher.logic(ui.ctx(), &mut host);
+                launcher.ui(ui, &mut host);
+            }
+        },
+        None,
+    );
+    h.run_steps(4);
+    open_settings_page(&mut h, "Appearance", "Themes");
+    let top = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_label(label).rect().top();
+    assert!(top(&h, "Built-in") < top(&h, "Your themes") && top(&h, "Your themes") < top(&h, "Installed themes"), "three groups, in order");
+    h.get_by_label("None yet. Add a theme file someone shared with you.");
+    let press = |h: &mut Harness<'_, Option<LauncherUi>>, label: &str| {
+        h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, label).click();
+        h.run_steps(8);
+    };
+
+    // A theme of the person's own, made from a built-in: its tile is under Your themes, and its
+    // row of actions is with it.
+    click_button(&mut h, "Modern · Theme");
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Save as new");
+    let tile = copy_tile(&mut h);
+    let name = tile.strip_suffix(" · Theme").expect("a tile's name").to_owned();
+    let at = top(&h, &tile);
+    assert!(at > top(&h, "Your themes") && at < top(&h, "Installed themes"), "a theme made here is one of Your themes");
+
+    h.get_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.");
+    press(&mut h, &format!("Export · {name}"));
+    let bytes = {
+        let files = files.borrow();
+        assert_eq!(files.saved.len(), 1, "one file was saved");
+        assert_eq!(files.saved[0].0, name);
+        assert!(!files.saved[0].1.is_empty());
+        files.saved[0].1.clone()
+    };
+
+    // Deleted (Delete asks first, in the row), it is in no group.
+    press(&mut h, &format!("Delete · {name}"));
+    press(&mut h, &format!("Delete · {name}"));
+    assert!(h.query_by_label(&tile).is_none(), "the theme was deleted");
+    // The keyboard was on the deleted theme's row: Customize of the row now shown has it.
+    let customize = h.get_all_by_label_contains("Customize · ").find(|node| node.accesskit_node().role() == Role::Button).unwrap();
+    assert!(customize.accesskit_node().is_focused(), "the keyboard is not lost with the row");
+    // What an exported file leaves behind was in view under the row, and is gone with Export.
+    assert!(h.query_by_label("Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.").is_none());
+    assert!(h.state().as_ref().unwrap().settings.installed_themes.is_empty());
+
+    // Its file added back: a theme under Installed, chosen, and listed as installed.
+    files.borrow_mut().open = Some(bytes);
+    press(&mut h, "Add theme from file");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.theme_source, ThemeSource::Mine, "the added theme is chosen");
+    let id = ui.settings.own_theme.clone().expect("the added theme's id");
+    assert_eq!(ui.settings.installed_themes.iter().collect::<Vec<_>>(), [&id]);
+    assert!(top(&h, &tile) > top(&h, "Installed themes"), "a theme added from a file is under Installed");
+    h.get_by_label("Added to the themes of every Craft app.");
+
+    // A file that is no theme is refused: nothing is added, and the line under the groups says why.
+    files.borrow_mut().open = Some(b"not a theme".to_vec());
+    press(&mut h, "Add theme from file");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.installed_themes.len(), 1);
+    assert!(h.query_by_label("Added to the themes of every Craft app.").is_none(), "the refusal replaced the line");
+
+    // The chosen theme's Customize opens the Customize page.
+    press(&mut h, &format!("Customize · {name}"));
+    h.get_by_role_and_label(Role::Slider, "Card height");
+}
+
+/// Opens `page` of Appearance, if it is not the one open.
+fn appearance_page(h: &mut Harness<'_, Option<LauncherUi>>, page: &str) {
+    settings_menu_tile(h, page).unwrap_or_else(|| panic!("the {page} page")).click();
+    h.run_steps(4);
+}
+
+/// Clicks the button `label`, scrolled into view first: a theme's tile on the Themes page, any
+/// other button on Customize.
+fn click_button(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
+    use egui::accesskit::Role;
+    appearance_page(h, if label.ends_with(" · Theme") { "Themes" } else { "Customize" });
+    h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, label).click();
+    h.run_steps(8);
+}
+
+/// Flips the switch `label` of the Customize page, scrolled into view first.
+fn flip_switch(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
+    appearance_page(h, "Customize");
+    h.get_by_label(label).scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label(label).click();
+    h.run_steps(4);
+}
+
+/// Opens the Customize page on a tall window, so the builder's sections are all laid out.
+fn theme_builder() -> Harness<'static, Option<LauncherUi>> {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    // Match suite, the theme these tests start on, is offered with the ThemeCraft sync flag.
+    h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { themecraft_sync: true, ..Default::default() });
+    h.run_steps(2);
+    open_settings_page(&mut h, "Appearance", "Customize");
+    h
+}
+
+/// The one tile of a theme of the person's own (named "... copy" by Save as new), by its name.
+fn copy_tile(h: &mut Harness<'_, Option<LauncherUi>>) -> String {
+    appearance_page(h, "Themes");
+    let mut names: Vec<String> = h
+        .query_all_by_role(egui::accesskit::Role::Button)
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label.ends_with(" copy · Theme"))
+        .collect();
+    names.dedup();
+    assert_eq!(names.len(), 1, "one theme of the person's own: {names:?}");
+    names.remove(0)
+}
+
+/// A launcher whose theme library is in memory, as the web build's is, loses a saved theme on a
+/// reload. The Themes page says so under Your themes, in place of saying every Craft app lists
+/// them. The save bar says so beside a draft, and a save there does not send the person to
+/// ThemeCraft, which never lists the theme.
+#[test]
+fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
+    let not_kept = "Themes saved here are not kept. They last until the launcher is closed or reloaded.";
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1280.0, 1100.0));
+    h.run_steps(4);
+    open_settings_category(&mut h, "Appearance");
+    assert!(h.query_by_label(not_kept).is_some());
+    assert!(h.query_by_label("Themes you save from the editor. Every Craft app lists them.").is_none());
+
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.query_by_label(not_kept).is_some(), "the save bar says it beside the draft");
+    click_button(&mut h, "Save as new");
+    assert!(h.query_by_label(not_kept).is_some(), "and beside the save's outcome");
+    assert!(h.query_by_label("Saved to your themes and shown in the launcher.").is_some());
+    assert!(h.query_by_label_contains("ThemeCraft").is_none(), "no other app has the theme");
+}
+
+/// The save bar's buttons on the Customize page, in the order drawn. None of them is there while
+/// the bar is not.
+fn save_bar_buttons(h: &Harness<'_, Option<LauncherUi>>) -> Vec<&'static str> {
+    let there = |label: &&str| h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some();
+    ["Restore defaults", "Discard", "Save as new", "Save"].into_iter().filter(there).collect()
+}
+
+/// A theme chosen brings its card layout. Restore defaults is in the save bar only while a
+/// built-in theme shows a layout an older launcher saved for it: alone with nothing unsaved,
+/// beside Discard and Save as new with a draft. It puts the whole theme back, the draft too.
+#[test]
+fn restore_defaults_puts_the_theme_back_to_its_own() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    let mut h = theme_builder();
+    let saved = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    let own = saved(&h);
+    assert_eq!(save_bar_buttons(&h), [""; 0], "nothing to restore on a theme as it came");
+    // As a launcher before the builder left it: the cards changed for a built-in theme.
+    let older = |h: &mut Harness<'_, Option<LauncherUi>>| {
+        let settings = &mut h.state_mut().as_mut().unwrap().settings;
+        (settings.card_shape_pct, settings.card_gap_pct, settings.card_colour_hover) = (50, 0, true);
+        h.run_steps(4);
+    };
+    older(&mut h);
+    assert_eq!(saved(&h).card_gap_pct, 0, "what was saved before still shows");
+    assert_eq!(save_bar_buttons(&h), ["Restore defaults"], "with no draft, Restore defaults is alone");
+    assert!(h.query_by_label("Unsaved changes").is_none());
+    click_button(&mut h, "Restore defaults");
+    assert_eq!(saved(&h), own);
+    assert_eq!(save_bar_buttons(&h), [""; 0], "restored, the bar has nothing left to offer");
+
+    // With a draft on top, Restore defaults drops the draft as well.
+    older(&mut h);
+    flip_switch(&mut h, "Compact cards");
+    assert!(h.state().as_ref().unwrap().theme_layout_shown().card_minimal);
+    assert_eq!(save_bar_buttons(&h), ["Restore defaults", "Discard", "Save as new"]);
+    click_button(&mut h, "Restore defaults");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown(), saved(&h)), (own, own));
+    assert!(!ui.theme_has_unsaved_changes());
+
+    // Another theme has other cards. A draft alone is Discard's to drop, not Restore defaults'.
+    click_button(&mut h, "Classic · Theme");
+    let classic = saved(&h);
+    assert_ne!(classic, own, "the theme brought its own card layout");
+    flip_switch(&mut h, "Compact cards");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"]);
+}
+
+/// One draft covers everything a theme owns: a colour, a card option and the logo change together
+/// as unsaved changes that the window shows, none of them is saved by its click, and Discard
+/// drops all three.
+#[test]
+fn one_draft_covers_the_colours_the_cards_and_the_logo() {
+    use artcraft_launcher_ui_egui::brand::LogoStyle;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
+    let (before, settings) = (accent(&h), h.state().as_ref().unwrap().settings.clone());
+    let layout = h.state().as_ref().unwrap().theme_layout_shown();
+
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "A mark");
+    h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Accent").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("#2a9d4b");
+    h.run_steps(4);
+
+    let ui = h.state().as_ref().unwrap();
+    let drafted = ui.theme_layout_shown();
+    assert!(drafted.card_minimal && drafted.logo == LogoStyle::Mark && accent(&h) != before, "the window shows the draft");
+    assert!(artcraft_launcher_ui_egui::card_style::CardStyle::get(&h.ctx).minimal, "the cards are drawn from the draft");
+    assert!(ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings, settings, "no click saved anything");
+
+    click_button(&mut h, "Discard");
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!((ui.theme_layout_shown(), accent(&h)), (layout, before), "Discard drops every part of the draft");
+    assert!(!ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings, settings);
+}
+
+/// A built-in theme is never saved over: with a change on one, the bar has no Save, and Save as
+/// new makes a theme of the person's own that carries the draft. The built-in keeps its own
+/// layout. On the person's own theme a change brings Save, Save as new and Discard, and Save
+/// writes that theme and makes no further one.
+#[test]
+fn a_built_in_theme_is_never_saved_over() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let off = |h: &Harness<'_, Option<LauncherUi>>, label: &str| h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled();
+    let saved = |h: &Harness<'_, Option<LauncherUi>>| ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    for tile in ["Match suite · Theme", "Modern · Theme", "Classic · Theme"] {
+        click_button(&mut h, tile);
+        flip_switch(&mut h, "Compact cards");
+        h.get_by_label("Unsaved changes");
+        assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "{tile}: no Save on a built-in theme");
+        assert!(!off(&h, "Save as new"), "{tile}");
+        click_button(&mut h, "Discard");
+        assert_eq!(save_bar_buttons(&h), [""; 0], "{tile}: no draft, no bar");
+    }
+    click_button(&mut h, "Modern · Theme");
+    let built_in = saved(&h);
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Save as new");
+
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.theme_source, ThemeSource::Mine, "the new theme is shown");
+    let id = ui.settings.own_theme.clone().expect("the new theme's id");
+    assert!(!ui.theme_has_unsaved_changes(), "saved, there is no draft");
+    assert_eq!(saved(&h), ThemeLayout { card_minimal: true, ..built_in }, "the new theme carries the draft's cards");
+    assert_eq!(ui.settings.theme_layouts.keys().collect::<Vec<_>>(), [&id], "only the person's own theme has a saved layout");
+    let copy = copy_tile(&mut h);
+
+    // The built-in is as it came, and the person's own theme keeps what was saved.
+    click_button(&mut h, "Modern · Theme");
+    assert_eq!(saved(&h), built_in);
+    click_button(&mut h, &copy);
+    assert!(saved(&h).card_minimal);
+
+    // On a theme of the person's own Save is on once there is a change, and saves over it.
+    appearance_page(&mut h, "Customize");
+    assert_eq!(save_bar_buttons(&h), [""; 0], "nothing to save yet");
+    flip_switch(&mut h, "Color on hover");
+    assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new", "Save"], "a theme of the person's own can be saved over");
+    assert!(!off(&h, "Save"));
+    click_button(&mut h, "Save");
+    let ui = h.state().as_ref().unwrap();
+    assert!(saved(&h).card_colour_hover && !ui.theme_has_unsaved_changes());
+    assert_eq!(ui.settings.own_theme.as_deref(), Some(id.as_str()), "Save made no other theme");
+    assert_eq!(copy_tile(&mut h), copy);
+}
+
+/// Choosing another theme with unsaved changes asks first, and never locks the tiles: Cancel and
+/// Escape keep the changes and the theme, Discard drops them and shows the theme chosen, and Save
+/// as new keeps them in a theme of the person's own before the theme chosen is shown.
+#[test]
+fn choosing_another_theme_with_unsaved_changes_asks_first() {
+    use artcraft_launcher_ui_egui::theme_layout::ThemeLayout;
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let source = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.theme_source;
+    let unsaved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_has_unsaved_changes();
+    let asking = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Save your theme changes?").is_some();
+    let start = source(&h);
+    assert_eq!(start, ThemeSource::Suite);
+
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Classic · Theme");
+    assert!(asking(&h), "the choice asks about the unsaved changes");
+    assert_eq!(source(&h), start, "nothing changes before an answer");
+    assert!(h.get_by_role_and_label(Role::Button, "Cancel · Match suite").accesskit_node().is_focused(), "focus goes to the safe answer");
+    h.get_by_role_and_label(Role::Button, "Cancel · Match suite").click();
+    h.run_steps(4);
+    assert!(!asking(&h) && unsaved(&h) && source(&h) == start, "Cancel keeps the changes and the theme");
+
+    // Escape answers Cancel, and Settings stays open behind the question.
+    click_button(&mut h, "Classic · Theme");
+    assert!(asking(&h));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!asking(&h) && unsaved(&h) && source(&h) == start, "Escape keeps the changes and the theme");
+    assert!(h.query_by_label("Done").is_some(), "Settings stays open");
+
+    click_button(&mut h, "Classic · Theme");
+    h.get_by_role_and_label(Role::Button, "Discard · Match suite").click();
+    h.run_steps(4);
+    assert!(!asking(&h) && !unsaved(&h), "Discard drops the changes");
+    assert_eq!(source(&h), ThemeSource::Legacy, "and shows the theme chosen");
+    let classic = ThemeLayout::of(&h.state().as_ref().unwrap().settings);
+    assert!(!classic.card_minimal);
+
+    // Save as new: the changes go to a theme of the person's own, then the theme chosen shows.
+    flip_switch(&mut h, "Compact cards");
+    click_button(&mut h, "Modern · Theme");
+    h.get_by_role_and_label(Role::Button, "Save as new · Classic").click();
+    h.run_steps(8);
+    assert!(!asking(&h) && !unsaved(&h));
+    assert_eq!(source(&h), ThemeSource::ArtCraft, "the theme chosen is shown after the save");
+    let ui = h.state().as_ref().unwrap();
+    let id = ui.settings.own_theme.clone().expect("the saved theme's id");
+    assert_eq!(ui.settings.theme_layouts.get(&id), Some(&ThemeLayout { card_minimal: true, ..classic }), "the new theme has the changes");
+    assert!(!ui.settings.theme_layouts.contains_key("legacy"), "the built-in theme has no saved layout");
+    copy_tile(&mut h);
 }
