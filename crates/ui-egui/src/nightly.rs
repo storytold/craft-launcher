@@ -4494,6 +4494,18 @@ mod auto_update_tests {
         assert!(install_offers(&f.sent).is_empty(), "expected no nightly auto-update: {:?}", f.sent.borrow());
     }
 
+    /// Ignore updates is about the Stable copy, whose menu holds it: a Developer Build is a copy of
+    /// its own, with no such control on its page, so it keeps following automatic updates.
+    #[test]
+    fn ignoring_the_stable_copys_updates_leaves_the_nightly_auto_update_alone() {
+        let mut f = setup(true, true);
+        f.launcher.toggle_ignore_updates("photocraft");
+        assert!(f.launcher.settings.updates_ignored("photocraft"));
+        f.events.borrow_mut().extend(offer_events(Some(OLD_TAG), NEW_TAG));
+        f.launcher.logic(&f.ctx, &mut Host);
+        assert_eq!(install_offers(&f.sent), [("photocraft".to_string(), NEW_TAG.to_string())]);
+    }
+
     #[test]
     fn uninstalled_nightly_is_not_auto_installed() {
         let mut f = setup(true, true);

@@ -2010,14 +2010,15 @@ impl LauncherUi {
         if status == AppStatus::UpdateAvailable && self.settings.updates_ignored(entry.app.id) { AppStatus::Installed } else { status }
     }
 
-    /// Toggles per-app update ignoring for `id`. When re-enabling updates, clears remembered
-    /// notification and auto-update attempts and marks update eligibility dirty so the next
-    /// [`Self::logic`] pass offers any pending release even while the backend is idle.
+    /// Toggles update ignoring for `id`'s Stable copy; a Developer Build is a copy of its own and
+    /// keeps following automatic updates. When re-enabling updates, clears the remembered
+    /// notification and marks update eligibility dirty so the next [`Self::logic`] pass offers any
+    /// pending release even while the backend is idle. Auto-update attempts are kept: an ignored
+    /// release was never attempted, and one that was may still be running or have been canceled.
     pub(crate) fn toggle_ignore_updates(&mut self, id: &str) {
         self.settings.toggle_ignore_updates(id);
         if !self.settings.updates_ignored(id) {
             self.settings.notified.remove(id);
-            self.auto_update_attempted.retain(|(app, _)| app != id);
             self.updates_dirty = true;
         }
     }
@@ -3116,5 +3117,16 @@ mod tests {
         ui.logic(&ctx, &mut host);
         assert_eq!(host.0.len(), 1, "un-ignoring notifies on next logic pass");
         assert_eq!(requested_installs(&sent), vec![id.to_string()], "un-ignoring queues auto-update on next logic pass");
+
+        // Ignoring and resuming while that download runs keeps its attempt record, so canceling
+        // it afterwards does not start the same version again.
+        ui.handle(Event::Progress { app: id.into(), phase: JobPhase::Queued });
+        ui.toggle_ignore_updates(id);
+        ui.toggle_ignore_updates(id);
+        ui.logic(&ctx, &mut host);
+        assert!(ui.handle(Event::JobFinished { app: id.into(), result: Err(CANCELLED.into()) }));
+        ui.trigger_auto_updates();
+        assert_eq!(requested_installs(&sent), vec![id.to_string()], "a canceled auto-update is not queued again");
+        assert_eq!(ui.update_count(), 1, "the update is still offered by hand");
     }
 }

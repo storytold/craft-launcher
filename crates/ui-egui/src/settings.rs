@@ -226,7 +226,8 @@ pub struct Settings {
     pub hide_featured_extensions: bool,
     /// Catalog ids of apps hidden from the main lists (`photocraft`, …).
     pub hidden: std::collections::BTreeSet<String>,
-    /// Catalog ids of installed apps whose updates the user chose to ignore.
+    /// Catalog ids of installed apps whose updates the user chose to ignore. Stable copies only:
+    /// Developer Builds don't read it.
     pub ignored_updates: std::collections::BTreeSet<String>,
     /// The one-time notice that closing the window keeps the launcher in the tray has been shown.
     pub tray_hint_shown: bool,
