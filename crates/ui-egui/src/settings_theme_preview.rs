@@ -49,6 +49,19 @@ fn sample_id() -> egui::Id {
     egui::Id::unique("appearance-preview-sample")
 }
 
+/// A button that shows its style and does nothing. It says so to everyone: in its tooltip, which
+/// keyboard focus opens too, and in its description for assistive technology.
+fn sample_button(ui: &mut Ui, label: &str, kind: Kind) {
+    let tip = tl!("A sample of this button style. It does nothing.");
+    let button = widgets::button(ui, label, kind, 0.0);
+    ui.ctx().accesskit_node_builder(button.id, |node| node.set_description(tip));
+    if button.has_focus() {
+        button.show_tooltip_text(tip);
+    } else {
+        button.on_hover_text(tip);
+    }
+}
+
 /// The header as the window draws it: the logo, as chosen, on the header's own colour.
 fn header(ui: &mut Ui, logo: crate::brand::LogoStyle, t: &Tokens) {
     let frame = egui::Frame::new().fill(t.top_bar).stroke(t.hairline()).corner_radius(crate::theme_shape::radius(t.shape.panel)).inner_margin(10);
@@ -240,17 +253,21 @@ impl LauncherUi {
     fn preview_parts(&self, ui: &mut Ui, t: &Tokens) {
         let mut sample = ui.data(|d| d.get_temp::<Sample>(sample_id())).unwrap_or_default();
         let gap = crate::density::block_gap(ui);
-        let tip = tl!("A sample of this button style. It does nothing.");
         ui.horizontal_wrapped(|ui| {
             for (label, kind) in [(tl!("Primary"), Kind::Primary), (tl!("Secondary"), Kind::Secondary), (tl!("Danger"), Kind::Danger)] {
-                widgets::button(ui, label, kind, 0.0).on_hover_text(tip);
+                sample_button(ui, label, kind);
             }
         });
         ui.horizontal_wrapped(|ui| {
-            widgets::button(ui, tl!("Update all"), Kind::ToolbarUpdate, 0.0).on_hover_text(tip);
+            sample_button(ui, tl!("Update all"), Kind::ToolbarUpdate);
+            let labels = [tl!("All"), tl!("Installed")];
             let cells =
-                [(false, tl!("All")), (true, tl!("Installed"))].map(|(value, label)| (value, widgets::Cell { label, tip: label, count: None }));
-            widgets::cells(ui, &mut sample.installed, &cells);
+                [false, true].map(|value| (value, widgets::Cell { label: labels[usize::from(value)], tip: labels[usize::from(value)], count: None }));
+            // One block, so where it does not fit beside the button the whole choice wraps.
+            let size = vec2(widgets::cells_width(ui, &labels), crate::density::control_h(ui));
+            ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                widgets::cells(ui, &mut sample.installed, &cells);
+            });
         });
         ui.add_space(gap);
         ui.horizontal(|ui| {
