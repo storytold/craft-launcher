@@ -21,8 +21,8 @@ use std::ops::RangeInclusive;
 use craft_theme::edit::{self, Edit, Seed, ShapeValue};
 use craft_theme::format::FormatErrors;
 use craft_theme::{
-    AppId, Appearance, ColorToken, Contrast, EdgeSeed, Mode, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize, ThemeDef, ThemeId,
-    Variants,
+    AppId, Appearance, ColorToken, Contrast, EdgeSeed, Mode, ModePins, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize, ThemeDef,
+    ThemeId, Variants,
 };
 use std::borrow::Cow;
 
@@ -147,12 +147,25 @@ fn modes(theme: &ThemeDef) -> impl Iterator<Item = Mode> + use<> {
 /// every layer first, so no app or high contrast pin hides it. A new Base keeps it ([`set_seed`]).
 pub fn set_part(theme: &ThemeDef, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
     let mut out = theme.clone();
-    clear_pins(&mut out, |own| part.tokens().contains(&own));
-    for mode in modes(theme) {
-        out.pins.get_mut(mode).colors.extend(part.tokens().iter().map(|&token| (token, color)));
-    }
+    pin_part(&mut out, part, color);
     out.validate()?;
     Ok(out)
+}
+
+/// Pins `part` as [`set_part`] does. A pick in the very colour a built-in theme pins the part to
+/// leaves the theme's layer as it was, so there the launcher's own layer has the pick too, which
+/// tells it from the built-in's pin ([`picked_color`]).
+fn pin_part(theme: &mut ThemeDef, part: Part, color: Rgba) {
+    clear_pins(theme, |own| part.tokens().contains(&own));
+    let pins = || part.tokens().iter().map(|&token| (token, color));
+    for mode in modes(theme) {
+        theme.pins.get_mut(mode).colors.extend(pins());
+    }
+    if let Some(app) = launcher().filter(|_| is_built_in_pin(theme, part)) {
+        for mode in modes(theme) {
+            theme.apps.entry(app.clone()).or_default().pins.get_mut(mode).colors.extend(pins());
+        }
+    }
 }
 
 /// The launcher's id among a theme's app overrides.
@@ -243,16 +256,15 @@ fn clear_pins(theme: &mut ThemeDef, drop: impl Fn(ColorToken) -> bool) {
     }
 }
 
-/// Whether `part` was picked in the editor: pinned to one colour in every mode the theme has, as
-/// [`set_part`] does. The suite's and the launcher's own pins differ by mode, and those of a
-/// built-in theme of one mode are known by [`is_built_in_pin`].
-fn is_picked(theme: &ThemeDef, part: Part) -> bool {
-    let one_colour = part.tokens().iter().all(|token| {
-        let mut pins = modes(theme).map(|mode| theme.pins.get(mode).colors.get(token));
-        let first = pins.next().flatten();
-        first.is_some() && pins.all(|pin| pin == first)
-    });
-    one_colour && !is_built_in_pin(theme, part)
+/// The colour `part` was picked in, or `None` when nobody picked it. A pick is pinned to one colour in
+/// every mode the theme has, as [`set_part`] does. The suite's and the launcher's own pins differ by
+/// mode, and those of a built-in theme of one mode are known by [`is_built_in_pin`].
+fn picked_color(theme: &ThemeDef, part: Part) -> Option<Rgba> {
+    let pinned =
+        |layer: &ModePins, color| modes(theme).all(|mode| part.tokens().iter().all(|token| layer.get(mode).colors.get(token) == Some(&color)));
+    let color = *theme.pins.get(modes(theme).next()?).colors.get(part.tokens().first()?)?;
+    let marked = || launcher().and_then(|app| theme.apps.get(&app)).is_some_and(|own| pinned(&own.pins, color));
+    (pinned(&theme.pins, color) && (!is_built_in_pin(theme, part) || marked())).then_some(color)
 }
 
 /// Whether `theme` has `part` as a built-in theme of one mode pins it, and its Base was not changed
@@ -272,33 +284,29 @@ fn is_built_in_pin(theme: &ThemeDef, part: Part) -> bool {
     })
 }
 
-/// The tokens of the parts the person picked ([`is_picked`]).
-fn picked_tokens(theme: &ThemeDef) -> Vec<ColorToken> {
-    Part::ALL.into_iter().filter(|&part| is_picked(theme, part)).flat_map(Part::tokens).copied().collect()
-}
-
 /// `theme` with `seed` set to `color` in both modes, the colours that seed derives no longer
-/// pinned, so they follow it. A part the person picked ([`is_picked`]) keeps its pick.
+/// pinned, so they follow it. A part the person picked ([`picked_color`]) keeps its pick.
 pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
-    let picked = picked_tokens(theme);
-    if seed == Seed::Accent {
-        let mut out = theme.with_accent(color);
-        // `with_accent` frees the text on every surface that shows the accent, a picked text too.
-        for mode in modes(theme) {
-            let pins = &theme.pins.get(mode).colors;
-            out.pins.get_mut(mode).colors.extend(picked.iter().filter_map(|&token| Some((token, *pins.get(&token)?))));
+    let mut out = if seed == Seed::Accent {
+        theme.with_accent(color)
+    } else {
+        let mut out = edit::apply(theme, &Edit::SetSeed { seed, color })?;
+        for mode in [Mode::Light, Mode::Dark] {
+            if seed_color(&out, seed, mode) != color {
+                out = edit::apply(&out, &Edit::SetModeSeed { mode, seed, color: None })?;
+            }
         }
-        out.validate()?;
-        return Ok(out);
-    }
-    let mut out = edit::apply(theme, &Edit::SetSeed { seed, color })?;
-    for mode in [Mode::Light, Mode::Dark] {
-        if seed_color(&out, seed, mode) != color {
-            out = edit::apply(&out, &Edit::SetModeSeed { mode, seed, color: None })?;
+        let prefixes = derived_prefixes(seed);
+        clear_pins(&mut out, |token| prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
+        out
+    };
+    // Both ways free colours that a pick has: Base every surface and text, and `with_accent` the
+    // text on each surface that shows the accent.
+    for part in Part::ALL {
+        if let Some(pick) = picked_color(theme, part) {
+            pin_part(&mut out, part, pick);
         }
     }
-    let prefixes = derived_prefixes(seed);
-    clear_pins(&mut out, |token| !picked.contains(&token) && prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
     out.validate()?;
     Ok(out)
 }
@@ -355,10 +363,10 @@ pub(crate) fn text_theme(theme: &ThemeDef) -> Option<ThemeDef> {
     is_exact(theme).then(|| set_exact(theme, false).ok()).flatten()
 }
 
-/// The text colours an exact `theme` keeps as picked ([`is_picked`]). The others are still fitted.
+/// The text colours an exact `theme` keeps as picked ([`picked_color`]). The others are still fitted.
 pub(crate) fn kept_text(theme: &ThemeDef) -> Kept {
     let exact = is_exact(theme);
-    let picked = |part| exact && is_picked(theme, part);
+    let picked = |part| exact && picked_color(theme, part).is_some();
     Kept { text: picked(Part::Text), muted: picked(Part::Muted) }
 }
 

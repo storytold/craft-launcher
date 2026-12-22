@@ -142,8 +142,8 @@ fn parts_take_the_picked_colour() {
     }
 }
 
-/// A pick in the colour a one-mode built-in gives that part is still a pick once Base was changed,
-/// also under that built-in's own Base.
+/// A pick in the colour a one-mode built-in gives that part is still a pick: once Base was changed,
+/// also under that built-in's own Base, and before any change of Base.
 #[test]
 fn a_pick_in_a_built_ins_own_colour_outlasts_its_base() {
     let elsewhere = Rgba([0x1d, 0x3b, 0x2a, 0xff]);
@@ -154,6 +154,13 @@ fn a_pick_in_a_built_ins_own_colour_outlasts_its_base() {
         let picked = set_part(&set(theme, elsewhere), Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
         let edited = set(&set(&picked, seed_color(theme, Seed::Neutral, mode)), elsewhere);
         assert_eq!(Swatch::Part(Part::Cards).color(&edited, mode), Some(card), "{}", theme.name);
+        // Another colour and back again, before Base was ever changed, and with a new Accent between.
+        let away = set_part(theme, Part::Cards, elsewhere).unwrap_or_else(|error| panic!("{error}"));
+        let back = set_part(&away, Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        let accented = set_seed(&back, Seed::Accent, elsewhere).unwrap_or_else(|error| panic!("{error}"));
+        for draft in [back, accented] {
+            assert_eq!(Swatch::Part(Part::Cards).color(&set(&draft, elsewhere), mode), Some(card), "{}: picked again", theme.name);
+        }
     }
 }
 
@@ -205,18 +212,20 @@ fn a_new_base_keeps_the_picked_parts() {
     for theme in builtins().iter().cloned().chain([own(), suite_default_for_the_launcher()]) {
         let plain = set_seed(&theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{error}"));
         for part in Part::ALL {
-            assert!(!is_picked(&theme, part), "{}: {part:?} is the theme's own", theme.name);
+            assert!(picked_color(&theme, part).is_none(), "{}: {part:?} is the theme's own", theme.name);
             let picked = set_part(&theme, part, pick).unwrap_or_else(|error| panic!("{part:?}: {error}"));
             for exact in [false, true] {
                 let edited = Swatch::Seed(Seed::Neutral).set(&picked, base, exact).unwrap_or_else(|error| panic!("{part:?}: {error}"));
                 for mode in [Mode::Light, Mode::Dark] {
                     assert_eq!(Swatch::Part(part).color(&edited, mode), Some(pick), "{}: {part:?} {mode:?}", theme.name);
                 }
-                for other in Part::ALL.into_iter().filter(|&other| other != part) {
-                    assert!(!is_picked(&edited, other), "{other:?} was not picked");
-                }
+                // But for the pick, every layer is as it is with the new Base and no pick.
+                let mut rest = edited.clone();
+                clear_pins(&mut rest, |token| part.tokens().contains(&token));
+                let unpicked = Swatch::Seed(Seed::Neutral).set(&theme, base, exact).unwrap_or_else(|error| panic!("{error}"));
+                assert!(rest == unpicked, "{}: {part:?} left another part behind", theme.name);
             }
-            assert!(!is_picked(&plain, part), "{part:?} follows Base");
+            assert!(picked_color(&plain, part).is_none(), "{part:?} follows Base");
         }
     }
 }
