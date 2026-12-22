@@ -10067,6 +10067,58 @@ fn a_built_in_theme_is_never_saved_over() {
     assert_eq!(copy_tile(&mut h), copy);
 }
 
+/// The solid Update buttons are Classic's, and a theme made from it keeps them: an edit to its
+/// shape or colours works on a copy, which used to draw them outlined. Outlined is a change to the
+/// draft like any other.
+#[test]
+fn a_theme_made_from_classic_keeps_its_solid_update_buttons() {
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    let mut h = theme_builder();
+    let solid = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_layout_shown().update_look.is_solid();
+    assert!(!solid(&h));
+    click_button(&mut h, "Classic · Theme");
+    assert!(solid(&h));
+    open_settings_page(&mut h, "Appearance", "Customize");
+    flip_switch(&mut h, "Rounded");
+    assert!(h.state().as_ref().unwrap().theme_has_unsaved_changes() && solid(&h), "the copy being edited is solid");
+    flip_switch(&mut h, "Outlined");
+    assert!(!solid(&h));
+    flip_switch(&mut h, "Solid");
+    click_button(&mut h, "Save as new");
+    h.run_steps(8);
+    let ui = h.state().as_ref().unwrap();
+    assert_eq!(ui.settings.theme_source, ThemeSource::Mine);
+    assert!(!ui.theme_has_unsaved_changes() && ui.settings.update_look.is_solid(), "and so is the theme saved");
+}
+
+/// The Update colour is one of the theme's colours: it is there while the buttons are outlined, and
+/// a colour picked for them makes them solid. Every hex field shows its whole value.
+#[test]
+fn a_picked_update_colour_makes_the_buttons_solid() {
+    use artcraft_launcher_ui_egui::update_look::UpdateLook;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let look = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_layout_shown().update_look;
+    assert_eq!(look(&h), UpdateLook::Outlined);
+    h.get_by_role_and_label(Role::TextInput, "Update").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Update").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Update").type_text("#ff0000");
+    h.run_steps(4);
+    assert_eq!(look(&h), UpdateLook::Solid(Some([255, 0, 0])));
+    // The widths where a line holds three, two and one colour.
+    for width in [1500.0, 1280.0, 760.0] {
+        h.set_size(egui::vec2(width, 1100.0));
+        h.run_steps(4);
+        let font = egui::TextStyle::Monospace.resolve(&h.ctx.global_style());
+        let value = h.ctx.fonts_mut(|fonts| fonts.layout_no_wrap("#ff0000".to_owned(), font, egui::Color32::WHITE).size().x);
+        let field = h.get_by_role_and_label(Role::TextInput, "Update").rect().width();
+        assert!(field >= value + 16.0, "{width}: a {field} field cuts a {value} value");
+    }
+}
+
 /// Choosing another theme with unsaved changes asks first, and never locks the tiles: Cancel and
 /// Escape keep the changes and the theme, Discard drops them and shows the theme chosen, and Save
 /// as new keeps them in a theme of the person's own before the theme chosen is shown.
