@@ -14,6 +14,12 @@ use crate::widgets::{self, Kind};
 const MIN_FOLDER_WELL: f32 = 80.0;
 
 impl LauncherUi {
+    /// An unacknowledged feed alert is on screen: the next one `alert_popup` will show.
+    pub(crate) fn pending_alert(&self) -> bool {
+        let now = self.backend.now();
+        self.alerts.iter().any(|a| a.current(now) && !self.settings.dismissed_notices.contains(&a.id))
+    }
+
     /// Draws the current modal and writes any edits made in it back to `self.dialog`. With no
     /// dialog it shows the next unacknowledged feed alert. Each dialog kind gets its own modal id
     /// so a smaller prompt cannot inherit a taller one's last size, and closing (button, Escape or

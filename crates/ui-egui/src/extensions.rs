@@ -121,6 +121,12 @@ impl Extensions {
         self.detail.is_some()
     }
 
+    /// Test-only: programmatically open an extension's detail dialog.
+    #[cfg(test)]
+    pub(crate) fn set_detail_open(&mut self, handle: String, slug: String) {
+        self.detail = Some((handle, slug));
+    }
+
     pub fn fixture(&mut self, catalog: CatalogPage, installed: Vec<String>) {
         self.page = Some(Ok(catalog));
         self.installed = Some(installed);

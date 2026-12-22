@@ -1362,8 +1362,14 @@ impl LauncherUi {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         // Cmd+, opens Settings on macOS; elsewhere the same shortcut is Ctrl+,. Leave an open
-        // dialog alone: replacing it would drop its unsaved state (for example a Versions pick).
-        if self.dialog.is_none() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+        // modal alone: replacing it would drop its unsaved state (for example a Versions pick),
+        // and Settings would hide or sit behind one stored outside `self.dialog`.
+        let modal_open = self.dialog.is_some()
+            || self.nightly.uninstall_open()
+            || self.nightly.consent_open
+            || self.extensions.detail_open()
+            || self.pending_alert();
+        if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
             self.dialog = Some(Dialog::Settings);
         }
         // `effective_lang` only picks a CJK language once the system's font has loaded; install
@@ -2724,6 +2730,19 @@ mod tests {
         h.run_steps(2);
         let dialog = &h.state().as_ref().expect("harness state").dialog;
         assert!(matches!(dialog, Some(Dialog::LauncherUpdate(release)) if release.tag == "v-test"), "Cmd+, leaves an open dialog alone",);
+
+        // Cmd+, leaves extension details open.
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            launcher.dialog = None;
+            launcher.extensions.set_detail_open("test-ns".into(), "test-ext".into());
+        }
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        h.run_steps(2);
+        let launcher = h.state().as_ref().expect("harness state");
+        assert!(launcher.extensions.detail_open(), "Cmd+, leaves extension details open");
+        assert!(launcher.dialog.is_none(), "Settings not opened over extension details");
     }
 
     #[test]
