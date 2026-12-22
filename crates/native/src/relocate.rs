@@ -380,9 +380,10 @@ impl Drop for Reserved {
 /// place is held until the copy was found.
 ///
 /// `held` asks the records ([`taken`]) and `own` is the folder this move will make its app's own
-/// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). `source` is the
-/// folder a portable app is moved out of: it is refused to other moves the whole time, also while
-/// the old copy is set aside and so is not at that path. The records
+/// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). `source` is
+/// where the app is moved out of, its folder for a portable app and its program for another: it is
+/// refused to other moves the whole time, also while the old copy is set aside, or removed by
+/// Windows Installer, and so is not at that path. A move that fails puts it back. The records
 /// and the running moves are read, and this move is added, under one lock: of two moves started
 /// together one sees the other here, and one that has just committed is seen in the records,
 /// since it leaves here only after that. So the rule holds whichever move starts first.
@@ -395,7 +396,7 @@ pub fn reserve(folder: &Path, own: Option<PathBuf>, source: Option<PathBuf>, hel
         return Err(Taken::Coming);
     }
     let mut leaving = leaving();
-    if leaving.iter().any(|theirs| within(folder, theirs)) {
+    if leaving.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
         return Err(Taken::Coming);
     }
     let carried = own.is_some();

@@ -2619,12 +2619,13 @@ fn run_move(
     }
     // Another portable app's folder moves whole too, and would take this app with it. Held to
     // the end of the job, so a move started meanwhile sees this one's folder before any record
-    // names it. The folder the app leaves is held with it: the old copy can be out of its place
-    // for a while, and may then stay there whole.
+    // names it. The place the app leaves is held with it: the old copy can be out of it for a
+    // while, and may then stay there whole or be put back.
     let picked = std::path::Path::new(job.folder);
     let old = record.filter(|record| record.kind == PackageKind::PortableZip).and_then(|record| record.path.parent());
     let own = old.map(|_| picked.join(app.id));
-    let place = crate::relocate::reserve(picked, own, old.map(std::path::Path::to_path_buf), || held(app, shared, picked));
+    let leaves = old.unwrap_or(std::path::Path::new(&installed.location));
+    let place = crate::relocate::reserve(picked, own, Some(leaves.to_path_buf()), || held(app, shared, picked));
     shared.hold(app, place.map_err(|taken| taken_text(app, &taken))?);
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
@@ -5773,6 +5774,16 @@ prerelease = true
         let going_in = crate::relocate::reserve(&picked.join("FilmCraft"), None, None, || None).unwrap();
         assert!(place(root.path(), PackageKind::PortableZip).is_err());
         drop(going_in);
+        // An app that is moved out of there is put back if that fails, and until then no record and
+        // no registration names it.
+        let leaving = JobGuard { shared: backend.shared.clone(), app_id: "filmcraft".into(), completion: None };
+        let (elsewhere, stop, options) = (root.path().join("elsewhere"), Stop::default(), BackendOptions::default());
+        let job = MoveJob { folder: elsewhere.to_str().unwrap(), stop: &stop, http: None, platform: None, options: &options, source: None };
+        let copy = copy_of("0.4.0", InstallSource::Msi, picked.join("FilmCraft").join("filmcraft.exe").to_str().unwrap());
+        let film = CraftApp::by_id("filmcraft").unwrap();
+        run_move(film, &backend.shared, &backend.paths, Some(&copy), None, &job).unwrap_err();
+        assert!(place(root.path(), PackageKind::PortableZip).is_err());
+        drop(leaving);
         assert!(place(root.path(), PackageKind::PortableZip).is_ok());
     }
 
