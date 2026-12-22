@@ -10081,14 +10081,17 @@ fn a_theme_made_from_classic_keeps_its_solid_update_buttons() {
     open_settings_page(&mut h, "Appearance", "Customize");
     flip_switch(&mut h, "Rounded");
     assert!(h.state().as_ref().unwrap().theme_has_unsaved_changes() && solid(&h), "the copy being edited is solid");
-    flip_switch(&mut h, "Outlined");
-    assert!(!solid(&h));
-    flip_switch(&mut h, "Solid");
-    click_button(&mut h, "Save as new");
-    h.run_steps(8);
-    let ui = h.state().as_ref().unwrap();
-    assert_eq!(ui.settings.theme_source, ThemeSource::Mine);
-    assert!(!ui.theme_has_unsaved_changes() && ui.settings.update_look.is_solid(), "and so is the theme saved");
+    // Each choice is saved as made: Outlined over Classic's own Solid, then Solid again.
+    for (choice, save) in [("Outlined", "Save as new"), ("Solid", "Save")] {
+        flip_switch(&mut h, choice);
+        assert_eq!(solid(&h), choice == "Solid");
+        click_button(&mut h, save);
+        h.run_steps(8);
+        let ui = h.state().as_ref().unwrap();
+        assert_eq!(ui.settings.theme_source, ThemeSource::Mine);
+        assert!(!ui.theme_has_unsaved_changes(), "{choice} is saved");
+        assert_eq!(ui.settings.update_look.is_solid(), choice == "Solid", "the theme saved is {choice}");
+    }
 }
 
 /// The Update colour is one of the theme's colours: it is there while the buttons are outlined, and
@@ -10144,7 +10147,7 @@ fn a_solid_update_buttons_edge_stands_out_from_what_is_painted_under_it() {
         let under = found[..own].iter().fold(egui::Color32::BLACK, |under, rect| under.blend(rect.fill));
         let ratio = craft_theme::contrast_ratio(found[own].stroke.color.into(), under.into());
         assert!(ratio >= 3.0, "{place}: the edge {:?} is {ratio:.2} on {under:?}", found[own].stroke.color);
-        under
+        (under, found[own].fill)
     };
     let mut h = theme_builder();
     for name in ["Cards", "Update"] {
@@ -10162,19 +10165,22 @@ fn a_solid_update_buttons_edge_stands_out_from_what_is_painted_under_it() {
     h.run_steps(8);
     let grey = egui::Color32::from_gray(0x69);
     let update = "Update to 0.5.0";
-    assert_eq!(check(&h, update, "card"), grey, "the picked card colour is under the button");
+    let (under, rest) = check(&h, update, "card");
+    assert_eq!(under, grey, "the picked card colour is under the button");
     check(&h, "Update all (2)", "toolbar");
     h.get_by_role_and_label(Role::Button, update).hover();
     h.run_steps(20);
-    assert_ne!(check(&h, update, "card under the pointer"), grey, "the colour hover shifts it");
+    let (under, hovered) = check(&h, update, "card under the pointer");
+    assert!(under != grey && hovered != rest, "the card and its button answer the pointer");
     h.state_mut().as_mut().unwrap().settings.view = ViewMode::Table;
     h.run_steps(8);
     h.hover_at(egui::pos2(1.0, 1.0));
     h.run_steps(8);
-    check(&h, update, "row");
+    let (_, rest) = check(&h, update, "row");
     h.get_by_role_and_label(Role::Button, update).hover();
     h.run_steps(8);
-    check(&h, update, "row under the pointer");
+    let (_, hovered) = check(&h, update, "row under the pointer");
+    assert_ne!(hovered, rest, "the button in the row answers the pointer");
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(12);
     check(&h, update, "details page");
