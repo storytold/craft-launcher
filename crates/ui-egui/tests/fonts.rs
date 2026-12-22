@@ -209,6 +209,57 @@ fn the_page_toggle_switches_between_apps_and_fonts() {
     assert!(h.query_by_label("Check for updates").is_some());
 }
 
+/// The toolbar's tab `name`, which a count can follow. A card says "Installed" too, but not as a
+/// button, and its star is "Favorites · Abel".
+fn tab<'h>(h: &'h Harness<'_, Option<LauncherUi>>, name: &'h str) -> egui_kittest::Node<'h> {
+    h.get_by(move |n| {
+        n.role() == Role::Button
+            && n.label().is_some_and(|l| l.strip_prefix(name).is_some_and(|rest| rest.trim_start().chars().all(|c| c.is_ascii_digit())))
+    })
+}
+
+/// How many fonts the page lists on its tab `name`, from "{matched} of {total} fonts".
+fn listed_on(h: &mut Harness<'_, Option<LauncherUi>>, name: &str) -> (usize, usize) {
+    tab(h, name).click();
+    settle(h);
+    let text = h
+        .query_all(By::new().predicate(|n| n.value().is_some_and(|v| v.ends_with(" fonts") && v.contains(" of "))))
+        .find_map(|n| n.accesskit_node().value())
+        .unwrap_or_else(|| panic!("no count on {name}"));
+    let numbers: Vec<usize> = text.split(' ').filter_map(|word| word.parse().ok()).collect();
+    (numbers[0], numbers[1])
+}
+
+#[test]
+fn the_not_installed_tab_lists_every_font_the_installed_tab_does_not() {
+    let (mut h, _) = launcher("not-installed", "en");
+    fonts_page(&mut h);
+    let (installed, total) = listed_on(&mut h, "Installed");
+    assert!(installed > 0 && installed < total, "{installed} of {total}");
+    assert_eq!(listed_on(&mut h, "Not installed"), (total - installed, total));
+}
+
+/// In the smallest window the tabs leave the other controls too little room beside them, most of
+/// all where the tabs' words are long.
+#[test]
+fn the_toolbar_keeps_its_controls_clear_of_the_tabs_in_a_narrow_window() {
+    let (mut h, _) = launcher("narrow-toolbar", "ru");
+    h.set_size(egui::vec2(720.0, 500.0));
+    settle(&mut h);
+    h.state_mut().as_mut().unwrap().set_page(Page::Fonts);
+    settle(&mut h);
+    let count = h.get_by(|n| n.role() == Role::Label && n.value().is_some_and(|v| v.ends_with(" fonts"))).rect();
+    let tabs = ["Все шрифты", "Установлено", "Не установлены", "Избранное"].map(|name| tab(&h, name).rect());
+    let named = |role, label| h.get_by_role_and_label(role, label).rect();
+    let controls = [named(Role::Button, "Вид"), named(Role::Button, "Фильтры"), named(Role::ComboBox, "Все категории"), count];
+    for (i, control) in controls.iter().enumerate() {
+        assert!(control.left() >= 0.0 && control.right() <= 720.0, "control {i} runs out of the window: {control:?}");
+        for other in tabs.iter().chain(&controls[i + 1..]) {
+            assert!(!control.shrink(0.5).intersects(other.shrink(0.5)), "control {i} at {control:?} is over {other:?}");
+        }
+    }
+}
+
 #[test]
 fn preview_settings_are_shared_between_grid_and_list() {
     let (mut h, _) = launcher("preview-size-switch", "en");
