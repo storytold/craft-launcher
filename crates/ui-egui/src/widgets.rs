@@ -46,7 +46,8 @@ pub fn caps(ui: &Ui, text: &str, size: f32, family: egui::FontFamily, spacing: f
 
 /// A `.hud-label`: 11 px Geist Mono, upper case, widely spaced.
 pub fn hud_galley(ui: &Ui, text: &str, color: Color32) -> Arc<Galley> {
-    caps(ui, text, theme::HUD_SIZE, theme::mono(), Tokens::get(ui.ctx()).skin().hud_spacing, color)
+    let (family, spacing) = crate::card_type::label(ui);
+    caps(ui, text, theme::HUD_SIZE, family, spacing, color)
 }
 
 /// Paints `galley` at the left of `rect`, centred vertically.
@@ -78,10 +79,10 @@ pub fn hud_elided(ui: &mut Ui, text: &str, color: Color32, max_width: f32) -> Re
 /// [`hud_elided`] with each piece of the text in its own colour.
 pub fn hud_elided_spans(ui: &mut Ui, spans: &[(&str, Color32)], max_width: f32) -> Response {
     let mut job = egui::text::LayoutJob::default();
-    let spacing = Tokens::get(ui.ctx()).skin().hud_spacing;
+    let (family, spacing) = crate::card_type::label(ui);
     for (text, color) in spans {
         let format = egui::TextFormat {
-            font_id: egui::FontId::new(theme::HUD_SIZE, theme::mono()),
+            font_id: egui::FontId::new(theme::HUD_SIZE, family.clone()),
             color: *color,
             extra_letter_spacing: spacing,
             ..Default::default()
@@ -491,13 +492,13 @@ pub(crate) const BADGE_H: f32 = 20.0;
 
 /// How wide [`badge`] draws `text`, for a row that must leave it room.
 pub fn badge_width(ui: &Ui, text: &str) -> f32 {
-    caps(ui, text, 10.0, theme::mono(), 1.0, Color32::PLACEHOLDER).size().x + BADGE_PAD_X
+    caps(ui, text, 10.0, crate::card_type::label(ui).0, 1.0, Color32::PLACEHOLDER).size().x + BADGE_PAD_X
 }
 
 /// A small square status badge: 10 px mono on the sunken surface, in `color`.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let t = Tokens::get(ui.ctx());
-    let galley = caps(ui, text, 10.0, theme::mono(), 1.0, color);
+    let galley = caps(ui, text, 10.0, crate::card_type::label(ui).0, 1.0, color);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + BADGE_PAD_X, BADGE_H), Sense::hover());
     ui.painter().rect(rect, shape::corner(t.shape.sm, rect), t.sunken, t.hairline(), egui::StrokeKind::Inside);
     paint_centred(ui, rect, galley, color);
@@ -529,9 +530,14 @@ pub enum Kind {
 }
 
 /// A button's label, laid out: [`button`] paints it, [`button_width`] measures it.
-/// [`theme::Skin`] sets its type: sentence-case Figtree, in every theme.
+/// [`theme::Skin`] sets its type: sentence-case Figtree, in every theme. On a Classic card it is
+/// in that card's spaced capitals (`card_type`).
 pub(crate) fn button_label(ui: &Ui, text: &str) -> Arc<Galley> {
     let t = Tokens::get(ui.ctx());
+    if crate::card_type::is_classic(ui) {
+        use crate::card_type::{BUTTON_SIZE, BUTTON_SPACING, button};
+        return caps(ui, text, BUTTON_SIZE, button(), BUTTON_SPACING, t.ink);
+    }
     let skin = t.skin();
     ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::new(skin.button_size, skin.button_family()), t.ink)
 }
@@ -1353,12 +1359,13 @@ pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, siz
     let t = Tokens::get(ui.ctx());
     let (prefix, craft) = app.name.strip_suffix("Craft").map_or((app.name, ""), |p| (p, "Craft"));
     let mut job = egui::text::LayoutJob::default();
-    let format = |color| egui::TextFormat {
-        font_id: egui::FontId::new(size, if size >= 17.0 { theme::bold() } else { theme::semibold() }),
-        color,
-        extra_letter_spacing: 0.0,
-        ..Default::default()
+    let (family, spacing) = match size {
+        _ if crate::card_type::is_classic(ui) => crate::card_type::name(size),
+        _ if size >= 17.0 => (theme::bold(), 0.0),
+        _ => (theme::semibold(), 0.0),
     };
+    let format =
+        |color| egui::TextFormat { font_id: egui::FontId::new(size, family.clone()), color, extra_letter_spacing: spacing, ..Default::default() };
     job.append(prefix, 0.0, format(t.ink_strong));
     job.append(craft, 0.0, format(if in_colour { t.app_ink(app) } else { t.muted }));
     job

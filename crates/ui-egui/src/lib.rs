@@ -26,6 +26,7 @@ mod buttons;
 mod card_order;
 mod card_parts;
 pub mod card_style;
+mod card_type;
 mod catalog_layout;
 mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,7 +46,7 @@ pub mod font_grid;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
 #[cfg(not(target_arch = "wasm32"))]
-pub use fonts::font_store_folder;
+pub use fonts::{Adopted, adopt_families, font_store_folder};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod framework;
 pub mod i18n;
