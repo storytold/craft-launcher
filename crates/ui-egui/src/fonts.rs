@@ -53,7 +53,76 @@ pub(crate) struct StoreSummary {
 /// The shared font store's folder on this computer, for the shell to open it. `None` where there
 /// is no per-user folder.
 pub fn font_store_folder() -> Option<std::path::PathBuf> {
-    font_store_dir(Catalog::global().env())
+    font_store_dir(Catalog::global().env()).map(|dir| on_host(dir, |name| std::env::var_os(name)))
+}
+
+/// `dir` as the host names it. Inside the Flatpak sandbox the shared store is the host's
+/// `$XDG_DATA_HOME/craft-fonts`, mounted over the app's private data folder; on the host that
+/// private path is the launcher's older store, so showing or opening it there would be wrong.
+fn on_host(dir: std::path::PathBuf, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> std::path::PathBuf {
+    if env("FLATPAK_ID").is_none() {
+        return dir;
+    }
+    let absolute = |name: &str| env(name).map(std::path::PathBuf::from).filter(|path| path.is_absolute());
+    let host = absolute("HOST_XDG_DATA_HOME").or_else(|| absolute("HOME").map(|home| home.join(".local/share")));
+    match (absolute("XDG_DATA_HOME"), host) {
+        (Some(sandbox), Some(host)) => dir.strip_prefix(&sandbox).map(|rest| host.join(rest)).unwrap_or(dir),
+        _ => dir,
+    }
+}
+
+/// What [`adopt_families`] did with an older store's families.
+#[derive(Debug, Default, PartialEq)]
+pub struct Adopted {
+    /// The families installed again into the user's store.
+    pub installed: Vec<String>,
+    /// The families the indexes no longer have, so they couldn't be installed.
+    pub unavailable: Vec<String>,
+    /// Something may work another time (downloads off, a download failed): try again later.
+    pub retry: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderManifest {
+    families: Vec<craft_font_store::InstalledFamily>,
+}
+
+/// Installs into the user's font store the files an older store's `manifest.json` lists, for each
+/// family the store doesn't have. Before 0.21.1 the Flatpak launcher kept its own store, which
+/// the shared one now covers; the files are downloaded and checked again, never copied, and the
+/// older store is left as it is.
+pub fn adopt_families(manifest: &str) -> Result<Adopted, String> {
+    let store = SuiteStore::for_user(Arc::clone(Catalog::global())).ok_or("there is no font store on this computer")?;
+    adopt_into(&with_launcher_defaults(store), manifest)
+}
+
+fn adopt_into(installer: &dyn Installer, manifest: &str) -> Result<Adopted, String> {
+    let older: OlderManifest = serde_json::from_str(manifest).map_err(|e| format!("the older font store's manifest: {e}"))?;
+    let mut adopted = Adopted::default();
+    let have: Vec<String> = installer.store_families().into_iter().map(|(family, _)| family.to_lowercase()).collect();
+    let wanted: Vec<_> = older.families.iter().filter(|f| !have.contains(&f.family.to_lowercase())).collect();
+    if wanted.is_empty() {
+        return Ok(adopted);
+    }
+    if !installer.downloads_allowed() {
+        adopted.retry = true;
+        return Ok(adopted);
+    }
+    let index = installer.indexes().map_err(|e| e.0)?;
+    for old in wanted {
+        let Some(family) = index.family_from(&old.source, &old.family) else {
+            adopted.unavailable.push(old.family.clone());
+            continue;
+        };
+        match old.files.iter().try_for_each(|file| installer.install_file(&index, family, &file.path, &mut |_| {})) {
+            Ok(()) => adopted.installed.push(old.family.clone()),
+            Err(e) => {
+                log::warn!("couldn't install {} again from the older font store: {}", old.family, e.0);
+                adopted.retry = true;
+            }
+        }
+    }
+    Ok(adopted)
 }
 
 /// The size of the files in one installed family's folder. Folders inside it are not followed:
@@ -284,7 +353,7 @@ impl FontsTab {
                 let summary = StoreSummary {
                     families: families.len(),
                     bytes: families.iter().flat_map(|(_, folders)| folders).map(|folder| folder_bytes(folder)).sum(),
-                    folder: font_store_dir(self.catalog.env()).map(|dir| dir.to_string_lossy().into_owned()),
+                    folder: font_store_dir(self.catalog.env()).map(|dir| on_host(dir, |name| std::env::var_os(name)).to_string_lossy().into_owned()),
                 };
                 self.summary = Some((summary.clone(), now));
                 summary
@@ -397,6 +466,48 @@ mod tests {
     fn store_in(dir: &std::path::Path) -> Option<SuiteStore> {
         let env = FontEnv { font_store: Some(dir.to_path_buf()), ..FontEnv::default() };
         SuiteStore::for_user(Arc::new(Catalog::new(env))).map(with_launcher_defaults)
+    }
+
+    #[test]
+    fn inside_flatpak_the_store_folder_is_named_as_the_host_sees_it() {
+        let sandbox = std::path::PathBuf::from("/home/u/.var/app/id/data/craft-fonts");
+        let env = |vars: &'static [(&'static str, &'static str)]| move |name: &str| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.into());
+        const FLATPAK: &[(&str, &str)] = &[("FLATPAK_ID", "id"), ("XDG_DATA_HOME", "/home/u/.var/app/id/data"), ("HOME", "/home/u")];
+        assert_eq!(on_host(sandbox.clone(), env(FLATPAK)), std::path::Path::new("/home/u/.local/share/craft-fonts"));
+        const CUSTOM: &[(&str, &str)] = &[("FLATPAK_ID", "id"), ("XDG_DATA_HOME", "/home/u/.var/app/id/data"), ("HOST_XDG_DATA_HOME", "/data/u")];
+        assert_eq!(on_host(sandbox.clone(), env(CUSTOM)), std::path::Path::new("/data/u/craft-fonts"));
+        assert_eq!(on_host(sandbox.clone(), env(&[("XDG_DATA_HOME", "/home/u/.var/app/id/data"), ("HOME", "/home/u")])), sandbox, "outside Flatpak");
+    }
+
+    /// The older Flatpak store's families come back by installing their files again; families the
+    /// store has are left alone, and nothing is downloaded while downloads are off.
+    #[test]
+    fn an_older_stores_missing_families_are_installed_again() {
+        use craft_font_manager::store::{Call, FakeStore};
+        let dir = std::env::temp_dir().join(format!("launcher-fonts-adopt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let Ok(index) = craft_font_manager::index::bundled() else { return };
+        let (Some(wanted), Some(kept)) = (index.family("Abel"), index.families().iter().find(|f| f.family != "Abel")) else { return };
+        assert!(std::fs::create_dir_all(dir.join(&kept.family)).is_ok(), "the store already has this family");
+        let entry = |f: &craft_font_manager::index::Family| {
+            serde_json::json!({"family": f.family, "source": f.source, "dir": f.dir(), "license": "OFL", "license_file": null,
+                "files": [{"name": f.files[0].file_name(), "path": f.files[0].path, "size": 1, "sha256": "", "commit": ""}]})
+        };
+        let gone = serde_json::json!({"family": "No Such Family", "dir": "nosuch", "license": "OFL", "license_file": null, "files": []});
+        let manifest = serde_json::json!({"version": 1, "families": [entry(wanted), entry(kept), gone]}).to_string();
+        let files = wanted.files.iter().map(|f| (f.path.clone(), epaint_default_fonts::UBUNTU_LIGHT.to_vec())).collect();
+        let fake = FakeStore::new(&dir, files);
+
+        let off = adopt_into(&fake, &manifest);
+        assert!(off.as_ref().is_ok_and(|a| a.retry && a.installed.is_empty()), "{off:?}");
+        assert!(fake.calls().is_empty(), "nothing is downloaded while downloads are off");
+
+        assert!(fake.allow_downloads(true).is_ok());
+        let on = adopt_into(&fake, &manifest);
+        assert!(on.as_ref().is_ok_and(|a| !a.retry && a.installed == [wanted.family.clone()] && a.unavailable == ["No Such Family"]), "{on:?}");
+        assert_eq!(fake.calls(), [Call::InstallFile(wanted.family.clone(), wanted.files[0].path.clone())], "only the missing family's own file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

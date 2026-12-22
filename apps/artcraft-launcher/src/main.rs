@@ -153,6 +153,8 @@ fn main() -> ExitCode {
     }
     // A moved or reinstalled launcher would otherwise leave the login entry pointing at the old path.
     login::refresh();
+    #[cfg(target_os = "linux")]
+    adopt_older_flatpak_fonts();
     if let Some(error) =
         artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths))
     {
@@ -364,6 +366,46 @@ impl StartupBackends {
 /// How many times a window start that failed because the Wayland connection was not ready
 /// yet is retried, by relaunching the launcher.
 const WAYLAND_CONNECT_RETRIES: u8 = 3;
+
+/// The Flatpak launcher before 0.21.1 kept its fonts in a store of its own, which the shared
+/// store, mounted at the same path, now hides. Once, in the background, the families listed there
+/// are installed again into the shared store; the older folder is only read, through the host.
+#[cfg(target_os = "linux")]
+fn adopt_older_flatpak_fonts() {
+    use artcraft_launcher_native::process;
+    if !process::in_sandbox() {
+        return;
+    }
+    let (Ok(paths), Some(data)) = (artcraft_launcher_native::paths::Paths::new(), std::env::var_os("XDG_DATA_HOME")) else { return };
+    let done = paths.data.join("older-fonts-adopted");
+    if done.exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let manifest = std::path::Path::new(&data).join("craft-fonts/manifest.json");
+        let Some(manifest) = manifest.to_str() else { return };
+        // Empty when the older store has no manifest; an error when the host couldn't be asked.
+        let read = ["--host", "sh", "-c", "cat -- \"$1\" 2>/dev/null || ! test -e \"$1\"", "sh", manifest];
+        let text = match process::run("flatpak-spawn", &read, std::time::Duration::from_secs(10)) {
+            Ok(text) => text,
+            Err(e) => return log::warn!("couldn't read the older font store: {e}"),
+        };
+        let finished = text.trim().is_empty()
+            || match artcraft_launcher_ui_egui::adopt_families(&text) {
+                Ok(adopted) => {
+                    log::info!("fonts from the older store: installed {:?}, no longer available {:?}", adopted.installed, adopted.unavailable);
+                    !adopted.retry
+                }
+                Err(e) => {
+                    log::warn!("couldn't install the older store's fonts again: {e}");
+                    false
+                }
+            };
+        if finished && let Err(e) = std::fs::write(&done, b"") {
+            log::warn!("couldn't record that the older fonts were installed again: {e}");
+        }
+    });
+}
 
 /// How long a relaunched Wayland retry waits before claiming the instance port, so the
 /// process that relaunched it has exited and freed the port.
