@@ -147,7 +147,10 @@ fn adopt_into(installer: &dyn Installer, manifest: &str, settings: Option<&str>,
     for source in settings.user_sources.iter().filter(|source| !known.contains(&source.url)) {
         match installer.add_user_source(&source.url) {
             Ok(()) => added = true,
-            Err(e) => log::warn!("couldn't add the older font store's source {}: {}", source.url, e.0),
+            Err(e) => {
+                log::warn!("couldn't add the older font store's source {}: {}", source.url, e.0);
+                adopted.retry = true;
+            }
         }
     }
     let have = installer.store_families();
