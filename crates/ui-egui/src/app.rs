@@ -1170,6 +1170,8 @@ impl LauncherUi {
                 self.settings.last_check = Some(at);
                 self.last_source = Some(source);
                 self.rate_limited_until = rate_limited_until;
+                // A page that shows one of these asks for it again.
+                self.version_lists.retain(|_, list| list.is_ok());
                 true
             }
             Event::Mcp { agents } => {
