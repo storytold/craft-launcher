@@ -3994,7 +3994,10 @@ fn start_with_launcher_update(settings: &Settings, offered: &str, failure: Optio
 /// apps still update. The reason shows, and the person can start the update. A newer version is
 /// tried again.
 fn automatic_updates_restart_the_launcher_once_per_version() {
-    let saved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().expect("the harness built the launcher").settings.clone();
+    let saved = |h: &Harness<'_, Option<LauncherUi>>| {
+        let settings = &h.state().as_ref().expect("the harness built the launcher").settings;
+        serde_json::from_str::<Settings>(&serde_json::to_string(settings).unwrap()).unwrap()
+    };
     for reason in [Some("the Windows Installer stopped with error 1603"), None] {
         let settings = Settings { language: "en".into(), auto_update: true, notify: false, ..Settings::default() };
         let (mut h, sent, later) = start_with_launcher_update(&settings, "0.2.0", None);
@@ -4028,6 +4031,23 @@ fn automatic_updates_restart_the_launcher_once_per_version() {
         assert!(sent.borrow().contains(&Command::UpdateLauncher), "a newer version is tried");
         assert!(h.query_by_label_contains("The last update failed").is_none(), "the reason belongs to the older version");
     }
+}
+
+#[test]
+/// The update dialog stays on the version it opened for when a check puts another on offer, as when
+/// a release is withdrawn, so it gives no reason that belongs to the other.
+fn the_update_dialog_gives_the_reason_of_its_own_version_only() {
+    let restarted_for = Some(artcraft_launcher_ui_egui::settings::LauncherRestart { version: "0.2.0".into(), error: None });
+    let settings = Settings { language: "en".into(), auto_update: false, notify: false, restarted_for, ..Settings::default() };
+    let (mut h, _, later) = start_with_launcher_update(&settings, "0.3.0", Some("the Windows Installer stopped with error 1603"));
+    let reasons = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains("The last update failed").count();
+    assert!(h.query_by_label("ArtCraft Launcher 0.3.0 is available.").is_some() && reasons(&h) == 0);
+    later.borrow_mut().push(Event::LauncherUpdate(release("artcraft-launcher", "0.2.0", NOW)));
+    h.run_steps(3);
+    assert!(h.query_by_label("ArtCraft Launcher 0.3.0 is available.").is_some() && reasons(&h) == 0, "the reason is the other version's");
+    h.get_by_label("Later").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("ArtCraft Launcher 0.2.0 is available.").is_some() && reasons(&h) == 1, "the banner offers the version that failed");
 }
 
 #[test]

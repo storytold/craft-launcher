@@ -1264,22 +1264,22 @@ impl LauncherUi {
         }
     }
 
-    /// The restart that should have installed the launcher version now on offer, if there was one.
-    fn failed_restart(&self) -> Option<&crate::settings::LauncherRestart> {
-        let offered = self.launcher_update.as_ref()?.version_label();
-        self.settings.restarted_for.as_ref().filter(|restart| restart.version == offered)
+    /// The restart that should have installed `offered`, a launcher version on offer, if there was one.
+    fn failed_restart(&self, offered: &Release) -> Option<&crate::settings::LauncherRestart> {
+        self.settings.restarted_for.as_ref().filter(|restart| restart.version == offered.version_label())
     }
 
-    /// Why the update on offer failed, when it was tried and the updater recorded it.
-    pub(crate) fn update_failure(&self) -> Option<&str> {
-        self.failed_restart()?.error.as_deref()
+    /// Why the update to `offered` failed, when it was tried and the updater recorded it.
+    pub(crate) fn update_failure(&self, offered: &Release) -> Option<&str> {
+        self.failed_restart(offered)?.error.as_deref()
     }
 
     /// Whether automatic updates install the launcher version on offer. They restart the launcher
     /// once per version: an update that did not go in would restart it over and over (#1508). The
     /// person can still start it.
     fn updates_itself(&self) -> bool {
-        self.settings.auto_update && self.caps.self_update && self.failed_restart().is_none()
+        let failed = self.launcher_update.as_ref().is_some_and(|offered| self.failed_restart(offered).is_some());
+        self.settings.auto_update && self.caps.self_update && !failed
     }
 
     /// Offers the launcher's own update once per new version, unless automatic updates install it.
