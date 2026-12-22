@@ -704,6 +704,9 @@ impl Http {
     /// reports `PAUSED` so the user can resume later.
     fn fetch_resuming(&self, url: &str, part: &Path, size: u64, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
         let mut fruitless = 0u32;
+        // The most the file has held. A server that ignores `Range` sends the same bytes again,
+        // which is no progress.
+        let mut longest = 0;
         loop {
             stop.check()?;
             let have = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
@@ -733,10 +736,10 @@ impl Http {
                 Err(AttemptError::Stopped(e)) => return Err(e),
                 Err(AttemptError::Fatal(e)) => return Err(e),
                 Err(AttemptError::Retry { error, progressed }) => {
-                    // What `stop` interrupts ends with an error as well.
-                    stop.check()?;
                     log::info!("{url}: {error}; retrying");
-                    fruitless = if progressed { 1 } else { fruitless + 1 };
+                    let len = std::fs::metadata(part).map_or(0, |m| m.len());
+                    fruitless = if progressed && len > longest { 1 } else { fruitless + 1 };
+                    longest = longest.max(len);
                 }
             }
         }
@@ -752,7 +755,9 @@ impl Http {
         if have > 0 {
             req = req.header("Range", &format!("bytes={have}-"));
         }
-        let resp = match answer(req, stop) {
+        let answered = answer(req, stop);
+        stop.check().map_err(AttemptError::Stopped)?;
+        let resp = match answered {
             Ok(r) => r,
             Err(e) => return Err(retry(format!("couldn't connect: {e}"), false)),
         };
@@ -798,14 +803,14 @@ impl Http {
         let body = resp.into_body().into_with_config().limit(remaining.saturating_add(1 << 20)).reader();
         let mut reader = BodyReader::new(body, stop).map_err(|e| retry(format!("couldn't start a thread: {e}"), false))?;
         let mut buf = vec![0u8; 256 * 1024];
-        // A server that ignores `Range` sends what was there again, which is no progress.
-        let at_start = have;
+        let at_start = done;
         progress(Transfer::Bytes { done, total });
         loop {
             stop.check().map_err(AttemptError::Stopped)?;
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) => {
+                    stop.check().map_err(AttemptError::Stopped)?;
                     let _ = file.sync_all();
                     return Err(retry(format!("the connection dropped: {e}"), done > at_start));
                 }
@@ -2094,19 +2099,15 @@ pub(crate) mod tests {
         assert_eq!(*ranges.lock().unwrap(), [None, stopped_at]);
     }
 
-    /// A server that ignores `Range` and stops at the same byte each time was asked forever.
+    /// A server that ignores `Range` and never gets to the end was asked forever.
     #[test]
     fn getting_the_same_bytes_again_is_no_progress() {
-        let (body, _) = body();
-        let len = body.len() as u64;
-        let (url, _) = serve(body, vec![Reply::DropAfter(300_000), Reply::DropAfter(300_000)]);
-        let dir = tempfile::tempdir().unwrap();
-        let (http, part) = (Http::new().unwrap(), dir.path().join("file.part"));
-        let progress = [0, 300_000].map(|have| match http.attempt(&url, &part, have, len, &Stop::default(), &mut |_| {}) {
-            Err(AttemptError::Retry { progressed, .. }) => Some(progressed),
-            _ => None,
-        });
-        assert_eq!(progress, [Some(true), Some(false)]);
+        let begun = std::time::Instant::now();
+        let (result, ranges) = run(vec![Reply::DropAfter(300_000), Reply::DropAfter(200_000), Reply::DropAfter(250_000), Reply::Full]);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(ranges.len(), 4);
+        // 1 s, 2 s and 4 s: the wait doubles until the file is longer than ever before.
+        assert!(begun.elapsed() >= Duration::from_secs(7), "{:?}", begun.elapsed());
     }
 
     #[test]
