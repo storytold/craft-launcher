@@ -362,8 +362,9 @@ pub enum Event {
     },
     /// The latest ArtCraft Launcher release, when it's newer than this one.
     LauncherUpdate(Release),
-    /// The new launcher is in place (or will be, once this one exits): quit now so it can start.
-    LauncherRestarting,
+    /// The new launcher, of this version, is in place (or will be, once this one exits): quit now so
+    /// it can start.
+    LauncherRestarting(String),
     /// News and alerts from ArtCraft's release feed (replaces any earlier set).
     Notices {
         announcements: Vec<crate::notices::Notice>,

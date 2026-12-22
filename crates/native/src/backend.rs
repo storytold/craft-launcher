@@ -1596,7 +1596,7 @@ impl NativeBackend {
                 Some(http) => crate::self_update::update(&install, &release, &repo, platform, http, &paths, &stop, &mut phase, &last),
                 None => Err("secure connections aren't available on this system".into()),
             };
-            finish_launcher_update(&shared, job, result);
+            finish_launcher_update(&shared, job, result.map(|()| release.version_label()));
         });
     }
 
@@ -2714,7 +2714,7 @@ fn landed(before: Option<&Installed>, after: Option<&Installed>, latest: &versio
     has_latest(after) && !has_latest(before)
 }
 
-fn finish_launcher_update(shared: &Shared, job: JobGuard, result: Result<(), String>) {
+fn finish_launcher_update(shared: &Shared, job: JobGuard, result: Result<String, String>) {
     // A failed update still owns the launcher reservation here. Clear its claim before
     // retirement can admit a new updater; success deliberately keeps restart held.
     if result.is_err() {
@@ -2724,7 +2724,7 @@ fn finish_launcher_update(shared: &Shared, job: JobGuard, result: Result<(), Str
     #[cfg(test)]
     nightly_lifecycle_review_tests::after_update_retirement();
     match result {
-        Ok(()) => shared.emit(Event::LauncherRestarting),
+        Ok(version) => shared.emit(Event::LauncherRestarting(version)),
         Err(e) => {
             shared.emit(Event::JobFinished { app: LAUNCHER_ID.to_string(), result: Err(e) });
         }

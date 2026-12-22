@@ -208,6 +208,7 @@ impl LauncherUi {
             tl!("A new version is available. Download it to replace this version?")
         };
         ui.label(RichText::new(message).color(t.muted));
+        self.update_failure_line(ui, &t);
         ui.add_space(14.0);
         let mut close = false;
         ui.horizontal(|ui| {

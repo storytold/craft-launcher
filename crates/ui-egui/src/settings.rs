@@ -204,6 +204,9 @@ pub struct Settings {
     /// Version track per app. Missing entries follow stable releases.
     pub versions: BTreeMap<String, artcraft_launcher_core::protocol::VersionTrack>,
     pub launcher_version: artcraft_launcher_core::protocol::VersionTrack,
+    /// The launcher's own update it last restarted for. While that version is still on offer, the
+    /// update did not go in.
+    pub restarted_for: Option<LauncherRestart>,
     /// Downloads that may run at once (1 to 4; 0 for no limit).
     pub simultaneous_downloads: u8,
     /// Linux: the package format to prefer for new installs (empty: the system's own).
@@ -246,6 +249,15 @@ pub struct Settings {
     pub launch_flags: BTreeMap<String, String>,
     /// The Fonts page's sample text and size.
     pub fonts: FontSettings,
+}
+
+/// A restart to update the launcher (see [`Settings::restarted_for`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LauncherRestart {
+    /// The version it restarted for.
+    pub version: String,
+    /// Why the update failed, when the updater recorded it.
+    pub error: Option<String>,
 }
 
 /// What the Fonts page keeps between runs.
@@ -461,6 +473,7 @@ impl Default for Settings {
             nightly_enabled: false,
             versions: BTreeMap::new(),
             launcher_version: Default::default(),
+            restarted_for: None,
             simultaneous_downloads: 1,
             preferred_kinds: default_preferred_kinds(),
             preferred_kinds_explicit: Some(false),

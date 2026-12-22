@@ -89,6 +89,7 @@
 	Dismiss	Закрити
 	Update and restart	Оновити й перезапустити
 	A new version is available. Would you like to relaunch with the updated version?	Доступна нова версія. Перезапустити з оновленою версією?
+	The last update failed: {error}	The last update failed: {error}
 	A new version is available. Download it to replace this version?	Доступна нова версія. Завантажити її, щоб замінити цю версію?
 	Later	Пізніше
 	What's new	Що нового

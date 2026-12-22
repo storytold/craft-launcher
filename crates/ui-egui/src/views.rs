@@ -382,7 +382,18 @@ impl LauncherUi {
                     );
                     self.banner_actions(ui, t, r);
                 });
+                if self.launcher_job.is_none() {
+                    self.update_failure_line(ui, t);
+                }
             });
+    }
+
+    /// Why the launcher update on offer failed, where it is offered again.
+    pub(crate) fn update_failure_line(&self, ui: &mut Ui, t: &Tokens) {
+        if let Some(error) = self.update_failure() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(fmt(tl!("The last update failed: {error}"), &[("error", error)])).color(t.muted));
+        }
     }
 
     /// The banner's right side: the download's progress and cancel while it runs, otherwise the

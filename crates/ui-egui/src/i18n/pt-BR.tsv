@@ -78,6 +78,7 @@
 	Dismiss	Dispensar
 	Update and restart	Atualizar e reiniciar
 	A new version is available. Would you like to relaunch with the updated version?	Uma nova versão está disponível. Reiniciar com a nova versão?
+	The last update failed: {error}	The last update failed: {error}
 	A new version is available. Download it to replace this version?	Uma nova versão está disponível. Baixar para substituir esta versão?
 	Later	Mais tarde
 	What's new	Novidades

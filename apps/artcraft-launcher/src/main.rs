@@ -153,9 +153,9 @@ fn main() -> ExitCode {
     }
     // A moved or reinstalled launcher would otherwise leave the login entry pointing at the old path.
     login::refresh();
-    if let Some(error) =
-        artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths))
-    {
+    let update_failure =
+        artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths));
+    if let Some(error) = &update_failure {
         log::warn!("the last self-update didn't install: {error}");
     }
     let (tray_loop, woken) = sync_channel(1);
@@ -171,6 +171,7 @@ fn main() -> ExitCode {
 
     let backend_waker = waker.clone();
     let mut launcher = Launcher::new(Box::new(NativeBackend::new(move || backend_waker.wake())), starts, settings_path.clone());
+    launcher.update_failure = update_failure;
     #[cfg(target_os = "linux")]
     {
         let theme_waker = waker.clone();
@@ -1000,6 +1001,8 @@ struct Launcher {
     closed_to_tray: bool,
     /// eframe's settings file, which the launcher writes itself while there is no window.
     settings_path: Option<PathBuf>,
+    /// Why the last self-update failed, until [`Self::start`] hands it to the settings.
+    update_failure: Option<String>,
     waker: Option<Arc<Waker>>,
 }
 
@@ -1029,6 +1032,7 @@ impl Launcher {
             started: false,
             closed_to_tray: false,
             settings_path,
+            update_failure: None,
             waker: None,
         }
     }
@@ -1044,9 +1048,10 @@ impl Launcher {
         let suite_wake = waker.clone();
         let before = self.ui.settings.clone();
         self.ui.open_suite(move || suite_wake.wake());
-        // Opening the suite folder settles a Use in all apps choice the last run left unanswered.
-        // That is saved now: a start in the tray takes the settings as they are for what is
-        // saved, and would quit without ever writing it.
+        self.ui.set_update_failure(self.update_failure.take());
+        // Opening the suite folder settles a Use in all apps choice the last run left unanswered,
+        // and the updater hands out a failure only once. Both are saved now: a start in the tray
+        // takes the settings as they are for what is saved, and would quit without ever writing it.
         if self.ui.settings != before {
             self.save_settings();
         }

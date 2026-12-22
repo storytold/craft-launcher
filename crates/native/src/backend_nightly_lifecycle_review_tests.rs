@@ -242,12 +242,12 @@ fn review_launcher_failure_resets_before_retirement_and_success_keeps_restart_cl
                 }
             }));
         });
-        finish_launcher_update(&shared, job, if success { Ok(()) } else { Err("injected failure after claim; no download".into()) });
+        finish_launcher_update(&shared, job, if success { Ok("0.2.0".into()) } else { Err("injected failure after claim; no download".into()) });
         assert_eq!(shared.lifecycle.restarting.load(Ordering::SeqCst), success);
         let events = shared.events.lock().unwrap();
         assert_eq!(events.len(), 1);
         assert!(if success {
-            matches!(events[0], Event::LauncherRestarting)
+            matches!(&events[0], Event::LauncherRestarting(version) if version == "0.2.0")
         } else {
             matches!(&events[0], Event::JobFinished { app, result: Err(_) } if app == LAUNCHER_ID)
         });

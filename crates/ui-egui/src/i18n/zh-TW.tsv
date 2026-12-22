@@ -66,6 +66,7 @@
 	Dismiss	關閉
 	Update and restart	更新並重新啟動
 	A new version is available. Would you like to relaunch with the updated version?	有新版本可以使用。要使用更新後的版本重新啟動嗎？
+	The last update failed: {error}	The last update failed: {error}
 	A new version is available. Download it to replace this version?	有新版本可以使用。要下載並取代目前版本嗎？
 	Later	稍後
 	What's new	新功能

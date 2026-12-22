@@ -90,6 +90,7 @@
 	Dismiss	Ausblenden
 	Update and restart	Aktualisieren und neu starten
 	A new version is available. Would you like to relaunch with the updated version?	Eine neue Version ist verfügbar. Mit der neuen Version neu starten?
+	The last update failed: {error}	The last update failed: {error}
 	A new version is available. Download it to replace this version?	Eine neue Version ist verfügbar. Herunterladen, um diese Version zu ersetzen?
 	Later	Später
 	What's new	Neuigkeiten

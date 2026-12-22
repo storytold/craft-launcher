@@ -3668,7 +3668,7 @@ fn the_launcher_updates_itself_and_quits_to_restart() {
     assert!(h.query_by_label("Update and restart").is_none());
     assert!(!quit.get());
     // In place: the launcher quits so the helper can start the new one.
-    shared_events.borrow_mut().push(Event::LauncherRestarting);
+    shared_events.borrow_mut().push(Event::LauncherRestarting("0.2.0".into()));
     h.run_steps(3);
     assert!(quit.get());
 }
@@ -3943,6 +3943,91 @@ fn automatic_updates_queue_installs_for_outdated_apps_and_launcher() {
     assert_update_commands(&sent, &["photocraft", "effectcraft"]);
     let commands = sent.borrow().clone();
     assert!(commands.contains(&Command::UpdateLauncher), "launcher update should be queued: {commands:?}");
+}
+
+/// A started launcher, the commands it sent, and the events its next poll brings.
+type Start = (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>, Rc<RefCell<Vec<Event>>>);
+
+/// One start of the launcher with automatic updates on and `offered` of itself on offer: the
+/// settings as the last start saved them, and the failure the updater recorded since.
+fn start_with_launcher_update(settings: &Settings, offered: &str, failure: Option<&str>) -> Start {
+    let mut ev = events();
+    ev.push(Event::LauncherUpdate(release("artcraft-launcher", offered, NOW)));
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let later = Rc::new(RefCell::new(Vec::new()));
+    let (settings, failure) = (settings.clone(), failure.map(str::to_string));
+    let mut backend = Some(Later {
+        inner: Fake {
+            events: ev,
+            sent: sent.clone(),
+            manage: true,
+            pictures: Rc::default(),
+            asked: Vec::new(),
+            downloads: Default::default(),
+            clock: Rc::new(Cell::new(NOW)),
+        },
+        later: later.clone(),
+    });
+    let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+        move |ui, state: &mut Option<LauncherUi>| {
+            if state.is_none()
+                && let Some(b) = backend.take()
+            {
+                let mut launcher = LauncherUi::new(ui.ctx(), Box::new(b), settings.clone());
+                launcher.set_update_failure(failure.clone());
+                *state = Some(launcher);
+            }
+            if let Some(l) = state.as_mut() {
+                l.logic(&ui.ctx().clone(), &mut NoHost);
+                l.ui(ui, &mut NoHost);
+            }
+        },
+        None,
+    );
+    h.run_steps(6);
+    (h, sent, later)
+}
+
+#[test]
+/// #1508: automatic updates restart the launcher once per version. When the version is still on
+/// offer afterwards, no later start tries it again, with or without a recorded reason, while the
+/// apps still update. The reason shows, and the person can start the update. A newer version is
+/// tried again.
+fn automatic_updates_restart_the_launcher_once_per_version() {
+    let saved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().expect("the harness built the launcher").settings.clone();
+    for reason in [Some("the Windows Installer stopped with error 1603"), None] {
+        let settings = Settings { language: "en".into(), auto_update: true, notify: false, ..Settings::default() };
+        let (mut h, sent, later) = start_with_launcher_update(&settings, "0.2.0", None);
+        assert!(sent.borrow().contains(&Command::UpdateLauncher), "the first start updates by itself");
+        // A newer version turns up while this one downloads: it is not the one the restart is for.
+        later.borrow_mut().push(Event::LauncherUpdate(release("artcraft-launcher", "0.3.0", NOW)));
+        later.borrow_mut().push(Event::LauncherRestarting("0.2.0".into()));
+        h.run_steps(3);
+        let mut settings = saved(&h);
+
+        // The updater hands its record out once: the second start after the restart gets none.
+        for failure in [reason, None] {
+            let (mut h, sent, _) = start_with_launcher_update(&settings, "0.2.0", failure);
+            assert_update_commands(&sent, &["photocraft", "effectcraft"]);
+            assert!(!sent.borrow().contains(&Command::UpdateLauncher), "reason: {reason:?}, recorded now: {}", failure.is_some());
+            let shown = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label_contains(reason.unwrap_or("The last update failed")).is_some();
+            assert_eq!(shown(&h), reason.is_some());
+            // The banner under the dialog says why too.
+            if let Some(button) = h.query_by_label("Later") {
+                button.click();
+                h.run_steps(3);
+                assert_eq!(shown(&h), reason.is_some());
+            }
+            h.get_by_label("Update and restart").click();
+            h.run_steps(2);
+            assert!(sent.borrow().contains(&Command::UpdateLauncher), "the person can still start it");
+            settings = saved(&h);
+        }
+
+        let (h, sent, _) = start_with_launcher_update(&settings, "0.3.0", None);
+        assert!(sent.borrow().contains(&Command::UpdateLauncher), "a newer version is tried");
+        assert!(h.query_by_label_contains("The last update failed").is_none(), "the reason belongs to the older version");
+    }
 }
 
 #[test]
