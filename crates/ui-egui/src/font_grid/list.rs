@@ -90,6 +90,11 @@ pub(super) fn cell<R>(ui: &mut Ui, rect: Rect, layout: Layout, salt: impl std::h
     add(&mut child)
 }
 
+/// Why no font can be installed while the store's downloads are off. It names the switch by its own label.
+pub(super) fn downloads_off() -> String {
+    crate::i18n::fmt(tl!("Font downloads are off. Turn on “{setting}” in Settings > Fonts."), &[("setting", tl!("Allow font downloads"))])
+}
+
 impl FontGrid {
     /// The favourite star at `rect`, lit while the family is a favourite.
     pub(super) fn favourite(ui: &mut Ui, rect: Rect, item: &LibraryFamily, settings: &mut FontSettings, t: &Tokens) {
@@ -116,8 +121,13 @@ impl FontGrid {
             ui.spinner();
         } else {
             let enabled = self.job.is_none() && self.index.is_some() && self.downloads_allowed;
-            let install =
+            let mut install =
                 ui.add_enabled_ui(enabled, |ui| widgets::sized_button(ui, tl!("Install"), tl!("Install"), widgets::Kind::Primary, size)).inner;
+            if !self.downloads_allowed {
+                let why = downloads_off();
+                ui.ctx().accesskit_node_builder(install.id, |node| node.set_description(why.as_str()));
+                install = install.on_disabled_hover_text(why);
+            }
             if install.clicked() {
                 self.start(item, store, ui.ctx());
             }

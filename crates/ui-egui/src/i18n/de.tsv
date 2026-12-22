@@ -488,6 +488,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 # The page toggle (Apps, Fonts), the Fonts page and its download switch in Settings.
 	Fonts	Schriften
 	Allow font downloads	Schriftdownloads erlauben
+	Font downloads are off. Turn on “{setting}” in Settings > Fonts.	Font downloads are off. Turn on “{setting}” in Settings > Fonts.
 	Couldn't change the font download setting: {e}	Die Einstellung für Schriftdownloads konnte nicht geändert werden: {e}
 	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	Schriften werden nur beim Installieren aus ihren Quellen geladen. Schriftvorschauen haben unten eine eigene Einstellung. Alle Craft-Apps teilen diese Einstellung.
 	Sources	Quellen

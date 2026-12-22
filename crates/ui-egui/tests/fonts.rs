@@ -373,6 +373,30 @@ fn a_click_the_store_refuses_turns_install_off_at_once() {
     assert!(install(&h), "the refused click did not turn Install off");
 }
 
+/// A disabled button takes no keyboard focus, so its description alone would leave a person who
+/// uses the keyboard without the reason.
+#[test]
+fn fonts_that_cannot_be_downloaded_say_which_setting_is_off() {
+    let (mut h, store) = launcher("downloads-off-reason", "en");
+    craft_font_manager::store::Installer::allow_downloads(&*store, false).unwrap();
+    fonts_page(&mut h);
+    let why = "Font downloads are off. Turn on “Allow font downloads” in Settings > Fonts.";
+    let on_page = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_role_and_label(Role::Label, why).is_some();
+    let on_buttons = |h: &Harness<'_, Option<LauncherUi>>| {
+        let mut buttons = h.query_all_by_label("Install").map(|n| n.accesskit_node().description()).peekable();
+        buttons.peek().is_some() && buttons.all(|said| said.as_deref() == Some(why))
+    };
+    for view in ["grid", "list"] {
+        assert!(on_page(&h), "the {view} does not say why");
+        assert!(on_buttons(&h), "Install in the {view} does not say why");
+        click(&mut h, "View");
+    }
+    open_font_settings(&mut h);
+    click(&mut h, "Allow font downloads");
+    click(&mut h, "Done");
+    assert!(!on_page(&h) && !on_buttons(&h), "the reason stays after downloads are allowed");
+}
+
 fn open_card(h: &mut Harness<'_, Option<LauncherUi>>, family: &str) {
     let label = format!("{family}, ");
     h.get_by(|n| n.role() == Role::ListItem && n.label().is_some_and(|l| l.starts_with(&label))).click();
