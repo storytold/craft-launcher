@@ -575,16 +575,12 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
-/// What a button that installs an update lies on, by `kind`: the page for the toolbar's, a row at
-/// rest and under the pointer for the table's, and a card or the details page for the others. The
-/// surface of a card is there as its colour hover can make it (the preview's card has the table's).
-pub(crate) fn update_surfaces(t: &Tokens, kind: Kind) -> [Color32; 3] {
-    let [dark, light] = crate::card_style::washed_surfaces(t.surface);
-    match kind {
-        Kind::ToolbarUpdate => [t.bg; 3],
-        Kind::TableUpdate => [dark, light, t.table_row_hover],
-        _ => [dark, light, t.bg],
-    }
+/// What a button that installs an update lies on, by `kind`: the page for the toolbar's, and the
+/// card surface for all others. A card, a row of the catalogue (it has no fill of its own under the
+/// pointer), the details page and the theme preview are all filled with it, and only a card's
+/// colour hover changes it: by no more than these two, whatever the app's colour.
+pub(crate) fn update_surfaces(t: &Tokens, kind: Kind) -> [Color32; 2] {
+    if kind == Kind::ToolbarUpdate { [t.bg; 2] } else { crate::card_style::washed_surfaces(t.surface) }
 }
 
 /// The look of a button of `kind`: fill, edge, text. `update`: the theme's look for the buttons
