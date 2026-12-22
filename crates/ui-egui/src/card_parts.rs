@@ -82,10 +82,20 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
 /// "Current Version · 0.4.0" on an installed card, "Available Version · 0.6.0" on one not yet
 /// installed: the same line at the same place, so a card reads the same either way (Jeremy,
 /// 05/12). One piece of text, so the dot has the same space on each side: as two labels the dot
-/// sat against the label, with the gap between widgets on its other side.
+/// sat against the label, with the gap between widgets on its other side. Where the maker's name
+/// leaves too little room for both, the version alone is drawn; the tooltip and the text for
+/// screen readers keep the label.
 pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) -> egui::Response {
     let prefix = format!("{label} · ");
-    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted))
+    let text = format!("{prefix}{version}");
+    let note = two_tone(&text, prefix.len()..text.len(), ink, muted);
+    if ui.painter().layout_job(note.clone()).size().x <= ui.available_width() {
+        return ui.label(note);
+    }
+    let short = egui::Label::new(two_tone(version, 0..version.len(), ink, muted)).truncate().show_tooltip_when_elided(false);
+    let response = ui.add(short);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+    response.on_hover_text(text)
 }
 
 /// `text` in the small muted type of a card's meta line, with `highlight` (a byte range of it) in

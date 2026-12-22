@@ -9,7 +9,7 @@ use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event, Jo
 use artcraft_launcher_core::release::{Asset, Release};
 use artcraft_launcher_core::status::InstallSource;
 use artcraft_launcher_core::{Arch, Installed, Os, Platform, SUITE, version};
-use artcraft_launcher_ui_egui::settings::ViewMode;
+use artcraft_launcher_ui_egui::settings::{IconSize, ViewMode};
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -147,6 +147,28 @@ fn hungarian_ui_translates_labels_dates_and_messages() {
     table.run_steps(8);
     assert!(table.query_all_by_label_contains("2026. aug.").count() >= 1);
     check_settings_layout();
+    check_the_version_beside_a_maker_name();
+}
+
+/// #2013: on a narrow card the version keeps clear of the maker's name, however long both are.
+fn check_the_version_beside_a_maker_name() {
+    for icon_size in [IconSize::Small, IconSize::Medium, IconSize::Large] {
+        let mut h = harness(ViewMode::Grid);
+        h.run_steps(2);
+        h.state_mut().as_mut().unwrap().settings.icon_size = icon_size;
+        for width in (720..=1240).step_by(40) {
+            // Tall enough for every card.
+            h.set_size(egui::vec2(width as f32, 6000.0));
+            h.run_steps(4);
+            let of = |text: &str| h.query_all_by_label_contains(text).map(|n| n.rect().shrink(0.5)).collect::<Vec<_>>();
+            let (makers, versions) = (of("Készítette: "), of(" · 0."));
+            assert!(makers.len() > 20 && versions.len() > 20, "{} names, {} versions", makers.len(), versions.len());
+            for maker in makers {
+                let over = versions.iter().find(|version| version.intersects(maker));
+                assert!(over.is_none(), "{icon_size:?} icons, window {width} wide: {over:?} is over {maker:?}");
+            }
+        }
+    }
 }
 
 /// Checks the categorized Settings page after resizing it while open, including Linux's extra controls.
