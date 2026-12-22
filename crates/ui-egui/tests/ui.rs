@@ -4537,7 +4537,7 @@ fn details_drawer_hides_reorder_grip_for_pinned_apps() {
 fn calling_off_a_download_does_not_look_like_closing_its_details() {
     let close_label = "Close (Esc)";
     // One is downloading, the other's download is paused.
-    for (app, id) in [("FilmCraft", "filmcraft"), ("DeckCraft", "deckcraft")] {
+    for (app, id, what) in [("FilmCraft", "filmcraft", "Cancel download"), ("DeckCraft", "deckcraft", "Discard download")] {
         for width in [720.0, 1180.0, 1600.0] {
             let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
             h.set_size(egui::vec2(width, 900.0));
@@ -4547,15 +4547,32 @@ fn calling_off_a_download_does_not_look_like_closing_its_details() {
             h.run_steps(4);
             h.get_by_label(&card).click();
             h.run_steps(30);
-            snapshot(&mut h, &format!("details-cancel-{id}-{width}"));
-            // The card behind the page has one too.
             let page = format!("App details: {app}");
-            let cancel = h.get_by_role_and_label(egui::accesskit::Role::Dialog, &page).get_by_label("Cancel download");
-            let (rect, close) = (cancel.rect(), h.get_by_label(close_label).rect());
-            assert!(painted_text_in(&h, rect, "Cancel"), "{app} at {width}: the button says what it does");
-            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0));
-            assert!(window.contains_rect(rect) && !rect.intersects(close), "{app} at {width}: {rect:?} beside {close:?}");
-            cancel.click();
+            let cancel = |h: &Harness<'static, Option<LauncherUi>>, header: &str| {
+                let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, &page);
+                let button = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel");
+                assert_eq!(button.accesskit_node().description().as_deref(), Some(what), "{app} at {width}, {header}");
+                let (rect, close) = (button.rect(), h.get_by_label(close_label).rect());
+                assert!(painted_text_in(h, rect, "Cancel"), "{app} at {width}, {header}: the button says what it does");
+                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0));
+                assert!(window.contains_rect(rect) && !rect.intersects(close), "{app} at {width}, {header}: {rect:?} beside {close:?}");
+                button.click();
+            };
+            snapshot(&mut h, &format!("details-cancel-{id}-{width}"));
+            // A wide page folds its header as it scrolls; a narrow one's scrolls away.
+            if width > 720.0 {
+                let frame = details_frame(&h);
+                let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+                turn_wheel_at(&mut h, over_header, 10.0);
+                h.run_steps(60);
+                snapshot(&mut h, &format!("details-cancel-{id}-{width}-folded"));
+                cancel(&h, "folded");
+                h.run_steps(3);
+                assert_eq!(sent.borrow_mut().drain(..).filter(|c| matches!(c, Command::Cancel { app } if app == id)).count(), 1);
+                turn_wheel_at(&mut h, over_header, -10.0);
+                h.run_steps(60);
+            }
+            cancel(&h, "at the top");
             h.run_steps(3);
             let cancelled = Command::Cancel { app: id.into() };
             assert!(sent.borrow().contains(&cancelled), "{app} at {width}: Cancel calls it off");

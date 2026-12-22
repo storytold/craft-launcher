@@ -115,12 +115,12 @@ impl Place {
         self != Self::Details
     }
 
-    /// The button that calls off a job or discards a paused download, with `tip` on hover. It is a
-    /// cross on a card or table row, read out as `tip`. The details page closes with a cross, so
-    /// there it is the word "Cancel", read out as `name`, which has that word in it (#2001).
-    fn cancel_button(self, ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
+    /// The button that calls off a job or discards a paused download, as `tip` says. It is a cross
+    /// on a card or table row, read out as `tip`. The details page closes with a cross, so there it
+    /// is the word "Cancel", described by `tip` (#2001).
+    fn cancel_button(self, ui: &mut Ui, tip: &str) -> egui::Response {
         if self == Self::Details {
-            widgets::labelled_button(ui, tl!("Cancel"), name, Kind::Secondary, CANCEL_W).on_hover_text(tip)
+            widgets::button(ui, tl!("Cancel"), Kind::Secondary, CANCEL_W).on_hover_text(tip)
         } else {
             widgets::glyph_button(ui, widgets::Glyph::Close, tip)
         }
@@ -2236,8 +2236,7 @@ impl LauncherUi {
         if downloading && widgets::glyph_button(ui, widgets::Glyph::Pause, tl!("Pause download")).clicked() {
             self.act_command(Command::Pause { app: id.to_string() });
         }
-        let cancel = if downloading { tl!("Cancel download") } else { tl!("Cancel") };
-        if cancellable && place.cancel_button(ui, cancel, cancel).clicked() {
+        if cancellable && place.cancel_button(ui, if downloading { tl!("Cancel download") } else { tl!("Cancel") }).clicked() {
             self.act_command(Command::Cancel { app: id.to_string() });
         }
     }
@@ -2274,7 +2273,7 @@ impl LauncherUi {
         if resp.on_hover_text(tip).clicked() {
             self.resume_app(id);
         }
-        if place.cancel_button(ui, tl!("Cancel download"), tl!("Discard download")).clicked() {
+        if place.cancel_button(ui, tl!("Discard download")).clicked() {
             self.chosen_installs.remove(id);
             self.act_command(Command::Cancel { app: id.to_string() });
         }
