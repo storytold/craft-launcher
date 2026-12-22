@@ -58,6 +58,21 @@ impl LauncherUi {
                     tl!("Ask for permission once"),
                     tl!("One prompt covers every app when you update them all."),
                 );
+                if !self.settings.keep_shared_installs.is_empty() {
+                    let names: Vec<String> = self
+                        .settings
+                        .keep_shared_installs
+                        .iter()
+                        .map(|id| self.entry(id).map_or_else(|| id.clone(), |e| e.app.name.to_string()))
+                        .collect();
+                    crate::settings_dialog::note(
+                        ui,
+                        &fmt(tl!("These apps update for everyone without asking: {apps}"), &[("apps", &names.join(", "))]),
+                    );
+                    if widgets::button(ui, tl!("Ask again how to update apps installed for everyone"), Kind::Secondary, 0.0).clicked() {
+                        self.settings.keep_shared_installs.clear();
+                    }
+                }
                 let mut at_once = self.settings.simultaneous_downloads.min(4);
                 let no_limit = tl!("No limit").to_string();
                 setting_row(
