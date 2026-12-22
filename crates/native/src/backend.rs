@@ -1261,6 +1261,7 @@ impl NativeBackend {
                     Err("Nightly cannot replace a Stable/custom path or join a shared installer batch.".into())
                 }
                 Work::Move(_) => Err("A Developer Build stays in its own folder and can't be moved.".into()),
+                Work::Switch(_) => Err("A Developer Build keeps the format it was installed with.".into()),
             }
         });
         if let Err(error) = admitted {
@@ -1318,6 +1319,7 @@ impl NativeBackend {
         let uninstall = matches!(work, Work::Uninstall);
         let launching = matches!(work, Work::Launch(_));
         let moving = matches!(work, Work::Move(_));
+        let switching = matches!(work, Work::Switch(_));
         let app = CraftApp::by_id(app_id)?;
         if self.platform.is_some_and(|p| !app.runs_on(p.os)) {
             return None;
@@ -1331,6 +1333,8 @@ impl NativeBackend {
                 "open"
             } else if moving {
                 "move"
+            } else if switching {
+                "format switch"
             } else {
                 "install/update"
             }
@@ -1416,11 +1420,14 @@ impl NativeBackend {
                     shared.emit(Event::Progress { app: app.id.to_string(), phase: JobPhase::Moving });
                     let job = MoveJob { folder, stop: &stop, http: http.as_ref(), platform, options: &options, source: source.as_deref() };
                     run_move(app, &shared, &paths, existing.as_ref(), record.as_ref(), &job)
+                } else if let Work::Switch(to) = &work {
+                    let job = switch_format::SwitchJob { to: *to, stop: &stop, http: http.as_ref(), platform, options: &options, place };
+                    switch_format::run(app, &shared, &paths, existing.as_ref(), record.as_ref(), job)
                 } else {
                     let (approved, batch) = match &work {
                         Work::Replace(path) => (Some(path.as_str()), None),
                         Work::Install(batch) => (None, batch.clone()),
-                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) => (None, None),
+                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) | Work::Switch(_) => (None, None),
                     };
                     let by_name = match &work {
                         Work::Chosen(chosen) => Some(chosen),
@@ -1464,6 +1471,7 @@ impl NativeBackend {
                         if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                             && !uninstall
                             && !moving
+                            && !switching
                             && release.version.as_ref().is_some_and(|v| landed_despite(&e, existing.as_ref(), found.as_ref(), v)) =>
                     {
                         log::warn!("{}: {e}; the new version is installed all the same", app.id);
@@ -1636,6 +1644,8 @@ enum Work {
     Chosen(Chosen),
     /// Move the installed copy into this folder (see [`Command::Move`]).
     Move(String),
+    /// Install the app in this format, then remove the old copy (see [`Command::SwitchFormat`]).
+    Switch(PackageKind),
 }
 
 impl Work {
@@ -1643,7 +1653,7 @@ impl Work {
         match self {
             Self::Launch(_) => NightlyOperation::Open,
             Self::Uninstall => NightlyOperation::Uninstall,
-            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) => NightlyOperation::Install,
+            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) | Self::Switch(_) => NightlyOperation::Install,
         }
     }
 }
@@ -4007,6 +4017,9 @@ impl Backend for NativeBackend {
             Command::Move { app, folder } => {
                 self.start_job(&app, Work::Move(folder));
             }
+            Command::SwitchFormat { app, to } => {
+                self.start_job(&app, Work::Switch(to));
+            }
             Command::Pause { app } => {
                 if let Some(stop) = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app) {
                     stop.pause();
@@ -4271,6 +4284,8 @@ fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
 #[cfg(windows)]
 #[path = "backend_move_msi.rs"]
 mod move_msi;
+#[path = "backend_switch_format.rs"]
+mod switch_format;
 
 #[cfg(test)]
 #[path = "backend_nightly_phase1_tests.rs"]

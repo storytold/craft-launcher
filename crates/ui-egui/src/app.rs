@@ -248,6 +248,11 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// Asks before installing the app in format `to` and removing the old copy.
+    SwitchFormat {
+        app: String,
+        to: artcraft_launcher_core::PackageKind,
+    },
 }
 
 impl Dialog {
@@ -265,6 +270,7 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::SwitchFormat { app, .. } => ("switch-format", app),
         }
     }
 }
