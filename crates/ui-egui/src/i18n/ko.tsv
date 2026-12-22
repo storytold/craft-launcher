@@ -1080,7 +1080,9 @@ notecraft	A command line and an MCP server let you and your AI read and write no
 	The theme was not saved: {error}	테마를 저장하지 못했습니다: {error}
 	The suite folder did not answer the save. Try again.	공용 폴더에서 저장 응답을 받지 못했습니다. 다시 시도하세요.
 	Exact colors	지정한 색 그대로 사용
-	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	선택한 색을 그대로 사용합니다. 끄면 테마에 맞게 화면과 글자 색을 조정합니다.
+	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.	읽기 어려운 글자 색까지 선택한 색을 그대로 사용합니다. 다른 글자를 가리는 배경색은 그래도 조정됩니다. 끄면 테마에 맞게 화면과 글자 색을 조정합니다.
+	Hard to read in dark mode, kept as picked: {colors}.	어둡게 모드에서 읽기 어렵지만 지정한 색을 유지합니다: {colors}.
+	Hard to read in light mode, kept as picked: {colors}.	밝게 모드에서 읽기 어렵지만 지정한 색을 유지합니다: {colors}.
 	Your themes	내 테마
 	Themes you save from the editor. Every Craft app lists them.	편집기에서 저장한 테마입니다. 모든 Craft 앱에 표시됩니다.
 	None yet. Save as new makes a theme of your own here.	저장한 테마가 없습니다. 새 테마로 저장하면 여기에 표시됩니다.
@@ -1106,7 +1108,13 @@ notecraft	A command line and an MCP server let you and your AI read and write no
 	The theme was not renamed: {error}	테마 이름을 변경하지 못했습니다: {error}
 	The suite folder did not answer. Try again.	공용 폴더가 응답하지 않았습니다. 다시 시도하세요.
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	공용 폴더가 응답하지 않았습니다. 파일을 다시 추가하기 전에 내 테마에 이미 있는지 확인하세요.
-	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	강조색과 기본색은 전체 테마에 적용됩니다. 기본색을 바꾸기 전까지 상단 영역, 버튼, 카드는 지정한 색을 유지합니다. 성공, 경고, 오류, 정보 색상은 메시지에 사용됩니다.
+	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	강조색과 기본색은 전체 테마에 적용됩니다. 상단 영역, 버튼, 카드, 제목, 본문은 강조색이나 기본색이 바뀌어도 지정한 색을 유지합니다. '지정한 색 그대로 사용'을 끄면 읽기 어려운 글자 색은 조정됩니다. 성공, 경고, 오류, 정보 색상은 메시지에 사용됩니다.
+	Headings	제목
+	Body	본문
+	Update buttons	업데이트 버튼
+	Solid	채우기
+	Outlined	테두리
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	채우기를 고르면 업데이트를 설치하는 버튼을 업데이트 색으로 채웁니다. 버튼 글자가 읽기 어려우면 검은색이나 흰색으로 바뀝니다.
 	How round	모서리 둥글기
 	From slight rounding to pills. Every button, field, menu and card follows it.	살짝 둥근 모서리부터 캡슐 모양까지 조절합니다. 모든 버튼, 입력란, 메뉴, 카드에 적용됩니다.
 	{size} pt	{size}pt

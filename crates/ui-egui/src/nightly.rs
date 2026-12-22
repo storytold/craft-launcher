@@ -112,7 +112,16 @@ fn table_headings(ui: &mut Ui, head: egui::Rect, version: f32, stacked: bool, la
 
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
-    ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
+    ui.painter().layout_no_wrap(footer.meta.clone(), build_line_font(ui), tokens.muted).size().x.ceil()
+}
+
+/// The build line's type: the strip's on a Classic card, as written, so the build's id stays exact.
+fn build_line_font(ui: &Ui) -> egui::FontId {
+    if crate::card_type::is_classic(ui) {
+        egui::FontId::new(crate::theme::HUD_SIZE, crate::card_type::label(ui).0)
+    } else {
+        egui::FontId::proportional(12.0)
+    }
 }
 
 /// The build line, starting at the left of a `size` slot and cut short when it does not fit. With
@@ -122,8 +131,8 @@ fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
 /// whole line muted.
 fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, ink: Option<egui::Color32>) {
     let text: egui::WidgetText = match (ink, &footer.build) {
-        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted).into(),
-        _ => RichText::new(footer.meta.as_str()).size(12.0).color(tokens.muted).into(),
+        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted, build_line_font(ui)).into(),
+        _ => RichText::new(footer.meta.as_str()).font(build_line_font(ui)).color(tokens.muted).into(),
     };
     // Left to right inside its room, so the text starts at the slot's left edge. `add_sized`
     // centred it, which left the build line floating mid-card (Jeremy, 05/12).
@@ -1466,6 +1475,11 @@ impl LauncherUi {
     }
 
     pub(crate) fn nightly_consent_modal(&mut self, ctx: &egui::Context) {
+        crate::theme::with_readable_text(ctx, || self.nightly_prompt(ctx));
+    }
+
+    /// The developer build's removal or Nightly's consent, the one that is open.
+    fn nightly_prompt(&mut self, ctx: &egui::Context) {
         if self.nightly.uninstall.is_none() && !self.nightly.consent_open {
             if let Some(id) = self.nightly.return_focus.take() {
                 ctx.memory_mut(|m| m.request_focus(id));
@@ -3855,6 +3869,27 @@ mod polish_tests {
         assert!(open.right() <= menu.left(), "Open keeps clear of the menu: {open:?} {menu:?}");
     }
 
+    /// At the largest Text size a Classic Nightly card still holds its texts and its row of
+    /// actions, on a narrow and on a wide card.
+    #[test]
+    fn a_classic_nightly_card_holds_its_parts_at_the_largest_text_size() {
+        use crate::card_style::CardLook;
+        for width in [720.0, 1180.0] {
+            let mut harness = page(width, ThemeChoice::Dark, current(), Rc::default());
+            let settings = &mut harness.state_mut().as_mut().unwrap().settings;
+            (settings.card_look, settings.text_scale_pct) = (CardLook::Classic, Some(125));
+            let ctx = harness.ctx.clone();
+            harness.state_mut().as_mut().unwrap().apply_text_scale(&ctx);
+            harness.run_steps(6);
+            let icon = harness.get_by_label_contains("PhotoCraft · Developer Build icon").rect();
+            let open = harness.get_by_label("Open").rect();
+            let headline = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft has details").headline;
+            let text = harness.query_all_by_label(headline).map(|node| node.rect()).find(|text| text.top() >= icon.bottom()).expect("the headline");
+            assert!(text.bottom() <= open.top(), "{width}: the headline {text:?} is above Open {open:?}");
+            assert!(open.left() >= 0.0 && open.right() <= width, "{width}: {open:?}");
+        }
+    }
+
     /// Compact cards on a Classic Nightly card, as on Apps: the strip stays, with its link above
     /// the icon, and the tagline goes.
     #[test]
@@ -3940,6 +3975,95 @@ mod polish_tests {
         harness.run_steps(3);
         assert!(card(&harness).accesskit_node().is_focused(), "focus returns to the card");
         assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
+    }
+
+    /// The contrast of each text painted in the open prompt, which holds `title` and `button`, on
+    /// what is painted under it.
+    fn prompt_contrasts(harness: &Harness<'static, Option<LauncherUi>>, title: &str, button: &str) -> Vec<(String, f64)> {
+        fn flat<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            if let egui::Shape::Vec(shapes) = shape { shapes.iter().for_each(|shape| flat(shape, out)) } else { out.push(shape) }
+        }
+        let mut shapes = Vec::new();
+        harness.output().shapes.iter().for_each(|clipped| flat(&clipped.shape, &mut shapes));
+        let holds = harness.get_by_label(title).rect().union(harness.get_by_label(button).rect());
+        // A blurred one is the prompt's shadow, under its fill.
+        let fill = |shape: &egui::Shape| match shape {
+            egui::Shape::Rect(rect) if rect.blur_width == 0.0 => Some((rect.rect, rect.fill)),
+            _ => None,
+        };
+        let start = shapes.iter().rposition(|shape| fill(shape).is_some_and(|(rect, _)| rect.contains_rect(holds))).expect("the prompt's fill");
+        let (mut fills, mut found) = (Vec::new(), Vec::new());
+        for shape in &shapes[start..] {
+            fills.extend(fill(shape));
+            if let egui::Shape::Text(text) = shape {
+                let at = text.visual_bounding_rect().center();
+                let under = fills.iter().filter(|(rect, _)| rect.contains(at)).fold(egui::Color32::BLACK, |under, (_, fill)| under.blend(*fill));
+                let own = text.galley.job.sections[0].format.color;
+                let own = if own == egui::Color32::PLACEHOLDER { text.fallback_color } else { own };
+                let color = text.override_text_color.unwrap_or(own);
+                found.push((text.galley.text().to_owned(), craft_theme::contrast_ratio(color.into(), under.into())));
+            }
+        }
+        found
+    }
+
+    /// Exact colors keeps a picked text colour that is hard to read on every page, but not in a
+    /// prompt that is answered on what it says, nor on its buttons.
+    #[test]
+    fn prompts_read_with_text_colours_kept_as_picked() {
+        use crate::app::Dialog;
+        use crate::theme_draft::{Part, copy_named, set_exact, set_part};
+        use artcraft_launcher_core::protocol::WayBack;
+        type Open = fn(&mut LauncherUi);
+        let prompts: [(&str, [&str; 2], Open); 7] = [
+            ("Enable Nightly builds?", ["Cancel", "Enable Nightly builds"], |ui| ui.open_nightly_consent(egui::Id::unique("prompt"))),
+            ("Uninstall developer build?", ["Cancel", "Uninstall developer build"], |ui| {
+                ui.nightly_uninstall_prompt("photocraft", egui::Id::unique("prompt"));
+            }),
+            ("Uninstall PhotoCraft?", ["Cancel", "Uninstall"], |ui| ui.dialog = Some(Dialog::ConfirmUninstall("photocraft".into()))),
+            ("Replace what's there?", ["Cancel", "Replace"], |ui| {
+                ui.dialog = Some(Dialog::Replace { app: "photocraft".into(), path: "/apps/PhotoCraft".into() });
+            }),
+            ("Go back to 0.1.0?", ["Cancel", "Go back"], |ui| {
+                ui.dialog = Some(Dialog::GoBackFallback {
+                    app: "photocraft".into(),
+                    installed: "v0.2.0".into(),
+                    chosen: "v0.1.0".into(),
+                    fallback: WayBack::Nothing,
+                });
+            }),
+            ("Unlock version?", ["Cancel", "Unlock"], |ui| {
+                ui.dialog = Some(Dialog::UnlockVersion { app: "photocraft".into(), tag: "v0.1.0".into() });
+            }),
+            ("The old copy could not be removed.", ["OK", "OK"], |ui| {
+                ui.to_acknowledge.push(("photocraft".into(), "The old copy could not be removed.".into()))
+            }),
+        ];
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            for (title, buttons, open) in prompts {
+                let mut harness = page(1180.0, theme, current(), Rc::default());
+                let surface = Tokens::get(&harness.ctx).surface;
+                let own = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft).unwrap();
+                let draft = [Part::Text, Part::Muted]
+                    .into_iter()
+                    .fold(copy_named(own, "Lost").unwrap(), |draft, part| set_part(&draft, part, surface.into()).unwrap());
+                let launcher = harness.state_mut().as_mut().unwrap();
+                launcher.suite.set_draft(Some(set_exact(&draft, true).unwrap()));
+                open(launcher);
+                harness.run_steps(5);
+                let t = Tokens::get(&harness.ctx);
+                assert_eq!((t.ink, t.muted), (surface, surface), "{title}: the page keeps the picks");
+                for hovered in buttons {
+                    harness.get_by_label(hovered).hover();
+                    harness.run_steps(3);
+                    let texts = prompt_contrasts(&harness, title, hovered);
+                    assert!(texts.len() >= 3, "{title}: a title, what it says and its buttons: {texts:?}");
+                    for (text, ratio) in texts {
+                        assert!(ratio >= 4.5, "{theme:?}, {title}, over {hovered}: {text:?} is {ratio:.2}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

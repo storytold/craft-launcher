@@ -19,6 +19,20 @@ impl LauncherUi {
     /// so a smaller prompt cannot inherit a taller one's last size, and closing (button, Escape or
     /// a click outside) discards the dialog.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        // These ask before something is removed, replaced or changed back: what they say has to be read.
+        let asks = matches!(
+            self.dialog,
+            Some(Dialog::ConfirmUninstall(_) | Dialog::Replace { .. } | Dialog::GoBackFallback { .. } | Dialog::UnlockVersion { .. })
+        );
+        if asks {
+            theme::with_readable_text(ctx, || self.dialog(ctx, host));
+        } else {
+            self.dialog(ctx, host);
+        }
+    }
+
+    /// The current modal, as [`Self::dialogs`] says.
+    fn dialog(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         let Some(mut dialog) = self.dialog.clone() else {
             // No dialog on screen: next time settings opens we want fresh MCP state.
             self.mcp_requested = false;
@@ -108,6 +122,10 @@ impl LauncherUi {
     /// A popup with a title, a text and OK, and whether OK was pressed. Only OK acknowledges it:
     /// Escape or a click outside leaves it for later.
     fn acknowledged(ctx: &egui::Context, id: egui::Id, title: &str, body: &str, link: Option<&str>) -> bool {
+        theme::with_readable_text(ctx, || Self::acknowledge_popup(ctx, id, title, body, link))
+    }
+
+    fn acknowledge_popup(ctx: &egui::Context, id: egui::Id, title: &str, body: &str, link: Option<&str>) -> bool {
         let t = Tokens::get(ctx);
         let modal = crate::sheet::modal(id).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let mut ok = false;
