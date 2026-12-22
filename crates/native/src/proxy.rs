@@ -279,18 +279,17 @@ mod tests {
         assert_eq!(p.port(), 80);
     }
 
-    /// Accepts one SOCKS5 connection, answers its HTTP request itself, and returns the IPv4
-    /// address and port it was asked to connect to.
-    fn answer_one_socks5_request(listener: std::net::TcpListener) -> std::io::Result<([u8; 4], u16)> {
+    /// Accepts one SOCKS5 connection, answers its HTTP request itself, and returns what it was
+    /// asked for: version, command, a reserved byte, address type, IPv4 address and port.
+    fn answer_one_socks5_request(listener: std::net::TcpListener) -> std::io::Result<[u8; 10]> {
         use std::io::{Read, Write};
 
         let (mut client, _) = listener.accept()?;
         // Version 5, one method: no authentication.
         client.read_exact(&mut [0; 3])?;
         client.write_all(&[5, 0])?;
-        // Version, CONNECT, reserved, the address type (1 is IPv4), address, port.
-        let mut connect = [0; 10];
-        client.read_exact(&mut connect)?;
+        let mut asked = [0; 10];
+        client.read_exact(&mut asked)?;
         client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
         let mut request = Vec::new();
         while !request.ends_with(b"\r\n\r\n") {
@@ -299,7 +298,7 @@ mod tests {
             request.extend_from_slice(&byte);
         }
         client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nproxied")?;
-        Ok(([connect[4], connect[5], connect[6], connect[7]], u16::from_be_bytes([connect[8], connect[9]])))
+        Ok(asked)
     }
 
     /// The environment belongs to the whole process, so the request is made in a test process of
@@ -327,6 +326,7 @@ mod tests {
         let said = String::from_utf8_lossy(&child.stdout);
         // Counted, since a process that ran no test ends well too, and nobody would reach the server.
         assert!(child.status.success() && said.contains("1 passed"), "the request through the proxy failed: {said}");
-        assert_eq!(served.join().unwrap().unwrap(), ([192, 0, 2, 1], 8080));
+        // Version 5, CONNECT (1), reserved, IPv4 (1), 192.0.2.1, and 8080 in two bytes.
+        assert_eq!(served.join().unwrap().unwrap(), [5, 1, 0, 1, 192, 0, 2, 1, 0x1f, 0x90]);
     }
 }
