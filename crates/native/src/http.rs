@@ -722,7 +722,7 @@ impl Http {
                 return Ok(());
             }
             if size > 0 && have > size {
-                std::fs::remove_file(part).map_err(|e| format!("couldn't save the download ({e})"))?;
+                std::fs::remove_file(part).map_err(|e| save_error(&e, part))?;
                 continue;
             }
             match self.attempt(url, part, have, size, stop, progress) {
@@ -785,7 +785,7 @@ impl Http {
             (206, s) if s == have => std::fs::OpenOptions::new().append(true).open(part),
             _ => std::fs::File::create(part),
         }
-        .map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
+        .map_err(|e| AttemptError::Fatal(save_error(&e, part)))?;
         let mut done = if status == 206 && start == have { have } else { 0 };
         // We check the length and checksum ourselves; the reader's limit is only a backstop
         // against an endless body. (ureq errors once the limit is *reached*, so leave headroom.)
@@ -811,15 +811,26 @@ impl Http {
                 return Err(AttemptError::Fatal(format!("the server sent more than the permitted size of {limit} bytes")));
             }
             let chunk = buf.get(..n).ok_or_else(|| AttemptError::Fatal("read past the buffer".into()))?;
-            file.write_all(chunk).map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e}). Is the disk full?")))?;
+            file.write_all(chunk).map_err(|e| AttemptError::Fatal(save_error(&e, part)))?;
             done = next_done;
             progress(Transfer::Bytes { done, total });
         }
-        file.sync_all().map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
+        file.sync_all().map_err(|e| AttemptError::Fatal(save_error(&e, part)))?;
         if total > 0 && done < total {
             return Err(retry(format!("the connection closed early ({done} of {total} bytes)"), done > at_start));
         }
         Ok(())
+    }
+}
+
+/// Why the download at `path` couldn't be saved, with its folder: downloads have a folder of their
+/// own, so a full disk is often not the one the app is installed on (#1485).
+fn save_error(error: &std::io::Error, path: &Path) -> String {
+    let folder = path.parent().unwrap_or(path).display();
+    if matches!(error.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) {
+        format!("couldn't save the download ({error}). Downloads are kept in {folder}, wherever the app is installed: free some space on that disk.")
+    } else {
+        format!("couldn't save the download in {folder} ({error})")
     }
 }
 
@@ -872,7 +883,7 @@ fn rename_retrying(from: &Path, to: &Path, stop: &Stop) -> Result<(), String> {
                 std::thread::sleep(wait);
                 wait = wait.saturating_mul(2);
             }
-            result => return result.map_err(|e| format!("couldn't save the download ({e})")),
+            result => return result.map_err(|e| save_error(&e, to)),
         }
     }
 }
@@ -1991,6 +2002,20 @@ pub(crate) mod tests {
         });
         assert!(error.contains("couldn't save the download"), "{error}");
         assert!(part.exists(), "a blocked partial file must be left alone");
+    }
+
+    /// "Is the disk full?" after every failed write sent people with a full system disk to the
+    /// drive the app goes to, and people with an unplugged drive looking for space.
+    #[test]
+    fn a_download_that_cannot_be_saved_names_its_folder_and_only_a_full_disk_is_called_full() {
+        let part = Path::new("downloads-disk").join("downloads").join("app.dmg.7.part");
+        let folder = part.parent().unwrap().display().to_string();
+        let full = save_error(&std::io::ErrorKind::StorageFull.into(), &part);
+        assert!(full.contains(&folder) && full.contains("free some space"), "{full}");
+        let unplugged = std::io::Error::other("the volume has been altered");
+        let other = save_error(&unplugged, &part);
+        assert!(other.contains(&folder) && other.contains("the volume has been altered"), "{other}");
+        assert!(!other.contains("full") && !other.contains("space"), "{other}");
     }
 
     #[test]
