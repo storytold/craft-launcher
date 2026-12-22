@@ -12,7 +12,7 @@ use artcraft_launcher_core::{Arch, Installed, Os, Platform, SUITE, version};
 use artcraft_launcher_ui_egui::settings::ViewMode;
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const NOW: i64 = 1_791_500_000;
 
@@ -227,6 +227,75 @@ fn german_switches_persists_and_keeps_install_actions() {
         main_buttons_fit_the_narrowest_window(language.code);
     }
     a_table_update_keeps_open_and_update_clear_of_the_menu();
+    // At the smaller width the Polish choice does not fit beside Update all, so it wraps.
+    for (language, width) in [("de", 900.0), ("pl", 900.0), ("de", 720.0), ("pl", 720.0)] {
+        the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(language, width);
+    }
+}
+
+/// Under 1024 px the joined choice has narrower cells. There, at the largest Text size and with the
+/// labels of `language`, its two cells stay joined and every part stays inside the preview. The
+/// keyboard works the samples, and they save nothing and start nothing.
+fn the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(language: &str, width: f32) {
+    use artcraft_launcher_ui_egui::i18n::t;
+    use egui::accesskit::{Role, Toggled};
+    type H = Harness<'static, Option<LauncherUi>>;
+    let (mut h, sent) = harness_language(ViewMode::Grid, egui::Theme::Dark, true, language, Vec::new());
+    h.set_size(egui::vec2(width, 1400.0));
+    h.run_steps(4);
+    h.get_by_label(t("Settings")).click();
+    h.run_steps(3);
+    let page = |h: &mut H, name: &'static str| {
+        h.query_all_by_role_and_label(Role::Button, t(name)).find(|node| node.rect().top() > 62.0).expect("a settings page").click();
+        h.run_steps(4);
+    };
+    page(&mut h, "Appearance");
+    page(&mut h, "Display");
+    h.get_by_role_and_label(Role::ComboBox, t("Text size")).click();
+    h.run_steps(3);
+    h.get_by_label("125%").click();
+    h.run_steps(3);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+    page(&mut h, "Customize");
+    h.get_by_role_and_label(Role::ProgressIndicator, t("Downloading")).scroll_to_me();
+    h.run_steps(6);
+    snapshot(&mut h, &format!("preview-{language}-125-{width}"));
+
+    let column = h.get_by_role_and_label(Role::ProgressIndicator, t("Downloading")).rect();
+    let field = h.get_by_role_and_label(Role::TextInput, t("Field")).rect();
+    // Other controls have the same names: a sample is over the column, the nearest above its field.
+    fn sample<'a>(h: &'a H, column: egui::Rect, field: egui::Rect, label: &'static str) -> egui_kittest::Node<'a> {
+        h.query_all_by_role_and_label(Role::Button, t(label))
+            .filter(|node| column.x_range().contains(node.rect().center().x) && node.rect().bottom() <= field.top())
+            .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .unwrap_or_else(|| panic!("{label} is in the preview"))
+    }
+    for label in ["Primary", "Secondary", "Danger", "Update all", "All", "Installed"] {
+        let part = sample(&h, column, field, label).rect();
+        assert!(
+            part.left() >= column.left() - 1.0 && part.right() <= column.right() + 1.0,
+            "{language}, {width}: {label} {part:?} is outside {column:?}"
+        );
+    }
+    let [all, installed] = ["All", "Installed"].map(|label| sample(&h, column, field, label).rect());
+    assert!(
+        (all.center().y - installed.center().y).abs() <= 1.0 && (installed.left() - all.right()).abs() <= 1.5,
+        "{language}, {width}: the two cells are joined: {all:?} {installed:?}"
+    );
+
+    let settings = h.state().as_ref().unwrap().settings.clone();
+    sent.borrow_mut().clear();
+    for label in ["Installed", "Update all"] {
+        sample(&h, column, field, label).focus();
+        h.run_steps(3);
+        assert!(sample(&h, column, field, label).accesskit_node().is_focused(), "{language}, {width}: {label} takes the focus");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+    }
+    assert_eq!(sample(&h, column, field, "Installed").accesskit_node().toggled(), Some(Toggled::True), "{language}, {width}: Enter chooses the cell");
+    let launcher = h.state().as_ref().unwrap();
+    assert!(launcher.settings == settings && !launcher.theme_has_unsaved_changes(), "{language}, {width}: the samples save nothing");
+    assert!(sent.borrow().is_empty(), "{language}, {width}: the samples start nothing: {:?}", sent.borrow());
 }
 
 /// In the redesigned catalog table, Open and Update sit side by side cleanly inside the row,
