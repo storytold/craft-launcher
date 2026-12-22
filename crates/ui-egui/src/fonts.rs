@@ -168,10 +168,19 @@ fn adopt_into(installer: &dyn Installer, manifest: &str, settings: Option<&str>,
         adopted.retry = true;
         return Ok(adopted);
     }
-    let index = if added { installer.fetch_indexes() } else { installer.indexes() }.map_err(|e| e.0)?;
+    let mut index = if added { installer.fetch_indexes() } else { installer.indexes() }.map_err(|e| e.0)?;
+    // A source with no cached index yet (one whose first download failed) is downloaded again.
+    if !added && wanted.iter().any(|(old, _)| index.family_from(&old.source, &old.family).is_none()) {
+        index = installer.fetch_indexes().map_err(|e| e.0)?;
+    }
     for (old, missing) in wanted {
         let Some(family) = index.family_from(&old.source, &old.family) else {
-            adopted.unavailable.push(old.family.clone());
+            // While a source couldn't be downloaded its families may still be there: try again later.
+            if index.problems().is_empty() {
+                adopted.unavailable.push(old.family.clone());
+            } else {
+                adopted.retry = true;
+            }
             continue;
         };
         let mut whole = true;
@@ -198,16 +207,17 @@ fn adopt_into(installer: &dyn Installer, manifest: &str, settings: Option<&str>,
 }
 
 /// After an install, what the Fonts page does too: records whether the family is in every app or
-/// in Craft apps only (the older store's choice, else the store's default) and copies it out when
-/// it is in every app.
+/// in Craft apps only and copies it out when it is in every app. A choice the shared store already
+/// holds stands; else the older store's, else the store's default.
 fn share(installer: &dyn Installer, family: &str, choice: Option<bool>) -> Result<(), craft_font_manager::store::StoreError> {
     if !installer.available_to_all_supported() {
         return Ok(());
     }
-    let on = choice.unwrap_or_else(|| installer.shares(family, &[]));
+    let on = installer.available_to_all_choice(family, &[]).or(choice).unwrap_or_else(|| installer.shares(family, &[]));
     installer.set_available_to_all_choice(family, &[], on)?;
-    if on {
-        installer.make_available(family, &[])?;
+    if on && let craft_font_manager::store::MadeAvailable::Refused(conflicts) = installer.make_available(family, &[])? {
+        // As on the Fonts page, fonts already on the system with the same names keep their place.
+        log::warn!("{family} stays in Craft apps only: {} fonts on the system have the same names", conflicts.len());
     }
     Ok(())
 }
@@ -683,7 +693,7 @@ mod tests {
     }
 
     /// Each family's choice of every app or Craft apps only comes back with it, as the Fonts page
-    /// records it after an install.
+    /// records it after an install, and a choice the shared store already holds stands.
     #[test]
     fn each_familys_available_to_all_choice_carries_over() {
         use craft_font_manager::store::Call;
@@ -693,13 +703,15 @@ mod tests {
         assert!(fake.allow_downloads(true).is_ok());
         let families = [older_entry(shared, &[0], Some(true)), older_entry(kept, &[0], Some(false))];
         let manifest = serde_json::json!({"version": 1, "families": families}).to_string();
+        // The second family is in every app in the shared store already, though the older says not.
+        assert!(fake.set_available_to_all_choice(&kept.family, &[], true).is_ok());
 
         let adopted = adopt_into(&fake, &manifest, None, true);
         assert!(adopted.as_ref().is_ok_and(|a| a.installed.len() == 2), "{adopted:?}");
         assert_eq!(fake.available_to_all_choice(&shared.family, &[]), Some(true));
-        assert_eq!(fake.available_to_all_choice(&kept.family, &[]), Some(false));
+        assert_eq!(fake.available_to_all_choice(&kept.family, &[]), Some(true), "the shared store's own choice stands");
         let made: Vec<_> = fake.calls().into_iter().filter(|call| matches!(call, Call::MakeAvailable(_))).collect();
-        assert_eq!(made, [Call::MakeAvailable(shared.family.clone())], "only the family in every app is copied out");
+        assert_eq!(made.len(), 2, "both families are in every app, so both are copied out: {made:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
