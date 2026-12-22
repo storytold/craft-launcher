@@ -1094,7 +1094,7 @@ fn nightly_retry_after(value: &str, now: i64) -> Option<i64> {
 
 /// The host of `url` for error messages, or all of it when it has no scheme.
 fn host(url: &str) -> &str {
-    url.split_once("://").and_then(|(_, rest)| rest.split('/').next()).unwrap_or(url)
+    url.split_once("://").and_then(|(_, rest)| rest.split(['/', '?', '#']).next()).unwrap_or(url)
 }
 
 /// How every error in this module starts when the request didn't complete at all: no name
@@ -1651,6 +1651,7 @@ pub(crate) mod tests {
     fn host_is_what_follows_the_scheme() {
         assert_eq!(host("https://api.github.com/repos/storytold/wordcraft"), "api.github.com");
         assert_eq!(host("http://127.0.0.1:8080"), "127.0.0.1:8080");
+        assert_eq!(host("http://example.com?signature=1"), "example.com");
         assert_eq!(host("not a url"), "not a url");
     }
 
