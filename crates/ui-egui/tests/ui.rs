@@ -10014,6 +10014,24 @@ fn one_draft_covers_the_colours_the_cards_and_the_logo() {
     assert_eq!(ui.settings, settings);
 }
 
+/// The Live preview's parts share lines in a narrow column: each stays inside it, and the switch
+/// beside the field does not run over it.
+#[test]
+fn the_live_previews_parts_stay_inside_their_column() {
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let wide = h.get_by_role_and_label(Role::ProgressIndicator, "Downloading").rect();
+    for (role, label) in [(Role::Button, "Danger"), (Role::Button, "Update all"), (Role::TextInput, "Field"), (Role::Switch, "Switch")] {
+        let part = h.get_by_role_and_label(role, label).rect();
+        assert!(part.left() >= wide.left() - 1.0 && part.right() <= wide.right() + 1.0, "{label} {part:?} is outside {wide:?}");
+    }
+    let (field, switch) = (h.get_by_role_and_label(Role::TextInput, "Field").rect(), h.get_by_role_and_label(Role::Switch, "Switch").rect());
+    assert!(field.right() < switch.left() && field.y_range().contains(switch.center().y), "{field:?} and {switch:?}");
+    h.get_by_role_and_label(Role::Switch, "Switch").click();
+    h.run_steps(4);
+    assert!(!h.state().as_ref().unwrap().theme_has_unsaved_changes(), "the samples change no theme");
+}
+
 /// A built-in theme is never saved over: with a change on one, the bar has no Save, and Save as
 /// new makes a theme of the person's own that carries the draft. The built-in keeps its own
 /// layout. On the person's own theme a change brings Save, Save as new and Discard, and Save
