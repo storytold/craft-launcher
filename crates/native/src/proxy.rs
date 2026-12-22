@@ -278,4 +278,55 @@ mod tests {
         let p = to_proxy(&SystemProxy { host: "proxy.corp".into(), port: None, bypass: vec![], source: "test" }).unwrap();
         assert_eq!(p.port(), 80);
     }
+
+    /// Accepts one SOCKS5 connection, answers its HTTP request itself, and returns the IPv4
+    /// address and port it was asked to connect to.
+    fn answer_one_socks5_request(listener: std::net::TcpListener) -> std::io::Result<([u8; 4], u16)> {
+        use std::io::{Read, Write};
+
+        let (mut client, _) = listener.accept()?;
+        // Version 5, one method: no authentication.
+        client.read_exact(&mut [0; 3])?;
+        client.write_all(&[5, 0])?;
+        // Version, CONNECT, reserved, the address type (1 is IPv4), address, port.
+        let mut connect = [0; 10];
+        client.read_exact(&mut connect)?;
+        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            client.read_exact(&mut byte)?;
+            request.extend_from_slice(&byte);
+        }
+        client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nproxied")?;
+        Ok(([connect[4], connect[5], connect[6], connect[7]], u16::from_be_bytes([connect[8], connect[9]])))
+    }
+
+    /// The environment belongs to the whole process, so the request is made in a test process of
+    /// its own.
+    #[test]
+    fn a_socks_proxy_in_the_environment_carries_requests() {
+        const CHILD: &str = "ARTCRAFT_TEST_SOCKS_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            // An address reserved for documentation: only the proxy answers for it.
+            let body = crate::http::Http::new().unwrap().get_bytes("http://192.0.2.1:8080/", 64);
+            assert_eq!(body, Ok(Some(b"proxied".to_vec())));
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("socks5://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || answer_one_socks5_request(listener));
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "proxy::tests::a_socks_proxy_in_the_environment_carries_requests"])
+            .env(CHILD, "1")
+            .env("ALL_PROXY", proxy)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        // Counted, since a process that ran no test ends well too, and nobody would reach the server.
+        assert!(child.status.success() && said.contains("1 passed"), "the request through the proxy failed: {said}");
+        assert_eq!(served.join().unwrap().unwrap(), ([192, 0, 2, 1], 8080));
+    }
 }

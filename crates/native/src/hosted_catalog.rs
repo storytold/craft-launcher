@@ -21,7 +21,8 @@ struct Saved {
 }
 
 pub fn load_once(http: Option<&Http>, paths: &Paths) {
-    LOADED.call_once(|| {
+    // Also after a try that panicked, which would otherwise end every later one (#1577).
+    LOADED.call_once_force(|_| {
         let cache = paths.feed_cache().with_file_name("launcher-catalog.json");
         let remote = http.ok_or_else(|| "HTTPS unavailable".to_string()).and_then(|h| {
             let catalog = h.get_catalog_bytes(CATALOG_URL, MAX_CATALOG_BYTES)?.ok_or("hosted catalog is not published")?;
