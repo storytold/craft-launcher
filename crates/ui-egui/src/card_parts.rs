@@ -268,6 +268,14 @@ pub(crate) fn classic_icon(icon_size: f32) -> f32 {
 /// The gap between the name and the tagline under it on a Classic card.
 const CLASSIC_LINES_GAP: f32 = 4.0;
 
+/// The heights of the name and of the tagline beside a Classic card's icon.
+fn classic_name_lines(ui: &Ui) -> (f32, f32) {
+    use crate::{card_type, theme_faces::CLASSIC_BODY};
+    let name = FontId::new(card_type::NAME, card_type::name(card_type::NAME).0);
+    let tagline = FontId::new(card_type::TAGLINE, CLASSIC_BODY.family());
+    ui.fonts_mut(|fonts| (fonts.row_height(&name), fonts.row_height(&tagline)))
+}
+
 /// Beside a Classic card's icon (`card_classic`, `nightly_classic`): the name with `badge` over
 /// the tagline, the two lines centred on the icon. A Compact card has the name alone there.
 /// `part` makes the `Ui` these are drawn in, so each card keeps its own id for it. Returns the
@@ -285,8 +293,7 @@ pub(crate) fn classic_identity(
     let t = crate::theme::Tokens::get(ui.ctx());
     let tagline_font = FontId::new(card_type::TAGLINE, card_type::body(ui));
     let minimal = crate::card_style::CardStyle::get(ui.ctx()).minimal;
-    let name_h = ui.fonts_mut(|fonts| fonts.row_height(&FontId::new(card_type::NAME, card_type::name(card_type::NAME).0)));
-    let tagline_h = ui.fonts_mut(|fonts| fonts.row_height(&tagline_font));
+    let (name_h, tagline_h) = classic_name_lines(ui);
     let block = if minimal { name_h } else { name_h + CLASSIC_LINES_GAP + tagline_h };
     let beside = egui::Rect::from_min_max(
         egui::pos2(icon_rect.right() + 14.0, (icon_rect.center().y - block / 2.0).max(icon_rect.top())),
@@ -327,7 +334,11 @@ fn classic_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
         return around + CLASSIC_TEXTS_TOP;
     }
     let texts = crate::widgets::BADGE_H + 4.0 * classic_line_h(ui) + 3.0 * CLASSIC_TEXT_GAP;
-    (around + CLASSIC_TEXTS_TOP + texts + CLASSIC_TEXTS_CLEAR).max(CLASSIC_H + icon - CLASSIC_ICON).ceil()
+    // At a large Text size the name over the tagline is taller than a small icon, and the texts
+    // start under whichever ends lower.
+    let (name_h, tagline_h) = classic_name_lines(ui);
+    let taller = (name_h + CLASSIC_LINES_GAP + tagline_h - icon).max(0.0);
+    (around + taller + CLASSIC_TEXTS_TOP + texts + CLASSIC_TEXTS_CLEAR).max(CLASSIC_H + icon - CLASSIC_ICON).ceil()
 }
 
 /// The height of a line of a Classic card's texts. The small lines are a little shorter.

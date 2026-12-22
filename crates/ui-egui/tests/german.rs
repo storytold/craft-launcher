@@ -236,7 +236,7 @@ fn german_switches_persists_and_keeps_install_actions() {
 /// At the largest Text size, on narrow and wide Classic cards, with German's longer labels: the
 /// download size and the date are whole, inside the card and above its row of actions.
 fn classic_cards_show_every_part_at_the_largest_text_size() {
-    use artcraft_launcher_ui_egui::{card_style::CardLook, i18n::t};
+    use artcraft_launcher_ui_egui::{card_style::CardLook, i18n::t, settings::IconSize};
     let (mut h, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, true, "de", Vec::new());
     h.run_steps(4);
     h.get_by_label(t("Settings")).click();
@@ -254,7 +254,8 @@ fn classic_cards_show_every_part_at_the_largest_text_size() {
     let settings = &mut h.state_mut().as_mut().unwrap().settings;
     assert_eq!(settings.text_scale_pct, Some(125));
     settings.card_look = CardLook::Classic;
-    for width in [720.0, 1000.0, 1280.0] {
+    for (width, icon_size) in [(720.0, IconSize::Medium), (1000.0, IconSize::Medium), (1280.0, IconSize::Medium), (1000.0, IconSize::Small)] {
+        h.state_mut().as_mut().unwrap().settings.icon_size = icon_size;
         h.set_size(egui::vec2(width, 6000.0));
         h.run_steps(8);
         let of = |text: &str| h.query_all_by_label_contains(text).map(|node| node.rect()).collect::<Vec<_>>();
@@ -273,7 +274,7 @@ fn classic_cards_show_every_part_at_the_largest_text_size() {
         assert!(whole >= 8, "{width}: cards with both parts: {whole}");
         h.set_size(egui::vec2(width, 900.0));
         h.run_steps(4);
-        snapshot(&mut h, &format!("classic-de-125-{width}"));
+        snapshot(&mut h, &format!("classic-de-125-{width}-{icon_size:?}"));
     }
 }
 

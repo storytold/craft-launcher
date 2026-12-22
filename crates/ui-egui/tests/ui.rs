@@ -9654,13 +9654,19 @@ fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1400.0));
     h.run_steps(4);
-    let sizes = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label_contains(" MB").count();
+    // Cards of apps not installed that show a size. A Classic card with an update shows one too.
+    let sizes = |h: &Harness<'_, Option<LauncherUi>>| {
+        let rects = |nodes: Vec<egui_kittest::Node<'_>>| nodes.into_iter().map(|node| node.rect()).collect::<Vec<_>>();
+        let (installs, shown) = (rects(h.query_all_by_label("Install").collect()), rects(h.query_all_by_label_contains(" MB").collect()));
+        let cards = rects(h.query_all_by_label_contains(" details").collect());
+        cards.iter().filter(|card| [&installs, &shown].iter().all(|parts| parts.iter().any(|part| card.contains_rect(*part)))).count()
+    };
     let modern = sizes(&h);
     assert!(modern > 0, "a Modern card not installed shows the size of its download");
 
     h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
     h.run_steps(4);
-    assert!(sizes(&h) >= modern, "each Classic card not installed shows it too");
+    assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
     let install = h.get_all_by_label("Install").next().unwrap().rect();
     let size = h.get_all_by_label_contains(" MB").map(|n| n.rect()).find(|size| install.x_range().contains(size.left() + 1.0)).unwrap();
     assert!(size.bottom() <= install.top(), "the size is in the texts, above Install: {size:?} then {install:?}");

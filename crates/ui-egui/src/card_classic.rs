@@ -160,7 +160,8 @@ impl LauncherUi {
         // The lifetime total is for choosing an app, so it is on cards not installed only.
         let total = entry.downloads.filter(|_| !status.is_installed()).map(crate::card_parts::downloads_text);
         let (size, tip) = self.card_size(entry, status).map_or((None, None), |(size, tip)| (Some(size), Some(tip)));
-        let size = size.map(|size| fmt(tl!("Download size: {size}"), &[("size", &size)]));
+        // With a download count of its own the size says what it is already ("48k downloads · 120 MB").
+        let size = size.map(|size| if entry.downloads_label.is_some() { size } else { fmt(tl!("Download size: {size}"), &[("size", &size)]) });
         let download = total.into_iter().chain(size).collect::<Vec<_>>().join(" · ");
         if !download.is_empty() {
             let line = ui.add(egui::Label::new(RichText::new(download).font(small.clone()).color(t.muted)).selectable(false).truncate());
