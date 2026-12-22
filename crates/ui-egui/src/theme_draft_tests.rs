@@ -157,6 +157,9 @@ fn a_pick_in_a_built_ins_own_colour_outlasts_its_base() {
         // Another colour and back again, before Base was ever changed, and with a new Accent between.
         let away = set_part(theme, Part::Cards, elsewhere).unwrap_or_else(|error| panic!("{error}"));
         let back = set_part(&away, Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        // The launcher's block that marks the pick goes with it, so none is left empty in the file.
+        let direct = set_part(&set(theme, elsewhere), Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        assert!(set(&back, elsewhere) == direct, "{}: the two ways to one theme differ", theme.name);
         let accented = set_seed(&back, Seed::Accent, elsewhere).unwrap_or_else(|error| panic!("{error}"));
         for draft in [back, accented] {
             assert_eq!(Swatch::Part(Part::Cards).color(&set(&draft, elsewhere), mode), Some(card), "{}: picked again", theme.name);

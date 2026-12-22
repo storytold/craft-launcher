@@ -21,8 +21,8 @@ use std::ops::RangeInclusive;
 use craft_theme::edit::{self, Edit, Seed, ShapeValue};
 use craft_theme::format::FormatErrors;
 use craft_theme::{
-    AppId, Appearance, ColorToken, Contrast, EdgeSeed, Mode, ModePins, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize, ThemeDef,
-    ThemeId, Variants,
+    AppId, AppOverrides, Appearance, ColorToken, Contrast, EdgeSeed, Mode, ModePins, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize,
+    ThemeDef, ThemeId, Variants,
 };
 use std::borrow::Cow;
 
@@ -244,8 +244,11 @@ fn derived_prefixes(seed: Seed) -> &'static [&'static str] {
     }
 }
 
-/// Removes the colour pins and references of the tokens `drop` names from every layer.
+/// Removes the colour pins and references of the tokens `drop` names from every layer. An app's
+/// block that this leaves empty goes too, so a pick marked there ([`pin_part`]) leaves nothing behind.
 fn clear_pins(theme: &mut ThemeDef, drop: impl Fn(ColorToken) -> bool) {
+    let empty = AppOverrides::default();
+    let had: Vec<AppId> = theme.apps.iter().filter(|(_, own)| **own != empty).map(|(app, _)| app.clone()).collect();
     let apps = theme.apps.values_mut().flat_map(|app| [&mut app.pins, &mut app.high_contrast]);
     for layer in [&mut theme.pins, &mut theme.high_contrast].into_iter().chain(apps) {
         for pins in [&mut layer.light, &mut layer.dark] {
@@ -254,6 +257,7 @@ fn clear_pins(theme: &mut ThemeDef, drop: impl Fn(ColorToken) -> bool) {
             refs.retain(|token, _| !drop(*token));
         }
     }
+    theme.apps.retain(|app, own| *own != empty || !had.contains(app));
 }
 
 /// The colour `part` was picked in, or `None` when nobody picked it. A pick is pinned to one colour in
