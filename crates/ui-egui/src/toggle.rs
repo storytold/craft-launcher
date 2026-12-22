@@ -18,6 +18,17 @@ pub const TRACK: egui::Vec2 = vec2(40.0, 24.0);
 /// The knob's inset from the track's edge.
 const INSET: f32 = 2.0;
 
+/// Makes `response` a switch called `name`: a click flips `on`, and assistive technology hears its
+/// role, name and state.
+pub(crate) fn answer(ui: &Ui, response: &mut Response, on: &mut bool, name: &str) {
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let state = *on;
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), state, name));
+}
+
 /// The track, the knob at the side `on` names (eased), and the focus ring. Shared with rows that
 /// lay out their own label, such as `switch_row` and the Fonts "Variable fonts only" row.
 pub(crate) fn paint_track(ui: &Ui, response: &Response, track: Rect, on: bool, t: &Tokens) {

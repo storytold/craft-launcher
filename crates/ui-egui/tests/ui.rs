@@ -9914,14 +9914,18 @@ fn flip_switch(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
 
 /// Opens the Customize page on a tall window, so the builder's sections are all laid out.
 fn theme_builder() -> Harness<'static, Option<LauncherUi>> {
-    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    theme_builder_and_commands().0
+}
+
+fn theme_builder_and_commands() -> (Harness<'static, Option<LauncherUi>>, Rc<RefCell<Vec<Command>>>) {
+    let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1280.0, 1100.0));
     h.run_steps(4);
     // Match suite, the theme these tests start on, is offered with the ThemeCraft sync flag.
     h.state_mut().as_mut().unwrap().set_feature_flags(artcraft_launcher_core::protocol::FeatureFlags { themecraft_sync: true, ..Default::default() });
     h.run_steps(2);
     open_settings_page(&mut h, "Appearance", "Customize");
-    h
+    (h, sent)
 }
 
 /// The one tile of a theme of the person's own (named "... copy" by Save as new), by its name.
@@ -10042,6 +10046,69 @@ fn one_draft_covers_the_colours_the_cards_and_the_logo() {
     assert_eq!((ui.theme_layout_shown(), accent(&h)), (layout, before), "Discard drops every part of the draft");
     assert!(!ui.theme_has_unsaved_changes());
     assert_eq!(ui.settings, settings);
+}
+
+/// The Live preview's parts share lines in a narrow column: each stays inside it, and the switch
+/// beside the field does not run over it.
+#[test]
+fn the_live_previews_parts_stay_inside_their_column() {
+    use egui::accesskit::Role;
+    let h = theme_builder();
+    let wide = h.get_by_role_and_label(Role::ProgressIndicator, "Downloading").rect();
+    // The bar takes the column's width, which a part that is too wide would grow with it: the header
+    // above ends where the page does and does not move.
+    let page = h.get_by_role_and_label(Role::Button, "Settings").rect();
+    assert!(wide.right() < page.right(), "the column {wide:?} runs past the page, which ends with {page:?}");
+    for (role, label) in [(Role::Button, "Danger"), (Role::Button, "Update all"), (Role::TextInput, "Field"), (Role::Switch, "Switch")] {
+        let part = h.get_by_role_and_label(role, label).rect();
+        assert!(part.left() >= wide.left() - 1.0 && part.right() <= wide.right() + 1.0, "{label} {part:?} is outside {wide:?}");
+    }
+    let (field, switch) = (h.get_by_role_and_label(Role::TextInput, "Field").rect(), h.get_by_role_and_label(Role::Switch, "Switch").rect());
+    assert!(field.right() < switch.left() && field.y_range().contains(switch.center().y), "{field:?} and {switch:?}");
+}
+
+/// The parts of the Live preview are samples: the switch and the joined choice change themselves
+/// only, Update all says that it does nothing, and none of them saves a setting or starts anything.
+#[test]
+fn the_live_previews_parts_act_on_the_preview_only() {
+    use egui::accesskit::{Role, Toggled};
+    let (mut h, sent) = theme_builder_and_commands();
+    let preview = h.get_by_role_and_label(Role::ProgressIndicator, "Downloading").rect();
+    // Apps has controls of the same names, but none of them is drawn over the preview's column.
+    fn part<'a>(h: &'a Harness<'_, Option<LauncherUi>>, preview: egui::Rect, role: Role, label: &'a str) -> egui_kittest::Node<'a> {
+        let found = h.query_all_by_role_and_label(role, label).find(|node| preview.x_range().contains(node.rect().center().x));
+        found.unwrap_or_else(|| panic!("{label} is in the preview"))
+    }
+    let chosen = |h: &Harness<'_, Option<LauncherUi>>, label: &'static str| {
+        part(h, preview, Role::Button, label).accesskit_node().toggled() == Some(Toggled::True)
+    };
+    let on = |h: &Harness<'_, Option<LauncherUi>>| part(h, preview, Role::Switch, "Switch").accesskit_node().toggled() == Some(Toggled::True);
+    let says = |h: &Harness<'_, Option<LauncherUi>>, label: &'static str| {
+        part(h, preview, Role::Button, label).accesskit_node().description().unwrap_or_default()
+    };
+    for label in ["Primary", "Update all"] {
+        assert!(says(&h, label).contains("It does nothing"), "{label}: {:?}", says(&h, label));
+    }
+    let (all, installed) = (part(&h, preview, Role::Button, "All").rect(), part(&h, preview, Role::Button, "Installed").rect());
+    assert!((all.center().y - installed.center().y).abs() <= 1.0, "the joined choice stays on one line: {all:?} {installed:?}");
+
+    let settings = h.state().as_ref().unwrap().settings.clone();
+    let (was_on, was_all) = (on(&h), chosen(&h, "All"));
+    assert!(was_all && !chosen(&h, "Installed"));
+    sent.borrow_mut().clear();
+    for (role, label) in [(Role::Switch, "Switch"), (Role::Button, "Installed"), (Role::Button, "Update all")] {
+        part(&h, preview, role, label).click();
+        h.run_steps(4);
+    }
+    assert!(on(&h) != was_on && chosen(&h, "Installed") && !chosen(&h, "All"), "the samples answer");
+    let launcher = h.state().as_ref().unwrap();
+    assert_eq!(launcher.settings, settings, "the samples save nothing");
+    assert!(!launcher.theme_has_unsaved_changes(), "the samples change no theme");
+    assert!(sent.borrow().is_empty(), "the samples start nothing: {:?}", sent.borrow());
+    // The keyboard reaches what the pointer's tooltip says.
+    part(&h, preview, Role::Button, "Update all").focus();
+    h.run_steps(4);
+    h.get_by_label("A sample of this button style. It does nothing.");
 }
 
 /// A built-in theme is never saved over: with a change on one, the bar has no Save, and Save as

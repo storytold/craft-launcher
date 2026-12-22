@@ -832,6 +832,17 @@ fn cells_styled<T: PartialEq + Copy>(
     changed
 }
 
+/// The room a cell of [`cells`] gives its label, left and right together.
+fn cell_pad(ui: &Ui) -> f32 {
+    if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 }
+}
+
+/// How wide [`cells`] draws joined options with these `labels` and no counts, for a wrapping row
+/// that must keep them together.
+pub(crate) fn cells_width(ui: &Ui, labels: &[&str]) -> f32 {
+    labels.iter().map(|label| button_label(ui, label).size().x + cell_pad(ui)).sum()
+}
+
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
 fn paint_cell<T: PartialEq + Copy>(
@@ -858,8 +869,7 @@ fn paint_cell<T: PartialEq + Copy>(
     let size = if let Some(minimum) = minimum {
         vec2((content + 24.0).max(minimum.x), minimum.y)
     } else {
-        let pad = if ui.ctx().content_rect().width() >= 1024.0 { 54.0 } else { 24.0 };
-        vec2(content + pad, crate::density::control_h(ui))
+        vec2(content + cell_pad(ui), crate::density::control_h(ui))
     };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if on && focus_selected {
