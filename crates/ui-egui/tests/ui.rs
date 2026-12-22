@@ -596,30 +596,33 @@ fn versions_harness(machine: Machine, latest: Option<Release>, answer: Vec<Relea
 }
 
 /// A list that couldn't be fetched used to stay failed until a restart on the pages that don't
-/// clear it themselves: an app's details and Settings > Updates.
+/// clear it themselves: an app's details and Settings > Updates. Only a page asks again: the list
+/// of an app kept on a version is asked for in the background, once, to spare GitHub.
 #[test]
 fn a_version_list_that_failed_is_asked_for_again_after_the_next_check() {
-    use artcraft_launcher_core::catalog::LAUNCHER_ID;
+    use artcraft_launcher_core::{catalog::LAUNCHER_ID, protocol::VersionTrack};
+    let lists = [LAUNCHER_ID, "photocraft"];
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
     let (mut h, sent, queue) = versions_harness(Machine::default(), None, vec![release(LAUNCHER_ID, "0.5.0", NOW)]);
-    let asked = || sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == LAUNCHER_ID)).count();
+    h.state_mut().as_mut().unwrap().settings.versions.insert("photocraft".into(), VersionTrack::Pinned("v0.4.1".into()));
+    let asked = || lists.map(|id| sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == id)).count());
     let check = || Event::CheckFinished { at: NOW, source: Source::GitHubApi, rate_limited_until: None };
     open_settings_category(&mut h, "Updates");
-    queue.borrow_mut().push(Event::Versions { app: LAUNCHER_ID.into(), result: Err("no connection".into()) });
+    queue.borrow_mut().extend(lists.map(|id| Event::Versions { app: id.into(), result: Err("no connection".into()) }));
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version").click();
     h.run_steps(3);
     h.get_by_label("no connection");
-    assert_eq!(asked(), 1, "a failed list is not asked for on every frame");
+    assert_eq!(asked(), [1, 1], "a failed list is not asked for on every frame");
 
     queue.borrow_mut().push(check());
     h.run_steps(3);
     assert!(h.query_by_label("no connection").is_none(), "the old failure is still shown after a check");
-    assert_eq!(asked(), 2);
+    assert_eq!(asked(), [2, 1], "the page asks again, and nothing else does");
 
     queue.borrow_mut().push(check());
     h.run_steps(3);
-    assert_eq!(asked(), 2, "a list that is in is kept");
+    assert_eq!(asked(), [2, 1], "a list that is in is kept");
 }
 
 /// The suite (PhotoCraft 0.4.1 installed) with `latest` as PhotoCraft's checked release and

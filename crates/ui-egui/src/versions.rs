@@ -494,7 +494,10 @@ impl LauncherUi {
         let pinned: Vec<String> =
             self.settings.versions.iter().filter(|(_, track)| matches!(track, VersionTrack::Pinned(_))).map(|(id, _)| id.clone()).collect();
         for id in pinned {
-            self.request_versions(&id);
+            // One that failed waits for a page that shows it, to spare GitHub (docs/github-budget.md).
+            if !self.version_lists.contains_key(&id) {
+                self.request_versions(&id);
+            }
         }
     }
 }
