@@ -1361,8 +1361,9 @@ impl LauncherUi {
         if host.title_bar() == TitleBar::MacOs && ctx.input_mut(|i| i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::M)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
-        // Cmd+, opens Settings on macOS; elsewhere the same shortcut is Ctrl+,.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+        // Cmd+, opens Settings on macOS; elsewhere the same shortcut is Ctrl+,. Leave an open
+        // dialog alone: replacing it would drop its unsaved state (for example a Versions pick).
+        if self.dialog.is_none() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
             self.dialog = Some(Dialog::Settings);
         }
         // `effective_lang` only picks a CJK language once the system's font has loaded; install
@@ -2704,6 +2705,25 @@ mod tests {
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
         h.run_steps(2);
         assert!(matches!(h.state().as_ref().expect("harness state").dialog, Some(Dialog::Settings)), "Cmd+, opens Settings");
+
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            launcher.dialog = Some(Dialog::LauncherUpdate(artcraft_launcher_core::Release {
+                tag: "v-test".into(),
+                version: None,
+                name: "Launcher".into(),
+                published_at: None,
+                html_url: "https://example.com".into(),
+                notes: String::new(),
+                prerelease: false,
+                assets: Vec::new(),
+            }));
+        }
+        h.run_steps(1);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+        h.run_steps(2);
+        let dialog = &h.state().as_ref().expect("harness state").dialog;
+        assert!(matches!(dialog, Some(Dialog::LauncherUpdate(release)) if release.tag == "v-test"), "Cmd+, leaves an open dialog alone",);
     }
 
     #[test]
