@@ -387,6 +387,9 @@ pub struct LauncherUi {
     /// Versions of apps or the launcher already queued for auto-update during this session,
     /// preventing repeated install loops if an update fails or is in progress.
     pub(crate) auto_update_attempted: std::collections::BTreeSet<(String, String)>,
+    /// Update eligibility changed locally (e.g. stopping per-app ignore updates), so the next
+    /// [`Self::logic`] pass runs notifications and automatic updates even with no backend events.
+    updates_dirty: bool,
     /// The URL or deep link to open when Discord is clicked.
     pub(crate) discord_url: &'static str,
     pub(crate) page: Page,
@@ -550,6 +553,7 @@ impl LauncherUi {
             last_detect: 0,
             was_focused: true,
             auto_update_attempted: std::collections::BTreeSet::new(),
+            updates_dirty: false,
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
             drawn: Drawn::Nothing,
@@ -1023,7 +1027,7 @@ impl LauncherUi {
         {
             self.backend.send(Command::CheckForUpdates { force: false });
         }
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.updates_dirty);
         for event in self.backend.poll() {
             changed |= self.handle(event);
         }
@@ -2007,12 +2011,14 @@ impl LauncherUi {
     }
 
     /// Toggles per-app update ignoring for `id`. When re-enabling updates, clears remembered
-    /// notification and auto-update attempts so a pending release can be offered again.
+    /// notification and auto-update attempts and marks update eligibility dirty so the next
+    /// [`Self::logic`] pass offers any pending release even while the backend is idle.
     pub(crate) fn toggle_ignore_updates(&mut self, id: &str) {
         self.settings.toggle_ignore_updates(id);
         if !self.settings.updates_ignored(id) {
             self.settings.notified.remove(id);
             self.auto_update_attempted.retain(|(app, _)| app != id);
+            self.updates_dirty = true;
         }
     }
 
@@ -3077,6 +3083,20 @@ mod tests {
         });
         ui.handle(Event::Installable { app: id.into(), installable: true });
 
+        let requested_installs = |sent: &RefCell<Vec<Command>>| -> Vec<String> {
+            sent.borrow()
+                .iter()
+                .flat_map(|command| match command {
+                    Command::Install { app } => vec![app.clone()],
+                    Command::InstallAll { apps } => apps.clone(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        ui.started = true;
+        ui.last_detect = 1;
+        ui.settings.check_every = crate::settings::CheckEvery::Never;
+
         assert_eq!(ui.update_count(), 1);
         ui.toggle_ignore_updates(id);
         assert_eq!(ui.update_count(), 0, "ignored app is excluded from update count");
@@ -3086,13 +3106,15 @@ mod tests {
         ui.announce_updates(&mut host);
         assert!(host.0.is_empty(), "ignored app sends no update notification");
         ui.trigger_auto_updates();
-        assert_eq!(installs(&sent), 0, "ignored app is not auto-updated");
+        assert!(requested_installs(&sent).is_empty(), "ignored app is not auto-updated");
 
+        // Resuming updates marks eligibility dirty so the next idle `logic()` pass notifies and
+        // queues the update (as `Install` or Linux-batched `InstallAll`) without waiting for a
+        // new backend event.
         ui.toggle_ignore_updates(id);
         assert_eq!(ui.update_count(), 1, "un-ignoring restores update count");
-        ui.announce_updates(&mut host);
-        assert_eq!(host.0.len(), 1, "un-ignoring allows update notification");
-        ui.trigger_auto_updates();
-        assert_eq!(installs(&sent), 1, "un-ignoring allows auto-update");
+        ui.logic(&ctx, &mut host);
+        assert_eq!(host.0.len(), 1, "un-ignoring notifies on next logic pass");
+        assert_eq!(requested_installs(&sent), vec![id.to_string()], "un-ignoring queues auto-update on next logic pass");
     }
 }
