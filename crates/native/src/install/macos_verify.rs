@@ -75,6 +75,13 @@ where
     let output = run(SPCTL, &["--assess", "--type", "execute", "--ignore-cache", "--no-cache", "--raw", path], TIMEOUT)
         .map_err(|reason| format!("macOS verification did not succeed (macOS policy: {reason}), so the app wasn't installed"))?;
     if !output.success {
+        // Exit code 3 is a refusal, and spctl says only "rejected". The one cause a person can act
+        // on is their own setting.
+        if output.code == Some(3) && run(SPCTL, &["--status", "--verbose"], TIMEOUT).is_ok_and(|status| allows_only_app_store_apps(&status)) {
+            return Err("macOS allows only App Store apps on this Mac, so the app wasn't installed. \
+                        You can change that in System Settings > Privacy & Security, under \"Allow applications from\"."
+                .into());
+        }
         let reason = output.stderr.trim();
         let reason = if reason.is_empty() { output.status } else { reason.to_string() };
         return Err(format!("macOS verification did not succeed (macOS policy: {reason}), so the app wasn't installed"));
@@ -108,6 +115,12 @@ fn assessment_status(output: &crate::process::RunOutput) -> Result<AssessmentSta
         return Ok(AssessmentStatus::Enabled);
     }
     Err("macOS returned an unknown Gatekeeper status, so the app wasn't installed".into())
+}
+
+/// Whether `spctl --status --verbose` says that Developer ID apps, which every Craft app is, are
+/// refused.
+fn allows_only_app_store_apps(status: &crate::process::RunOutput) -> bool {
+    status.success && status.stdout.lines().any(|line| line.trim() == "developer id disabled")
 }
 
 #[cfg(test)]
@@ -236,6 +249,34 @@ mod tests {
         assert_eq!(calls[3].1, ["--status"]);
         for flag in ["--ignore-cache", "--no-cache", "--raw"] {
             assert!(calls[4].1.iter().any(|a| a == flag));
+        }
+    }
+
+    #[test]
+    fn a_rejection_names_the_app_store_only_setting_when_that_is_the_cause() {
+        let refused = |code, verbose_status: Result<&str, String>| {
+            verify_with(solidcraft(), Path::new("/private/owned/SolidCraft.app"), "G5QA5U5X2S", |program, args, _| {
+                if program != SPCTL {
+                    Ok(success(String::new()))
+                } else if args == ["--status"] {
+                    Ok(success("assessments enabled"))
+                } else if args == ["--status", "--verbose"] {
+                    verbose_status.clone().map(success)
+                } else {
+                    Ok(crate::process::RunOutput::exit(code, accepted().replace("<true/>", "<false/>"), "/private/owned/SolidCraft.app: rejected"))
+                }
+            })
+            .unwrap_err()
+        };
+        let app_store_only = "assessments enabled\ndeveloper id disabled\n";
+        let setting = refused(3, Ok(app_store_only));
+        assert!(setting.contains("App Store") && setting.contains("Privacy & Security"), "{setting}");
+        // Any other rejection, no answer about the setting, or a check that failed blames nothing.
+        for (code, status) in
+            [(3, Ok("assessments enabled\ndeveloper id enabled\n")), (3, Err("helper unavailable".to_string())), (1, Ok(app_store_only))]
+        {
+            let other = refused(code, status);
+            assert!(other.contains("rejected") && !other.contains("App Store"), "{other}");
         }
     }
 
