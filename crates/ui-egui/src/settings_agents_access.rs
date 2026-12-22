@@ -91,7 +91,9 @@ impl LauncherUi {
         let access = &self.mcp_agents.access;
         let total = access.apps.len().to_string();
         let allowed = access.apps.iter().filter(|app| app.allowed).count().to_string();
-        let help = if access.all {
+        let help = if access.apps.is_empty() {
+            tl!("No installed Craft app works with MCP yet.").to_owned()
+        } else if access.all {
             fmt(tl!("All {count} installed apps. An app you install later is included."), &[("count", &total)])
         } else {
             fmt(tl!("{count} of {total} installed apps. New apps stay off until you turn them on."), &[("count", &allowed), ("total", &total)])

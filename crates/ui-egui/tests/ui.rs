@@ -6637,6 +6637,23 @@ fn app_access_change_is_off_while_the_backend_says_it_cannot_be_changed() {
     assert!(!sent.borrow().iter().any(|c| matches!(c, Command::McpSetAccess { .. })), "nothing is sent");
 }
 
+/// Installed apps that agents can't use yet are not counted, so with none of them usable the row
+/// says that instead of "All 0 installed apps" (#1654).
+#[test]
+fn app_access_says_so_when_no_installed_app_works_with_mcp() {
+    use artcraft_launcher_core::protocol::{McpAccess, McpAgents};
+    for all in [true, false] {
+        let access = McpAccess { all, apps: vec![], editable: false };
+        let mut evs = events();
+        evs.push(Event::Mcp { agents: McpAgents { flag_on: true, gateway_found: true, enabled: true, access, ..Default::default() } });
+        let (mut h, _) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "MCP connections");
+        assert!(h.query_by_label_contains("No installed Craft app works with MCP yet.").is_some(), "the row says so (all: {all})");
+        assert!(h.query_by_label_contains("0 installed apps").is_none(), "no count of zero (all: {all})");
+    }
+}
+
 /// Settings › AI agents › App access: Change opens the modal, and Done sends the apps left ticked.
 #[test]
 fn app_access_modal_sends_only_the_apps_left_ticked() {
