@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 
-use artcraft_launcher_native::http::{Http, Stop};
+use artcraft_launcher_native::http::{Http, Stop, is_unreachable};
 
 #[test]
 fn a_link_to_plain_http_is_refused_before_connecting() {
@@ -20,7 +20,9 @@ fn a_link_to_plain_http_is_refused_before_connecting() {
     ];
     for refusal in refusals {
         let why = refusal.unwrap_err();
-        assert!(why.contains("refused plain HTTP to example.invalid"), "{why}");
+        assert!(why.contains("led to plain HTTP at example.invalid"), "{why}");
+        // The host did answer, so whoever asks several must not stop here.
+        assert!(!is_unreachable(&why), "{why}");
         assert!(!why.contains("signature"), "{why}");
     }
     // A download fails at once instead of trying again until it pauses.
