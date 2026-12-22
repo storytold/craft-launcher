@@ -575,11 +575,21 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
+/// What a button that installs an update lies on, by `kind`: the page for the toolbar's, a row at
+/// rest and under the pointer for the table's, and a card or the details page for the others.
+fn update_surfaces(t: &Tokens, kind: Kind) -> [Color32; 2] {
+    match kind {
+        Kind::ToolbarUpdate => [t.bg, t.bg],
+        Kind::TableUpdate => [t.surface, t.table_row_hover],
+        _ => [t.surface, t.bg],
+    }
+}
+
 /// The look of a button of `kind`: fill, edge, text. `update`: the theme's look for the buttons
 /// that install an update.
 fn button_look(t: &Tokens, update: UpdateLook, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
     if matches!(kind, Kind::Update | Kind::TableUpdate | Kind::ToolbarUpdate)
-        && let Some(look) = update.colours(t, hovered, pressed)
+        && let Some(look) = update.colours(t, &update_surfaces(t, kind), hovered, pressed)
     {
         return look;
     }

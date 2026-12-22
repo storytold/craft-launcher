@@ -7,8 +7,8 @@
 //! theme that has solid buttons, keeps them (Jeremy, 22/12/2026).
 //!
 //! Invariants: the label is the theme's own inverted text or black or white, whichever reads, so a
-//! picked colour never hides it, at rest, under the pointer or pressed. A fill close to the page
-//! gets an edge, so the button is still seen as one.
+//! picked colour never hides it, at rest, under the pointer or pressed. In each of those states the
+//! fill, or an edge around it, has 3:1 against what the button lies on, so it is still seen as one.
 
 use craft_theme::{Rgba, contrast_ratio};
 use egui::{Color32, Context};
@@ -27,12 +27,36 @@ pub enum UpdateLook {
     Solid(Option<[u8; 3]>),
 }
 
-/// The contrast above which a fill has no room to move away from its label: it is nearly black or
-/// white already.
-const EXTREME: f64 = 12.0;
+/// The contrast with black or white under which a fill has no room to step towards it.
+const NO_ROOM: f64 = 1.75;
 
 fn contrast(a: Color32, b: Color32) -> f64 {
     contrast_ratio(Rgba::from(a), Rgba::from(b))
+}
+
+/// The lowest contrast of `color` with any of `on`.
+fn least_contrast(color: Color32, on: &[Color32]) -> f64 {
+    on.iter().map(|&on| contrast(color, on)).fold(f64::INFINITY, f64::min)
+}
+
+/// The label on `fill`: the theme's inverted text, or black or white where that does not read.
+fn label_on(fill: Color32, t: &Tokens) -> Color32 {
+    if contrast(t.invert_fg, fill) >= 4.5 {
+        t.invert_fg
+    } else if contrast(Color32::WHITE, fill) >= contrast(Color32::BLACK, fill) {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    }
+}
+
+/// The edge of a button filled with `fill` that lies on `on`: the fill itself where it stands out,
+/// else the theme's strong line, or black, white or the grey between them. A theme can have
+/// surfaces too far apart for any one of these: then the edge stands out from the first of `on`.
+fn edge_on(fill: Color32, t: &Tokens, on: &[Color32]) -> Color32 {
+    let edges = [fill, t.line_strong, Color32::WHITE, Color32::BLACK, Color32::from_gray(0x76)];
+    let stands_out = |on: &[Color32]| edges.into_iter().find(|edge| least_contrast(*edge, on) >= 3.0);
+    stands_out(on).or_else(|| stands_out(on.get(..1)?)).unwrap_or(fill)
 }
 
 impl UpdateLook {
@@ -54,32 +78,24 @@ impl UpdateLook {
         self.fill(t).unwrap_or(t.invert_bg)
     }
 
-    /// Fill, edge and text of a solid button in `t`. `None` while the buttons are outlined.
+    /// Fill, edge and text of a solid button in `t` that lies on `on`. `None` while the buttons are
+    /// outlined.
     ///
     /// Under the pointer and pressed the fill steps away from its label, so the label reads better
-    /// and not worse. A nearly black or white fill has no step left there, and steps towards it.
-    pub(crate) fn colours(self, t: &Tokens, hovered: bool, pressed: bool) -> Option<(Color32, Color32, Color32)> {
-        let fill = self.fill(t)?;
-        let label = if contrast(t.invert_fg, fill) >= 4.5 {
-            t.invert_fg
-        } else if contrast(Color32::WHITE, fill) >= contrast(Color32::BLACK, fill) {
-            Color32::WHITE
-        } else {
-            Color32::BLACK
-        };
+    /// and not worse. A nearly black or white fill has no step left there, and steps the other way.
+    /// The label and the edge are chosen for the fill as drawn, not for the one at rest.
+    pub(crate) fn colours(self, t: &Tokens, on: &[Color32], hovered: bool, pressed: bool) -> Option<(Color32, Color32, Color32)> {
+        let rest = self.fill(t)?;
         let step = match (pressed, hovered) {
             (true, _) => 0.30,
             (false, true) => 0.15,
             (false, false) => 0.0,
         };
-        let light_label = contrast(label, Color32::BLACK) > contrast(label, Color32::WHITE);
-        let towards = match (contrast(label, fill) > EXTREME, light_label) {
-            (true, _) => label,
-            (false, true) => Color32::BLACK,
-            (false, false) => Color32::WHITE,
-        };
-        let edge = if contrast(fill, t.surface) < 3.0 { t.line_strong } else { fill.lerp_to_gamma(towards, step) };
-        Some((fill.lerp_to_gamma(towards, step), edge, label))
+        let lighter_label = contrast(label_on(rest, t), Color32::BLACK) > contrast(rest, Color32::BLACK);
+        let (away, back) = if lighter_label { (Color32::BLACK, Color32::WHITE) } else { (Color32::WHITE, Color32::BLACK) };
+        let towards = if contrast(rest, away) < NO_ROOM { back } else { away };
+        let fill = rest.lerp_to_gamma(towards, step);
+        Some((fill, edge_on(fill, t, on), label_on(fill, t)))
     }
 
     /// The look of this context: outlined until [`set`] says otherwise.
@@ -104,22 +120,31 @@ mod tests {
     use super::*;
     use crate::theme::Palette;
 
-    /// Whatever colour is picked, the label reads on it in every state, the button answers the
-    /// pointer, and it stands out from the card by its fill or its edge.
+    /// Whatever colour is picked, in every state the label reads on it and the button stands out by
+    /// its fill or its edge from what it lies on, on a card and in a toolbar, and it answers the
+    /// pointer. Also with a theme's own inverted text of a mid tone, which reads on white and on
+    /// black but not on a step from either, and on a mid grey card.
     #[test]
     fn a_solid_update_button_reads_and_answers_in_any_colour() {
         let steps = [0_u8, 60, 118, 128, 190, 255];
         let picks = steps.into_iter().flat_map(|r| steps.into_iter().flat_map(move |g| steps.into_iter().map(move |b| Some([r, g, b]))));
-        for pick in picks.chain([None]) {
-            for t in Palette::ALL.into_iter().flat_map(|palette| [true, false].map(|dark| Tokens::of(palette, dark))) {
-                let look = |hovered, pressed| UpdateLook::Solid(pick).colours(&t, hovered, pressed).expect("a solid button");
-                let [rest, over, down] = [look(false, false), look(true, false), look(true, true)];
-                for (fill, _, label) in [rest, over, down] {
-                    assert!(contrast(fill, label) >= 4.5, "{pick:?}, dark {}: {label:?} on {fill:?}", t.dark);
+        let own = Palette::ALL.into_iter().flat_map(|palette| [true, false].map(|dark| Tokens::of(palette, dark))).collect::<Vec<_>>();
+        let mid = own.iter().map(|t| Tokens { invert_fg: Color32::from_gray(0x76), surface: Color32::from_gray(0x69), ..*t });
+        let themes = own.iter().copied().chain(mid).collect::<Vec<_>>();
+        // What an outlined card and the toolbar are filled with, so a pick that matches is covered.
+        let matching = own.iter().flat_map(|t| [t.surface, t.bg]).map(|on| Some([on.r(), on.g(), on.b()]));
+        for pick in picks.chain(matching).chain([None]) {
+            for t in &themes {
+                for on in [t.surface, t.bg] {
+                    let look = |hovered, pressed| UpdateLook::Solid(pick).colours(t, &[on], hovered, pressed).expect("a solid button");
+                    let states = [look(false, false), look(true, false), look(true, true)];
+                    for (fill, edge, label) in states {
+                        assert!(contrast(fill, label) >= 4.5, "{pick:?}, dark {}: {label:?} on {fill:?}", t.dark);
+                        assert!(contrast(fill, on).max(contrast(edge, on)) >= 3.0, "{pick:?}, dark {}: {fill:?}, {edge:?} lost on {on:?}", t.dark);
+                    }
+                    let [rest, over, down] = states.map(|(fill, ..)| fill);
+                    assert!(rest != over && over != down, "{pick:?}: the fill answers the pointer");
                 }
-                assert!(rest.0 != over.0 && over.0 != down.0, "{pick:?}: the fill answers the pointer");
-                assert!(rest.0 == rest.1 || rest.1 == t.line_strong);
-                assert!(contrast(rest.0, t.surface) >= 3.0 || rest.1 != rest.0, "{pick:?}, dark {}: lost on the card", t.dark);
             }
         }
     }
