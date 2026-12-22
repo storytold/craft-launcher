@@ -4563,9 +4563,11 @@ fn calling_off_a_download_does_not_look_like_closing_its_details() {
             if width > 720.0 {
                 let frame = details_frame(&h);
                 let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+                let unfolded = h.get_by_label(close_label).rect().top();
                 turn_wheel_at(&mut h, over_header, 10.0);
                 h.run_steps(60);
                 snapshot(&mut h, &format!("details-cancel-{id}-{width}-folded"));
+                assert!(h.get_by_label(close_label).rect().top() < unfolded, "{app} at {width}: the header has folded");
                 cancel(&h, "folded");
                 h.run_steps(3);
                 assert_eq!(sent.borrow_mut().drain(..).filter(|c| matches!(c, Command::Cancel { app } if app == id)).count(), 1);
