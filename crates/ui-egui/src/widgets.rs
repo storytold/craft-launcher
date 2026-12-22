@@ -233,20 +233,20 @@ fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
     // once egui itself rules the press a drag rather than a click-sized wander
     // (`is_decidedly_dragging`). A fresh press re-arms everything, and so does a button egui
     // saw go up ([`let_the_button_go`] makes that happen the frame after a move starts).
-    let pressed = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. })));
+    // A completed click can precede the active press in the same frame.
+    let press = ui.input(|i| {
+        i.events.iter().rev().find_map(|e| match e {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+            _ => None,
+        })
+    });
     let sent = egui::Id::unique("window-move-sent");
-    if pressed || !ui.input(|i| i.pointer.primary_down()) {
+    if press.is_some() || !ui.input(|i| i.pointer.primary_down()) {
         ui.ctx().data_mut(|d| d.remove::<bool>(sent));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     let held_move = {
         let began = egui::Id::unique("window-move-began");
-        let press = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
-                _ => None,
-            })
-        });
         let (down, moved, decidedly) =
             ui.input(|i| (i.pointer.primary_down(), i.pointer.delta() != vec2(0.0, 0.0), i.pointer.is_decidedly_dragging()));
         if press.is_some() || !down {
@@ -266,12 +266,7 @@ fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
     // the drag surface under it. A primary press on a smaller widget that senses clicks or drags
     // stays with that widget: classified once, at the press's own position.
     let on_control = resp.id.with("on-control");
-    if let Some(at) = ui.input(|i| {
-        i.events.iter().find_map(|e| match e {
-            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
-            _ => None,
-        })
-    }) {
+    if let Some(at) = press {
         let on = ui.ctx().viewport(|v| {
             v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
                 w.id != resp.id
@@ -1414,7 +1409,7 @@ mod tests {
     fn the_status_bar_moves_the_window_from_its_empty_space_only() {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let bar = egui::Rect::from_min_max(egui::pos2(0.0, 560.0), egui::pos2(800.0, 600.0));
-        let drag = |from: egui::Pos2| {
+        let drag = |from: egui::Pos2, previous: Option<egui::Pos2>| {
             let ctx = egui::Context::default();
             let frame = |events: Vec<egui::Event>| {
                 let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
@@ -1434,14 +1429,23 @@ mod tests {
                 moved
             };
             frame(vec![]);
-            let press =
-                egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
-            frame(vec![egui::Event::PointerMoved(from), press]);
+            let button =
+                |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let mut events = Vec::new();
+            if let Some(at) = previous {
+                events.extend([egui::Event::PointerMoved(at), button(at, true), button(at, false)]);
+            }
+            events.extend([egui::Event::PointerMoved(from), button(from, true)]);
+            frame(events);
             frame(vec![egui::Event::PointerMoved(from + egui::vec2(40.0, -10.0))])
         };
-        assert!(drag(egui::pos2(200.0, 580.0)), "a drag on the empty bar moves the window");
-        assert!(!drag(egui::pos2(720.0, 580.0)), "a drag on a control in the bar is the control's");
-        assert!(!drag(egui::pos2(620.0, 580.0)), "a drag that starts on a click-only link does not move the window");
+        let empty = egui::pos2(200.0, 580.0);
+        let link = egui::pos2(620.0, 580.0);
+        assert!(drag(empty, None), "a drag on the empty bar moves the window");
+        assert!(!drag(egui::pos2(720.0, 580.0), None), "a drag on a control in the bar is the control's");
+        assert!(!drag(link, None), "a drag that starts on a click-only link does not move the window");
+        assert!(drag(empty, Some(link)), "a completed link click does not block the following drag");
+        assert!(!drag(link, Some(empty)), "the last press was on the link");
     }
 
     /// The bars' drag areas are no Tab stop: they have no name and no keyboard action.
