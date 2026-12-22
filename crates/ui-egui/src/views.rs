@@ -90,6 +90,9 @@ enum Primary {
     Unavailable(&'static str),
 }
 
+/// The least width of the details page's Cancel button, as in its folded header.
+const CANCEL_W: f32 = 90.0;
+
 /// Where an app's actions are drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -110,6 +113,22 @@ impl Place {
     /// Whether a pinned app can be reordered among siblings (grid card or table row; not the details drawer).
     fn allows_reorder(self) -> bool {
         self != Self::Details
+    }
+
+    /// The button that calls off a job or discards a paused download, with `tip` on hover. It is a
+    /// cross on a card or table row, read out as `tip`. The details page closes with a cross, so
+    /// there it is the word "Cancel", read out as `name`, which has that word in it (#2001).
+    fn cancel_button(self, ui: &mut Ui, name: &str, tip: &str) -> egui::Response {
+        if self == Self::Details {
+            widgets::labelled_button(ui, tl!("Cancel"), name, Kind::Secondary, CANCEL_W).on_hover_text(tip)
+        } else {
+            widgets::glyph_button(ui, widgets::Glyph::Close, tip)
+        }
+    }
+
+    /// How much wider than a square button [`Self::cancel_button`] is.
+    pub(crate) fn cancel_extra(self, ui: &Ui) -> f32 {
+        if self == Self::Details { widgets::button_width(ui, tl!("Cancel"), CANCEL_W) - crate::density::control_h(ui) } else { 0.0 }
     }
 }
 
@@ -2034,10 +2053,10 @@ impl LauncherUi {
         let squares = 1.0 + if show_pin { 1.0 } else { 0.0 };
         let main_w = (width - squares * (crate::density::control_h(ui) + gap)).max(120.0);
         if entry.job.is_some() {
-            self.job_actions(ui, entry, &id, main_w, width);
+            self.job_actions(ui, entry, &id, main_w, width, place);
             return;
         }
-        if self.paused_actions(ui, entry, status, width, place.links_in_menu(), place.allows_reorder()) {
+        if self.paused_actions(ui, entry, status, width, place) {
             return;
         }
         self.primary_button(ui, entry, &id, status, main_w, place);
@@ -2161,12 +2180,13 @@ impl LauncherUi {
 
     /// A running job's row: one progress bar, with pause and cancel while its download is under
     /// way, or only a cancel while the job waits for another app's installer.
-    fn job_actions(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, main_w: f32, width: f32) {
+    fn job_actions(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, main_w: f32, width: f32, place: Place) {
         let t = Tokens::get(ui.ctx());
         let gap = ui.spacing().item_spacing.x;
         let Some(phase) = entry.job else { return };
         // Two square buttons (pause, cancel) beside the bar while downloading.
-        let bar_w = (width - 2.0 * (crate::density::control_h(ui) + gap) - 4.0).max(100.0);
+        let cancel_extra = place.cancel_extra(ui);
+        let bar_w = (width - 2.0 * (crate::density::control_h(ui) + gap) - 4.0 - cancel_extra).max(100.0);
         let short = bar_w < 200.0;
         let amount = |done: u64, total: u64| {
             if total > 0 {
@@ -2209,14 +2229,15 @@ impl LauncherUi {
         // A move can be called off while it copies; the backend ignores it once the app has
         // been switched to the new folder. It cannot be paused.
         let moving = matches!(phase, JobPhase::Moving);
+        let cancellable = downloading || waiting || moving;
         // Waiting has one square button beside the bar, like the menu otherwise.
-        widgets::progress(ui, fraction, &caption, color, if downloading { bar_w } else { main_w });
+        let waiting_w = if cancellable { main_w - cancel_extra } else { main_w };
+        widgets::progress(ui, fraction, &caption, color, if downloading { bar_w } else { waiting_w });
         if downloading && widgets::glyph_button(ui, widgets::Glyph::Pause, tl!("Pause download")).clicked() {
             self.act_command(Command::Pause { app: id.to_string() });
         }
-        if (downloading || waiting || moving)
-            && widgets::glyph_button(ui, widgets::Glyph::Close, if downloading { tl!("Cancel download") } else { tl!("Cancel") }).clicked()
-        {
+        let cancel = if downloading { tl!("Cancel download") } else { tl!("Cancel") };
+        if cancellable && place.cancel_button(ui, cancel, cancel).clicked() {
             self.act_command(Command::Cancel { app: id.to_string() });
         }
     }
@@ -2224,7 +2245,7 @@ impl LauncherUi {
     /// A paused download's row (where the launcher manages installs here): resume, then discard
     /// and the `⋯` menu — two squares and a main button. Returns `false` otherwise, so the main
     /// button shows instead.
-    fn paused_actions(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, width: f32, links_in_menu: bool, allow_reorder: bool) -> bool {
+    fn paused_actions(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, width: f32, place: Place) -> bool {
         let gap = ui.spacing().item_spacing.x;
         let Some(p) = entry.paused else { return false };
         if !self.caps.manage_apps {
@@ -2236,7 +2257,7 @@ impl LauncherUi {
         // was already drawn and subtracted by `actions_in`; do not reserve or draw it again.
         let show_pin = !self.settings.hidden.contains(entry.app.id);
         let squares = 2.0 + if show_pin { 1.0 } else { 0.0 };
-        let resume_w = (width - squares * (crate::density::control_h(ui) + gap)).max(90.0);
+        let resume_w = (width - squares * (crate::density::control_h(ui) + gap) - place.cancel_extra(ui)).max(90.0);
         // Narrow (the table): just tl!("Resume"); the tooltip says how far it got.
         let label = match resume_w {
             _ if entry.interrupted => tl!("Retry").to_owned(),
@@ -2253,14 +2274,14 @@ impl LauncherUi {
         if resp.on_hover_text(tip).clicked() {
             self.resume_app(id);
         }
-        if widgets::glyph_button(ui, widgets::Glyph::Close, tl!("Discard download")).clicked() {
+        if place.cancel_button(ui, tl!("Cancel download"), tl!("Discard download")).clicked() {
             self.chosen_installs.remove(id);
             self.act_command(Command::Cancel { app: id.to_string() });
         }
         if show_pin {
             self.pin_toggle_button(ui, entry);
         }
-        self.menu(ui, entry, status, links_in_menu, allow_reorder);
+        self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
         true
     }
 
