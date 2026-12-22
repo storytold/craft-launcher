@@ -1101,7 +1101,8 @@ impl LauncherUi {
                 self.on_progress(app, phase);
                 false
             }
-            Event::LauncherRestarting => {
+            Event::LauncherRestarting(version) => {
+                self.settings.restarted_for = Some(crate::settings::LauncherRestart { version, error: None });
                 self.restart_requested = true;
                 false
             }
@@ -1254,13 +1255,40 @@ impl LauncherUi {
         }
     }
 
+    /// Takes in why the launcher's last update of itself failed, if the updater recorded it. Called
+    /// once per start, after the saved settings are in. They keep it, because the updater hands it
+    /// out only once.
+    pub fn set_update_failure(&mut self, error: Option<String>) {
+        if let (Some(error), Some(restart)) = (error, &mut self.settings.restarted_for) {
+            restart.error = Some(error);
+        }
+    }
+
+    /// The restart that should have installed `offered`, a launcher version on offer, if there was one.
+    fn failed_restart(&self, offered: &Release) -> Option<&crate::settings::LauncherRestart> {
+        self.settings.restarted_for.as_ref().filter(|restart| restart.version == offered.version_label())
+    }
+
+    /// Why the update to `offered` failed, when it was tried and the updater recorded it.
+    pub(crate) fn update_failure(&self, offered: &Release) -> Option<&str> {
+        self.failed_restart(offered)?.error.as_deref()
+    }
+
+    /// Whether automatic updates install the launcher version on offer. They restart the launcher
+    /// once per version: an update that did not go in would restart it over and over (#1508). The
+    /// person can still start it.
+    fn updates_itself(&self) -> bool {
+        let failed = self.launcher_update.as_ref().is_some_and(|offered| self.failed_restart(offered).is_some());
+        self.settings.auto_update && self.caps.self_update && !failed
+    }
+
     /// Offers the launcher's own update once per new version, unless automatic updates install it.
     fn on_launcher_update(&mut self, r: Release) -> bool {
         // Whether the launcher can replace itself is only known once an update is found.
         self.caps = self.backend.capabilities();
         let fresh = self.launcher_update.as_ref().is_none_or(|cur| cur.version != r.version);
         self.launcher_update = Some(r.clone());
-        let automatic = self.settings.auto_update && self.caps.self_update;
+        let automatic = self.updates_itself();
         if fresh && !automatic && self.dialog.is_none() && self.launcher_job.is_none() {
             self.dialog = Some(Dialog::LauncherUpdate(r));
         }
@@ -1342,7 +1370,7 @@ impl LauncherUi {
                 self.send(Command::Install { app: id });
             }
         }
-        if self.caps.self_update
+        if self.updates_itself()
             && let Some(r) = &self.launcher_update
             && self.launcher_job.is_none()
         {

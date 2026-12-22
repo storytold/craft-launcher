@@ -65,6 +65,7 @@
 	Dismiss	Odbaci
 	Update and restart	Ažuriraj i ponovo pokreni
 	A new version is available. Would you like to relaunch with the updated version?	Dostupna je nova verzija. Želite li ponovo pokrenuti ažuriranu verziju?
+	The last update failed: {error}	The last update failed: {error}
 	A new version is available. Download it to replace this version?	Dostupna je nova verzija. Želite li je preuzeti i zamijeniti ovu verziju?
 	Later	Kasnije
 	What's new	Šta je novo

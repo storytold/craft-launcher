@@ -153,11 +153,6 @@ fn main() -> ExitCode {
     }
     // A moved or reinstalled launcher would otherwise leave the login entry pointing at the old path.
     login::refresh();
-    if let Some(error) =
-        artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths))
-    {
-        log::warn!("the last self-update didn't install: {error}");
-    }
     let (tray_loop, woken) = sync_channel(1);
     let waker = Arc::new(Waker { window: Mutex::new(None), tray_loop, quit_pending: AtomicBool::new(false) });
     {
@@ -1044,9 +1039,17 @@ impl Launcher {
         let suite_wake = waker.clone();
         let before = self.ui.settings.clone();
         self.ui.open_suite(move || suite_wake.wake());
+        // Taken here and not earlier: the updater hands it out once, and a process whose window can't
+        // open yet leaves it to the one that it starts instead.
+        let update_failure =
+            artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths));
+        if let Some(error) = &update_failure {
+            log::warn!("the last self-update didn't install: {error}");
+        }
+        self.ui.set_update_failure(update_failure);
         // Opening the suite folder settles a Use in all apps choice the last run left unanswered.
-        // That is saved now: a start in the tray takes the settings as they are for what is
-        // saved, and would quit without ever writing it.
+        // That and the failure are saved now: a start in the tray takes the settings as they are
+        // for what is saved, and would quit without ever writing it.
         if self.ui.settings != before {
             self.save_settings();
         }

@@ -86,6 +86,7 @@
 	Dismiss	უგულებელყოფა
 	Update and restart	განახლება და გადატვირთვა
 	A new version is available. Would you like to relaunch with the updated version?	ხელმისაწვდომია ახალი ვერსია. გსურთ განახლებული ვერსიით ხელახლა გაშვება?
+	The last update failed: {error}	The last update failed: {error}
 	A new version is available. Download it to replace this version?	ხელმისაწვდომია ახალი ვერსია. ჩამოვტვირთოთ და ჩავანაცვლოთ ეს ვერსია?
 	Later	მოგვიანებით
 	What's new	რა არის ახალი

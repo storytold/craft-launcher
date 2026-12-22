@@ -382,7 +382,18 @@ impl LauncherUi {
                     );
                     self.banner_actions(ui, t, r);
                 });
+                if self.launcher_job.is_none() {
+                    self.update_failure_line(ui, t, r);
+                }
             });
+    }
+
+    /// Why the launcher update to `r` failed, where it is offered again.
+    pub(crate) fn update_failure_line(&self, ui: &mut Ui, t: &Tokens, r: &artcraft_launcher_core::Release) {
+        if let Some(error) = self.update_failure(r) {
+            ui.add_space(4.0);
+            ui.label(RichText::new(fmt(tl!("The last update failed: {error}"), &[("error", error)])).color(t.muted));
+        }
     }
 
     /// The banner's right side: the download's progress and cancel while it runs, otherwise the
