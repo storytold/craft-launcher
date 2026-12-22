@@ -9671,6 +9671,25 @@ fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
     }
 }
 
+/// On a Classic card a first install says "Installing…" in the row of actions, with no badge above
+/// it that still offers the app. A download keeps its badge.
+#[test]
+fn a_classic_cards_badge_never_contradicts_its_running_job() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    for (phase, badge) in [(JobPhase::Installing, None), (JobPhase::Downloading { done: 1, total: 4 }, Some("Downloading…"))] {
+        let mut events = events();
+        events.push(Event::Progress { app: "vectorcraft".into(), phase });
+        let (mut h, _) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.set_size(egui::vec2(1280.0, 3000.0));
+        h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+        h.run_steps(4);
+        let card = h.get_by_label("VectorCraft details").rect();
+        let shown = |label: &str| h.query_all_by_label(label).any(|node| card.contains_rect(node.rect()));
+        assert!(!shown("Available to install"), "{phase:?}");
+        assert!(badge.is_none_or(shown), "{phase:?}");
+    }
+}
+
 /// Card style: a Classic card has the repository link along its top and Pin in its row of
 /// actions, where a Modern card keeps Pin in its menu. It is a taller card, and Pin works there.
 #[test]

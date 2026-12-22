@@ -3864,6 +3864,27 @@ mod polish_tests {
         assert!(open.right() <= menu.left(), "Open keeps clear of the menu: {open:?} {menu:?}");
     }
 
+    /// At the largest Text size a Classic Nightly card still holds its texts and its row of
+    /// actions, on a narrow and on a wide card.
+    #[test]
+    fn a_classic_nightly_card_holds_its_parts_at_the_largest_text_size() {
+        use crate::card_style::CardLook;
+        for width in [720.0, 1180.0] {
+            let mut harness = page(width, ThemeChoice::Dark, current(), Rc::default());
+            let settings = &mut harness.state_mut().as_mut().unwrap().settings;
+            (settings.card_look, settings.text_scale_pct) = (CardLook::Classic, Some(125));
+            let ctx = harness.ctx.clone();
+            harness.state_mut().as_mut().unwrap().apply_text_scale(&ctx);
+            harness.run_steps(6);
+            let icon = harness.get_by_label_contains("PhotoCraft · Developer Build icon").rect();
+            let open = harness.get_by_label("Open").rect();
+            let headline = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft has details").headline;
+            let text = harness.query_all_by_label(headline).map(|node| node.rect()).find(|text| text.top() >= icon.bottom()).expect("the headline");
+            assert!(text.bottom() <= open.top(), "{width}: the headline {text:?} is above Open {open:?}");
+            assert!(open.left() >= 0.0 && open.right() <= width, "{width}: {open:?}");
+        }
+    }
+
     /// Compact cards on a Classic Nightly card, as on Apps: the strip stays, with its link above
     /// the icon, and the tagline goes.
     #[test]

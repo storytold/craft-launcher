@@ -18,6 +18,7 @@
 
 use artcraft_launcher_core::AppStatus;
 use artcraft_launcher_core::details::AppDetails;
+use artcraft_launcher_core::protocol::JobPhase;
 use egui::{Rect, RichText, Ui, pos2, vec2};
 
 use super::{Place, Primary, out_of_reach_tip};
@@ -141,7 +142,15 @@ impl LauncherUi {
         // (Jeremy, 05/12). An app that only has a download page says so with its button.
         let plain = matches!(status, AppStatus::UpToDate | AppStatus::Installed | AppStatus::Available)
             || (*status == AppStatus::Unavailable && matches!(self.primary_action(entry, status), Primary::Download(_)));
-        if !plain || entry.job.is_some() || entry.paused.is_some() {
+        // A job says what it is doing in the row of actions. The badge names only a download, which
+        // has words of its own there; in any other phase it would still say what the app was before,
+        // such as "Available to install" over "Installing…".
+        let badged = match entry.job {
+            Some(JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. }) => true,
+            Some(_) => false,
+            None => entry.paused.is_some() || !plain,
+        };
+        if badged {
             let (text, tone) = model::entry_status_text(entry, status, self.caps.manage_apps);
             let badge = widgets::badge(ui, &text, tone_ink(&t, tone));
             if let Some(failure) = entry.failure() {
