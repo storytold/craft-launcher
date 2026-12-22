@@ -2414,7 +2414,8 @@ pub mod macos {
     /// that the command is deprecated; people took it for the reason, which is on the next line.
     pub(super) fn attach_error(said: &str) -> String {
         let reason = said.lines().filter(|line| !line.starts_with("hdiutil: WARNING:")).collect::<Vec<_>>().join("\n");
-        format!("couldn't open the disk image: {}", if reason.is_empty() { said } else { &reason })
+        let reason = reason.trim();
+        format!("couldn't open the disk image: {}", if reason.is_empty() { said } else { reason })
     }
 
     /// Copies the `.app` bundle from `mount` into staging, verifies it, and swaps it into Applications.
@@ -5343,9 +5344,12 @@ mod tests {
                           'diskutil image attach --mountOptions nobrowse --readOnly --mountPoint ...' instead.";
             let reason = "hdiutil: attach failed - Permission denied";
             let expected = "couldn't open the disk image: hdiutil: attach failed - Permission denied";
-            assert_eq!(attach_error(&format!("{notice}\n{reason}")), expected);
             assert_eq!(attach_error(reason), expected, "an older macOS prints no notice");
-            assert!(attach_error(notice).ends_with(notice), "with no reason given, the notice is better than nothing");
+            for gap in ["\n", "\n\n"] {
+                assert_eq!(attach_error(&format!("{notice}{gap}{reason}")), expected);
+                let notices = format!("{notice}{gap}{notice}");
+                assert!(attach_error(&notices).ends_with(&notices), "with no reason given, the notice is better than nothing");
+            }
         }
 
         #[test]
