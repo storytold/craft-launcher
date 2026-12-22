@@ -298,6 +298,15 @@ fn fit_page_text(t: &mut Tokens, own: bool) {
     }
 }
 
+/// `t` with no text colour kept as picked: each is moved until it reads.
+pub(crate) fn with_readable_text(mut t: Tokens) -> Tokens {
+    if t.kept.text || t.kept.muted {
+        t.kept = Kept::NONE;
+        fit_page_text(&mut t, false);
+    }
+    t
+}
+
 /// Holds the launcher's contrast minimums whatever the theme, but for the text colours `kept`:
 /// text 4.5:1 (WCAG AA) and the switch's parts 3:1. A colour that already meets them is left as it is, so the
 /// launcher's own palettes pass through unchanged.

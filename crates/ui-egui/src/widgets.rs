@@ -510,10 +510,8 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub enum Kind {
     TableAction,
     TableUpdate,
-    /// Explicit opt-in action. Its label always reads, a text colour kept as picked or not.
+    /// Explicit opt-in action.
     Consent,
-    /// The way out beside [`Kind::Consent`]: as [`Kind::Secondary`], and its label always reads.
-    Decline,
     /// Raised control surface.
     Primary,
     /// Installs an update, on a card and in the details page: as [`Kind::Primary`], and solid in
@@ -581,20 +579,18 @@ pub(crate) fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) 
     if let Some(look) = classic_update_look(t, kind, hovered, pressed) {
         return look;
     }
-    let (fill, border, label) = match kind {
-        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
-        Kind::Danger => (t.surface, t.line_strong, t.bad),
-        _ if pressed => (t.pressed, t.accent, t.ink),
-        _ if hovered => (t.hover, t.hover_border, t.ink),
+    match kind {
+        Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, crate::theme_map::readable(t.bad, t.danger_hover)),
+        Kind::Danger => (t.surface, t.line_strong, crate::theme_map::readable(t.bad, t.surface)),
+        _ if pressed => (t.pressed, t.accent, t.ink_on(t.pressed)),
+        _ if hovered => (t.hover, t.hover_border, t.ink_on(t.hover)),
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
         Kind::TableAction => (t.table_action, t.table_action_border, t.ink_on(t.table_action)),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
         Kind::Primary | Kind::Update => (t.control, t.line_strong, t.ink_on(t.control)),
         Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.ink_on(t.control)),
-        Kind::Secondary | Kind::Decline => (t.surface, t.line_strong, t.ink),
-    };
-    let label = if matches!(kind, Kind::Consent | Kind::Decline) { crate::theme_map::readable(label, fill) } else { label };
-    (fill, border, label)
+        Kind::Secondary => (t.surface, t.line_strong, t.ink_on(t.surface)),
+    }
 }
 
 /// The Classic theme's mark on a button that installs an update (Update on a card, in the table

@@ -1466,6 +1466,11 @@ impl LauncherUi {
     }
 
     pub(crate) fn nightly_consent_modal(&mut self, ctx: &egui::Context) {
+        crate::theme::with_readable_text(ctx, || self.nightly_prompt(ctx));
+    }
+
+    /// The developer build's removal or Nightly's consent, the one that is open.
+    fn nightly_prompt(&mut self, ctx: &egui::Context) {
         if self.nightly.uninstall.is_none() && !self.nightly.consent_open {
             if let Some(id) = self.nightly.return_focus.take() {
                 ctx.memory_mut(|m| m.request_focus(id));
@@ -1516,22 +1521,19 @@ impl LauncherUi {
             .show(ctx, |ui| {
                 ui.ctx().layer_painter(ui.layer_id()).rect_filled(crate::sheet::content_rect(ctx), 0.0, crate::theme::consent_scrim());
                 frame.show(ui, |ui| {
-                    // What is agreed to here has to be read, so no text colour is kept as picked.
-                    let ink = crate::theme_map::readable(tokens.ink, tokens.surface);
-                    let muted = crate::theme_map::readable(tokens.muted, tokens.surface);
-                    let title = crate::theme_map::readable(tokens.ink_strong, tokens.surface);
-                    ui.visuals_mut().override_text_color = Some(ink);
                     ui.set_width((ctx.content_rect().width() - 80.0).clamp(1.0, 550.0));
-                    ui.label(crate::widgets::heading(tl!("Enable Nightly builds?"), crate::theme::DIALOG_TITLE, title));
+                    ui.label(crate::widgets::heading(tl!("Enable Nightly builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
                     ui.add_space(22.0);
-                    ui.add(egui::Label::new(RichText::new(tl!("Experimental builds may crash or lose unsaved work.")).strong().color(title)).wrap());
+                    ui.add(egui::Label::new(RichText::new(tl!("Experimental builds may crash or lose unsaved work.")).strong()).wrap());
                     ui.add_space(18.0);
                     ui.add(egui::Label::new(tl!("Each Nightly installs alongside its Stable app, with separate settings and data.")).wrap());
                     ui.add_space(28.0);
                     ui.add(egui::Label::new(tl!("Back up important files. Files saved in Nightly may not open in Stable.")).wrap());
                     ui.add_space(28.0);
                     // Says nothing about MCP: Nightly apps take no agent connections yet (Settings > Advanced).
-                    ui.add(egui::Label::new(RichText::new(tl!("Enabling discovery does not install any apps.")).size(12.0).color(muted)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(tl!("Enabling discovery does not install any apps.")).size(12.0).color(tokens.muted)).wrap(),
+                    );
                     let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::density::control_h(ui)).max(16.0);
                     ui.add_space(button_bottom);
                     let actions_width = crate::widgets::button_width(ui, tl!("Cancel"), 100.0)
@@ -1539,7 +1541,7 @@ impl LauncherUi {
                         + ui.spacing().item_spacing.x;
                     ui.horizontal_wrapped(|ui| {
                         ui.add_space((ui.available_width() - actions_width - ui.spacing().item_spacing.x).max(0.0));
-                        let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Decline, 100.0);
+                        let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 100.0);
                         if self.nightly.consent_focus {
                             no.request_focus();
                             self.nightly.consent_focus = false;
@@ -3945,59 +3947,90 @@ mod polish_tests {
         assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
     }
 
-    /// Consent needs what it is about to be read: Exact colors keeps a picked text colour that is
-    /// hard to read on every page, but not in the dialog, nor on either of its buttons.
-    #[test]
-    fn the_consent_dialog_reads_with_text_colours_kept_as_picked() {
-        use crate::theme_draft::{Part, copy_named, set_exact, set_part};
+    /// The contrast of each text painted in the open prompt, which holds `title` and `button`, on
+    /// what is painted under it.
+    fn prompt_contrasts(harness: &Harness<'static, Option<LauncherUi>>, title: &str, button: &str) -> Vec<(String, f64)> {
         fn flat<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
             if let egui::Shape::Vec(shapes) = shape { shapes.iter().for_each(|shape| flat(shape, out)) } else { out.push(shape) }
         }
+        let mut shapes = Vec::new();
+        harness.output().shapes.iter().for_each(|clipped| flat(&clipped.shape, &mut shapes));
+        let holds = harness.get_by_label(title).rect().union(harness.get_by_label(button).rect());
+        // A blurred one is the prompt's shadow, under its fill.
+        let fill = |shape: &egui::Shape| match shape {
+            egui::Shape::Rect(rect) if rect.blur_width == 0.0 => Some((rect.rect, rect.fill)),
+            _ => None,
+        };
+        let start = shapes.iter().rposition(|shape| fill(shape).is_some_and(|(rect, _)| rect.contains_rect(holds))).expect("the prompt's fill");
+        let (mut fills, mut found) = (Vec::new(), Vec::new());
+        for shape in &shapes[start..] {
+            fills.extend(fill(shape));
+            if let egui::Shape::Text(text) = shape {
+                let at = text.visual_bounding_rect().center();
+                let under = fills.iter().filter(|(rect, _)| rect.contains(at)).fold(egui::Color32::BLACK, |under, (_, fill)| under.blend(*fill));
+                let own = text.galley.job.sections[0].format.color;
+                let own = if own == egui::Color32::PLACEHOLDER { text.fallback_color } else { own };
+                let color = text.override_text_color.unwrap_or(own);
+                found.push((text.galley.text().to_owned(), craft_theme::contrast_ratio(color.into(), under.into())));
+            }
+        }
+        found
+    }
+
+    /// Exact colors keeps a picked text colour that is hard to read on every page, but not in a
+    /// prompt that is answered on what it says, nor on its buttons.
+    #[test]
+    fn prompts_read_with_text_colours_kept_as_picked() {
+        use crate::app::Dialog;
+        use crate::theme_draft::{Part, copy_named, set_exact, set_part};
+        use artcraft_launcher_core::protocol::WayBack;
+        type Open = fn(&mut LauncherUi);
+        let prompts: [(&str, [&str; 2], Open); 7] = [
+            ("Enable Nightly builds?", ["Cancel", "Enable Nightly builds"], |ui| ui.open_nightly_consent(egui::Id::unique("prompt"))),
+            ("Uninstall developer build?", ["Cancel", "Uninstall developer build"], |ui| {
+                ui.nightly_uninstall_prompt("photocraft", egui::Id::unique("prompt"));
+            }),
+            ("Uninstall PhotoCraft?", ["Cancel", "Uninstall"], |ui| ui.dialog = Some(Dialog::ConfirmUninstall("photocraft".into()))),
+            ("Replace what's there?", ["Cancel", "Replace"], |ui| {
+                ui.dialog = Some(Dialog::Replace { app: "photocraft".into(), path: "/apps/PhotoCraft".into() });
+            }),
+            ("Go back to 0.1.0?", ["Cancel", "Go back"], |ui| {
+                ui.dialog = Some(Dialog::GoBackFallback {
+                    app: "photocraft".into(),
+                    installed: "v0.2.0".into(),
+                    chosen: "v0.1.0".into(),
+                    fallback: WayBack::Nothing,
+                });
+            }),
+            ("Unlock version?", ["Cancel", "Unlock"], |ui| {
+                ui.dialog = Some(Dialog::UnlockVersion { app: "photocraft".into(), tag: "v0.1.0".into() });
+            }),
+            ("The old copy could not be removed.", ["OK", "OK"], |ui| {
+                ui.to_acknowledge.push(("photocraft".into(), "The old copy could not be removed.".into()))
+            }),
+        ];
         for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
-            let mut consent = page(1180.0, theme, current(), Rc::default());
-            let surface = Tokens::get(&consent.ctx).surface;
-            let own = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft).unwrap();
-            let draft = [Part::Text, Part::Muted]
-                .into_iter()
-                .fold(copy_named(own, "Lost").unwrap(), |draft, part| set_part(&draft, part, surface.into()).unwrap());
-            let launcher = consent.state_mut().as_mut().unwrap();
-            launcher.suite.set_draft(Some(set_exact(&draft, true).unwrap()));
-            launcher.open_nightly_consent(egui::Id::unique("consent-reads"));
-            consent.run_steps(5);
-            let t = Tokens::get(&consent.ctx);
-            assert_eq!((t.ink, t.muted), (surface, surface), "the picks are kept, and lost on a panel");
-            let texts = [
-                "Enable Nightly builds?",
-                "Experimental builds may crash or lose unsaved work.",
-                "Each Nightly installs alongside its Stable app, with separate settings and data.",
-                "Back up important files. Files saved in Nightly may not open in Stable.",
-                "Enabling discovery does not install any apps.",
-                "Cancel",
-                "Enable Nightly builds",
-            ];
-            for hovered in ["Enable Nightly builds?", "Cancel", "Enable Nightly builds"] {
-                consent.get_by_label(hovered).hover();
-                consent.run_steps(3);
-                for text in texts {
-                    let at = consent.get_by_label(text).rect().center();
-                    let (mut under, mut color) = (egui::Color32::BLACK, None);
-                    let mut shapes = Vec::new();
-                    consent.output().shapes.iter().for_each(|clipped| flat(&clipped.shape, &mut shapes));
-                    for shape in shapes {
-                        match shape {
-                            // A blurred one is the dialog's shadow, under its fill.
-                            egui::Shape::Rect(rect) if rect.rect.contains(at) && rect.blur_width == 0.0 => under = under.blend(rect.fill),
-                            egui::Shape::Text(shape) if shape.galley.text() == text => {
-                                let own = shape.galley.job.sections[0].format.color;
-                                let own = if own == egui::Color32::PLACEHOLDER { shape.fallback_color } else { own };
-                                color = Some((shape.override_text_color.unwrap_or(own), under));
-                            }
-                            _ => {}
-                        }
+            for (title, buttons, open) in prompts {
+                let mut harness = page(1180.0, theme, current(), Rc::default());
+                let surface = Tokens::get(&harness.ctx).surface;
+                let own = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft).unwrap();
+                let draft = [Part::Text, Part::Muted]
+                    .into_iter()
+                    .fold(copy_named(own, "Lost").unwrap(), |draft, part| set_part(&draft, part, surface.into()).unwrap());
+                let launcher = harness.state_mut().as_mut().unwrap();
+                launcher.suite.set_draft(Some(set_exact(&draft, true).unwrap()));
+                open(launcher);
+                harness.run_steps(5);
+                let t = Tokens::get(&harness.ctx);
+                assert_eq!((t.ink, t.muted), (surface, surface), "{title}: the page keeps the picks");
+                for hovered in buttons {
+                    harness.get_by_label(hovered).hover();
+                    harness.run_steps(3);
+                    let texts = prompt_contrasts(&harness, title, hovered);
+                    assert!(texts.len() >= 3, "{title}: a title, what it says and its buttons: {texts:?}");
+                    for (text, ratio) in texts {
+                        assert!(ratio >= 4.5, "{theme:?}, {title}, over {hovered}: {text:?} is {ratio:.2}");
                     }
-                    let (color, on) = color.unwrap_or_else(|| panic!("{text} is drawn"));
-                    let ratio = craft_theme::contrast_ratio(color.into(), on.into());
-                    assert!(ratio >= 4.5, "{theme:?}, over {hovered}: {text} is {ratio:.2}, {color:?} on {on:?}");
                 }
             }
         }

@@ -380,6 +380,25 @@ pub(crate) fn text_on_controls(ui: &mut egui::Ui) {
     }
 }
 
+/// Runs `draw` with every text colour moved until it reads, one kept as picked (Exact colors) too.
+/// For a prompt that is answered on what it says: a removal, a consent, a message to acknowledge.
+pub(crate) fn with_readable_text<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let Some(applied) = ctx.data(|data| data.get_temp::<Applied>(applied_id())) else { return draw() };
+    let set = |applied: Applied| {
+        ctx.data_mut(|data| data.insert_temp(applied_id(), applied));
+        ctx.set_visuals_of(egui::Theme::Dark, visuals(&applied.dark));
+        ctx.set_visuals_of(egui::Theme::Light, visuals(&applied.light));
+    };
+    if [applied.dark, applied.light].iter().all(|t| t.kept == crate::theme_map::Kept::NONE) {
+        return draw();
+    }
+    let fit = crate::theme_map::with_readable_text;
+    set(Applied { dark: fit(applied.dark), light: fit(applied.light) });
+    let drawn = draw();
+    set(applied);
+    drawn
+}
+
 /// Applies both appearances of the ArtCraft palette (egui switches between them with the theme
 /// preference).
 pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
