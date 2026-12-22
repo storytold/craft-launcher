@@ -37,12 +37,18 @@ fn table_cells(line: &str) -> Option<Vec<Cow<'_, str>>> {
     let (mut start, mut at, mut escaped) = (0, 0, false);
     let bytes = inner.as_bytes();
     while at < bytes.len() {
+        // Step by the char at `at`, never a fixed byte count: a backslash may be followed by a
+        // multibyte char (`\é`), and stepping two bytes would land inside it and panic on the slice.
+        let width = inner[at..].chars().next().map_or(1, char::len_utf8);
         match bytes[at] {
-            b'\\' if at + 1 < bytes.len() => {
-                if bytes[at + 1] == b'|' {
+            b'\\' => {
+                // An escaped pipe (`\|`) stays in the cell; skip the pipe too so it is no delimiter.
+                if bytes.get(at + 1) == Some(&b'|') {
                     escaped = true;
+                    at += 2;
+                } else {
+                    at += width;
                 }
-                at += 2;
             }
             b'|' => {
                 cells.push(table_cell(&inner[start..at], escaped));
@@ -50,7 +56,7 @@ fn table_cells(line: &str) -> Option<Vec<Cow<'_, str>>> {
                 at += 1;
                 start = at;
             }
-            _ => at += inner[at..].chars().next().map_or(1, char::len_utf8),
+            _ => at += width,
         }
     }
     cells.push(table_cell(&inner[start..], escaped));
@@ -472,6 +478,9 @@ mod tests {
         assert_eq!(classify("| --- |"), table(&["---"]));
         // Escaped pipes stay inside their cell; empty interior cells are still kept.
         assert_eq!(classify("| x\\|y | z |"), table(&["x|y", "z"]));
+        // A backslash before a multibyte char steps by the whole char, not two bytes into it.
+        assert_eq!(classify("| a\\é | b |"), table(&["a\\é", "b"]));
+        assert_eq!(classify("| 日本\\字 | 二 |"), table(&["日本\\字", "二"]));
     }
 
     #[test]
