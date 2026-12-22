@@ -35,6 +35,7 @@ pub fn load_once(http: Option<&Http>, paths: &Paths) {
         });
         let catalog = match remote {
             Ok((verified, saved)) => {
+                apply_repository_switch(&saved.catalog);
                 if let Ok(bytes) = serde_json::to_vec(&saved)
                     && let Err(why) = write_atomic(&cache, &bytes)
                 {
@@ -99,7 +100,24 @@ fn saved_catalog(path: &Path) -> Option<VerifiedCatalog> {
     // JSON escaping can expand a signed TOML byte to six bytes.
     let bytes = read_capped(path, MAX_CATALOG_BYTES * 6 + MAX_SIGNATURE_BYTES + 128)?;
     let saved: Saved = serde_json::from_slice(&bytes).ok()?;
-    VerifiedCatalog::verify(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()
+    let verified = VerifiedCatalog::verify(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()?;
+    apply_repository_switch(&saved.catalog);
+    Some(verified)
+}
+
+/// The signed catalog's `[linux_repositories]` switch ([`craft_update::repo::Switch`]): where the
+/// moves onto the ArtCraft package repositories can be turned off without a release. Only text
+/// whose signature was verified reaches here; without the table every move stays allowed.
+fn apply_repository_switch(verified_catalog: &str) {
+    #[derive(serde::Deserialize, Default)]
+    struct Document {
+        #[serde(default)]
+        linux_repositories: craft_update::repo::Switch,
+    }
+    match toml::from_str::<Document>(verified_catalog) {
+        Ok(document) => craft_update::repo::set_switch(document.linux_repositories),
+        Err(why) => log::warn!("the catalog's repository switch can't be read: {why}"),
+    }
 }
 
 pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {

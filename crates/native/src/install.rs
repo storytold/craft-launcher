@@ -1740,13 +1740,29 @@ pub(crate) mod linux {
     pub struct OntoRepo<'a> {
         pub app: &'a CraftApp,
         pub version: &'a artcraft_launcher_core::version::Version,
+        /// The person picked this version (a pin in Settings): the package is held at it, so the
+        /// system's updates from the repository don't replace it. Otherwise a hold the launcher
+        /// made earlier is released.
+        pub keep: bool,
     }
 
     impl<'a> OntoRepo<'a> {
         /// The move for `release` of `app`, when it is a stable release of a storytold app.
         pub fn of(app: &'a CraftApp, version: Option<&'a artcraft_launcher_core::version::Version>, prerelease: bool) -> Option<Self> {
             let version = version.filter(|_| !prerelease && app.repo.starts_with("storytold/"))?;
-            Some(Self { app, version })
+            // The shared version-choice file the launcher keeps in step with its settings.
+            let pinned = matches!(
+                craft_update::pins::Pins::load_default().choice(app.id),
+                craft_update::pins::Choice::Managed(craft_update::pins::VersionTrack::Pinned(_))
+            );
+            Some(Self { app, version, keep: pinned })
+        }
+
+        /// The hold for `kind`'s package: release Arch packages carry the bundle id, deb and rpm
+        /// the app id.
+        fn hold(&self, kind: PackageKind) -> craft_update::repo::Hold {
+            let package = if kind == PackageKind::ArchPkg { self.app.bundle_id() } else { self.app.id.to_string() };
+            craft_update::repo::Hold { package, keep: self.keep }
         }
     }
 
@@ -1845,7 +1861,7 @@ pub(crate) mod linux {
                 _ => None,
             };
             let command: Vec<String> = match (onto, repo_kind) {
-                (Some(_), Some(repo_kind)) => craft_update::install::linux::repo_install_command(repo_kind, command),
+                (Some(onto), Some(repo_kind)) => craft_update::install::linux::repo_install_command(repo_kind, &onto.hold(kind), command),
                 _ => command.iter().map(|arg| (*arg).to_string()).collect(),
             };
             let command: Vec<&str> = command.iter().map(String::as_str).collect();
@@ -1862,7 +1878,7 @@ pub(crate) mod linux {
         match kind {
             PackageKind::Flatpak => {
                 let scope = installation.map_or_else(|| "--user".to_string(), |name| crate::packages::flatpak_scope(Some(name)));
-                if let Some(OntoRepo { app, version }) = onto {
+                if let Some(OntoRepo { app, version, .. }) = onto {
                     let id = app.bundle_id();
                     if scope != "--user" {
                         // Moves onto the ArtCraft remote, or else installs the bundle: one root step.
@@ -4637,11 +4653,16 @@ mod tests {
         let root = linux::Root { queue: &queue, run: &run };
         let app = CraftApp::by_id("texturecraft").unwrap();
         let version = artcraft_launcher_core::version::Version::new(0, 7, 4);
-        let onto = linux::OntoRepo::of(app, Some(&version), false).unwrap();
+        // Built directly: `of` reads the person's real version-choice file.
+        let onto = linux::OntoRepo { app, version: &version, keep: false };
         for (kind, format) in [(PackageKind::Deb, "deb"), (PackageKind::ArchPkg, "arch")] {
             linux::install_package_onto_repo_via(&root, kind, Path::new("/tmp/t.pkg"), None, onto, &Stop::default(), &mut |_| ()).unwrap();
             let call = ran.lock().unwrap().pop().unwrap();
-            assert_eq!(&call[..5], ["/bin/sh", "-c", craft_update::repo::SETUP_SCRIPT, "sh", format]);
+            let package = if kind == PackageKind::ArchPkg { "ai.storyteller.texturecraft" } else { "texturecraft" };
+            assert_eq!(&call[..7], ["/bin/sh", "-c", craft_update::repo::SETUP_SCRIPT, "sh", format, "free", package]);
+            let held = linux::OntoRepo { keep: true, ..onto };
+            linux::install_package_onto_repo_via(&root, kind, Path::new("/tmp/t.pkg"), None, held, &Stop::default(), &mut |_| ()).unwrap();
+            assert_eq!(ran.lock().unwrap().pop().unwrap()[5], "hold", "a picked version is held");
             assert_eq!(call.last().map(String::as_str), Some("/tmp/t.pkg"));
             // A Nightly or pre-release install is the plain command.
             linux::install_package_via(&root, kind, Path::new("/tmp/t.pkg"), None, None, &Stop::default(), &mut |_| ()).unwrap();
