@@ -142,6 +142,45 @@ fn parts_take_the_picked_colour() {
     }
 }
 
+/// A pick in the colour a one-mode built-in gives that part is still a pick once Base was changed,
+/// also under that built-in's own Base.
+#[test]
+fn a_pick_in_a_built_ins_own_colour_outlasts_its_base() {
+    let elsewhere = Rgba([0x1d, 0x3b, 0x2a, 0xff]);
+    let set = |theme: &ThemeDef, base| set_seed(theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{error}"));
+    for theme in builtins().iter().filter(|theme| theme.variants != Variants::Both) {
+        let Some(mode) = modes(theme).next() else { panic!("{}: no mode", theme.name) };
+        let Some(card) = Swatch::Part(Part::Cards).color(theme, mode) else { panic!("{}: no card colour", theme.name) };
+        let picked = set_part(&set(theme, elsewhere), Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        let edited = set(&set(&picked, seed_color(theme, Seed::Neutral, mode)), elsewhere);
+        assert_eq!(Swatch::Part(Part::Cards).color(&edited, mode), Some(card), "{}", theme.name);
+    }
+}
+
+/// A picked text colour stays when Accent changes, in a theme whose header shows the accent too:
+/// there the suite frees the text on it to fit the new accent.
+#[test]
+fn a_new_accent_keeps_the_picked_parts() {
+    let (pick, accent) = (Rgba([0x7a, 0x1f, 0x5c, 0xff]), Rgba([0xc0, 0x50, 0x10, 0xff]));
+    let [chrome, soft] = ["surface.chrome", "accent.soft"].map(|path| ColorToken::from_path(path).unwrap_or_else(|| panic!("no {path}")));
+    for theme in builtins() {
+        let mut theme = theme.clone();
+        for mode in modes(&theme) {
+            let pins = theme.pins.get_mut(mode);
+            pins.colors.remove(&chrome);
+            pins.refs.insert(chrome, soft);
+        }
+        for part in [Part::Text, Part::Muted] {
+            let picked = set_part(&theme, part, pick).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+            let edited = set_seed(&picked, Seed::Accent, accent).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+            for mode in modes(&theme) {
+                assert_eq!(edited.pins.get(mode).colors.get(&part.tokens()[0]), Some(&pick), "{}: {part:?} {mode:?}", theme.name);
+                assert_eq!(seed_color(&edited, Seed::Accent, mode), accent, "{}", theme.name);
+            }
+        }
+    }
+}
+
 /// Exact colors goes on and off in every built-in theme, those with one mode among them, and draws
 /// Base as picked while it is on.
 #[test]

@@ -255,8 +255,9 @@ fn is_picked(theme: &ThemeDef, part: Part) -> bool {
     one_colour && !is_built_in_pin(theme, part)
 }
 
-/// Whether `theme` has `part` as a built-in theme of one mode pins it, over that theme's own Base. A
-/// new Base clears those pins, so under any other Base a pin is a pick.
+/// Whether `theme` has `part` as a built-in theme of one mode pins it, and its Base was not changed
+/// since: the built-in's lines are still pinned. A new Base clears those, and no part or accent sets
+/// them, so without them a pin is a pick, whatever its colour.
 ///
 /// shortcut: a one-mode theme that is no built-in's copy (made in ThemeCraft, or shared by someone)
 /// has its own pins taken for picks, so a new Base leaves them. Compare with the theme the draft was
@@ -264,17 +265,29 @@ fn is_picked(theme: &ThemeDef, part: Part) -> bool {
 fn is_built_in_pin(theme: &ThemeDef, part: Part) -> bool {
     craft_theme::builtins().iter().filter(|own| own.variants != Variants::Both && own.variants == theme.variants).any(|own| {
         modes(own).all(|mode| {
-            let same = |token| own.pins.get(mode).colors.get(token) == theme.pins.get(mode).colors.get(token);
-            seed_color(own, Seed::Neutral, mode) == seed_color(theme, Seed::Neutral, mode) && part.tokens().iter().all(same)
+            let (own, pins) = (&own.pins.get(mode).colors, &theme.pins.get(mode).colors);
+            let untouched = own.iter().any(|(token, color)| token.path().starts_with("line.") && pins.get(token) == Some(color));
+            untouched && part.tokens().iter().all(|token| own.get(token) == pins.get(token))
         })
     })
+}
+
+/// The tokens of the parts the person picked ([`is_picked`]).
+fn picked_tokens(theme: &ThemeDef) -> Vec<ColorToken> {
+    Part::ALL.into_iter().filter(|&part| is_picked(theme, part)).flat_map(Part::tokens).copied().collect()
 }
 
 /// `theme` with `seed` set to `color` in both modes, the colours that seed derives no longer
 /// pinned, so they follow it. A part the person picked ([`is_picked`]) keeps its pick.
 pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
+    let picked = picked_tokens(theme);
     if seed == Seed::Accent {
-        let out = theme.with_accent(color);
+        let mut out = theme.with_accent(color);
+        // `with_accent` frees the text on every surface that shows the accent, a picked text too.
+        for mode in modes(theme) {
+            let pins = &theme.pins.get(mode).colors;
+            out.pins.get_mut(mode).colors.extend(picked.iter().filter_map(|&token| Some((token, *pins.get(&token)?))));
+        }
         out.validate()?;
         return Ok(out);
     }
@@ -285,7 +298,6 @@ pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, F
         }
     }
     let prefixes = derived_prefixes(seed);
-    let picked: Vec<ColorToken> = Part::ALL.into_iter().filter(|&part| is_picked(theme, part)).flat_map(Part::tokens).copied().collect();
     clear_pins(&mut out, |token| !picked.contains(&token) && prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
     out.validate()?;
     Ok(out)
