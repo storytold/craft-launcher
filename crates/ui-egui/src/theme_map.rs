@@ -8,13 +8,24 @@
 //! Invariants: every colour is opaque (a translucent suite colour is laid over `surface.panel`,
 //! where the suite measures it), and [`fit`] holds the launcher's own contrast minimums whatever
 //! the theme, without moving a colour that already meets them. One text colour serves every page
-//! surface, so surfaces too far apart for any text colour are brought nearer the panel.
+//! surface, so surfaces too far apart for any text colour are brought nearer the panel. The one
+//! exception is a text colour the person picked with Exact colors on ([`Kept`]): it is drawn as
+//! picked, and the theme editor says so where it is hard to read.
 
 use craft_theme::{ColorTokens, Rgba, contrast_ratio, ensure_contrast};
 use egui::Color32;
 
 use crate::theme::{Palette, Tokens};
 use crate::theme_shape::Shape;
+
+/// The text colours drawn as the theme has them, hard to read or not: those picked in a theme with
+/// Exact colors on (`theme_draft::kept_text`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub text: bool,
+    /// Muted, and the faint text that is picked with it.
+    pub muted: bool,
+}
 
 /// A suite colour as the launcher paints it: opaque, over `on`.
 fn paint(c: Rgba, on: Rgba) -> Color32 {
@@ -65,8 +76,8 @@ pub(crate) const MAP: [&str; 30] = [
 /// The launcher tokens of one appearance from the suite colours `c`. `tuned` is the launcher's own
 /// palette in this appearance when the theme is one of its own (in Standard contrast): its values
 /// stand in for the tokens the suite has no name for. `skin` is the palette that fills the rest.
-/// `shape` is the theme's corners and edge.
-pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: Palette, shape: Shape) -> Tokens {
+/// `shape` is the theme's corners and edge, `kept` the text colours left as they are.
+pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: Palette, shape: Shape, kept: Kept) -> Tokens {
     let panel = c.surface.panel;
     let p = |color: Rgba| paint(color, panel);
     let (bg, sunken, surface, control, popover) =
@@ -136,7 +147,7 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
         bad,
         ..*extra
     };
-    fit(t)
+    fit(t, kept)
 }
 
 /// `fg`, moved along its lightness only as far as it needs to reach `min` on each of `on`.
@@ -155,6 +166,22 @@ fn reach(fg: Color32, on: &[Color32], min: f64) -> Color32 {
 /// Whether `fg` has at least `min` contrast on each of `on`.
 fn reads(fg: Color32, on: &[Color32], min: f64) -> bool {
     on.iter().all(|&bg| contrast_ratio(rgba(fg), rgba(bg)) >= min)
+}
+
+/// The surfaces a page's text lies on.
+fn page(t: &Tokens) -> [Color32; 4] {
+    [t.table_header, t.context_surface, t.bg, t.surface]
+}
+
+/// Whether body text in `fg` reads on every page surface.
+pub(crate) fn reads_on_page(fg: Color32, t: &Tokens) -> bool {
+    reads(fg, &page(t), 4.5)
+}
+
+/// The body text colour, moved until it reads on a card: for a line that has to be read even where
+/// the picked text colours are not.
+pub(crate) fn readable_ink(t: &Tokens) -> Color32 {
+    reach(t.ink, &[t.surface], 4.5)
 }
 
 /// Every background but the panel that the launcher draws its text colours on: the other page
@@ -197,16 +224,22 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
     ]
 }
 
-/// Holds muted text to 4.5:1 on every page surface. A theme can pin surfaces no one colour reads
+/// Holds body and muted text to 4.5:1, and faint text to 3:1, on every page surface. A theme can pin surfaces no one colour reads
 /// on (white, black and a mid grey): then the panel keeps its colour, the muted text is fitted to
 /// it, and every other background text is drawn on moves until that text reads on it. The other
 /// text colours are fitted to the moved backgrounds too; one that cannot read on them all becomes
 /// the muted colour.
 fn fit_page_text(t: &mut Tokens) {
-    let page = [t.table_header, t.context_surface, t.bg, t.surface];
+    let page = page(t);
     let muted = reach(t.muted, &page, 4.5);
     if reads(muted, &page, 4.5) {
         t.muted = muted;
+        // The other text too: a person can pick any colour for it in the theme editor, and one
+        // pick serves both modes. Faint text is held to 3:1, which the launcher's own has.
+        for (color, min) in [(&mut t.ink, 4.5), (&mut t.ink_strong, 4.5), (&mut t.faint, 3.0)] {
+            let fitted = reach(*color, &page, min);
+            *color = if reads(fitted, &page, min) { fitted } else { muted };
+        }
         return;
     }
     let (panel, text) = (t.surface, reach(t.muted, &[t.surface], 4.5));
@@ -225,11 +258,19 @@ fn fit_page_text(t: &mut Tokens) {
     }
 }
 
-/// Holds the launcher's contrast minimums whatever the theme: text 4.5:1 (WCAG AA) and the
-/// switch's parts 3:1. A colour that already meets them is left as it is, so the
+/// Holds the launcher's contrast minimums whatever the theme, but for the text colours `kept`:
+/// text 4.5:1 (WCAG AA) and the switch's parts 3:1. A colour that already meets them is left as it is, so the
 /// launcher's own palettes pass through unchanged.
-fn fit(mut t: Tokens) -> Tokens {
+fn fit(mut t: Tokens, kept: Kept) -> Tokens {
+    let picked = t;
+    // Everything is fitted as if nothing were kept, so the other colours read whatever was picked.
     fit_page_text(&mut t);
+    if kept.text {
+        (t.ink, t.ink_strong) = (picked.ink, picked.ink_strong);
+    }
+    if kept.muted {
+        (t.muted, t.faint) = (picked.muted, picked.faint);
+    }
     t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
     // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
     // mode the knob is edged in muted text, so it first moves away from that.

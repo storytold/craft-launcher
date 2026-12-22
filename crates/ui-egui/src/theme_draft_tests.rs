@@ -125,13 +125,13 @@ fn corners_and_edges_reach_a_launcher_with_its_own_shape() {
     }
 }
 
-/// Header, Buttons and Cards draw exactly as picked in both modes, over the launcher block's own
-/// pins.
+/// The header, the buttons, the cards and the text take the picked colour in both modes, over the
+/// launcher block's own pins.
 #[test]
-fn header_buttons_and_cards_draw_as_picked() {
+fn parts_take_the_picked_colour() {
     let pick = Rgba([0x7a, 0x1f, 0x5c, 0xff]);
     for theme in [own(), suite_default_for_the_launcher()] {
-        for part in [Part::Header, Part::Buttons, Part::Cards] {
+        for part in [Part::Header, Part::Buttons, Part::Cards, Part::Text, Part::Muted] {
             let swatch = Swatch::Part(part);
             let edited = swatch.set(&theme, pick, false).unwrap_or_else(|error| panic!("{part:?}: {error}"));
             for mode in [Mode::Light, Mode::Dark] {

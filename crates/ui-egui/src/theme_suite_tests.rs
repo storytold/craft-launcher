@@ -417,7 +417,7 @@ fn text_reads_on_surfaces_pinned_far_apart() {
         (color.surface.background, color.surface.control, color.surface.raised) = (grey, grey, grey);
         let black = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
         (color.text.normal, color.text.muted) = (black, black);
-        let mut t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft, shape);
+        let mut t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft, shape, Default::default());
         assert_eq!(t.surface, egui::Color32::BLACK, "the panel keeps its colour");
         let mut backgrounds = vec![t.surface, t.danger_hover];
         backgrounds.extend(crate::theme_map::text_backgrounds(&mut t).map(|on| *on));
@@ -448,4 +448,82 @@ fn a_choice_unanswered_at_quit_was_taken_only_if_the_suite_shows_its_theme() {
     suite.watch().request(Op::Update { base, scope: craft_theme_store::Scope::Suite, change: SelectionChange::pick_theme(&moss) });
     suite.refresh(&wanted);
     assert_eq!(suite.took(&moss.id), Some(true));
+}
+
+/// One pick for a text colour serves both modes, so it can be the page's own colour in one of them:
+/// the text is moved until it reads there, and stays as picked where it reads already.
+#[test]
+fn a_picked_text_colour_reads_in_both_modes() {
+    use crate::theme_draft::{Part, set_part};
+    let theme = own_theme(Palette::Legacy).expect("the Classic theme");
+    let wanted = Wanted { source: ThemeSource::Mine, own: None, compact: false, text_percent: 100 };
+    for pick in [craft_theme::Rgba::rgb(255, 255, 255), craft_theme::Rgba::rgb(0, 0, 0)] {
+        let draft = [Part::Text, Part::Muted].into_iter().try_fold(theme.clone(), |theme, part| set_part(&theme, part, pick)).expect("a valid theme");
+        let look = resolve(&wanted, &SuiteChoice::default(), Some(&draft), &|_| None);
+        for t in [look.dark, look.light] {
+            let reads = |text: egui::Color32, min: f64| craft_theme::contrast_ratio(text.into(), t.surface.into()) >= min;
+            assert!(reads(t.ink, 4.5) && reads(t.muted, 4.5) && reads(t.faint, 3.0), "{pick:?}, dark {}", t.dark);
+        }
+        let kept = if pick.0[0] == 255 { look.dark } else { look.light };
+        assert_eq!((craft_theme::Rgba::from(kept.ink), craft_theme::Rgba::from(kept.muted)), (pick, pick), "a pick that reads is kept");
+    }
+}
+
+/// Classic's copy with `base` as its Base, as the theme editor drafts it, and its look.
+fn classic_copy(base: craft_theme::Rgba) -> ThemeDef {
+    let theme = own_theme(Palette::Legacy).expect("the Classic theme");
+    let copy = crate::theme_draft::copy_named(theme, "Classic copy").expect("a copy");
+    crate::theme_draft::set_seed(&copy, craft_theme::edit::Seed::Neutral, base).expect("a valid theme")
+}
+
+fn drafted(draft: &ThemeDef) -> [Tokens; 2] {
+    let look = resolve(&wanted(ThemeSource::Mine), &SuiteChoice::default(), Some(draft), &|_| None);
+    [look.dark, look.light]
+}
+
+fn reads_on_page(text: egui::Color32, t: &Tokens) -> bool {
+    [t.table_header, t.context_surface, t.bg, t.surface].iter().all(|&on| craft_theme::contrast_ratio(text.into(), on.into()) >= 4.5)
+}
+
+/// Exact colors pins the page to Base, white here, in the dark mode too. The text colours nobody
+/// picked stay those the editor showed before, not a grey tuned to that page, and still read.
+#[test]
+fn exact_colours_leave_the_text_as_it_was() {
+    use crate::theme_draft::{Part, Swatch, set_exact};
+    let tuned = classic_copy(craft_theme::Rgba::rgb(255, 255, 255));
+    let exact = set_exact(&tuned, true).expect("a valid theme");
+    for part in [Part::Text, Part::Muted].map(Swatch::Part) {
+        for mode in [Mode::Dark, Mode::Light] {
+            assert_eq!(part.color(&exact, mode), part.color(&tuned, mode), "{part:?} {mode:?}");
+        }
+    }
+    let ([before, _], after) = (drafted(&tuned), drafted(&exact));
+    assert_eq!((after[0].ink, after[0].muted), (before.ink, before.muted), "the dark mode's text changed");
+    for t in after {
+        assert!(reads_on_page(t.ink, &t) && reads_on_page(t.muted, &t), "dark {}: {:?} {:?}", t.dark, t.ink, t.muted);
+    }
+}
+
+/// With Exact colors on, a picked Text or Muted is drawn as picked in both modes, hard to read or
+/// not, and the one that was not picked still reads. Off and on again, the pick is still there.
+#[test]
+fn exact_colours_draw_picked_text_as_picked() {
+    use crate::theme_draft::{Part, set_exact, set_part};
+    for pick in [craft_theme::Rgba::rgb(0x22, 0x22, 0x22), craft_theme::Rgba::rgb(0xeb, 0xeb, 0xeb), craft_theme::Rgba::rgb(255, 0, 0)] {
+        let color = egui::Color32::from_rgb(pick.0[0], pick.0[1], pick.0[2]);
+        let base = classic_copy(craft_theme::Rgba::rgb(255, 255, 255));
+        let text = set_exact(&set_part(&base, Part::Text, pick).expect("valid"), true).expect("valid");
+        let muted = set_exact(&set_part(&base, Part::Muted, pick).expect("valid"), true).expect("valid");
+        for t in drafted(&text) {
+            assert_eq!((t.ink, t.ink_strong), (color, color), "dark {}", t.dark);
+            assert!(reads_on_page(t.muted, &t), "dark {}: Muted was not picked and is hard to read", t.dark);
+        }
+        for t in drafted(&muted) {
+            assert_eq!((t.muted, t.faint), (color, color), "dark {}", t.dark);
+            assert!(reads_on_page(t.ink, &t), "dark {}: Text was not picked and is hard to read", t.dark);
+        }
+        let off = set_exact(&text, false).expect("valid");
+        assert!(drafted(&off).iter().all(|t| reads_on_page(t.ink, t)), "off, the text is tuned again");
+        assert_eq!(set_exact(&off, true).expect("valid"), text, "off and on lost the pick");
+    }
 }

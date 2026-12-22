@@ -1005,7 +1005,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	The theme was not saved: {error}	The theme was not saved: {error}
 	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
 	Exact colors	Exact colors
-	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
+	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.
+	Hard to read in dark mode, kept as picked: {colors}.	Hard to read in dark mode, kept as picked: {colors}.
+	Hard to read in light mode, kept as picked: {colors}.	Hard to read in light mode, kept as picked: {colors}.
 	Your themes	Your themes
 	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
 	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
@@ -1031,7 +1033,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	The theme was not renamed: {error}	The theme was not renamed: {error}
 	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
+	Accent and Base shape the whole theme. Header, Buttons, Cards, Text and Muted keep your pick until a new Base resets them. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons, Cards, Text and Muted keep your pick until a new Base resets them. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.
+	Text	Text
+	Muted	Muted
 	How round	How round
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
