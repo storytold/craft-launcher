@@ -395,8 +395,10 @@ fn adopt_older_flatpak_fonts() {
             (Err(e), _) | (_, Err(e)) => return log::warn!("couldn't read the older font store: {e}"),
         };
         let settings = Some(settings.as_str()).filter(|text| !text.trim().is_empty());
-        let finished = text.trim().is_empty()
-            || match artcraft_launcher_ui_egui::adopt_families(&text, settings) {
+        // Settings alone still carry over: a missing manifest is an empty one.
+        let manifest = if text.trim().is_empty() { "{}" } else { text.as_str() };
+        let finished = (text.trim().is_empty() && settings.is_none())
+            || match artcraft_launcher_ui_egui::adopt_families(manifest, settings) {
                 Ok(adopted) => {
                     log::info!("fonts from the older store: installed {:?}, no longer available {:?}", adopted.installed, adopted.unavailable);
                     !adopted.retry

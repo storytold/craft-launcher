@@ -96,6 +96,7 @@ pub struct Adopted {
 
 #[derive(serde::Deserialize)]
 struct OlderManifest {
+    #[serde(default)]
     families: Vec<craft_font_store::InstalledFamily>,
 }
 
@@ -120,17 +121,35 @@ struct OlderSource {
 /// left as it is. `settings` is the older store's `settings.json`, when it has one.
 pub fn adopt_families(manifest: &str, settings: Option<&str>) -> Result<Adopted, String> {
     let store = SuiteStore::for_user(Arc::clone(Catalog::global())).ok_or("there is no font store on this computer")?;
-    let chosen = font_store_dir(Catalog::global().env()).is_some_and(|dir| dir.join("settings.json").exists());
+    // The store writes `settings.json` for other settings too, and `network` only once the user chose.
+    let chosen = font_store_dir(Catalog::global().env())
+        .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|saved| saved.get("network").is_some_and(|network| !network.is_null()));
     adopt_into(&with_launcher_defaults(store), manifest, settings, chosen)
 }
 
-/// `chosen`: the shared store has a `settings.json`, so a choice about downloads made there
-/// stands; without one the older store's choice is carried over.
+/// `chosen`: the shared store holds the user's choice about downloads, which stands; without one
+/// the older store's choice is carried over.
 fn adopt_into(installer: &dyn Installer, manifest: &str, settings: Option<&str>, chosen: bool) -> Result<Adopted, String> {
     let older: OlderManifest = serde_json::from_str(manifest).map_err(|e| format!("the older font store's manifest: {e}"))?;
     // A settings file that can't be read counts as no settings, as a missing one does.
     let settings: OlderSettings = settings.and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
     let mut adopted = Adopted::default();
+    // The settings first, so they carry over even when every font is already in the shared store.
+    // The user turned downloads off in the older store and hasn't chosen in the shared one.
+    if !chosen && settings.network == Some(craft_font_store::Network::Off) {
+        installer.allow_downloads(false).map_err(|e| e.0)?;
+    }
+    // The sources the user added there, so their families can be found again.
+    let known: Vec<String> = installer.user_sources().into_iter().map(|source| source.url).collect();
+    let mut added = false;
+    for source in settings.user_sources.iter().filter(|source| !known.contains(&source.url)) {
+        match installer.add_user_source(&source.url) {
+            Ok(()) => added = true,
+            Err(e) => log::warn!("couldn't add the older font store's source {}: {}", source.url, e.0),
+        }
+    }
     let have = installer.store_families();
     let present = |family: &str, file: &craft_font_store::InstalledFile| {
         have.iter().filter(|(name, _)| name.eq_ignore_ascii_case(family)).flat_map(|(_, folders)| folders).any(|dir| dir.join(&file.name).is_file())
@@ -145,22 +164,9 @@ fn adopt_into(installer: &dyn Installer, manifest: &str, settings: Option<&str>,
     if wanted.is_empty() {
         return Ok(adopted);
     }
-    // The user turned downloads off in the older store and hasn't chosen in the shared one.
-    if !chosen && settings.network == Some(craft_font_store::Network::Off) {
-        installer.allow_downloads(false).map_err(|e| e.0)?;
-    }
     if !installer.downloads_allowed() {
         adopted.retry = true;
         return Ok(adopted);
-    }
-    // The sources the user added there, so their families can be found again.
-    let known: Vec<String> = installer.user_sources().into_iter().map(|source| source.url).collect();
-    let mut added = false;
-    for source in settings.user_sources.iter().filter(|source| !known.contains(&source.url)) {
-        match installer.add_user_source(&source.url) {
-            Ok(()) => added = true,
-            Err(e) => log::warn!("couldn't add the older font store's source {}: {}", source.url, e.0),
-        }
     }
     let index = if added { installer.fetch_indexes() } else { installer.indexes() }.map_err(|e| e.0)?;
     for (old, missing) in wanted {
@@ -656,6 +662,13 @@ mod tests {
         let manifest = serde_json::json!({"version": 1, "families": [older_entry(abel, &[0], None)]}).to_string();
         let url = "https://example.org/fonts/index.json";
         let settings = serde_json::json!({"network": "off", "user_sources": [{"url": url}]}).to_string();
+
+        // With no fonts to bring back, the settings still carry over.
+        let none = adopt_into(&fake, "{}", Some(&settings), false);
+        assert!(none.as_ref().is_ok_and(|a| !a.retry && a.installed.is_empty()), "{none:?}");
+        assert!(!fake.downloads_allowed(), "the older store's off holds without any fonts");
+        assert!(fake.user_sources().iter().any(|source| source.url == url), "the user's own source is back without any fonts");
+        assert!(fake.allow_downloads(true).is_ok());
 
         let off = adopt_into(&fake, &manifest, Some(&settings), false);
         assert!(off.as_ref().is_ok_and(|a| a.retry && a.installed.is_empty()), "{off:?}");
