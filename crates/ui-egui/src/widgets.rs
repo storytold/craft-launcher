@@ -207,8 +207,19 @@ fn resize_band(ctx: &egui::Context) -> f32 {
 pub fn title_bar_drag(ui: &mut Ui) {
     let r = ui.max_rect();
     let band = resize_band(ui.ctx());
-    let rect = Rect::from_min_max(r.min + vec2(band, band), r.max - vec2(band, 0.0));
-    let resp = ui.interact(rect, ui.scope_id().with("title-bar"), Sense::click_and_drag());
+    window_drag(ui, Rect::from_min_max(r.min + vec2(band, band), r.max - vec2(band, 0.0)), "title-bar");
+}
+
+/// macOS: dragging the status bar's empty space moves the window, as the title bar does. `rect` is the whole bar;
+/// the window's bottom and side edges keep their resize band. Call before drawing the bar, so its controls stay on top.
+pub fn status_bar_drag(ui: &mut Ui, rect: Rect) {
+    let band = resize_band(ui.ctx());
+    window_drag(ui, Rect::from_min_max(rect.min + vec2(band, 0.0), rect.max - vec2(band, band)), "status-bar");
+}
+
+fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
+    // Not `click_and_drag()`: that adds FOCUSABLE, an unlabeled Tab stop with no keyboard action.
+    let resp = ui.interact(rect, ui.scope_id().with(name), Sense::CLICK | Sense::DRAG);
     // Each press moves the window at most once (`sent`). Where the release always arrives —
     // Windows, macOS, the web — egui's own `drag_started_by` says it and nothing else runs.
     // On Linux and the BSDs the window system never reports the release that ends a move
@@ -222,20 +233,20 @@ pub fn title_bar_drag(ui: &mut Ui) {
     // once egui itself rules the press a drag rather than a click-sized wander
     // (`is_decidedly_dragging`). A fresh press re-arms everything, and so does a button egui
     // saw go up ([`let_the_button_go`] makes that happen the frame after a move starts).
-    let pressed = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. })));
+    // A completed click can precede the active press in the same frame.
+    let press = ui.input(|i| {
+        i.events.iter().rev().find_map(|e| match e {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+            _ => None,
+        })
+    });
     let sent = egui::Id::unique("window-move-sent");
-    if pressed || !ui.input(|i| i.pointer.primary_down()) {
+    if press.is_some() || !ui.input(|i| i.pointer.primary_down()) {
         ui.ctx().data_mut(|d| d.remove::<bool>(sent));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     let held_move = {
         let began = egui::Id::unique("window-move-began");
-        let press = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
-                _ => None,
-            })
-        });
         let (down, moved, decidedly) =
             ui.input(|i| (i.pointer.primary_down(), i.pointer.delta() != vec2(0.0, 0.0), i.pointer.is_decidedly_dragging()));
         if press.is_some() || !down {
@@ -251,7 +262,26 @@ pub fn title_bar_drag(ui: &mut Ui) {
     };
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let held_move = false;
-    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move) && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
+    // egui gives a drag that starts on a click-only control (a footer link, a title-bar button) to
+    // the drag surface under it. A primary press on a smaller widget that senses clicks or drags
+    // stays with that widget: classified once, at the press's own position.
+    let on_control = resp.id.with("on-control");
+    if let Some(at) = press {
+        let on = ui.ctx().viewport(|v| {
+            v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
+                w.id != resp.id
+                    && (w.sense.senses_click() || w.sense.senses_drag())
+                    && w.interact_rect.width() < resp.rect.width() * 0.9
+                    && w.interact_rect.contains(at)
+            })
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(on_control, on));
+    }
+    let on_control = ui.ctx().data(|d| d.get_temp::<bool>(on_control).unwrap_or(false));
+    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move)
+        && !on_control
+        && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false))
+    {
         ui.ctx().data_mut(|d| d.insert_temp(sent, true));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         let_the_button_go(ui.ctx());
@@ -1372,6 +1402,70 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drag on the status bar's empty space moves the window; one that starts on a control in the bar, one that takes
+    /// drags or a click-only link, does not.
+    #[test]
+    fn the_status_bar_moves_the_window_from_its_empty_space_only() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let bar = egui::Rect::from_min_max(egui::pos2(0.0, 560.0), egui::pos2(800.0, 600.0));
+        let drag = |from: egui::Pos2, previous: Option<egui::Pos2>| {
+            let ctx = egui::Context::default();
+            let frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+                let out = ctx.run_ui(input, |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                        status_bar_drag(ui, bar);
+                        ui.put(
+                            egui::Rect::from_min_size(egui::pos2(700.0, 570.0), egui::vec2(40.0, 20.0)),
+                            egui::Button::new("link").sense(Sense::click_and_drag()),
+                        );
+                        // A footer link senses clicks only.
+                        ui.put(egui::Rect::from_min_size(egui::pos2(600.0, 570.0), egui::vec2(40.0, 20.0)), egui::Button::new("site"));
+                    });
+                });
+                let moved = out.viewport_output.values().flat_map(|v| v.commands.iter()).any(|c| matches!(c, egui::ViewportCommand::StartDrag));
+                out.drop_without_applying_deltas();
+                moved
+            };
+            frame(vec![]);
+            let button =
+                |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let mut events = Vec::new();
+            if let Some(at) = previous {
+                events.extend([egui::Event::PointerMoved(at), button(at, true), button(at, false)]);
+            }
+            events.extend([egui::Event::PointerMoved(from), button(from, true)]);
+            frame(events);
+            frame(vec![egui::Event::PointerMoved(from + egui::vec2(40.0, -10.0))])
+        };
+        let empty = egui::pos2(200.0, 580.0);
+        let link = egui::pos2(620.0, 580.0);
+        assert!(drag(empty, None), "a drag on the empty bar moves the window");
+        assert!(!drag(egui::pos2(720.0, 580.0), None), "a drag on a control in the bar is the control's");
+        assert!(!drag(link, None), "a drag that starts on a click-only link does not move the window");
+        assert!(drag(empty, Some(link)), "a completed link click does not block the following drag");
+        assert!(!drag(link, Some(empty)), "the last press was on the link");
+    }
+
+    /// The bars' drag areas are no Tab stop: they have no name and no keyboard action.
+    #[test]
+    fn tab_never_focuses_a_window_drag_area() {
+        let ctx = egui::Context::default();
+        let bar = egui::Rect::from_min_max(egui::pos2(0.0, 560.0), egui::pos2(800.0, 600.0));
+        for events in [
+            vec![],
+            vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+            vec![],
+        ] {
+            let out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                title_bar_drag(ui);
+                status_bar_drag(ui, bar);
+            });
+            out.drop_without_applying_deltas();
+        }
+        assert_eq!(ctx.memory(|m| m.focused()), None);
+    }
 
     /// On the Classic theme a button that installs an update is solid: white in the dark and
     /// black in the light, with text that reads on it, at rest, under the pointer and pressed.
