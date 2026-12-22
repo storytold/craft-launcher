@@ -208,8 +208,9 @@ fn main() -> ExitCode {
             waker.set_window(None);
             if let Err(e) = result {
                 // The compositor may not be ready yet when a session restore starts the
-                // launcher: relaunch a few times before falling back to the next backend
-                // or reporting the failure (#1705). The failure can surface while the
+                // launcher, or it may have closed the connection the launcher kept in the
+                // tray: relaunch a few times before falling back to the next backend
+                // or reporting the failure (#1705, #1320). The failure can surface while the
                 // event loop is created just as well as while the window is created. A
                 // second `run_native` in this process can never work: winit lets a process
                 // create one event loop only (`EventLoopBuilder::build` sets a flag that
@@ -221,7 +222,7 @@ fn main() -> ExitCode {
                 // make the new process exit as a second instance instead.
                 if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
                     let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
-                    log::warn!("the Wayland connection wasn't ready yet ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
+                    log::warn!("the Wayland connection failed ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
                     if relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
                         return ExitCode::SUCCESS;
                     }
@@ -391,8 +392,14 @@ fn relaunch_with_wayland_retries_left(retries_left: u8) -> bool {
 /// window exists (#1705). The connection can break while the event loop is created just as
 /// well as while the window is created, so both surfaces earn the same retries. A few tries
 /// over a few seconds cover a session restore; anything else fails the same way on every
-/// backend, so only this failure earns another attempt, and the budget is bounded so a start
-/// that can never succeed still ends.
+/// backend, so only a lost connection earns another attempt, and the budget is bounded so a
+/// start that can never succeed still ends.
+///
+/// A window opened from the tray earns the same retries. eframe keeps the connection while the
+/// launcher waits there, and nobody reads it. If a monitor came and went meanwhile, the next
+/// window answers the old announcement by binding an output that is gone, and the compositor
+/// ends the connection with a protocol error on `wl_registry` (#1320). A new process starts on a
+/// new connection, with nothing old to read.
 ///
 /// The retry is a fresh process, not another `run_native` in this one: winit lets a process
 /// create one event loop only, so a second start in the same process fails at once with
@@ -422,13 +429,13 @@ impl WaylandConnectRetries {
         self.remaining
     }
 
-    /// Whether the failed start earns another attempt: its message is the early Wayland
-    /// connection failure and the budget is not spent. A granted attempt uses one up. The
+    /// Whether the failed start earns another attempt: its message is a lost Wayland
+    /// connection and the budget is not spent. A granted attempt uses one up. The
     /// caller only passes a winit error's message here, from either the window failure or
     /// the event-loop failure; the variant is checked at the call site, where the error
     /// itself is in hand.
     fn take(&mut self, message: &str) -> bool {
-        if self.remaining == 0 || !wayland_connection_failed_early(message) {
+        if self.remaining == 0 || !wayland_connection_lost(message) {
             return false;
         }
         self.remaining -= 1;
@@ -442,13 +449,14 @@ fn wayland_retries_left_from_env(value: Option<&str>) -> u8 {
     value.and_then(|value| value.parse::<u8>().ok()).map_or(WAYLAND_CONNECT_RETRIES, |left| left.min(WAYLAND_CONNECT_RETRIES))
 }
 
-/// Whether a failed window start's message is the Wayland connection failing before the
-/// first window exists: the compositor is not ready yet and the socket breaks
-/// ("Broken pipe", os error 32). The failure can surface while the event loop is created
-/// just as well as while the window is created, and the message is the same either way.
-/// winit's `OsError` keeps its cause private, so the message is the only thing to match on.
-fn wayland_connection_failed_early(message: &str) -> bool {
-    message.contains("Broken pipe")
+/// Whether a failed window start's message is a lost Wayland connection that a new process does
+/// not share: the compositor is not ready yet and the socket breaks ("Broken pipe", os error
+/// 32), or it refused a bind to an output that is gone (a protocol error on `wl_registry`).
+/// Other protocol errors end the start as before. The failure can surface while the event loop
+/// is created just as well as while the window is created, and the message is the same either
+/// way. winit's `OsError` keeps its cause private, so the message is the only thing to match on.
+fn wayland_connection_lost(message: &str) -> bool {
+    message.contains("Broken pipe") || message.contains("on object wl_registry@")
 }
 
 /// The settings the launcher saved, for the places that need them without a window having loaded
@@ -1897,6 +1905,15 @@ mod tests {
         assert!(!retries.take(broken_pipe));
     }
 
+    /// A window asked for from the tray after a monitor came and went is retried: the compositor
+    /// ended the connection the launcher had kept, and a new process gets a new one (#1320).
+    #[test]
+    fn a_wayland_connection_that_went_stale_in_the_tray_is_retried() {
+        // The exact error the compositor's refusal of the removed output ends in.
+        let stale = "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Protocol error 0 on object wl_registry@2";
+        assert!(WaylandConnectRetries::new().take(stale));
+    }
+
     /// Other window failures are not retried as a Wayland reconnect, and a failure that
     /// earns nothing does not spend the budget.
     #[test]
@@ -1904,6 +1921,8 @@ mod tests {
         let mut retries = WaylandConnectRetries::new();
         for message in [
             "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Io error: Connection refused (os error 111)",
+            // A protocol error on another object than the registry.
+            "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Protocol error 3 on object xdg_surface@27",
             "wgpu error: no surface formats available",
             "no window",
             "",
