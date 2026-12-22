@@ -14,7 +14,6 @@
 //! not in its file (`update_look`): where a colour is stored is not the person's concern. The row
 //! that makes the Update buttons solid is `settings_theme_update`.
 
-use craft_theme::edit::Seed;
 use craft_theme::format::FormatErrors;
 use craft_theme::{Mode, Rgba, ThemeDef};
 use egui::{Color32, RichText, Ui, vec2};
@@ -23,7 +22,7 @@ use crate::app::LauncherUi;
 use crate::settings_dialog::{CONTROL_W, scaled, setting_row, stacked_row};
 use crate::settings_general::rows_card;
 use crate::theme::Tokens;
-use crate::theme_draft::{Corners, Edges, SWATCHES, Swatch};
+use crate::theme_draft::{Corners, Edges, Part, SWATCHES, Swatch};
 use crate::widgets::{self, Cell};
 
 /// The room the roundness value takes beside its slider ("24 pt").
@@ -67,10 +66,11 @@ enum GridColor {
     Update,
 }
 
-/// The grid's colours, in its order: Update comes before the status colours.
+/// The grid's colours, in its order. Update comes before the two text colours, which puts those
+/// side by side on lines of two and of three.
 fn grid_colors() -> impl Iterator<Item = GridColor> {
     SWATCHES.into_iter().flat_map(|swatch| {
-        let update = (swatch == Swatch::Seed(Seed::Good)).then_some(GridColor::Update);
+        let update = (swatch == Swatch::Part(Part::Text)).then_some(GridColor::Update);
         [update, Some(GridColor::Theme(swatch))].into_iter().flatten()
     })
 }
@@ -209,7 +209,7 @@ impl LauncherUi {
                 ui,
                 tl!("Colors"),
                 tl!(
-                    "Accent and Base shape the whole theme. Header, Buttons, Cards, Text and Muted keep your pick until a new Base resets them. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages."
+                    "Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages."
                 ),
                 10.0,
                 |ui, _| {
@@ -313,7 +313,7 @@ impl LauncherUi {
         // A theme of one variant draws the same in both modes, which is one line.
         let modes = [Some(look.tokens(true)), Some(look.tokens(false)).filter(|light| light.dark != look.tokens(true).dark)];
         for t in modes.into_iter().flatten() {
-            let hard = [(kept.text, crate::theme_draft::Part::Text, t.ink), (kept.muted, crate::theme_draft::Part::Muted, t.muted)]
+            let hard = [(kept.text, Part::Text, t.ink), (kept.muted, Part::Muted, t.muted)]
                 .into_iter()
                 .filter(|&(kept, _, color)| kept && !crate::theme_map::reads_everywhere(color, &t))
                 .map(|(_, part, _)| part.label())
@@ -384,6 +384,18 @@ mod tests {
         assert_eq!(seed_grid(590.0).0, 2, "the card in a 1280 window holds two");
         assert!(seed_grid(590.0).1 > HEX_W + 60.0, "and they take the room a third would not fit in");
         assert_eq!(seed_grid(648.0), (3, HEX_W));
+    }
+
+    /// Headings and Body are read together, so no line break comes between them.
+    #[test]
+    fn the_two_text_colours_share_a_line() {
+        let colors = grid_colors().collect::<Vec<_>>();
+        for per_line in 2..=SEEDS_PER_LINE {
+            let together = colors
+                .chunks(per_line)
+                .any(|line| [Part::Text, Part::Muted].iter().all(|&part| line.contains(&GridColor::Theme(Swatch::Part(part)))));
+            assert!(together, "{per_line} on a line");
+        }
     }
 
     /// In a window shorter than the picker (1360 by 500 at 170 % zoom), the fields under the

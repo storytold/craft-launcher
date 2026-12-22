@@ -40,21 +40,23 @@ pub enum Part {
     Buttons,
     /// Cards and the boxes on a page (`surface.panel`).
     Cards,
-    /// Body text and headings (`text.normal`).
+    /// Headings, names and the text of controls (`text.normal`). The editor calls it Headings.
     Text,
-    /// Secondary text (`text.muted`), and with it the faint text of small labels (`text.faint`),
-    /// which would else stay the old colour beside it.
+    /// Descriptions and other secondary text (`text.muted`), which the editor calls Body. The faint
+    /// text of small labels (`text.faint`) goes with it, or it would stay the old colour beside it.
     Muted,
 }
 
 impl Part {
+    pub const ALL: [Self; 5] = [Self::Header, Self::Buttons, Self::Cards, Self::Text, Self::Muted];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Header => crate::i18n::t("Header"),
             Self::Buttons => crate::i18n::t("Buttons"),
             Self::Cards => crate::i18n::t("Cards"),
-            Self::Text => crate::i18n::t("Text"),
-            Self::Muted => crate::i18n::t("Muted"),
+            Self::Text => crate::i18n::t("Headings"),
+            Self::Muted => crate::i18n::t("Body"),
         }
     }
 
@@ -135,8 +137,7 @@ pub fn drawn_color(theme: &ThemeDef, mode: Mode, path: &str) -> Option<Rgba> {
 }
 
 /// `theme` with `part` pinned to `color` in both modes, in the theme's own layer. It is cleared from
-/// every layer first, so no app or high contrast pin hides it. A new Base clears it again: it is a
-/// surface or text colour ([`set_seed`]).
+/// every layer first, so no app or high contrast pin hides it. A new Base keeps it ([`set_seed`]).
 pub fn set_part(theme: &ThemeDef, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
     let mut out = theme.clone();
     clear_pins(&mut out, |own| part.tokens().contains(&own));
@@ -236,8 +237,17 @@ fn clear_pins(theme: &mut ThemeDef, drop: impl Fn(ColorToken) -> bool) {
     }
 }
 
+/// Whether `part` was picked in the editor: pinned to one colour in both modes, as [`set_part`]
+/// does. The suite's and the launcher's own pins differ by mode.
+fn is_picked(theme: &ThemeDef, part: Part) -> bool {
+    part.tokens().iter().all(|token| {
+        let [light, dark] = [Mode::Light, Mode::Dark].map(|mode| theme.pins.get(mode).colors.get(token));
+        light.is_some() && light == dark
+    })
+}
+
 /// `theme` with `seed` set to `color` in both modes, the colours that seed derives no longer
-/// pinned, so they follow it.
+/// pinned, so they follow it. A part the person picked ([`is_picked`]) keeps its pick.
 pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
     if seed == Seed::Accent {
         let out = theme.with_accent(color);
@@ -251,7 +261,8 @@ pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, F
         }
     }
     let prefixes = derived_prefixes(seed);
-    clear_pins(&mut out, |token| prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
+    let picked: Vec<ColorToken> = Part::ALL.into_iter().filter(|&part| is_picked(theme, part)).flat_map(Part::tokens).copied().collect();
+    clear_pins(&mut out, |token| !picked.contains(&token) && prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
     out.validate()?;
     Ok(out)
 }
@@ -308,14 +319,10 @@ pub(crate) fn text_theme(theme: &ThemeDef) -> Option<ThemeDef> {
     is_exact(theme).then(|| set_exact(theme, false).ok()).flatten()
 }
 
-/// The text colours an exact `theme` keeps as picked: pinned to one colour in both modes, as
-/// [`set_part`] does. The suite's and the launcher's own pins differ by mode and are still fitted.
+/// The text colours an exact `theme` keeps as picked ([`is_picked`]). The others are still fitted.
 pub(crate) fn kept_text(theme: &ThemeDef) -> Kept {
     let exact = is_exact(theme);
-    let picked = |part: Part| {
-        let pins = |mode| part.tokens().iter().map(move |token| theme.pins.get(mode).colors.get(token));
-        exact && pins(Mode::Light).all(|pin| pin.is_some()) && pins(Mode::Light).eq(pins(Mode::Dark))
-    };
+    let picked = |part| exact && is_picked(theme, part);
     Kept { text: picked(Part::Text), muted: picked(Part::Muted) }
 }
 

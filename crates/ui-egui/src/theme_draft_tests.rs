@@ -131,13 +131,39 @@ fn corners_and_edges_reach_a_launcher_with_its_own_shape() {
 fn parts_take_the_picked_colour() {
     let pick = Rgba([0x7a, 0x1f, 0x5c, 0xff]);
     for theme in [own(), suite_default_for_the_launcher()] {
-        for part in [Part::Header, Part::Buttons, Part::Cards, Part::Text, Part::Muted] {
+        for part in Part::ALL {
             let swatch = Swatch::Part(part);
             let edited = swatch.set(&theme, pick, false).unwrap_or_else(|error| panic!("{part:?}: {error}"));
             for mode in [Mode::Light, Mode::Dark] {
                 assert_eq!(swatch.color(&edited, mode), Some(pick), "{part:?} {mode:?}");
                 assert_ne!(swatch.color(&theme, mode), Some(pick), "{part:?} {mode:?} was already the pick");
             }
+        }
+    }
+}
+
+/// A picked part keeps its colour when Base changes, and the parts nobody picked follow the new
+/// Base. A theme's own pins, a built-in's among them, are not picks.
+#[test]
+fn a_new_base_keeps_the_picked_parts() {
+    let (pick, base) = (Rgba([0x7a, 0x1f, 0x5c, 0xff]), Rgba([0x1d, 0x3b, 0x2a, 0xff]));
+    // A theme of one mode takes no part yet: `set_part` pins both modes, which its file refuses.
+    let both = builtins().iter().filter(|theme| theme.variants == craft_theme::Variants::Both).cloned();
+    for theme in both.chain([own(), suite_default_for_the_launcher()]) {
+        let plain = set_seed(&theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{error}"));
+        for part in Part::ALL {
+            assert!(!is_picked(&theme, part), "{}: {part:?} is the theme's own", theme.name);
+            let picked = set_part(&theme, part, pick).unwrap_or_else(|error| panic!("{part:?}: {error}"));
+            for exact in [false, true] {
+                let edited = Swatch::Seed(Seed::Neutral).set(&picked, base, exact).unwrap_or_else(|error| panic!("{part:?}: {error}"));
+                for mode in [Mode::Light, Mode::Dark] {
+                    assert_eq!(Swatch::Part(part).color(&edited, mode), Some(pick), "{}: {part:?} {mode:?}", theme.name);
+                }
+                for other in Part::ALL.into_iter().filter(|&other| other != part) {
+                    assert!(!is_picked(&edited, other), "{other:?} was not picked");
+                }
+            }
+            assert!(!is_picked(&plain, part), "{part:?} follows Base");
         }
     }
 }
