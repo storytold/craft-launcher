@@ -246,7 +246,11 @@ impl LauncherUi {
     }
 
     pub(crate) fn version_combo(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: f32, label: egui::Id) -> bool {
-        self.version_combo_in(ui, id, app, Some(width), label)
+        ui.scope(|ui| {
+            crate::theme::text_on_controls(ui);
+            self.version_combo_in(ui, id, app, Some(width), label)
+        })
+        .inner
     }
 
     /// The details page's version dropdown (Jeremy's mockup, 03/12): as wide as its version, about

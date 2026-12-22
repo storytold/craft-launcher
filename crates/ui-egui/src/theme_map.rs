@@ -27,6 +27,10 @@ pub(crate) struct Kept {
     pub muted: bool,
 }
 
+impl Kept {
+    pub const NONE: Self = Self { text: false, muted: false };
+}
+
 /// A suite colour as the launcher paints it: opaque, over `on`.
 fn paint(c: Rgba, on: Rgba) -> Color32 {
     let [r, g, b, _] = craft_theme::over(c, on).0;
@@ -182,14 +186,20 @@ fn all_surfaces(t: &Tokens) -> Vec<Color32> {
     text_backgrounds(&mut t).into_iter().map(|on| *on).chain([panel]).collect()
 }
 
-/// The surfaces text is drawn on at rest, controls aside: the page's, wells and the header.
-fn rest_surfaces(t: &Tokens) -> Vec<Color32> {
-    page(t).into_iter().chain([t.sunken, t.top_bar]).collect()
+/// [`all_surfaces`] but for those a person picks beside the page, the buttons and the header. Text
+/// on these is fitted where it is drawn ([`Tokens::text_on`]).
+fn surfaces_not_picked(t: &Tokens) -> Vec<Color32> {
+    all_surfaces(&Tokens { control: t.surface, table_action: t.surface, top_bar: t.surface, ..*t })
 }
 
 /// Whether text in `fg` reads wherever text is drawn.
 pub(crate) fn reads_everywhere(fg: Color32, t: &Tokens) -> bool {
     reads(fg, &all_surfaces(t), 4.5)
+}
+
+/// `text`, moved until it reads on `on`.
+pub(crate) fn readable(text: Color32, on: Color32) -> Color32 {
+    reach(text, &[on], 4.5)
 }
 
 /// `color`, moved until it has `min` contrast on the first of `tiers` (the most surfaces first)
@@ -246,8 +256,9 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
 }
 
 /// Holds body, muted and faint text to 4.5:1 on every surface text is drawn on. Where no colour
-/// reads on them all, as with a control picked far from the page, it is held on the surfaces at
-/// rest, or else on the page: a picked surface is not moved for a text colour. `own`: a palette of
+/// reads on them all, as with buttons picked far from the page, it is held on those nobody picks,
+/// or else on the page: a picked surface is not moved for a text colour, and text on it is fitted
+/// where it is drawn ([`Tokens::text_on`]). `own`: a palette of
 /// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 and 3:1 on
 /// the page, so they are drawn as they are.
 ///
@@ -261,8 +272,8 @@ fn fit_page_text(t: &mut Tokens, own: bool) {
     if reads(muted, &page, 4.5) {
         // The other text too: a person can pick any colour for it in the theme editor, and one
         // pick serves both modes.
-        let (all, rest) = (all_surfaces(t), rest_surfaces(t));
-        let tiers = [all.as_slice(), rest.as_slice(), page.as_slice()];
+        let (all, not_picked) = (all_surfaces(t), surfaces_not_picked(t));
+        let tiers = [all.as_slice(), not_picked.as_slice(), page.as_slice()];
         let (small, faint_min) = if own { (&tiers[2..], 3.0) } else { (&tiers[..], 4.5) };
         t.muted = fit_to(t.muted, small, 4.5, muted);
         t.faint = fit_to(t.faint, small, faint_min, t.muted);
@@ -300,6 +311,7 @@ fn fit(mut t: Tokens, kept: Kept, own: bool) -> Tokens {
     if kept.muted {
         (t.muted, t.faint) = (picked.muted, picked.faint);
     }
+    t.kept = kept;
     t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
     // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
     // mode the knob is edged in muted text, so it first moves away from that.

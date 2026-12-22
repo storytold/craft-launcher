@@ -1145,6 +1145,8 @@ impl LauncherUi {
         ui.scope(|ui| {
             if wide {
                 crate::bar::dropdown_style(ui);
+            } else {
+                crate::theme::text_on_controls(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
             let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice)).collect();

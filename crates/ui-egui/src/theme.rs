@@ -158,6 +158,8 @@ pub struct Tokens {
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
+    /// The text colours drawn as picked, hard to read or not ([`Self::text_on`]).
+    pub(crate) kept: crate::theme_map::Kept,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -230,6 +232,7 @@ impl Tokens {
             good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
             warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
             bad: appearance_color(dark, 0xf58f99, 0xb42335),
+            kept: crate::theme_map::Kept::NONE,
         }
     }
 
@@ -249,6 +252,14 @@ impl Tokens {
             Some(applied) => applied.light,
             None => Self::of(palette(ctx), dark),
         }
+    }
+
+    /// `text`, one of the text colours, as it is drawn on `on`: moved until it reads there, but for
+    /// one kept as picked (Exact colors). For the surfaces a person can pick far from the page, the
+    /// buttons and the header, which one text colour cannot always serve beside the page.
+    pub(crate) fn text_on(&self, text: Color32, on: Color32) -> Color32 {
+        let kept = (self.kept.text && [self.ink, self.ink_strong].contains(&text)) || (self.kept.muted && [self.muted, self.faint].contains(&text));
+        if kept { text } else { crate::theme_map::readable(text, on) }
     }
 
     /// How type and controls are shaped: the same in every palette ([`Skin`]).
@@ -345,6 +356,23 @@ fn visuals(t: &Tokens) -> Visuals {
         w.expansion = 0.0;
     }
     v
+}
+
+/// Makes the text of egui's own buttons and dropdowns in `ui` read on the control fill they have at
+/// rest. egui gives one text colour to all their states, so where the theme's own does not read
+/// there they keep that fill in every state, and their edge answers the pointer. Call it inside a
+/// `ui.scope`.
+pub(crate) fn text_on_controls(ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let ink = t.text_on(t.ink, t.control);
+    if ink == t.ink {
+        return;
+    }
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(ink);
+    for state in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        (state.bg_fill, state.weak_bg_fill, state.fg_stroke.color) = (t.control, t.control, ink);
+    }
 }
 
 /// Applies both appearances of the ArtCraft palette (egui switches between them with the theme

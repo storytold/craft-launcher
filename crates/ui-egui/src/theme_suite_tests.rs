@@ -496,19 +496,57 @@ fn a_low_contrast_pick_reads_on_controls_and_under_small_labels() {
     }
 }
 
-/// Buttons picked far from the page leave no colour that reads on both. They are drawn as picked,
-/// and the text still reads on the page.
+/// Buttons and a header picked far from the page leave no colour that reads on all. They are drawn
+/// as picked: the text reads on the page and on every state, and a label on a button or a mark in
+/// the header is moved until it reads there, on the launcher's own buttons and on egui's.
 #[test]
-fn text_reads_on_the_page_beside_buttons_picked_far_from_it() {
+fn text_reads_on_the_page_and_on_buttons_picked_far_from_it() {
     use crate::theme_draft::{Part, set_part};
+    use crate::widgets::{Kind, button_look};
     let theme = own_theme(Palette::ArtCraft).expect("the Modern theme");
     let (white, grey) = (craft_theme::Rgba::rgb(255, 255, 255), craft_theme::Rgba::rgb(0x82, 0x82, 0x82));
-    let picks = [(Part::Buttons, white), (Part::Text, grey), (Part::Muted, grey)];
+    let picks = [(Part::Buttons, white), (Part::Header, white), (Part::Text, grey), (Part::Muted, grey)];
     let draft = picks.into_iter().try_fold(theme.clone(), |theme, (part, pick)| set_part(&theme, part, pick)).expect("a valid theme");
     let [dark, _] = drafted(&draft);
-    assert_eq!(dark.control, egui::Color32::WHITE);
+    let reads = |text: egui::Color32, on: egui::Color32| craft_theme::contrast_ratio(text.into(), on.into()) >= 4.5;
+    assert_eq!((dark.control, dark.top_bar), (egui::Color32::WHITE, egui::Color32::WHITE), "drawn as picked");
     for text in [dark.ink, dark.muted, dark.faint] {
         assert!(reads_on_page(text, &dark), "{text:?}");
+        assert!([dark.hover, dark.pressed, dark.selected, dark.popover].into_iter().all(|on| reads(text, on)), "{text:?} on a state");
+        assert!(reads(dark.text_on(text, dark.control), dark.control) && reads(dark.text_on(text, dark.top_bar), dark.top_bar), "{text:?}");
+    }
+    for kind in [Kind::Primary, Kind::Update, Kind::Toolbar, Kind::ToolbarUpdate, Kind::TableAction, Kind::TableUpdate, Kind::Secondary] {
+        for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
+            let (fill, _, label) = button_look(&dark, kind, hovered, pressed);
+            assert!(reads(label, fill), "{kind:?}, hovered {hovered}, pressed {pressed}: {label:?} on {fill:?}");
+        }
+    }
+    // egui's own button, as drawn.
+    let ctx = egui::Context::default();
+    let look = resolve(&wanted(ThemeSource::Mine), &SuiteChoice::default(), Some(&draft), &|_| None);
+    crate::theme::apply_look(&ctx, crate::theme::ThemeChoice::Dark, &look);
+    let mut labels = Vec::new();
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::page_parts::chip(ui, "Chip");
+        });
+        output.textures_delta.clear();
+        labels =
+            output.shapes.iter().filter_map(|clipped| if let egui::Shape::Text(text) = &clipped.shape { Some(text.clone()) } else { None }).collect();
+    }
+    let color = labels.iter().map(|text| text.override_text_color.unwrap_or(text.galley.job.sections[0].format.color)).collect::<Vec<_>>();
+    assert!(!color.is_empty() && color.iter().all(|&color| reads(color, dark.control)), "{color:?}");
+}
+
+/// The launcher's own palettes read on their buttons and header, so their text is not moved there.
+#[test]
+fn the_launchers_palettes_keep_their_text_on_controls() {
+    for palette in Palette::ALL {
+        for t in [true, false].map(|dark| Tokens::of(palette, dark)) {
+            for on in [t.control, t.table_action, t.top_bar] {
+                assert_eq!((t.text_on(t.ink, on), t.text_on(t.muted, on)), (t.ink, t.muted), "{palette:?}, dark {}", t.dark);
+            }
+        }
     }
 }
 

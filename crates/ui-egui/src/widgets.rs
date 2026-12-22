@@ -344,7 +344,7 @@ fn window_button(ui: &mut Ui, button: WindowButton, height: f32, sense: Sense) -
     let (fill, ink) = match (button, resp.hovered()) {
         (WindowButton::Close, true) => (Color32::from_rgb(0xc4, 0x2b, 0x1c), Color32::WHITE),
         (_, true) => (t.line, t.ink_strong),
-        (_, false) => (Color32::TRANSPARENT, t.muted),
+        (_, false) => (Color32::TRANSPARENT, t.text_on(t.muted, t.top_bar)),
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::ZERO, fill);
@@ -575,7 +575,7 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
 }
 
 /// The look of a button of `kind`: fill, edge, text.
-fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
+pub(crate) fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32, Color32, Color32) {
     if let Some(look) = classic_update_look(t, kind, hovered, pressed) {
         return look;
     }
@@ -585,10 +585,10 @@ fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) -> (Color32
         _ if pressed => (t.pressed, t.accent, t.ink),
         _ if hovered => (t.hover, t.hover_border, t.ink),
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
-        Kind::TableAction => (t.table_action, t.table_action_border, t.ink),
+        Kind::TableAction => (t.table_action, t.table_action_border, t.text_on(t.ink, t.table_action)),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
-        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.ink),
-        Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.ink),
+        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.text_on(t.ink, t.control)),
+        Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.text_on(t.ink, t.control)),
         Kind::Secondary => (t.surface, t.line_strong, t.ink),
     }
 }
@@ -1133,17 +1133,15 @@ pub fn menu_separator(ui: &mut Ui) {
 /// Returns the "…" button, so a dialog opened from the menu can give focus back to it.
 pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> Response {
     let t = Tokens::get(ui.ctx());
-    let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(t.muted);
+    let in_table = size == crate::density::table_control_h(ui);
+    let tint = if in_table { t.text_on(t.muted, t.table_action) } else { t.muted };
+    let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(tint);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().interact_size.y = size;
             ui.spacing_mut().button_padding = vec2(4.0, 4.0);
-            let btn = if size == crate::density::table_control_h(ui) {
-                btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border))
-            } else {
-                btn
-            };
+            let btn = if in_table { btn.fill(t.table_action).stroke(Stroke::new(1.0, t.table_action_border)) } else { btn };
             ui.add(btn)
         })
         .inner;
