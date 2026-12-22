@@ -261,6 +261,20 @@ fn the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(lang
     h.run_steps(6);
     snapshot(&mut h, &format!("preview-{language}-125-{width}"));
 
+    /// The smallest outlined box painted around `part`, but for its own.
+    fn box_around(h: &H, part: egui::Rect) -> egui::Rect {
+        fn boxes(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| boxes(shape, out)),
+                egui::Shape::Rect(rect) if !rect.stroke.is_empty() => out.push(rect.rect),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        h.output().shapes.iter().for_each(|clipped| boxes(&clipped.shape, &mut found));
+        let around = found.into_iter().filter(|rect| rect.contains_rect(part) && rect.width() > part.width() + 8.0);
+        around.min_by(|a, b| a.area().total_cmp(&b.area())).expect("a box around the part")
+    }
     let column = h.get_by_role_and_label(Role::ProgressIndicator, t("Downloading")).rect();
     let field = h.get_by_role_and_label(Role::TextInput, t("Field")).rect();
     // Other controls have the same names: a sample is over the column, the nearest above its field.
@@ -270,11 +284,16 @@ fn the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(lang
             .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
             .unwrap_or_else(|| panic!("{label} is in the preview"))
     }
-    for label in ["Primary", "Secondary", "Danger", "Update all", "All", "Installed"] {
-        let part = sample(&h, column, field, label).rect();
+    // The Logo box is as wide as the preview's and none of the samples is in it, so a sample that is
+    // too wide cannot move the bounds it is held to, as it could the progress bar's.
+    let logo = h.get_by_label(t("Wordmark, accent A")).rect();
+    let inside = box_around(&h, logo).shrink(20.0);
+    let switch = h.get_by_role_and_label(Role::Switch, t("Switch")).rect();
+    let buttons = ["Primary", "Secondary", "Danger", "Update all", "All", "Installed"].map(|label| (label, sample(&h, column, field, label).rect()));
+    for (label, part) in buttons.into_iter().chain([("Downloading", column), ("Field", field), ("Switch", switch)]) {
         assert!(
-            part.left() >= column.left() - 1.0 && part.right() <= column.right() + 1.0,
-            "{language}, {width}: {label} {part:?} is outside {column:?}"
+            part.left() >= inside.left() - 1.0 && part.right() <= inside.right() + 1.0,
+            "{language}, {width}: {label} {part:?} is outside {inside:?}"
         );
     }
     let [all, installed] = ["All", "Installed"].map(|label| sample(&h, column, field, label).rect());

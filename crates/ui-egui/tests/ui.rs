@@ -10025,6 +10025,10 @@ fn the_live_previews_parts_stay_inside_their_column() {
     use egui::accesskit::Role;
     let h = theme_builder();
     let wide = h.get_by_role_and_label(Role::ProgressIndicator, "Downloading").rect();
+    // The bar takes the column's width, which a part that is too wide would grow with it: the header
+    // above ends where the page does and does not move.
+    let page = h.get_by_role_and_label(Role::Button, "Settings").rect();
+    assert!(wide.right() < page.right(), "the column {wide:?} runs past the page, which ends with {page:?}");
     for (role, label) in [(Role::Button, "Danger"), (Role::Button, "Update all"), (Role::TextInput, "Field"), (Role::Switch, "Switch")] {
         let part = h.get_by_role_and_label(role, label).rect();
         assert!(part.left() >= wide.left() - 1.0 && part.right() <= wide.right() + 1.0, "{label} {part:?} is outside {wide:?}");
