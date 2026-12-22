@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use craft_font_manager::index::Index;
+use craft_font_manager::index::{Index, SourceProblem};
 use craft_font_manager::store::StoreError;
 use egui::{RichText, Ui, vec2};
 
@@ -40,6 +40,9 @@ pub(crate) struct State {
     message: Option<(bool, String)>,
     /// The download of every source's index, while it runs.
     job: Option<Receiver<Result<Index, StoreError>>>,
+    /// The sources the last download failed for, and why. Only the download's own result says so:
+    /// read again, the store knows no more than which sources it has a copy of.
+    failures: Vec<SourceProblem>,
     /// The indexes as last read from the store; `None` reads them again.
     index: Option<Result<Arc<Index>, String>>,
 }
@@ -65,8 +68,9 @@ impl FontsTab {
     pub(super) fn poll_sources(&mut self) {
         let Some(job) = &self.sources.job else { return };
         match job.try_recv() {
-            Ok(Ok(_)) => {
+            Ok(Ok(index)) => {
                 self.sources.job = None;
+                self.sources.failures = index.problems().to_vec();
                 self.sources.message = None;
                 self.sources_changed();
             }
@@ -111,6 +115,7 @@ impl FontsTab {
         let fetching = self.fetching_sources();
         let message = self.sources.message.clone();
         let mut url = std::mem::take(&mut self.sources.url);
+        let failures = &self.sources.failures;
         let (mut add, mut update, mut remove) = (false, false, None);
 
         let summary = if sources.is_empty() {
@@ -138,7 +143,7 @@ impl FontsTab {
             }
             for added in &user {
                 let source = sources.iter().find(|source| source.user_url.as_deref() == Some(added.url.as_str()));
-                let problem = problems.iter().find(|problem| problem.source == added.url);
+                let problem = failures.iter().chain(problems).find(|problem| problem.source == added.url);
                 let name = source.map_or(added.url.as_str(), |source| source.name.as_str());
                 setting_row(ui, name, &added.url, |ui, _| {
                     widgets::badge(ui, tl!("Not curated"), t.warn);
@@ -147,7 +152,8 @@ impl FontsTab {
                             tl!("The index at this address isn't the one first downloaded from it. Check the source before installing from it.");
                         widgets::badge(ui, tl!("Changed since added"), t.bad).on_hover_text(why);
                     }
-                    if let (Some(source), None) = (source, problem) {
+                    // A source that failed to update still offers the fonts of its saved copy.
+                    if let Some(source) = source {
                         count(ui, source.families);
                     }
                     // The name carries the address, so two Remove buttons are not the same control.
@@ -226,6 +232,7 @@ impl FontsTab {
             match self.installer.remove_user_source(&url) {
                 Ok(()) => {
                     self.sources.message = None;
+                    self.sources.failures.retain(|problem| problem.source != url);
                     self.sources_changed();
                 }
                 Err(e) => self.sources.message = Some((true, fmt(tl!("The source couldn't be removed: {error}"), &[("error", &e.to_string())]))),
