@@ -117,6 +117,9 @@ pub(crate) enum OwnedKind {
     Code,
     /// Text that opens this validated web address.
     Link(String),
+    /// Text whose link `safe_web_link` rejected: not clickable, shown with its address
+    /// next to the label so the address is not silently lost.
+    RejectedLink(String),
 }
 
 /// One cached run of a line: its text, whether it is inside `**…**`, and what it is.
@@ -136,7 +139,7 @@ pub(crate) fn parse_owned(line: &str) -> Vec<OwnedSpan> {
                 Kind::Plain => OwnedKind::Plain,
                 Kind::Code => OwnedKind::Code,
                 Kind::Link(url) if safe_web_link(url) => OwnedKind::Link(url.to_owned()),
-                Kind::Link(_) => OwnedKind::Plain,
+                Kind::Link(url) => OwnedKind::RejectedLink(url.to_owned()),
             };
             OwnedSpan { text: span.text.to_owned(), bold: span.bold, kind }
         })
@@ -164,6 +167,10 @@ pub(crate) fn show_spans(ui: &mut Ui, spans: &[OwnedSpan], color: Color32, size:
             OwnedKind::Link(url) => {
                 ui.web_link(text.color(t.accent_ink), url);
             }
+            OwnedKind::RejectedLink(url) => {
+                ui.add(egui::Label::new(text).selectable(true));
+                ui.add(egui::Label::new(RichText::new(format!(" ({url})")).size(size).color(t.muted)).selectable(true));
+            }
         }
     }
 }
@@ -177,14 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn owned_spans_keep_safe_links_and_downgrade_unsafe_ones_to_plain_text() {
+    fn owned_spans_keep_safe_links_and_mark_unsafe_ones_with_their_address() {
         assert_eq!(
             parse_owned("**Read [docs](https://example.org/docs) and [bad](javascript:alert(1)) `ok`**"),
             vec![
                 OwnedSpan { text: "Read ".into(), bold: true, kind: OwnedKind::Plain },
                 OwnedSpan { text: "docs".into(), bold: true, kind: OwnedKind::Link("https://example.org/docs".into()) },
                 OwnedSpan { text: " and ".into(), bold: true, kind: OwnedKind::Plain },
-                OwnedSpan { text: "bad".into(), bold: true, kind: OwnedKind::Plain },
+                OwnedSpan { text: "bad".into(), bold: true, kind: OwnedKind::RejectedLink("javascript:alert(1".into()) },
                 OwnedSpan { text: ") ".into(), bold: true, kind: OwnedKind::Plain },
                 OwnedSpan { text: "ok".into(), bold: true, kind: OwnedKind::Code },
             ]
@@ -217,6 +224,21 @@ mod tests {
     #[test]
     fn a_bold_mark_whose_only_partner_is_inside_code_stays_as_text() {
         assert_eq!(spans("**a `b**` c"), vec![plain("**a "), Span { text: "b**", bold: false, kind: Kind::Code }, plain(" c")]);
+    }
+
+    #[test]
+    fn a_parsed_link_with_parens_or_percent_encoding_keeps_its_url() {
+        // `link` closes on the first `)`, so a URL that carries a `(` mid-address is parsed as
+        // the link up to it (the trailing `)` stays plain text). Percent-encoded bytes are
+        // kept whole. Both are parsed as links but are not clickable, because safe_web_link
+        // rejects `(` and `%`; `show` displays the address next to the label instead of
+        // silently dropping it.
+        let got = spans("[wiki](https://example.org/a(b))");
+        assert_eq!(got, vec![Span { text: "wiki", bold: false, kind: Kind::Link("https://example.org/a(b") }, plain(")")]);
+        assert!(!safe_web_link("https://example.org/a(b"));
+        let pct = spans("[café](https://example.org/caf%C3%A9)");
+        assert_eq!(pct, vec![Span { text: "café", bold: false, kind: Kind::Link("https://example.org/caf%C3%A9") }]);
+        assert!(!safe_web_link("https://example.org/caf%C3%A9"));
     }
 
     #[test]
