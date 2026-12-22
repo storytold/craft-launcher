@@ -382,16 +382,21 @@ fn adopt_older_flatpak_fonts() {
         return;
     }
     std::thread::spawn(move || {
-        let manifest = std::path::Path::new(&data).join("craft-fonts/manifest.json");
-        let Some(manifest) = manifest.to_str() else { return };
-        // Empty when the older store has no manifest; an error when the host couldn't be asked.
-        let read = ["--host", "sh", "-c", "cat -- \"$1\" 2>/dev/null || ! test -e \"$1\"", "sh", manifest];
-        let text = match process::run("flatpak-spawn", &read, std::time::Duration::from_secs(10)) {
-            Ok(text) => text,
-            Err(e) => return log::warn!("couldn't read the older font store: {e}"),
+        // One of the older store's files, read on the host: empty when it has no such file, an
+        // error when the host couldn't be asked.
+        let read = |name: &str| {
+            let path = std::path::Path::new(&data).join("craft-fonts").join(name);
+            let path = path.to_str().ok_or("the older font store's path isn't text")?.to_owned();
+            let args = ["--host", "sh", "-c", "cat -- \"$1\" 2>/dev/null || ! test -e \"$1\"", "sh", &path];
+            process::run("flatpak-spawn", &args, std::time::Duration::from_secs(10))
         };
+        let (text, settings) = match (read("manifest.json"), read("settings.json")) {
+            (Ok(text), Ok(settings)) => (text, settings),
+            (Err(e), _) | (_, Err(e)) => return log::warn!("couldn't read the older font store: {e}"),
+        };
+        let settings = Some(settings.as_str()).filter(|text| !text.trim().is_empty());
         let finished = text.trim().is_empty()
-            || match artcraft_launcher_ui_egui::adopt_families(&text) {
+            || match artcraft_launcher_ui_egui::adopt_families(&text, settings) {
                 Ok(adopted) => {
                     log::info!("fonts from the older store: installed {:?}, no longer available {:?}", adopted.installed, adopted.unavailable);
                     !adopted.retry
