@@ -131,6 +131,24 @@ pub fn keeps_old_copy(kind: PackageKind, existing: Option<&Installed>, previous:
     }
 }
 
+/// The record of a found AppImage that another copy of the launcher installed, for a launcher with
+/// no record of its own (`record`): each launcher copy, such as the Flatpak build and a host build,
+/// keeps its own. Only with the evidence [`linux::adopt`] asks for is the copy updated as the
+/// launcher's own, replaced and its menu entry moved; any other found copy is left as it is.
+#[cfg(target_os = "linux")]
+pub fn adopted_appimage(app: &CraftApp, existing: Option<&Installed>, record: Option<&Record>) -> Option<Record> {
+    if record.is_some() {
+        return None;
+    }
+    linux::adopt(app, existing)
+}
+
+/// No other platform finds a copy another launcher installed without its record.
+#[cfg(not(target_os = "linux"))]
+pub fn adopted_appimage(_app: &CraftApp, _existing: Option<&Installed>, _record: Option<&Record>) -> Option<Record> {
+    None
+}
+
 /// Whether `downgrade` has a way back for this kind of install.
 fn downgrade_is_safe(downgrade: Option<Downgrade<'_>>, kind: PackageKind, existing: Option<&Installed>, previous: Option<&Record>) -> bool {
     match downgrade {
@@ -2168,6 +2186,54 @@ pub(crate) mod linux {
 
     fn icon_path(data: &Path, app: &CraftApp) -> PathBuf {
         data.join("icons/hicolor/128x128/apps").join(format!("{}.png", app.bundle_id()))
+    }
+
+    /// [`super::adopted_appimage`] for the found copy `existing`, in the launcher's AppImage folder
+    /// and the host's menu.
+    pub fn adopt(app: &CraftApp, existing: Option<&Installed>) -> Option<Record> {
+        let found = existing.filter(|installed| installed.source == InstallSource::AppImage)?;
+        adopt_in(&host_data_dir()?, &crate::detect::linux::appimage_dir()?, app, Path::new(&found.location))
+    }
+
+    /// The record of `found` when the launcher can show it wrote it: a regular file (not a link)
+    /// directly in `folder`, named as one of `app`'s release AppImages, which the app's menu entry
+    /// in `data` runs, and that entry carries the launcher's marker. The entry is listed in the
+    /// record. Without all of that, `None`.
+    pub(crate) fn adopt_in(data: &Path, folder: &Path, app: &CraftApp, found: &Path) -> Option<Record> {
+        if found.parent() != Some(folder) || !std::fs::symlink_metadata(found).is_ok_and(|m| m.file_type().is_file()) {
+            return None;
+        }
+        let stems: Vec<&str> = app.stems().collect();
+        let version = crate::detect::appimage_version(found.file_name()?.to_str()?, &stems)??;
+        let desktop = desktop_path(data, app);
+        let _entry = crate::desktop_entry::writing();
+        if !std::fs::symlink_metadata(&desktop).is_ok_and(|m| m.file_type().is_file()) {
+            return None;
+        }
+        let text = std::fs::read_to_string(&desktop).ok()?;
+        let runs = PathBuf::from(crate::desktop_entry::exec_program(&text)?);
+        // The entry names this very file, though maybe through a linked folder such as Fedora
+        // Atomic's `/home -> /var/home`; a link to the file itself is not it.
+        let names_found = runs.file_name() == found.file_name()
+            && match (runs.parent(), found.parent()) {
+                (Some(a), Some(b)) => a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b),
+                _ => false,
+            };
+        (crate::desktop_entry::is_ours(&text) && runs.is_absolute() && names_found)
+            .then(|| super::record(&version, PackageKind::AppImage, found.to_path_buf(), vec![desktop], false))
+    }
+
+    /// After an update that installed `new` beside the found AppImage `existing` the launcher had
+    /// no record of: that older copy, when it is still there, and whether the app's menu entry
+    /// still opens it, so the result can say so instead of reading as a plain success.
+    pub fn left_behind(app: &CraftApp, existing: Option<&Installed>, new: &Path) -> Option<(PathBuf, bool)> {
+        let old = PathBuf::from(&existing.filter(|installed| installed.source == InstallSource::AppImage)?.location);
+        if same_program_path(&old, new) || std::fs::symlink_metadata(&old).is_err() {
+            return None;
+        }
+        // An entry that can't be read may still open it: say so rather than less.
+        let menu = entry_runs(app, &old).unwrap_or(true);
+        Some((old, menu))
     }
 
     /// Adds `appimage` to the desktop's menu. Best effort: a failure here never fails the
@@ -4779,6 +4845,81 @@ mod tests {
         std::fs::write(&desktop, "[Desktop Entry]\nExec=/usr/bin/wordcraft\n").unwrap();
         linux::unintegrate_from(&data, app, &new, Some(&rec));
         assert!(desktop.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_found_appimage_whose_marked_menu_entry_runs_it_is_updated_as_the_launchers_own() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let folder = root.path().join("Applications");
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = folder.join("wordcraft-0.2.0-linux-x86_64.AppImage");
+        std::fs::write(&old, b"old").unwrap();
+        // Another copy of the launcher installed it, and its record isn't this launcher's.
+        linux::integrate_into(&data, app, &old, &[], None);
+
+        let adopted = linux::adopt_in(&data, &folder, app, &old).expect("the launcher's own entry runs it");
+        let download = root.path().join("download.AppImage");
+        std::fs::write(&download, b"new").unwrap();
+        let (new, replaced) =
+            linux::install_appimage(&download, "wordcraft-0.3.0-linux-x86_64.AppImage", Some(&folder), Some(&adopted), false).unwrap();
+        linux::integrate_into(&data, app, &new, &replaced, Some(&adopted));
+
+        assert!(new.is_file());
+        assert!(!old.exists(), "the replaced copy goes once the new one is in place");
+        assert!(matches!(linux::entry_runs_in(&data, app, &new), Ok(true)), "the menu opens the new copy");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_found_appimage_the_launcher_cannot_show_it_wrote_is_not_its_own() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        let folder = root.path().join("Applications");
+        let elsewhere = root.path().join("AppImages");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let entry = |runs: &Path, marked: bool| {
+            let marker = if marked { crate::desktop_entry::MARKER } else { "" };
+            std::fs::write(&desktop, format!("[Desktop Entry]\nExec=\"{}\" %F\n{marker}\n", runs.display())).unwrap();
+        };
+        let found = folder.join("wordcraft-0.2.0-linux-x86_64.AppImage");
+        std::fs::write(&found, b"old").unwrap();
+
+        // The entry the app's own AppImage writes for itself carries no marker.
+        entry(&found, false);
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_none());
+        // A marked entry that runs another file.
+        entry(&folder.join("wordcraft-0.1.0-linux-x86_64.AppImage"), true);
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_none());
+        entry(&found, true);
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_some(), "the launcher's own copy");
+        // Outside the launcher's AppImage folder.
+        let away = elsewhere.join("wordcraft-0.2.0-linux-x86_64.AppImage");
+        std::fs::write(&away, b"old").unwrap();
+        entry(&away, true);
+        assert!(linux::adopt_in(&data, &folder, app, &away).is_none());
+        // A link, even to a file the entry would run.
+        let link = folder.join("wordcraft-0.2.1-linux-x86_64.AppImage");
+        std::os::unix::fs::symlink(&away, &link).unwrap();
+        entry(&link, true);
+        assert!(linux::adopt_in(&data, &folder, app, &link).is_none());
+        // A name the launcher never gives a release AppImage.
+        let renamed = folder.join("wordcraft.AppImage");
+        std::fs::write(&renamed, b"old").unwrap();
+        entry(&renamed, true);
+        assert!(linux::adopt_in(&data, &folder, app, &renamed).is_none());
+        // A menu entry that is a link is not read.
+        entry(&found, true);
+        let real = root.path().join("real.desktop");
+        std::fs::rename(&desktop, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &desktop).unwrap();
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_none());
     }
 
     #[cfg(target_os = "linux")]

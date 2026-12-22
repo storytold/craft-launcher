@@ -2274,6 +2274,18 @@ fn run_install(
             return Err(flatpak_unsupported(app));
         }
     }
+    // Each copy of the launcher (the Flatpak build, a host build) keeps its own install record. A
+    // found AppImage another copy installed, whose marked menu entry runs that very file, is
+    // updated as this one's own: replaced, and its entry moved to the new copy.
+    #[cfg(target_os = "linux")]
+    let found_copy = existing;
+    let adopted = install::adopted_appimage(app, existing, record);
+    let adopted_copy =
+        adopted.as_ref().and(existing).map(|found| Installed { source: artcraft_launcher_core::InstallSource::Launcher, ..found.clone() });
+    let (existing, record) = match (adopted.as_ref(), adopted_copy.as_ref()) {
+        (Some(record), Some(copy)) => (Some(copy), Some(record)),
+        _ => (existing, record),
+    };
     let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), Asking::Install)?;
     // The person picked a release by name: install that one, or nothing.
@@ -2399,6 +2411,8 @@ fn run_install(
             return Err(e);
         }
     };
+    #[cfg(target_os = "linux")]
+    let new_path = new_record.as_ref().map(|r| r.path.clone());
     // Windows Installer keeps only the numbers of the version: remember which release this was.
     let released =
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
@@ -2429,7 +2443,30 @@ fn run_install(
             log::warn!("couldn't save the install record: {e}");
         }
     }
-    Ok(installed_text(app, existing.is_some(), &release))
+    let done = installed_text(app, existing.is_some(), &release);
+    // A found AppImage the launcher can't show it wrote stays where it was: say so, and where.
+    #[cfg(target_os = "linux")]
+    if kind == PackageKind::AppImage
+        && adopted.is_none()
+        && let Some(new) = &new_path
+        && let Some((old, menu)) = install::linux::left_behind(app, found_copy, new)
+    {
+        log::warn!("{}: left the older copy {} in place; the launcher has no record of installing it", app.name, old.display());
+        return Ok(left_behind_text(&done, &old, menu));
+    }
+    Ok(done)
+}
+
+/// The result of an update that left the older AppImage `old` in place (see
+/// [`install::linux::left_behind`]); `menu` when the app's menu entry still opens it.
+#[cfg(target_os = "linux")]
+fn left_behind_text(done: &str, old: &std::path::Path, menu: bool) -> String {
+    let old = old.display();
+    if menu {
+        format!("{done}. {old} wasn't installed by this launcher, so it was left in place, and the menu still opens it.")
+    } else {
+        format!("{done}. {old} wasn't installed by this launcher, so it was left in place.")
+    }
 }
 
 /// Whether a job took `app` up or ended, or its install record changed, since a detection read
