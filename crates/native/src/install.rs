@@ -612,10 +612,9 @@ pub fn occupied(
     if existing.is_some() || previous.is_some() {
         return Ok(None);
     }
-    let folder = destination(app, kind, None, None, locations)?;
+    let folder = lands_in(app, kind, None, locations, paths)?;
     let target = match kind {
-        PackageKind::Msi => folder,
-        PackageKind::PortableZip => Some(folder.unwrap_or_else(|| paths.apps()).join(app.id)),
+        PackageKind::Msi | PackageKind::PortableZip => folder,
         PackageKind::Dmg => {
             folder.and_then(|f| app.mac_bundle_names().map(|n| f.join(format!("{n}.app"))).find(|t| std::fs::symlink_metadata(t).is_ok()))
         }
@@ -624,6 +623,24 @@ pub fn occupied(
         _ => None,
     };
     Ok(target.filter(|t| std::fs::symlink_metadata(t).is_ok()))
+}
+
+/// The folder a copy of `app` is written in when none is installed: for a portable app its own,
+/// which is the one in the launcher's record of it (`previous`) when there is one. `None` when the
+/// platform or the package picks the folder.
+pub fn lands_in(
+    app: &CraftApp,
+    kind: PackageKind,
+    previous: Option<&Record>,
+    locations: &InstallLocations,
+    paths: &Paths,
+) -> Result<Option<PathBuf>, String> {
+    let folder = destination(app, kind, None, previous, locations)?;
+    if kind != PackageKind::PortableZip {
+        return Ok(folder);
+    }
+    let recorded = previous.filter(|record| record.kind == kind).and_then(|record| record.path.parent());
+    Ok(Some(recorded.map_or_else(|| folder.unwrap_or_else(|| paths.apps()).join(app.id), Path::to_path_buf)))
 }
 
 /// An MSI update keeps the folder of the copy it replaces only when that copy was found in the

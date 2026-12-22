@@ -257,11 +257,12 @@ pub fn holder<'a>(
     records.into_iter().find(|(id, record)| id.as_str() != moving && carries(record, folder) && live(id, record)).map(|(id, _)| id.as_str())
 }
 
-/// The folders that portable moves running now will make their apps' own. A record names such a
-/// folder only once its move commits, so until then [`holder`] cannot see it.
-static COMING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// Where the moves and installs running now put their apps: the folder a portable one makes the
+/// app's own (`true`), or the folder any other app goes into. A record names such a folder only
+/// once its job commits, so until then [`holder`] cannot see it.
+static COMING: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
 
-fn coming() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+fn coming() -> std::sync::MutexGuard<'static, Vec<(PathBuf, bool)>> {
     COMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -324,11 +325,14 @@ pub fn release(manifest: &mut Manifest, old: &Path) -> bool {
 
 /// Why a move into `folder` is refused by what `manifest` holds, for the app with id `moving`:
 /// another app's own folder ([`holder`], with its `live`), or a folder [`keep`] marked that is
-/// still there. One the person has removed holds nothing.
+/// still there. One the person has removed holds nothing, and the mark on the folder of the app's
+/// own record keeps other apps out, not the app's repair.
 pub fn taken(manifest: &Manifest, moving: &str, folder: &Path, live: impl Fn(&str, &Record) -> bool) -> Option<Taken> {
+    let own = manifest.apps.get(moving).and_then(|record| record.path.parent());
+    let kept = |old: &PathBuf| Some(old.as_path()) != own && old.is_dir() && within(folder, old);
     holder(&manifest.apps, moving, folder, live)
         .map(|id| Taken::Held(id.to_string()))
-        .or_else(|| manifest.kept.iter().any(|old| old.is_dir() && within(folder, old)).then_some(Taken::Kept))
+        .or_else(|| manifest.kept.iter().any(kept).then_some(Taken::Kept))
 }
 
 /// Why [`reserve`] refused a folder.
@@ -336,6 +340,8 @@ pub fn taken(manifest: &Manifest, moving: &str, folder: &Path, live: impl Fn(&st
 pub enum Taken {
     /// It is inside the own folder of the installed app with this id.
     Held(String),
+    /// It would be an app's own, and the installed app with this id is inside it.
+    Holds(String),
     /// Another move that is running makes a folder there an app's own, goes inside this one's, or
     /// takes its app out of it.
     Coming,
@@ -347,27 +353,31 @@ pub enum Taken {
 /// A place among the running moves, given up when the move is over.
 #[derive(Debug)]
 pub struct Reserved {
-    own: Option<PathBuf>,
+    into: (PathBuf, bool),
     source: Option<PathBuf>,
 }
 
 impl Drop for Reserved {
     fn drop(&mut self) {
-        fn forget(folders: &mut Vec<PathBuf>, folder: Option<PathBuf>) {
-            if let Some(at) = folder.and_then(|folder| folders.iter().position(|theirs| *theirs == folder)) {
-                folders.swap_remove(at);
+        fn forget<T: PartialEq>(places: &mut Vec<T>, place: &T) {
+            if let Some(at) = places.iter().position(|theirs| theirs == place) {
+                places.swap_remove(at);
             }
         }
         // Both under the one lock, as they were added.
         let mut coming = coming();
-        forget(&mut coming, self.own.take());
-        forget(&mut leaving(), self.source.take());
+        forget(&mut coming, &self.into);
+        if let Some(source) = &self.source {
+            forget(&mut leaving(), source);
+        }
     }
 }
 
 /// Checks that a move into `folder` lands in no other app's own folder, and holds its place
 /// until the returned value is dropped, which must be after the move has committed and what became
-/// of its old copy is saved ([`settle_old_copy`]).
+/// of its old copy is saved ([`settle_old_copy`]). An install that puts a program in a folder it
+/// was not in holds its place in the same way. No record names a Windows Installer copy, so its
+/// place is held until the copy was found.
 ///
 /// `held` asks the records ([`taken`]) and `own` is the folder this move will make its app's own
 /// (a portable app's `<folder>/<app id>`; `None` for an app that carries no folder). `source` is the
@@ -381,16 +391,18 @@ pub fn reserve(folder: &Path, own: Option<PathBuf>, source: Option<PathBuf>, hel
     if let Some(taken) = held() {
         return Err(taken);
     }
-    if coming.iter().any(|theirs| within(folder, theirs) || own.as_deref().is_some_and(|own| within(theirs, own))) {
+    if coming.iter().any(|(theirs, carried)| (*carried && within(folder, theirs)) || own.as_deref().is_some_and(|own| within(theirs, own))) {
         return Err(Taken::Coming);
     }
     let mut leaving = leaving();
     if leaving.iter().any(|theirs| within(folder, theirs)) {
         return Err(Taken::Coming);
     }
-    coming.extend(own.clone());
+    let carried = own.is_some();
+    let into = (own.unwrap_or_else(|| folder.to_path_buf()), carried);
+    coming.push(into.clone());
     leaving.extend(source.clone());
-    Ok(Reserved { own, source })
+    Ok(Reserved { into, source })
 }
 
 /// Writes the menu entry for the copy at the first path in place of the one at the second.
