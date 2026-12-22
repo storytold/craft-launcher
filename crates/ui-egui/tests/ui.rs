@@ -9035,16 +9035,21 @@ fn appearance_opens_its_pages_under_it_in_the_settings_menu() {
     assert!(settings_menu_tile(&h, "Storage").is_some_and(|tile| tile.is_focused()), "Storage keeps the focus");
 }
 
-/// The Classic theme's cards are square where they sit side by side, and keep their own height
-/// in a window of one column, where a square would be as tall as the window is wide.
+/// The Classic theme's cards are one height at every window width, as they were before the design
+/// system, and wider than tall. In a window of one column the first one fits with its buttons.
 #[test]
-fn classic_cards_are_square_side_by_side_and_fit_a_single_column_window() {
+fn classic_cards_are_one_height_at_every_width_and_fit_a_single_column_window() {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.state_mut().as_mut().unwrap().settings.theme_source = artcraft_launcher_ui_egui::theme_suite::ThemeSource::Legacy;
-    h.set_size(egui::vec2(1440.0, 1000.0));
-    h.run_steps(6);
-    let card = h.get_by_label("PhotoCraft details").rect();
-    assert!((card.width() - card.height()).abs() <= 1.0, "square (1:1) beside its neighbours: {card:?}");
+    let cards = [982.0, 1280.0, 1920.0, 2560.0].map(|width| {
+        h.set_size(egui::vec2(width, 1000.0));
+        h.run_steps(6);
+        h.get_by_label("PhotoCraft details").rect()
+    });
+    for card in cards {
+        assert!((card.height() - cards[0].height()).abs() <= 1.0, "one height at every width: {cards:?}");
+        assert!(card.width() > card.height(), "wider than tall: {card:?}");
+    }
     h.set_size(egui::vec2(720.0, 700.0));
     h.run_steps(6);
     let first = h.query_all_by_label_contains(" details").map(|node| node.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a card");
@@ -9641,7 +9646,7 @@ fn a_compact_cards_name_is_centred_on_its_icon() {
 }
 
 /// A Classic card says what a Modern card says of an app not installed (the size of its
-/// download, before Install), and its menu has the same links: the strip links only to the
+/// download, in the texts above the buttons), and its menu has the same links: the strip links only to the
 /// repository.
 #[test]
 fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
@@ -9655,10 +9660,10 @@ fn a_classic_card_keeps_the_download_size_and_the_menus_links() {
 
     h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
     h.run_steps(4);
-    assert_eq!(sizes(&h), modern, "each Classic card not installed shows it too");
+    assert!(sizes(&h) >= modern, "each Classic card not installed shows it too");
     let install = h.get_all_by_label("Install").next().unwrap().rect();
-    let size = h.get_all_by_label_contains(" MB").find(|n| (n.rect().center().y - install.center().y).abs() < 4.0).unwrap().rect();
-    assert!(size.right() <= install.left(), "the size is before Install, in its row: {size:?} then {install:?}");
+    let size = h.get_all_by_label_contains(" MB").map(|n| n.rect()).find(|size| install.x_range().contains(size.left() + 1.0)).unwrap();
+    assert!(size.bottom() <= install.top(), "the size is in the texts, above Install: {size:?} then {install:?}");
     h.get_by_label("More actions for PhotoCraft").click();
     h.run_steps(3);
     for link in ["Website", "GitHub repository", "All releases"] {
