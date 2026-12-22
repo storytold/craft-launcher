@@ -3699,6 +3699,52 @@ fn launcher_update_prompts_to_relaunch_with_updated_version() {
 }
 
 #[test]
+/// #1462: the dialog for a version opens once, not at every start. After "Later" the next start
+/// shows that version in the banner only, and a newer version opens the dialog again.
+fn a_later_start_does_not_ask_again_about_the_same_launcher_update() {
+    let question = "A new version is available. Would you like to relaunch with the updated version?";
+    let mut settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+    for (version, asks) in [("0.2.0", true), ("0.2.0", false), ("0.3.0", true)] {
+        let mut ev = events();
+        ev.push(Event::LauncherUpdate(release("artcraft-launcher", version, NOW)));
+        let mut backend = Some(Fake {
+            events: ev,
+            sent: Rc::default(),
+            manage: true,
+            pictures: Rc::default(),
+            asked: Vec::new(),
+            downloads: Default::default(),
+            clock: Rc::new(Cell::new(NOW)),
+        });
+        let saved = settings.clone();
+        let mut h = test_harness_builder(egui::Theme::Dark).with_size(egui::vec2(1180.0, 1200.0)).build_ui_state(
+            move |ui, state: &mut Option<LauncherUi>| {
+                if state.is_none()
+                    && let Some(b) = backend.take()
+                {
+                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), saved.clone()));
+                }
+                if let Some(l) = state.as_mut() {
+                    l.logic(&ui.ctx().clone(), &mut NoHost);
+                    l.ui(ui, &mut NoHost);
+                }
+            },
+            None,
+        );
+        h.run_steps(6);
+        assert_eq!(h.query_by_label(question).is_some(), asks, "{version}");
+        if asks {
+            h.get_by_label("Later").click();
+            h.run_steps(3);
+        }
+        assert!(h.query_by_label(question).is_none(), "{version}");
+        // The banner still offers the update.
+        h.get_by_label("Update and restart");
+        settings = h.state().as_ref().expect("the harness built the launcher").settings.clone();
+    }
+}
+
+#[test]
 fn the_current_desktop_setting_is_only_offered_where_the_os_has_desktops() {
     // NoHost has no desktops (Windows, Linux, web): no setting.
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
