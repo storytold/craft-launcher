@@ -1656,6 +1656,10 @@ struct Chosen {
     fallback: Option<WayBack>,
 }
 
+fn allow_packagekit(track: &VersionTrack, by_name: bool) -> bool {
+    matches!(track, VersionTrack::Stable) && !by_name
+}
+
 /// Whether `release` may be installed on `track`. The app stays part of the call because the
 /// track is its own choice; that a Nightly is never an ordinary release is now shared policy.
 fn release_matches_track(_app: &CraftApp, release: &Release, track: &VersionTrack, prereleases: bool) -> bool {
@@ -1769,7 +1773,7 @@ fn flatpak_unsupported(app: &CraftApp) -> String {
 #[derive(Clone, Copy, Debug)]
 enum Asking<'a> {
     /// An install: it asks this system what it can install now, and explains a refusal in full.
-    Install,
+    Install { by_name: bool },
     /// The installability answer: what this system could install a moment ago
     /// ([`Shared::system_kinds`]), and only whether a refusal would come.
     Answer(&'a install::SystemKinds),
@@ -2145,7 +2149,7 @@ fn install_plan(
     asking: Asking<'_>,
 ) -> Result<InstallPlan, String> {
     let managed = existing.and_then(|e| match asking {
-        Asking::Install => install::managed_elsewhere(app, e, false),
+        Asking::Install { .. } => install::managed_elsewhere(app, e, false),
         // No pacman lookup for the wording of a refusal: only yes or no is wanted.
         Asking::Answer(_) => install::is_managed_elsewhere(app, e).then(String::new),
     });
@@ -2163,8 +2167,12 @@ fn install_plan(
     if !release_matches_track(app, &release, track, options.prereleases) {
         return Err("the selected version isn't available yet. Check for updates before installing.".into());
     }
+    let current;
     let system = match asking {
-        Asking::Install => None,
+        Asking::Install { by_name } => {
+            current = install::SystemKinds::for_install(app, existing, allow_packagekit(track, by_name));
+            Some(&current)
+        }
         Asking::Answer(system) => Some(system),
     };
     let (asset, kind) = planned_asset_on(app, &release, platform, options, (existing, record), system).ok_or_else(|| {
@@ -2275,7 +2283,8 @@ fn run_install(
         }
     }
     let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-    let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), Asking::Install)?;
+    let asking = Asking::Install { by_name: by_name.is_some() };
+    let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), asking)?;
     // The person picked a release by name: install that one, or nothing.
     if let Some(chosen) = by_name.filter(|c| c.tag != release.tag) {
         return Err(format!("{} {} isn't the version to install any more, so nothing was changed. Choose the version again.", app.name, chosen.tag));
@@ -2384,7 +2393,7 @@ fn run_install(
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
     let mut distro = false;
-    let report = by_name.is_none().then_some(&mut distro);
+    let report = allow_packagekit(track, by_name.is_some()).then_some(&mut distro);
     let new_record = match install::install_stable(app, (&release, &asset, kind), (existing, record), &mut job, Some(&mut commit_record), report) {
         Ok(new_record) => new_record,
         Err(e) => {
@@ -4429,6 +4438,14 @@ mod tests {
     }
 
     #[test]
+    fn only_unrestricted_stable_installs_can_use_the_distro_version() {
+        assert!(allow_packagekit(&VersionTrack::Stable, false));
+        assert!(!allow_packagekit(&VersionTrack::Pinned("v1.0.0".into()), false));
+        assert!(!allow_packagekit(&VersionTrack::Stable, true));
+        assert!(!allow_packagekit(&VersionTrack::Nightly, false));
+    }
+
+    #[test]
     fn a_downgrade_is_only_a_version_chosen_by_name_below_the_installed_one() {
         let installed = Installed {
             version: version::parse("0.14.0"),
@@ -5786,7 +5803,7 @@ prerelease = true
             ..Default::default()
         };
         let platform = Platform { os: Os::Windows, arch: artcraft_launcher_core::Arch::X64 };
-        let result = install_plan(app, Some(release), Some(platform), &options, (None, None), Asking::Install);
+        let result = install_plan(app, Some(release), Some(platform), &options, (None, None), Asking::Install { by_name: false });
         assert!(result.is_err());
     }
 
@@ -6194,7 +6211,8 @@ prerelease = true
         let release = stable("0.6.0");
         assert!(release.assets.iter().any(|a| a.name.ends_with("-freebsd-x86_64.tar.gz")), "the release has a matching tarball");
 
-        let refused = install_plan(app, Some(release.clone()), Some(platform), &options, (Some(&system), None), Asking::Install).err();
+        let refused =
+            install_plan(app, Some(release.clone()), Some(platform), &options, (Some(&system), None), Asking::Install { by_name: false }).err();
         assert_eq!(refused, install::managed_elsewhere(app, &system, false), "an install refuses it as installed outside the launcher");
 
         publish_detected(app, Some(system), &backend.shared, Some(platform));

@@ -304,12 +304,16 @@ fn install_at_with_profile(
     }
     log::info!("{}: starting {} to {} ({})", app.name, if existing.is_some() { "update" } else { "install" }, release.version_label(), kind.label());
     #[cfg(target_os = "linux")]
-    if matches!(kind, PackageKind::Deb | PackageKind::Rpm)
-        && let Some(distro) = distro
-        && linux::install_via_pkcon(app, existing, job, &mut batch).map_err(|e| if e == CANCELLED { INSTALL_CANCELLED.to_string() } else { e })?
-    {
-        *distro = true;
-        return Ok(None);
+    if matches!(kind, PackageKind::Deb | PackageKind::Rpm) {
+        if let Some(distro) = distro
+            && linux::install_via_pkcon(app, existing, job, &mut batch).map_err(|e| if e == CANCELLED { INSTALL_CANCELLED.to_string() } else { e })?
+        {
+            *distro = true;
+            return Ok(None);
+        }
+        if pkexec().is_none() {
+            return Err("installing system-wide needs polkit (pkexec), which isn't installed".into());
+        }
     }
     #[cfg(windows)]
     let msi_scope = if kind == PackageKind::Msi {
@@ -849,9 +853,22 @@ pub struct SystemKinds {
 impl SystemKinds {
     /// Asks this system now.
     pub fn now() -> Self {
-        let available = available_kinds();
+        Self::from_available(available_kinds())
+    }
+
+    fn from_available(available: Vec<PackageKind>) -> Self {
         let can_pacman = available.contains(&PackageKind::ArchPkg) || can_pacman();
         Self { available, can_pacman }
+    }
+
+    pub(crate) fn for_install(app: &CraftApp, existing: Option<&Installed>, packagekit: bool) -> Self {
+        #[cfg(target_os = "linux")]
+        return Self::from_available(linux::available_kinds_with(|| packagekit && linux::can_resolve(app, existing)));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (app, existing, packagekit);
+            Self::now()
+        }
     }
 }
 
@@ -1170,7 +1187,7 @@ pub fn uninstall(
         InstallSource::MacApp | InstallSource::Launcher => macos::move_to_trash(&path),
         #[cfg(target_os = "linux")]
         InstallSource::Deb | InstallSource::Rpm | InstallSource::Pacman | InstallSource::Flatpak => {
-            linux::remove_package(app, installed, stop, phase)
+            linux::remove_package(app, installed, None, stop, phase)
         }
         #[cfg(target_os = "freebsd")]
         InstallSource::FreeBsdPkg => freebsd::remove_package(app),
@@ -1701,6 +1718,10 @@ pub(crate) mod linux {
     ///   read from `os-release` rather than from whichever tools are on `PATH`), then Flatpak if
     ///   available, then AppImage.
     pub fn available_kinds() -> Vec<PackageKind> {
+        available_kinds_with(|| true)
+    }
+
+    pub(super) fn available_kinds_with(packagekit: impl FnOnce() -> bool) -> Vec<PackageKind> {
         let flatpak = process::is_flatpak_available();
         let is_flatpak = process::in_sandbox();
         let is_appimage = std::env::var_os("APPIMAGE").is_some();
@@ -1709,15 +1730,21 @@ pub(crate) mod linux {
         let os = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let native = distro::native_package(&distro::parse_os_release(&os));
         // An ostree system can't take .deb or .rpm installs, whatever os-release says.
-        let root = root && !immutable_ostree();
-        let can_deb = root && native == Some(PackageKind::Deb) && system_tool("apt-get").is_some() && system_tool("dpkg").is_some();
-        let can_rpm = root && native == Some(PackageKind::Rpm) && system_tool("rpm").is_some();
+        let mutable = !immutable_ostree();
+        let root = root && mutable;
+        let system = matches!(native, Some(PackageKind::Deb | PackageKind::Rpm)) && can_install_system(mutable, root, pkcon_available(), packagekit);
+        let can_deb = system && native == Some(PackageKind::Deb) && system_tool("apt-get").is_some() && system_tool("dpkg").is_some();
+        let can_rpm = system && native == Some(PackageKind::Rpm) && system_tool("rpm").is_some();
         let can_arch = root
             && native == Some(PackageKind::ArchPkg)
             && system_tool("pacman").is_some()
             && crate::detect::linux::has_pacman_db()
             && !super::pacman_requires_local_sig();
         order_available_kinds(is_flatpak, is_appimage, flatpak, can_deb, can_rpm, can_arch)
+    }
+
+    pub(super) fn can_install_system(mutable: bool, root: bool, pkcon: bool, packagekit: impl FnOnce() -> bool) -> bool {
+        mutable && (root || (pkcon && packagekit()))
     }
 
     pub(crate) fn order_available_kinds(
@@ -1911,6 +1938,13 @@ pub(crate) mod linux {
         system_tool("pkcon").is_some()
     }
 
+    pub(super) fn can_resolve(app: &CraftApp, existing: Option<&Installed>) -> bool {
+        if existing.is_some_and(|inst| !matches!(inst.source, InstallSource::Deb | InstallSource::Rpm)) {
+            return false;
+        }
+        resolve(app).is_some_and(|name| !matches!(pkcon_plan(true, existing, Some(name), app), PkconPlan::Download))
+    }
+
     /// Installs or upgrades `app` through PackageKit. `Ok(false)`: no PackageKit here, or it
     /// neither carries the app nor holds a package of it, so the caller downloads the release's
     /// own file and installs that instead.
@@ -2012,7 +2046,7 @@ pub(crate) mod linux {
     /// transaction itself, so nothing wraps this in `pkexec`.
     fn run_pkcon(args: &[&OsStr]) -> Result<(), String> {
         let pkcon = system_tool("pkcon").ok_or("couldn't find PackageKit")?;
-        let output = process::command(pkcon).args(args).output().map_err(|e| format!("couldn't start PackageKit ({e})"))?;
+        let output = process::command(pkcon).env("LC_ALL", "C").args(args).output().map_err(|e| format!("couldn't start PackageKit ({e})"))?;
         let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -2021,9 +2055,7 @@ pub(crate) mod linux {
         pkcon_outcome(output.status.code(), &text)
     }
 
-    /// What `pkcon`'s exit status and output say about the transaction it ran. PackageKit's
-    /// failure names (`not-authorized`) are its machine-readable ones; the rest it prints is
-    /// translated, so it's only shown, never matched.
+    /// Exit 5 also covers unavailable repositories. Accept only explicit C-locale no-ops.
     pub(crate) fn pkcon_outcome(code: Option<i32>, out: &str) -> Result<(), String> {
         if code == Some(0) {
             return Ok(());
@@ -2033,9 +2065,7 @@ pub(crate) mod linux {
             return Err(CANCELLED.into());
         }
         match code {
-            // Nothing to do: the package is installed already, or the distro has nothing newer
-            // for it. What was asked for is true either way.
-            Some(5) => Ok(()),
+            Some(5) if matches!(out.trim(), "There are no packages to update." | "The package is already installed.") => Ok(()),
             Some(c) => {
                 let reason = pkcon_reason(out);
                 if reason.is_empty() {
@@ -2054,9 +2084,28 @@ pub(crate) mod linux {
         out.lines().map(str::trim).rev().find(|line| !line.is_empty()).unwrap_or_default().chars().take(120).collect()
     }
 
-    pub fn remove_package(app: &CraftApp, installed: &Installed, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
+    pub(super) fn removal_package(app: &CraftApp, installed: &Installed, nightly: Option<crate::nightly_profile::Adapter>) -> Option<String> {
+        let Some(adapter) = nightly else {
+            return catalog_package(app, installed);
+        };
+        let kind = match installed.source {
+            InstallSource::Deb => PackageKind::Deb,
+            InstallSource::Rpm => PackageKind::Rpm,
+            _ => return None,
+        };
+        let package = adapter.linux_system_package(kind);
+        (adapter.app() == app.id && installed.package.as_ref() == Some(&package)).then_some(package)
+    }
+
+    pub(crate) fn remove_package(
+        app: &CraftApp,
+        installed: &Installed,
+        nightly: Option<crate::nightly_profile::Adapter>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
         if matches!(installed.source, InstallSource::Deb | InstallSource::Rpm) && pkcon_available() {
-            let package = catalog_package(app, installed).ok_or("The installed package does not match the app catalog.")?;
+            let package = removal_package(app, installed, nightly).ok_or("The installed package does not match the app catalog.")?;
             return as_root(&PKCON, &["-y", "remove"], OsStr::new(&package), None, stop, phase, JobPhase::Removing);
         }
         let mut remove = |command: &[&str], package: &str| as_root(&SYSTEM, command, OsStr::new(package), None, stop, phase, JobPhase::Removing);
@@ -5491,7 +5540,7 @@ mod tests {
     mod pkcon {
         use artcraft_launcher_core::InstallSource;
 
-        use super::linux::{PkconPlan, pkcon_outcome, pkcon_plan, resolved_name};
+        use super::linux::{PkconPlan, can_install_system, pkcon_outcome, pkcon_plan, removal_package, resolved_name};
         use super::*;
 
         fn installed(source: InstallSource, package: Option<&str>) -> Installed {
@@ -5503,6 +5552,31 @@ mod tests {
                 externally_managed: false,
                 origin: None,
                 installation: None,
+            }
+        }
+
+        #[test]
+        fn without_pkexec_only_a_usable_packagekit_plan_offers_system_packages() {
+            assert!(can_install_system(true, false, true, || true));
+            assert!(!can_install_system(true, false, true, || false));
+            assert!(!can_install_system(true, false, false, || true));
+            assert!(!can_install_system(false, true, true, || true));
+            assert!(can_install_system(true, true, true, || panic!("a download is possible without probing PackageKit")));
+        }
+
+        #[test]
+        fn nightly_removal_requires_the_matching_adapter_and_never_enables_a_stable_upgrade() {
+            let app = CraftApp::by_id("photocraft").unwrap();
+            let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
+            for source in [InstallSource::Deb, InstallSource::Rpm] {
+                let nightly = installed(source, Some("photocraft-nightly"));
+                assert_eq!(removal_package(app, &nightly, Some(adapter)).as_deref(), Some("photocraft-nightly"));
+                assert_eq!(removal_package(app, &nightly, None), None);
+                assert_eq!(removal_package(CraftApp::by_id("filmcraft").unwrap(), &nightly, Some(adapter)), None);
+                assert!(matches!(pkcon_plan(true, Some(&nightly), Some("photocraft".into()), app), PkconPlan::Download));
+                for other in ["photocraft", "other-nightly", "--help"] {
+                    assert_eq!(removal_package(app, &installed(source, Some(other)), Some(adapter)), None);
+                }
             }
         }
 
@@ -5575,9 +5649,12 @@ mod tests {
 
         #[test]
         fn pkcons_exit_status_and_output_say_what_happened() {
-            // 0, and 5 ("nothing useful was done": already installed, or no newer version).
             assert_eq!(pkcon_outcome(Some(0), "Results:\ninstalled   photocraft-1 (fedora)\n"), Ok(()));
             assert_eq!(pkcon_outcome(Some(5), "There are no packages to update.\n"), Ok(()));
+            assert_eq!(pkcon_outcome(Some(5), "The package is already installed.\n"), Ok(()));
+            for failure in ["", "The transaction failed: repo-not-available, offline", "repo-not-available\nThere are no packages to update."] {
+                assert!(pkcon_outcome(Some(5), failure).is_err(), "{failure}");
+            }
             // A dismissed password prompt is a cancellation, like pkexec's 126 and 127.
             let dismissed = "The transaction failed: not-authorized, Authorization failed: install packages\n";
             assert_eq!(pkcon_outcome(Some(7), dismissed), Err("cancelled".into()));

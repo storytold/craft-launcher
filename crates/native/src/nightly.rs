@@ -651,7 +651,7 @@ pub(crate) fn remove(
                         return Err(format!("{} is running. Quit it, then try again.", app.name));
                     }
                     let installed = installed_from_linux_system(adapter, record)?;
-                    crate::install::linux::remove_package(app, &installed, stop, &mut |_| {})
+                    crate::install::linux::remove_package(app, &installed, Some(adapter), stop, &mut |_| {})
                 }
             },
             commit,
