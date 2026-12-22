@@ -1,6 +1,6 @@
 //! Settings > Appearance: the Live preview beside Theme, Layout and App icons, a parts sheet:
 //! the header with its logo, a sample app card on the cards colour, then one of each part
-//! the theme editor changes (buttons, a field, a switch, a menu and the four status colours), all
+//! the theme editor changes (the text colours, buttons, a field, a switch, a menu and the four status colours), all
 //! in the colours, corners and edge the window shows, the editor's draft included.
 //!
 //! Update all, a joined choice and a progress bar are there too. The column is narrow and a window
@@ -71,6 +71,17 @@ fn header(ui: &mut Ui, logo: crate::brand::LogoStyle, t: &Tokens) {
         let rect = egui::Rect::from_min_size(egui::pos2(row.left(), row.center().y - size.y / 2.0), size);
         crate::brand::paint(ui, logo, false, rect, t);
     });
+}
+
+/// A line in the text colours: body, muted, and the accent as links have it. One label, so a screen
+/// reader reads it once.
+fn text_sample(ui: &mut Ui, t: &Tokens) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (i, (text, color)) in [(tl!("Text"), t.ink), (tl!("Muted"), t.muted), (tl!("Accent"), t.accent_ink)].into_iter().enumerate() {
+        job.append(text, if i == 0 { 0.0 } else { 16.0 }, egui::TextFormat::simple(font.clone(), color));
+    }
+    ui.label(job);
 }
 
 /// A menu as a popup draws it, its second row under the pointer. A picture: it takes no input.
@@ -254,6 +265,7 @@ impl LauncherUi {
 
     /// One of each part the editor changes, on the page's own colour.
     fn preview_parts(&self, ui: &mut Ui, t: &Tokens) {
+        text_sample(ui, t);
         let mut sample = ui.data(|d| d.get_temp::<Sample>(sample_id())).unwrap_or_default();
         let gap = crate::density::block_gap(ui);
         ui.horizontal_wrapped(|ui| {

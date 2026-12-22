@@ -1,11 +1,11 @@
 //! Settings > Appearance > Theme, "Colors and shape": the ThemeCraft lite editor over the theme
-//! the launcher shows. It edits the accent and base colours, the header, button and card colours,
+//! the launcher shows. It edits the accent and base colours, the header, button, card and text colours,
 //! the four status colours, whether the colours show exactly as picked, the corners and how round
 //! they are, and the edge. Each change shows in the whole window at once, corners and edge included
 //! ([`crate::theme_shape`]), as part of the builder's one draft (`theme_builder`). The save bar
 //! saves it as a theme in the suite library, where ThemeCraft opens it for everything else
 //! ([`crate::theme_draft`], `settings_theme_save`). It shows no contrast scores: ThemeCraft has
-//! those.
+//! those. It does name a text colour that Exact colors keeps where it is hard to read.
 //!
 //! Invariants: a theme that is not in the user's library (a built-in, the launcher's own) is copied
 //! at the first edit, never changed. Nothing here writes to the suite folder.
@@ -209,7 +209,7 @@ impl LauncherUi {
                 ui,
                 tl!("Colors"),
                 tl!(
-                    "Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages."
+                    "Accent and Base shape the whole theme. Header, Buttons, Cards, Text and Muted keep your pick until a new Base resets them. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages."
                 ),
                 10.0,
                 |ui, _| {
@@ -257,8 +257,11 @@ impl LauncherUi {
                 ui,
                 &mut exact,
                 tl!("Exact colors"),
-                tl!("Use each color exactly as picked. Off, the theme tunes them into its pages and text."),
+                tl!(
+                    "Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text."
+                ),
             );
+            self.hard_to_read_note(ui, &shown);
             if exact != was_exact {
                 self.edit_theme(ui, &shown, |theme| crate::theme_draft::set_exact(theme, exact));
             }
@@ -300,6 +303,35 @@ impl LauncherUi {
                 self.edit_theme(ui, &shown, |theme| edges.apply(theme));
             }
         });
+    }
+
+    /// Under Exact colors: the picked text colours that are hard to read somewhere, by mode, as
+    /// one pick serves both. Nothing is drawn while they all read.
+    fn hard_to_read_note(&self, ui: &mut Ui, shown: &ThemeDef) {
+        let kept = crate::theme_draft::kept_text(shown);
+        let look = self.suite.look();
+        // A theme of one variant draws the same in both modes, which is one line.
+        let modes = [Some(look.tokens(true)), Some(look.tokens(false)).filter(|light| light.dark != look.tokens(true).dark)];
+        for t in modes.into_iter().flatten() {
+            let hard = [(kept.text, crate::theme_draft::Part::Text, t.ink), (kept.muted, crate::theme_draft::Part::Muted, t.muted)]
+                .into_iter()
+                .filter(|&(kept, _, color)| kept && !crate::theme_map::reads_everywhere(color, &t))
+                .map(|(_, part, _)| part.label())
+                .collect::<Vec<_>>();
+            if hard.is_empty() {
+                continue;
+            }
+            let text = if t.dark {
+                tl!("Hard to read in dark mode, kept as picked: {colors}.")
+            } else {
+                tl!("Hard to read in light mode, kept as picked: {colors}.")
+            };
+            let text = crate::i18n::fmt(text, &[("colors", &hard.join(", "))]);
+            let ink = crate::theme_map::readable_ink(&Tokens::get(ui.ctx()));
+            let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+            ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            ui.add_space(6.0);
+        }
     }
 
     /// The theme's Name, while there is a draft of its colours or shape to name. A theme that is

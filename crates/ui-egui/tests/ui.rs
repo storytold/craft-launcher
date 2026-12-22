@@ -10012,6 +10012,30 @@ fn restore_defaults_puts_the_theme_back_to_its_own() {
     assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"]);
 }
 
+/// Exact colors keeps a picked Text that is hard to read, draws it, and says so beside the switch
+/// for the mode it is hard to read in. Off, the text is tuned to read and nothing is said.
+#[test]
+fn exact_colours_say_which_picked_text_is_hard_to_read() {
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let ink = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).ink;
+    let pick = egui::Color32::from_rgb(0x22, 0x22, 0x22);
+    h.get_by_role_and_label(Role::TextInput, "Text").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Text").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Text").type_text("#222222");
+    h.run_steps(4);
+    let (dark, light) = ("Hard to read in dark mode, kept as picked: Text.", "Hard to read in light mode, kept as picked: Text.");
+    assert!(ink(&h) != pick && h.query_by_label(dark).is_none());
+    flip_switch(&mut h, "Exact colors");
+    assert_eq!(ink(&h), pick);
+    assert!(h.query_by_label(dark).is_some() && h.query_by_label(light).is_none(), "it reads on the light pages");
+    flip_switch(&mut h, "Exact colors");
+    assert!(ink(&h) != pick && h.query_by_label(dark).is_none());
+}
+
 /// One draft covers everything a theme owns: a colour, a card option and the logo change together
 /// as unsaved changes that the window shows, none of them is saved by its click, and Discard
 /// drops all three.
