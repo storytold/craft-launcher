@@ -7,6 +7,7 @@ use preview_fonts::PreviewFonts;
 use std::sync::{Arc, mpsc};
 
 use craft_font_manager::Catalog;
+use craft_font_manager::craft_font_catalog::{FaceInfo, FontFileError, read_single_face};
 use craft_font_manager::index::Index;
 use craft_font_manager::store::Installer;
 use egui::{FontFamily, Ui};
@@ -76,6 +77,40 @@ fn store_folder(families: Vec<(String, Vec<std::path::PathBuf>)>, dir: &str) -> 
     let matches: Vec<_> = families.into_iter().flat_map(|(_, folders)| folders).filter(|folder| folder.ends_with(dir)).collect();
     let depth = matches.iter().map(|folder| folder.components().count()).min();
     matches.into_iter().filter(|folder| Some(folder.components().count()) == depth).collect()
+}
+
+/// The largest installed face drawn as its family's preview: every registered face stays in memory.
+const MAX_INSTALLED_PREVIEW: u64 = 4 * 1024 * 1024;
+
+/// The installed `family`'s Regular as a font of its own, or the nearest style whose face is
+/// within the limit and can be read. `None` when no style is.
+fn installed_preview(catalog: &Catalog, family: &str) -> Option<egui::FontData> {
+    let regular = catalog.resolve(family, "Regular").map(|(face, _)| face);
+    let mut others = catalog.styles(family);
+    let from_regular = |face: &FaceInfo| (face.weight - 400.0).abs();
+    others.sort_by(|a, b| a.italic.cmp(&b.italic).then(from_regular(a).total_cmp(&from_regular(b))));
+    regular.into_iter().chain(others).find_map(|face| preview_face(catalog, &face))
+}
+
+/// `face` as a font of its own. Only that face is read, and only its size counts, so a large
+/// collection costs what one of its faces does. `None` when it is over the limit or can't be read.
+fn preview_face(catalog: &Catalog, face: &FaceInfo) -> Option<egui::FontData> {
+    // Refuses a face over the limit before it reads any of its tables.
+    let alone = face.path.as_deref().map(|path| read_single_face(path, face.index, MAX_INSTALLED_PREVIEW));
+    let mut data = match alone {
+        Some(Ok(bytes)) => egui::FontData::from_owned(bytes),
+        // Not in a plain font file: in a Mac suitcase, or added as bytes.
+        None | Some(Err(FontFileError::NotAFont)) => {
+            let loaded = catalog.load(face).ok().filter(|loaded| loaded.bytes.len() as u64 <= MAX_INSTALLED_PREVIEW)?;
+            let mut data = egui::FontData::from_owned(loaded.bytes.to_vec());
+            data.index = loaded.index;
+            data
+        }
+        Some(Err(_)) => return None,
+    };
+    // Regular can be a named setting of a variable font whose own default is another weight.
+    data.tweak.coords = egui::epaint::text::VariationCoords::new(face.variations.iter().map(|(tag, value)| (tag, *value)));
+    Some(data)
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -342,11 +377,8 @@ impl FontGrid {
         if item.installed {
             // Asked for even when the file is too large to show, so it is not read again.
             self.preview_fonts.ask(&key);
-            let faces = catalog.load_family(&item.family);
-            if let Some(face) = faces.first()
-                && face.data.bytes.len() <= 4 * 1024 * 1024
-            {
-                self.register(ui, &key, face.data.bytes.to_vec(), face.data.index);
+            if let Some(data) = installed_preview(catalog, &item.family) {
+                self.register_data(ui, &key, data);
             }
         } else if self.preview_available
             && let Some(pool) = &self.previews
@@ -365,9 +397,16 @@ impl FontGrid {
     /// Registers `key`'s font, dropping the previews drawn longest ago when the budget is full
     /// ([`preview_fonts`]). A font that cannot fit yet is asked for again later.
     fn register(&mut self, ui: &Ui, key: &str, bytes: Vec<u8>, index: u32) {
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        self.register_data(ui, key, data);
+    }
+
+    /// [`Self::register`] for a font that comes with settings of its own.
+    fn register_data(&mut self, ui: &Ui, key: &str, data: egui::FontData) {
         use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
         let pass = ui.ctx().cumulative_pass_nr();
-        let len = bytes.len();
+        let len = (*data.font).as_ref().len();
         let Some(dropped) = self.preview_fonts.make_room(key, len, pass) else { return };
         if !dropped.is_empty() {
             // The drop happens on a later pass (`drop_previews`): ask for one, so the dropped fonts
@@ -376,8 +415,6 @@ impl FontGrid {
             ui.ctx().request_repaint();
         }
         self.preview_fonts.hold(key, len, pass);
-        let mut data = egui::FontData::from_owned(bytes);
-        data.index = index;
         ui.ctx().add_font(FontInsert::new(
             key,
             data,
