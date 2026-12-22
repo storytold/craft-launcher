@@ -576,12 +576,14 @@ pub(crate) fn sized_button(ui: &mut Ui, text: &str, label: &str, kind: Kind, min
 }
 
 /// What a button that installs an update lies on, by `kind`: the page for the toolbar's, a row at
-/// rest and under the pointer for the table's, and a card or the details page for the others.
-fn update_surfaces(t: &Tokens, kind: Kind) -> [Color32; 2] {
+/// rest and under the pointer for the table's, and a card or the details page for the others. The
+/// surface of a card is there as its colour hover can make it (the preview's card has the table's).
+pub(crate) fn update_surfaces(t: &Tokens, kind: Kind) -> [Color32; 3] {
+    let [dark, light] = crate::card_style::washed_surfaces(t.surface);
     match kind {
-        Kind::ToolbarUpdate => [t.bg, t.bg],
-        Kind::TableUpdate => [t.surface, t.table_row_hover],
-        _ => [t.surface, t.bg],
+        Kind::ToolbarUpdate => [t.bg; 3],
+        Kind::TableUpdate => [dark, light, t.table_row_hover],
+        _ => [dark, light, t.bg],
     }
 }
 

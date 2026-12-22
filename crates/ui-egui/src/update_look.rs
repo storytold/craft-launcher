@@ -52,11 +52,11 @@ fn label_on(fill: Color32, t: &Tokens) -> Color32 {
 
 /// The edge of a button filled with `fill` that lies on `on`: the fill itself where it stands out,
 /// else the theme's strong line, or black, white or the grey between them. A theme can have
-/// surfaces too far apart for any one of these: then the edge stands out from the first of `on`.
+/// surfaces too far apart for any one of these: then the last of `on` are let go, one by one.
 fn edge_on(fill: Color32, t: &Tokens, on: &[Color32]) -> Color32 {
     let edges = [fill, t.line_strong, Color32::WHITE, Color32::BLACK, Color32::from_gray(0x76)];
     let stands_out = |on: &[Color32]| edges.into_iter().find(|edge| least_contrast(*edge, on) >= 3.0);
-    stands_out(on).or_else(|| stands_out(on.get(..1)?)).unwrap_or(fill)
+    (1..=on.len()).rev().find_map(|count| stands_out(on.get(..count)?)).unwrap_or(fill)
 }
 
 impl UpdateLook {
@@ -118,7 +118,9 @@ pub(crate) fn set(ctx: &Context, look: UpdateLook) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::card_style::washed_surfaces;
     use crate::theme::Palette;
+    use crate::widgets::{Kind, update_surfaces};
 
     /// Whatever colour is picked, in every state the label reads on it and the button stands out by
     /// its fill or its edge from what it lies on, on a card and in a toolbar, and it answers the
@@ -144,6 +146,32 @@ mod tests {
                     }
                     let [rest, over, down] = states.map(|(fill, ..)| fill);
                     assert!(rest != over && over != down, "{pick:?}: the fill answers the pointer");
+                }
+            }
+        }
+    }
+
+    /// The edge is chosen for all a button can lie on at once: a card at rest and under its colour
+    /// hover, in any app's colour, and the page or a table row. Every grey is picked, as some are
+    /// their own edge on the card at rest and not on the washed one. Where the surfaces of a theme
+    /// are too far apart for one edge, the card's come first.
+    #[test]
+    fn a_solid_update_buttons_edge_holds_on_a_card_under_its_colour_hover() {
+        let own = Palette::ALL.into_iter().flat_map(|palette| [true, false].map(|dark| Tokens::of(palette, dark))).collect::<Vec<_>>();
+        let apart = own.iter().map(|t| Tokens { surface: Color32::from_gray(0x69), bg: Color32::WHITE, table_row_hover: Color32::BLACK, ..*t });
+        let themes = own.iter().map(|t| (*t, true)).chain(apart.map(|t| (t, false)));
+        for (t, near) in themes {
+            for kind in [Kind::Update, Kind::TableUpdate] {
+                let on = update_surfaces(&t, kind);
+                let beside = if kind == Kind::Update { t.bg } else { t.table_row_hover };
+                for pick in (0..=255_u8).map(|grey| Some([grey; 3])).chain([None]) {
+                    for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
+                        let (_, edge, _) = UpdateLook::Solid(pick).colours(&t, &on, hovered, pressed).expect("a solid button");
+                        for card in [t.surface].into_iter().chain(washed_surfaces(t.surface)) {
+                            assert!(contrast(edge, card) >= 3.0, "{pick:?}, dark {}: {edge:?} lost on the card {card:?}", t.dark);
+                        }
+                        assert!(!near || contrast(edge, beside) >= 3.0, "{pick:?}, dark {}: {edge:?} lost on {beside:?}", t.dark);
+                    }
                 }
             }
         }
