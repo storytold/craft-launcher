@@ -462,10 +462,34 @@ fn a_picked_text_colour_reads_in_both_modes() {
         let look = resolve(&wanted, &SuiteChoice::default(), Some(&draft), &|_| None);
         for t in [look.dark, look.light] {
             let reads = |text: egui::Color32, min: f64| craft_theme::contrast_ratio(text.into(), t.surface.into()) >= min;
-            assert!(reads(t.ink, 4.5) && reads(t.muted, 4.5) && reads(t.faint, 3.0), "{pick:?}, dark {}", t.dark);
+            assert!(reads(t.ink, 4.5) && reads(t.muted, 4.5) && reads(t.faint, 4.5), "{pick:?}, dark {}", t.dark);
         }
         let kept = if pick.0[0] == 255 { look.dark } else { look.light };
         assert_eq!((craft_theme::Rgba::from(kept.ink), craft_theme::Rgba::from(kept.muted)), (pick, pick), "a pick that reads is kept");
+    }
+}
+
+/// A pick that nearly reads is moved until it reads on all it is drawn on, in both contrasts:
+/// Text on buttons, menus and their states, and the small labels that follow Muted on wells and
+/// the header. 3:1 is for controls, not for those labels.
+#[test]
+fn a_low_contrast_pick_reads_on_controls_and_under_small_labels() {
+    use crate::theme_draft::{Part, set_part};
+    let theme = own_theme(Palette::ArtCraft).expect("the Modern theme");
+    let wanted = Wanted { source: ThemeSource::Mine, own: None, compact: false, text_percent: 100 };
+    for grey in [0x60, 0x70, 0x82] {
+        let pick = craft_theme::Rgba::rgb(grey, grey, grey);
+        let draft = [Part::Text, Part::Muted].into_iter().try_fold(theme.clone(), |theme, part| set_part(&theme, part, pick)).expect("a valid theme");
+        for contrast in [ContrastChoice::Standard, ContrastChoice::High] {
+            let look = resolve(&wanted, &SuiteChoice { contrast: Some(contrast), ..SuiteChoice::default() }, Some(&draft), &|_| None);
+            for t in [look.dark, look.light] {
+                let reads =
+                    |text: egui::Color32, on: &[egui::Color32]| on.iter().all(|&on| craft_theme::contrast_ratio(text.into(), on.into()) >= 4.5);
+                let case = format!("{grey:x}, {contrast:?}, dark {}", t.dark);
+                assert!(reads(t.ink, &[t.surface, t.bg, t.control, t.hover, t.pressed, t.popover, t.selected]), "{case}: Text {:?}", t.ink);
+                assert!(reads(t.faint, &[t.surface, t.bg, t.sunken, t.top_bar, t.table_header]), "{case}: small labels {:?}", t.faint);
+            }
+        }
     }
 }
 

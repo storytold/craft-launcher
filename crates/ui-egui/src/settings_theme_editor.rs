@@ -282,7 +282,7 @@ impl LauncherUi {
         for t in modes.into_iter().flatten() {
             let hard = [(kept.text, crate::theme_draft::Part::Text, t.ink), (kept.muted, crate::theme_draft::Part::Muted, t.muted)]
                 .into_iter()
-                .filter(|&(kept, _, color)| kept && !crate::theme_map::reads_on_page(color, &t))
+                .filter(|&(kept, part, color)| kept && !crate::theme_map::reads_everywhere(color, &t, part == crate::theme_draft::Part::Text))
                 .map(|(_, part, _)| part.label())
                 .collect::<Vec<_>>();
             if hard.is_empty() {
