@@ -387,7 +387,7 @@ impl Shared {
         {
             return kinds.clone();
         }
-        let kinds = install::SystemKinds::now();
+        let kinds = install::SystemKinds::for_channel(self.channel);
         *self.system.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), kinds.clone()));
         kinds
     }

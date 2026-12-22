@@ -856,6 +856,17 @@ impl SystemKinds {
         Self::from_available(available_kinds())
     }
 
+    pub(crate) fn for_channel(channel: artcraft_launcher_core::nightly::InstallChannel) -> Self {
+        // Nightly installs downloaded artifacts and cannot use a distro package.
+        #[cfg(target_os = "linux")]
+        if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+            return Self::from_available(linux::available_kinds_with(|| false));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = channel;
+        Self::now()
+    }
+
     fn from_available(available: Vec<PackageKind>) -> Self {
         let can_pacman = available.contains(&PackageKind::ArchPkg) || can_pacman();
         Self { available, can_pacman }
@@ -2065,7 +2076,7 @@ pub(crate) mod linux {
             return Err(CANCELLED.into());
         }
         match code {
-            Some(5) if matches!(out.trim(), "There are no packages to update." | "The package is already installed.") => Ok(()),
+            Some(5) if pkcon_noop(out) => Ok(()),
             Some(c) => {
                 let reason = pkcon_reason(out);
                 if reason.is_empty() {
@@ -2076,6 +2087,36 @@ pub(crate) mod linux {
             }
             None => Err("the system installer was interrupted".into()),
         }
+    }
+
+    fn pkcon_noop(out: &str) -> bool {
+        let mut lines = out.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+        while let Some(status) = lines.peek().and_then(|line| line.strip_prefix("Status:")) {
+            if !matches!(
+                status.trim(),
+                "Waiting"
+                    | "Waiting in queue"
+                    | "Waiting for authentication"
+                    | "Waiting for package manager lock"
+                    | "Starting"
+                    | "Setup"
+                    | "Running"
+                    | "Loading cache"
+                    | "Querying"
+                    | "Getting updates"
+                    | "Resolving dependencies"
+                    | "Testing changes"
+                    | "Downloading packages"
+                    | "Installing packages"
+                    | "Updating packages"
+                    | "Finished"
+            ) {
+                return false;
+            }
+            lines.next();
+        }
+        lines.next_if_eq(&"Results:");
+        matches!(lines.next(), Some("There are no packages to update." | "The package is already installed.")) && lines.next().is_none()
     }
 
     /// `pkcon`'s last line, which is where its failures put the reason. A long one would take
@@ -5645,6 +5686,22 @@ mod tests {
             assert_eq!(plan(true, Some(&appimage), Some("photocraft".into())), "download");
             let flatpak = installed(InstallSource::Flatpak, None);
             assert_eq!(plan(true, Some(&flatpak), Some("photocraft".into())), "download");
+        }
+
+        #[test]
+        fn pkcon_exit_five_requires_one_unambiguous_result() {
+            let framed = "Status:   Waiting in queue\nStatus:   Running\nStatus:   Finished\nResults:\nThere are no packages to update.\n";
+            assert_eq!(pkcon_outcome(Some(5), framed), Ok(()));
+            assert_eq!(pkcon_outcome(Some(5), "Results:\nThe package is already installed.\n"), Ok(()));
+            for ambiguous in [
+                format!("Status: Error\n{framed}"),
+                format!("The transaction failed: repo-not-available\n{framed}"),
+                format!("{framed}The transaction failed: no-network\n"),
+                format!("{framed}The package is already installed.\n"),
+                "Results:\nResults:\nThere are no packages to update.".into(),
+            ] {
+                assert!(pkcon_outcome(Some(5), &ambiguous).is_err(), "{ambiguous}");
+            }
         }
 
         #[test]
