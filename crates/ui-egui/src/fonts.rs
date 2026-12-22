@@ -396,7 +396,7 @@ mod tests {
     use craft_font_manager::index::{Family, Index, SourceProblem};
     use craft_font_manager::store::{Downloaded, PreviewStore, Progress, RemoveRequest, StoreError, UserSource};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -459,6 +459,7 @@ mod tests {
     /// download reports why each failed, and reading the indexes again does not, as in the store.
     struct AddedSources {
         added: Mutex<Vec<UserSource>>,
+        allowed: AtomicBool,
         failing: AtomicBool,
         saved: AtomicBool,
     }
@@ -474,9 +475,10 @@ mod tests {
 
     impl Installer for AddedSources {
         fn downloads_allowed(&self) -> bool {
-            true
+            self.allowed.load(Ordering::SeqCst)
         }
-        fn allow_downloads(&self, _: bool) -> Result<(), StoreError> {
+        fn allow_downloads(&self, allowed: bool) -> Result<(), StoreError> {
+            self.allowed.store(allowed, Ordering::SeqCst);
             Ok(())
         }
         fn install(&self, _: &Index, _: &Family, _: &mut dyn FnMut(Progress)) -> Result<(), StoreError> {
@@ -504,6 +506,10 @@ mod tests {
         fn user_sources(&self) -> Vec<UserSource> {
             self.added.lock().unwrap().clone()
         }
+        fn add_user_source(&self, url: &str) -> Result<(), StoreError> {
+            self.added.lock().unwrap().push(UserSource { url: url.into(), added_at: 0, last_sha256: None });
+            Ok(())
+        }
         fn remove_user_source(&self, url: &str) -> Result<(), StoreError> {
             self.added.lock().unwrap().retain(|source| source.url != url);
             Ok(())
@@ -512,12 +518,15 @@ mod tests {
 
     #[test]
     fn a_source_that_failed_to_download_says_why_until_it_downloads() {
-        let added = ["https://a.example/index.json", "https://b.example/index.json"];
         let store = Arc::new(AddedSources {
-            added: Mutex::new(added.iter().map(|url| UserSource { url: (*url).into(), added_at: 0, last_sha256: None }).collect()),
+            added: Mutex::default(),
+            allowed: AtomicBool::new(true),
             failing: AtomicBool::new(true),
             saved: AtomicBool::new(false),
         });
+        for url in ["https://a.example/index.json", "https://b.example/index.json"] {
+            store.add_user_source(url).unwrap();
+        }
         let tab = FontsTab::with_options(Options::new(Arc::new(Catalog::new(FontEnv::default())), store.clone(), Ok(Index::default())));
         let mut h = Harness::builder()
             .with_context_setup(|ctx| {
@@ -537,7 +546,10 @@ mod tests {
             }
             h.run_steps(2);
         };
-        let reasons = |h: &Harness<'_, FontsTab>| h.query_all_by_label("HTTP 404").count();
+        // Announced, since the keyboard is on the button.
+        let reasons = |h: &Harness<'_, FontsTab>| {
+            h.query_all_by_label("HTTP 404").filter(|n| n.accesskit_node().live() == egui::accesskit::Live::Polite).count()
+        };
         h.run_steps(2);
         assert_eq!(h.query_all_by_label("not downloaded yet").count(), 2, "nothing was downloaded yet");
 
@@ -549,6 +561,18 @@ mod tests {
         h.get_by_label("Remove https://b.example/index.json").click();
         h.run_steps(3);
         assert_eq!(reasons(&h), 1, "removing one source changed what the other says");
+
+        // Added again while downloads are off, it waits for its first download like a new one.
+        h.state_mut().set_downloads_allowed(false).unwrap();
+        h.get_by_label("Index address").focus();
+        h.step();
+        h.get_by_label("Index address").type_text("https://b.example/index.json");
+        h.run_steps(2);
+        h.get_by_label("Add").click();
+        h.run_steps(3);
+        assert_eq!((reasons(&h), h.query_all_by_label("not downloaded yet").count()), (1, 1), "the source added again gives its old reason");
+        h.state_mut().set_downloads_allowed(true).unwrap();
+        h.run_steps(2);
 
         store.failing.store(false, Ordering::SeqCst);
         update(&mut h);

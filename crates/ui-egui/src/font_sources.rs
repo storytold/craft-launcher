@@ -128,8 +128,9 @@ impl FontsTab {
         section_heading(ui, tl!("Font sources"), &summary);
         rows_card(ui, |ui| {
             let small = |ui: &mut Ui, text: &str, color: egui::Color32| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
+                let said = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
                 ui.add_space(10.0);
+                said
             };
             let count = |ui: &mut Ui, n: usize| {
                 ui.label(RichText::new(families(n)).size(12.0).color(t.muted));
@@ -163,7 +164,9 @@ impl FontsTab {
                     }
                 });
                 if let Some(problem) = problem {
-                    small(ui, &problem.error, if problem.error == NOT_DOWNLOADED { t.muted } else { t.bad });
+                    let said = small(ui, &problem.error, if problem.error == NOT_DOWNLOADED { t.muted } else { t.bad });
+                    // Announced as it changes: the keyboard is on Update sources, not here.
+                    ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 }
             }
 
@@ -221,6 +224,8 @@ impl FontsTab {
             match self.installer.add_user_source(&url) {
                 Ok(()) => {
                     self.sources.url.clear();
+                    // It may have failed before it was removed, also in a download that ended after that.
+                    self.sources.failures.retain(|problem| problem.source != url);
                     self.sources.message = (!allowed).then(|| (false, tl!("Added. It downloads once downloads are allowed.").to_owned()));
                     self.sources_changed();
                     self.fetch_sources(ui.ctx(), now);
@@ -232,7 +237,6 @@ impl FontsTab {
             match self.installer.remove_user_source(&url) {
                 Ok(()) => {
                     self.sources.message = None;
-                    self.sources.failures.retain(|problem| problem.source != url);
                     self.sources_changed();
                 }
                 Err(e) => self.sources.message = Some((true, fmt(tl!("The source couldn't be removed: {error}"), &[("error", &e.to_string())]))),
