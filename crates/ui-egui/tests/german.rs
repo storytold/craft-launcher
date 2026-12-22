@@ -8,7 +8,7 @@ use std::rc::Rc;
 use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event, JobPhase, LatestRelease, Origin, PausedDownload, Source};
 use artcraft_launcher_core::release::{Asset, Release};
 use artcraft_launcher_core::status::InstallSource;
-use artcraft_launcher_core::{Arch, Installed, Os, Platform, SUITE, version};
+use artcraft_launcher_core::{Arch, Installed, Os, PackageKind, Platform, SUITE, version};
 use artcraft_launcher_ui_egui::settings::ViewMode;
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings};
 use egui_kittest::Harness;
@@ -38,6 +38,9 @@ impl Backend for Fake {
     }
     fn now(&self) -> i64 {
         self.clock.get()
+    }
+    fn download_size(&self, _app: &str) -> Option<(PackageKind, u64)> {
+        Some((PackageKind::Dmg, 150 << 20))
     }
 }
 
@@ -231,6 +234,7 @@ fn german_switches_persists_and_keeps_install_actions() {
     for (language, width) in [("de", 900.0), ("pl", 900.0), ("de", 720.0), ("pl", 720.0)] {
         the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(language, width);
     }
+    classic_cards_show_every_part_at_the_largest_text_size();
 }
 
 /// Under 1024 px the joined choice has narrower cells. There, at the largest Text size and with the
@@ -315,6 +319,51 @@ fn the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(lang
     let launcher = h.state().as_ref().unwrap();
     assert!(launcher.settings == settings && !launcher.theme_has_unsaved_changes(), "{language}, {width}: the samples save nothing");
     assert!(sent.borrow().is_empty(), "{language}, {width}: the samples start nothing: {:?}", sent.borrow());
+}
+
+/// At the largest Text size, on narrow and wide Classic cards, with German's longer labels: the
+/// download size and the date are whole, inside the card and above its row of actions.
+fn classic_cards_show_every_part_at_the_largest_text_size() {
+    use artcraft_launcher_ui_egui::{card_style::CardLook, i18n::t, settings::IconSize};
+    let (mut h, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, true, "de", Vec::new());
+    h.run_steps(4);
+    h.get_by_label(t("Settings")).click();
+    h.run_steps(3);
+    for page in ["Appearance", "Display"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, t(page)).click();
+        h.run_steps(3);
+    }
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, t("Text size")).click();
+    h.run_steps(3);
+    h.get_by_label("125%").click();
+    h.run_steps(3);
+    h.get_by_label(t("Done")).click();
+    h.run_steps(3);
+    let settings = &mut h.state_mut().as_mut().unwrap().settings;
+    assert_eq!(settings.text_scale_pct, Some(125));
+    settings.card_look = CardLook::Classic;
+    for (width, icon_size) in [(720.0, IconSize::Medium), (1000.0, IconSize::Medium), (1280.0, IconSize::Medium), (1000.0, IconSize::Small)] {
+        h.state_mut().as_mut().unwrap().settings.icon_size = icon_size;
+        h.set_size(egui::vec2(width, 6000.0));
+        h.run_steps(8);
+        let of = |text: &str| h.query_all_by_label_contains(text).map(|node| node.rect()).collect::<Vec<_>>();
+        let installs: Vec<_> = h.query_all_by_label(t("Install")).map(|node| node.rect()).collect();
+        let (dates, sizes) = (of("Zuletzt aktualisiert: "), of("Downloadgröße: "));
+        let mut whole = 0;
+        for card in of("Details zu ") {
+            let Some(install) = installs.iter().find(|install| card.contains_rect(**install)) else { continue };
+            for (name, parts) in [("date", &dates), ("download size", &sizes)] {
+                // Some apps in the fixture have no release, so no size and no date.
+                let Some(part) = parts.iter().find(|part| card.intersects(**part)) else { continue };
+                assert!(card.contains_rect(*part) && part.bottom() <= install.top(), "{width}: the {name} {part:?} is cut: {install:?} in {card:?}");
+                whole += 1;
+            }
+        }
+        assert!(whole >= 8, "{width}: cards with both parts: {whole}");
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(4);
+        snapshot(&mut h, &format!("classic-de-125-{width}-{icon_size:?}"));
+    }
 }
 
 /// In the redesigned catalog table, Open and Update sit side by side cleanly inside the row,

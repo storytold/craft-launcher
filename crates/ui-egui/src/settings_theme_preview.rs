@@ -174,12 +174,14 @@ impl LauncherUi {
         let lit = ui.data(|d| d.get_temp::<egui::Rect>(place)).map_or(0.0, |rect| crate::card_parts::hover(ui, rect, "preview-card"));
         let mut open = false;
         let mut under = None;
-        let card = crate::boxes::surface(t).inner_margin(MARGIN).show(ui, |ui| {
+        let classic = style.look == crate::card_style::CardLook::Classic;
+        // A Classic card's parts are in its own type, here too.
+        let part = crate::card_type::mark(egui::UiBuilder::new(), classic);
+        let sample = |ui: &mut Ui| {
             ui.set_width(ui.available_width());
             let top = ui.cursor().top();
             // The hover colour goes here, over the surface and under the content.
             under = Some(ui.painter().add(egui::Shape::Noop));
-            let classic = style.look == crate::card_style::CardLook::Classic;
             if classic {
                 // A Classic card's strip (`card_classic`): the version, and the link's place. Only
                 // drawn here: the real link is on the app's card.
@@ -222,7 +224,7 @@ impl LauncherUi {
             if !style.minimal {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    crate::card_parts::description(ui, app, t.ink, rows);
+                    crate::card_parts::description(ui, app, if classic { t.muted } else { t.ink }, rows);
                 });
             }
             // The buttons sit at the bottom of the card's shape, as a card's action row does.
@@ -234,7 +236,8 @@ impl LauncherUi {
                 open |= widgets::button(ui, tl!("Open"), Kind::Secondary, width).on_hover_text(tip).clicked();
                 open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
             });
-        });
+        };
+        let card = ui.scope_builder(part, |ui| crate::boxes::surface(t).inner_margin(MARGIN).show(ui, sample)).inner;
         let rect = card.response.rect;
         ui.data_mut(|d| d.insert_temp(place, rect));
         if let Some(under) = under {
