@@ -486,7 +486,8 @@ impl FontGrid {
 
     fn matches(&self, item: &LibraryFamily, settings: &FontSettings, needle: &str) -> bool {
         (self.section != Section::Installed || item.installed)
-            && (self.section != Section::NotInstalled || !item.installed)
+            // No family says it is installed before the installed fonts are marked.
+            && (self.section != Section::NotInstalled || (!item.installed && self.warm()))
             && (self.section != Section::Favourites || settings.favourites.contains(&item.family))
             && (self.category.is_empty() || item.category == self.category)
             && (self.source.is_empty() || self.source == item.source)
