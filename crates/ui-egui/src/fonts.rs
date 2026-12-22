@@ -468,6 +468,8 @@ mod tests {
         SuiteStore::for_user(Arc::new(Catalog::new(env))).map(with_launcher_defaults)
     }
 
+    // Flatpak is Linux only, and its paths are Unix paths, which Windows doesn't take as absolute.
+    #[cfg(target_os = "linux")]
     #[test]
     fn inside_flatpak_the_store_folder_is_named_as_the_host_sees_it() {
         let sandbox = std::path::PathBuf::from("/home/u/.var/app/id/data/craft-fonts");
