@@ -174,21 +174,29 @@ fn page(t: &Tokens) -> [Color32; 4] {
     [t.table_header, t.context_surface, t.bg, t.surface]
 }
 
-/// Every surface body text is drawn on: the page's, then controls, menus and their states.
-fn body_surfaces(t: &Tokens) -> Vec<Color32> {
+/// Every surface text is drawn on: the page's, wells and the header, then controls, menus and their
+/// states. Muted and faint text too: a version's note is in the row under the pointer.
+fn all_surfaces(t: &Tokens) -> Vec<Color32> {
     let mut t = *t;
     let panel = t.surface;
     text_backgrounds(&mut t).into_iter().map(|on| *on).chain([panel]).collect()
 }
 
-/// The surfaces small faint labels are drawn on: the page's, wells and the header.
-fn label_surfaces(t: &Tokens) -> Vec<Color32> {
+/// The surfaces text is drawn on at rest, controls aside: the page's, wells and the header.
+fn rest_surfaces(t: &Tokens) -> Vec<Color32> {
     page(t).into_iter().chain([t.sunken, t.top_bar]).collect()
 }
 
-/// Whether text in `fg`, picked for `Text` (`body`) or for `Muted`, reads wherever it is drawn.
-pub(crate) fn reads_everywhere(fg: Color32, t: &Tokens, body: bool) -> bool {
-    reads(fg, &if body { body_surfaces(t) } else { label_surfaces(t) }, 4.5)
+/// Whether text in `fg` reads wherever text is drawn.
+pub(crate) fn reads_everywhere(fg: Color32, t: &Tokens) -> bool {
+    reads(fg, &all_surfaces(t), 4.5)
+}
+
+/// `color`, moved until it has `min` contrast on the first of `tiers` (the most surfaces first)
+/// that it can read on, or `other` where that is what reads there. `other` where nothing does.
+fn fit_to(color: Color32, tiers: &[&[Color32]], min: f64, other: Color32) -> Color32 {
+    let on_tier = |on: &&[Color32]| [reach(color, on, min), other].into_iter().find(|color| reads(*color, on, min));
+    tiers.iter().find_map(on_tier).unwrap_or(other)
 }
 
 /// The body text colour, moved until it reads on a card: for a line that has to be read even where
@@ -237,9 +245,11 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
     ]
 }
 
-/// Holds muted text to 4.5:1 on every page surface, body text on controls and menus too, and faint
-/// text on wells and the header too. `own`: a palette of the launcher's own, whose faint text is
-/// tuned by hand and held to 3:1 on the page, so it is drawn as it is.
+/// Holds body, muted and faint text to 4.5:1 on every surface text is drawn on. Where no colour
+/// reads on them all, as with a control picked far from the page, it is held on the surfaces at
+/// rest, or else on the page: a picked surface is not moved for a text colour. `own`: a palette of
+/// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 and 3:1 on
+/// the page, so they are drawn as they are.
 ///
 /// A theme can pin surfaces no one colour reads on (white, black and a mid grey): then the panel
 /// keeps its colour, the muted text is fitted to it, and every other background text is drawn on
@@ -249,17 +259,15 @@ fn fit_page_text(t: &mut Tokens, own: bool) {
     let page = page(t);
     let muted = reach(t.muted, &page, 4.5);
     if reads(muted, &page, 4.5) {
-        t.muted = muted;
         // The other text too: a person can pick any colour for it in the theme editor, and one
         // pick serves both modes.
-        let body = body_surfaces(t);
-        let (labels, min) = if own { (page.to_vec(), 3.0) } else { (label_surfaces(t), 4.5) };
-        for (color, on, min) in [(&mut t.ink, &body, 4.5), (&mut t.ink_strong, &body, 4.5), (&mut t.faint, &labels, min)] {
-            // Where nothing reads on every surface, as with a control picked far from the page,
-            // the page comes first: a picked surface is never moved for a picked text.
-            let everywhere = [reach(*color, on, min), muted].into_iter().find(|color| reads(*color, on, min));
-            let on_page = || Some(reach(*color, &page, min)).filter(|color| reads(*color, &page, min));
-            *color = everywhere.or_else(on_page).unwrap_or(muted);
+        let (all, rest) = (all_surfaces(t), rest_surfaces(t));
+        let tiers = [all.as_slice(), rest.as_slice(), page.as_slice()];
+        let (small, faint_min) = if own { (&tiers[2..], 3.0) } else { (&tiers[..], 4.5) };
+        t.muted = fit_to(t.muted, small, 4.5, muted);
+        t.faint = fit_to(t.faint, small, faint_min, t.muted);
+        for color in [&mut t.ink, &mut t.ink_strong] {
+            *color = fit_to(*color, &tiers, 4.5, t.muted);
         }
         return;
     }

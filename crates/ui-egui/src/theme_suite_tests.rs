@@ -470,14 +470,14 @@ fn a_picked_text_colour_reads_in_both_modes() {
 }
 
 /// A pick that nearly reads is moved until it reads on all it is drawn on, in both contrasts:
-/// Text on buttons, menus and their states, and the small labels that follow Muted on wells and
-/// the header. 3:1 is for controls, not for those labels.
+/// buttons, menus and the hovered, pressed and chosen states, wells and the header. Muted and the
+/// small labels that follow it too: 3:1 is for controls, not for those labels.
 #[test]
 fn a_low_contrast_pick_reads_on_controls_and_under_small_labels() {
     use crate::theme_draft::{Part, set_part};
     let theme = own_theme(Palette::ArtCraft).expect("the Modern theme");
     let wanted = Wanted { source: ThemeSource::Mine, own: None, compact: false, text_percent: 100 };
-    for grey in [0x60, 0x70, 0x82] {
+    for grey in [0x60, 0x70, 0x82, 0x85] {
         let pick = craft_theme::Rgba::rgb(grey, grey, grey);
         let draft = [Part::Text, Part::Muted].into_iter().try_fold(theme.clone(), |theme, part| set_part(&theme, part, pick)).expect("a valid theme");
         for contrast in [ContrastChoice::Standard, ContrastChoice::High] {
@@ -486,10 +486,29 @@ fn a_low_contrast_pick_reads_on_controls_and_under_small_labels() {
                 let reads =
                     |text: egui::Color32, on: &[egui::Color32]| on.iter().all(|&on| craft_theme::contrast_ratio(text.into(), on.into()) >= 4.5);
                 let case = format!("{grey:x}, {contrast:?}, dark {}", t.dark);
-                assert!(reads(t.ink, &[t.surface, t.bg, t.control, t.hover, t.pressed, t.popover, t.selected]), "{case}: Text {:?}", t.ink);
-                assert!(reads(t.faint, &[t.surface, t.bg, t.sunken, t.top_bar, t.table_header]), "{case}: small labels {:?}", t.faint);
+                let at_rest = [t.surface, t.bg, t.sunken, t.top_bar, t.table_header, t.control, t.popover];
+                let states = [t.hover, t.table_row_hover, t.menu_item_hover, t.pressed, t.selected];
+                for (name, text) in [("Text", t.ink), ("Muted", t.muted), ("small labels", t.faint)] {
+                    assert!(reads(text, &at_rest) && reads(text, &states), "{case}: {name} {text:?}");
+                }
             }
         }
+    }
+}
+
+/// Buttons picked far from the page leave no colour that reads on both. They are drawn as picked,
+/// and the text still reads on the page.
+#[test]
+fn text_reads_on_the_page_beside_buttons_picked_far_from_it() {
+    use crate::theme_draft::{Part, set_part};
+    let theme = own_theme(Palette::ArtCraft).expect("the Modern theme");
+    let (white, grey) = (craft_theme::Rgba::rgb(255, 255, 255), craft_theme::Rgba::rgb(0x82, 0x82, 0x82));
+    let picks = [(Part::Buttons, white), (Part::Text, grey), (Part::Muted, grey)];
+    let draft = picks.into_iter().try_fold(theme.clone(), |theme, (part, pick)| set_part(&theme, part, pick)).expect("a valid theme");
+    let [dark, _] = drafted(&draft);
+    assert_eq!(dark.control, egui::Color32::WHITE);
+    for text in [dark.ink, dark.muted, dark.faint] {
+        assert!(reads_on_page(text, &dark), "{text:?}");
     }
 }
 

@@ -272,7 +272,7 @@ impl LauncherUi {
         });
     }
 
-    /// Under Exact colors: the picked text colours that are hard to read on the pages, by mode, as
+    /// Under Exact colors: the picked text colours that are hard to read somewhere, by mode, as
     /// one pick serves both. Nothing is drawn while they all read.
     fn hard_to_read_note(&self, ui: &mut Ui, shown: &ThemeDef) {
         let kept = crate::theme_draft::kept_text(shown);
@@ -282,7 +282,7 @@ impl LauncherUi {
         for t in modes.into_iter().flatten() {
             let hard = [(kept.text, crate::theme_draft::Part::Text, t.ink), (kept.muted, crate::theme_draft::Part::Muted, t.muted)]
                 .into_iter()
-                .filter(|&(kept, part, color)| kept && !crate::theme_map::reads_everywhere(color, &t, part == crate::theme_draft::Part::Text))
+                .filter(|&(kept, _, color)| kept && !crate::theme_map::reads_everywhere(color, &t))
                 .map(|(_, part, _)| part.label())
                 .collect::<Vec<_>>();
             if hard.is_empty() {
