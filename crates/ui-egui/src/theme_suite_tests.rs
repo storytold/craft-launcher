@@ -519,7 +519,7 @@ fn text_reads_on_the_page_and_on_buttons_picked_far_from_it() {
     }
     for kind in [Kind::Primary, Kind::Update, Kind::Toolbar, Kind::ToolbarUpdate, Kind::TableAction, Kind::TableUpdate, Kind::Secondary] {
         for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
-            let (fill, _, label) = button_look(&dark, kind, hovered, pressed);
+            let (fill, _, label) = button_look(&dark, crate::update_look::UpdateLook::default(), kind, hovered, pressed);
             assert!(reads(label, fill), "{kind:?}, hovered {hovered}, pressed {pressed}: {label:?} on {fill:?}");
         }
     }
@@ -570,7 +570,7 @@ fn an_exact_pick_does_not_keep_the_other_text_colour_of_the_same_value() {
         let (own, other) = if picked == Part::Text { (ink, muted) } else { (muted, ink) };
         assert_eq!(own, value, "{picked:?} is drawn as picked");
         assert!(!reads(value, &t) && reads(other, &t), "{picked:?} is picked: the other is {other:?}");
-        let (_, _, label) = button_look(&t, Kind::Primary, false, false);
+        let (_, _, label) = button_look(&t, crate::update_look::UpdateLook::default(), Kind::Primary, false, false);
         assert_eq!(label, ink, "a button's label is Text");
     }
 }

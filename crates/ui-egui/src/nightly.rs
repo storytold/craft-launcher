@@ -112,7 +112,16 @@ fn table_headings(ui: &mut Ui, head: egui::Rect, version: f32, stacked: bool, la
 
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
-    ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
+    ui.painter().layout_no_wrap(footer.meta.clone(), build_line_font(ui), tokens.muted).size().x.ceil()
+}
+
+/// The build line's type: the strip's on a Classic card, as written, so the build's id stays exact.
+fn build_line_font(ui: &Ui) -> egui::FontId {
+    if crate::card_type::is_classic(ui) {
+        egui::FontId::new(crate::theme::HUD_SIZE, crate::card_type::label(ui).0)
+    } else {
+        egui::FontId::proportional(12.0)
+    }
 }
 
 /// The build line, starting at the left of a `size` slot and cut short when it does not fit. With
@@ -122,8 +131,8 @@ fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
 /// whole line muted.
 fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, ink: Option<egui::Color32>) {
     let text: egui::WidgetText = match (ink, &footer.build) {
-        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted).into(),
-        _ => RichText::new(footer.meta.as_str()).size(12.0).color(tokens.muted).into(),
+        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted, build_line_font(ui)).into(),
+        _ => RichText::new(footer.meta.as_str()).font(build_line_font(ui)).color(tokens.muted).into(),
     };
     // Left to right inside its room, so the text starts at the slot's left edge. `add_sized`
     // centred it, which left the build line floating mid-card (Jeremy, 05/12).
@@ -3858,6 +3867,27 @@ mod polish_tests {
         assert!(menu_by_open(&harness), "the menu is in the row of actions");
         let (menu, open) = (more_actions(&harness, egui::accesskit::Role::Button).rect(), harness.get_by_label("Open").rect());
         assert!(open.right() <= menu.left(), "Open keeps clear of the menu: {open:?} {menu:?}");
+    }
+
+    /// At the largest Text size a Classic Nightly card still holds its texts and its row of
+    /// actions, on a narrow and on a wide card.
+    #[test]
+    fn a_classic_nightly_card_holds_its_parts_at_the_largest_text_size() {
+        use crate::card_style::CardLook;
+        for width in [720.0, 1180.0] {
+            let mut harness = page(width, ThemeChoice::Dark, current(), Rc::default());
+            let settings = &mut harness.state_mut().as_mut().unwrap().settings;
+            (settings.card_look, settings.text_scale_pct) = (CardLook::Classic, Some(125));
+            let ctx = harness.ctx.clone();
+            harness.state_mut().as_mut().unwrap().apply_text_scale(&ctx);
+            harness.run_steps(6);
+            let icon = harness.get_by_label_contains("PhotoCraft · Developer Build icon").rect();
+            let open = harness.get_by_label("Open").rect();
+            let headline = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft has details").headline;
+            let text = harness.query_all_by_label(headline).map(|node| node.rect()).find(|text| text.top() >= icon.bottom()).expect("the headline");
+            assert!(text.bottom() <= open.top(), "{width}: the headline {text:?} is above Open {open:?}");
+            assert!(open.left() >= 0.0 && open.right() <= width, "{width}: {open:?}");
+        }
     }
 
     /// Compact cards on a Classic Nightly card, as on Apps: the strip stays, with its link above

@@ -9,7 +9,12 @@
 //!
 //! Invariants: a theme that is not in the user's library (a built-in, the launcher's own) is copied
 //! at the first edit, never changed. Nothing here writes to the suite folder.
+//!
+//! The Update colour is in the grid with the others, though it is kept in the theme's layout and
+//! not in its file (`update_look`): where a colour is stored is not the person's concern. The row
+//! that makes the Update buttons solid is `settings_theme_update`.
 
+use craft_theme::edit::Seed;
 use craft_theme::format::FormatErrors;
 use craft_theme::{Mode, Rgba, ThemeDef};
 use egui::{Color32, RichText, Ui, vec2};
@@ -23,15 +28,14 @@ use crate::widgets::{self, Cell};
 
 /// The room the roundness value takes beside its slider ("24 pt").
 const ROUND_VALUE_W: f32 = 48.0;
-/// One colour's place in the grid: its name, its well and its hex field.
+/// One colour's place in the grid: its name, its well and its hex field, wide enough for a whole
+/// `#rrggbb` and the field's own margins.
 const SEED_NAME_W: f32 = 64.0;
 const WELL: f32 = 28.0;
-const HEX_W: f32 = 84.0;
+const HEX_W: f32 = 100.0;
 /// The room between a colour's parts, and between one colour and the next.
 const PART_GAP: f32 = 6.0;
 const SEED_GAP: f32 = 18.0;
-/// A hex field is wider than its text by its own margins; this is room to spare for them.
-const FIELD_SLACK: f32 = 16.0;
 /// The side of the colour picker's square, and the length of its hue bar and its sample. egui's
 /// own colour button sets a width for its popup; a popup of our own has to as well, or the
 /// picker draws at a slider's 100 points beside a row of R, G and B fields twice as wide.
@@ -47,11 +51,28 @@ const SEEDS_PER_LINE: usize = 3;
 /// what the name and the well leave, so no room is left over at the end of the line and the hex
 /// value is not cut. A field is never narrower than [`HEX_W`], on a line too narrow for one colour.
 fn seed_grid(available: f32) -> (usize, f32) {
-    let fixed = SEED_NAME_W + WELL + FIELD_SLACK + 2.0 * PART_GAP;
+    let fixed = SEED_NAME_W + WELL + 2.0 * PART_GAP;
     let one = fixed + HEX_W;
     let per_line = ((available + SEED_GAP) / (one + SEED_GAP)).floor().clamp(1.0, SEEDS_PER_LINE as f32) as usize;
     let cell = (available - (per_line - 1) as f32 * SEED_GAP) / per_line as f32;
     (per_line, (cell - fixed).floor().max(HEX_W))
+}
+
+/// One colour of the grid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridColor {
+    /// In the theme's file.
+    Theme(Swatch),
+    /// The fill of the solid Update buttons, in the theme's layout.
+    Update,
+}
+
+/// The grid's colours, in its order: Update comes before the status colours.
+fn grid_colors() -> impl Iterator<Item = GridColor> {
+    SWATCHES.into_iter().flat_map(|swatch| {
+        let update = (swatch == Swatch::Seed(Seed::Good)).then_some(GridColor::Update);
+        [update, Some(GridColor::Theme(swatch))].into_iter().flatten()
+    })
 }
 
 fn color32(color: Rgba) -> Color32 {
@@ -70,8 +91,8 @@ pub(crate) fn error_id() -> egui::Id {
 
 /// A colour's well and hex field keep one id each, whatever is drawn around them, so the first
 /// edit (which adds the Name row) leaves the field's focus and the open picker where they were.
-fn seed_id(swatch: Swatch, part: &str) -> egui::Id {
-    egui::Id::unique("theme-editor-seed").with((swatch.label(), part))
+fn seed_id(name: &str, part: &str) -> egui::Id {
+    egui::Id::unique("theme-editor-seed").with((name, part))
 }
 
 /// `#rrggbb`, with or without its `#`, as an opaque colour.
@@ -86,12 +107,12 @@ fn parse_hex(text: &str) -> Option<Rgba> {
 /// shortcut: egui's own picker in a house-styled popup, not craft-color-ui's `ColorPopover`, which
 /// needs the craft-ui runtime that the launcher installs only for Fonts (and `tests/ui.rs` not at
 /// all). Move to `ColorPopover` once the launcher installs that runtime for every page.
-fn colour_well(ui: &mut Ui, swatch: Swatch, current: Rgba, t: &Tokens) -> Option<Rgba> {
+fn colour_well(ui: &mut Ui, name: &str, current: Rgba, t: &Tokens) -> Option<Rgba> {
     let size = vec2(WELL, WELL);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let response = ui.interact(rect, seed_id(swatch, "well"), egui::Sense::click());
-    let name = format!("{} {}", swatch.label(), current.to_hex());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &name));
+    let response = ui.interact(rect, seed_id(name, "well"), egui::Sense::click());
+    let spoken = format!("{name} {}", current.to_hex());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &spoken));
     let edge = if response.hovered() { t.line_strong } else { t.line };
     ui.painter().rect(rect, 0.0, color32(current), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     widgets::paint_focus(ui, &response, t);
@@ -99,7 +120,7 @@ fn colour_well(ui: &mut Ui, swatch: Swatch, current: Rgba, t: &Tokens) -> Option
     let mut changed = false;
     egui::Popup::from_toggle_button_response(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .accessible_name(swatch.label())
+        .accessible_name(name)
         .frame(egui::Frame::new().fill(t.popover).stroke(t.hairline()).inner_margin(12))
         .show(|ui| {
             // A short window, or a high zoom, has less height than the picker. Its body scrolls
@@ -116,11 +137,11 @@ fn colour_well(ui: &mut Ui, swatch: Swatch, current: Rgba, t: &Tokens) -> Option
 /// The hex field beside a well: the keyboard's way to a colour. A valid `#rrggbb` applies as it is
 /// typed; anything else waits, and leaving the field shows the colour in force again.
 /// `width`: the field's own, from [`seed_grid`].
-fn hex_field(ui: &mut Ui, swatch: Swatch, current: Rgba, label: egui::Id, width: f32) -> Option<Rgba> {
+fn hex_field(ui: &mut Ui, name: &str, current: Rgba, label: egui::Id, width: f32) -> Option<Rgba> {
     // The text typed so far, kept between frames while the field has the keyboard.
-    let id = seed_id(swatch, "typed");
+    let id = seed_id(name, "typed");
     let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| current.to_hex());
-    let field = egui::TextEdit::singleline(&mut text).id(seed_id(swatch, "hex")).char_limit(7).desired_width(width).font(egui::TextStyle::Monospace);
+    let field = egui::TextEdit::singleline(&mut text).id(seed_id(name, "hex")).char_limit(7).desired_width(width).font(egui::TextStyle::Monospace);
     let response = ui.add(field).labelled_by(label);
     let picked = response.changed().then(|| parse_hex(&text)).flatten();
     if response.has_focus() {
@@ -183,6 +204,7 @@ impl LauncherUi {
         rows_card(ui, |ui| {
             self.theme_name_row(ui, &shown);
             let mut picked = None;
+            let update_fill = Rgba::from(self.theme_layout_shown().update_look.fill_when_solid(&t));
             stacked_row(
                 ui,
                 tl!("Colors"),
@@ -197,17 +219,21 @@ impl LauncherUi {
                     let (per_line, hex_w) = seed_grid(ui.available_width());
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing = vec2(SEED_GAP, 10.0);
-                        for line in SWATCHES.chunks(per_line) {
+                        for line in grid_colors().collect::<Vec<_>>().chunks(per_line) {
                             ui.horizontal(|ui| {
-                                for &swatch in line {
-                                    let Some(current) = swatch.color(&shown, mode) else { continue };
+                                for &color in line {
+                                    let (label, current) = match color {
+                                        GridColor::Theme(swatch) => (swatch.label(), swatch.color(&shown, mode)),
+                                        GridColor::Update => (tl!("Update"), Some(update_fill)),
+                                    };
+                                    let Some(current) = current else { continue };
                                     ui.scope(|ui| {
                                         ui.spacing_mut().item_spacing.x = PART_GAP;
-                                        let name = ui.add_sized(vec2(SEED_NAME_W, WELL), egui::Label::new(swatch.label()).truncate()).id;
-                                        let well = colour_well(ui, swatch, current, &t);
-                                        let typed = hex_field(ui, swatch, current, name, hex_w);
-                                        if let Some(color) = well.or(typed) {
-                                            picked = Some((swatch, color));
+                                        let name = ui.add_sized(vec2(SEED_NAME_W, WELL), egui::Label::new(label).truncate()).id;
+                                        let well = colour_well(ui, label, current, &t);
+                                        let typed = hex_field(ui, label, current, name, hex_w);
+                                        if let Some(pick) = well.or(typed) {
+                                            picked = Some((color, pick));
                                         }
                                     });
                                 }
@@ -217,8 +243,14 @@ impl LauncherUi {
                 },
             );
             let mut exact = crate::theme_draft::is_exact(&shown);
-            if let Some((swatch, color)) = picked {
-                self.edit_theme(ui, &shown, |theme| swatch.set(theme, color, exact));
+            match picked {
+                Some((GridColor::Theme(swatch), color)) => self.edit_theme(ui, &shown, |theme| swatch.set(theme, color, exact)),
+                // A colour picked for buttons that are outlined is a wish for solid ones.
+                Some((GridColor::Update, Rgba([r, g, b, _]))) => {
+                    let update_look = crate::update_look::UpdateLook::Solid(Some([r, g, b]));
+                    self.draft_theme_layout(crate::theme_layout::ThemeLayout { update_look, ..self.theme_layout_shown() });
+                }
+                None => {}
             }
             let was_exact = exact;
             crate::settings_general::switch_row(
@@ -233,6 +265,7 @@ impl LauncherUi {
             if exact != was_exact {
                 self.edit_theme(ui, &shown, |theme| crate::theme_draft::set_exact(theme, exact));
             }
+            self.theme_update_row(ui);
             let mut corners = Corners::of(&shown);
             let corner_cells = Corners::ALL.map(|c| (Some(c), Cell { label: c.label(), tip: c.label(), count: None }));
             setting_row(ui, tl!("Corners"), tl!("Buttons, fields, menus and cards follow them."), |ui, _| {
@@ -337,7 +370,7 @@ mod tests {
     /// is never narrower than its own width, and a line holds three colours at most.
     #[test]
     fn the_colours_share_the_whole_line() {
-        let fixed = SEED_NAME_W + WELL + FIELD_SLACK + 2.0 * PART_GAP;
+        let fixed = SEED_NAME_W + WELL + 2.0 * PART_GAP;
         for available in [150.0_f32, 204.0, 300.0, 425.0, 426.0, 590.0, 648.0, 900.0, 1400.0] {
             let (per_line, hex_w) = seed_grid(available);
             assert!((1..=SEEDS_PER_LINE).contains(&per_line), "{available}: {per_line}");
@@ -364,7 +397,7 @@ mod tests {
             let t = Tokens::get(ui.ctx());
             // The well sits half way down, as in the editor: the picker fits neither over nor under it.
             ui.add_space(screen.y / 2.0);
-            colour_well(ui, SWATCHES[0], current, &t);
+            colour_well(ui, SWATCHES[0].label(), current, &t);
         });
         harness.run();
         harness.get_by_role(egui::accesskit::Role::ColorWell).click();

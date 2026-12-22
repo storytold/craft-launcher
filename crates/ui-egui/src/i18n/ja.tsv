@@ -1042,6 +1042,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	ビニール・ステンシル�
 	How round	How round
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
+	Outlined	Outlined
+	Solid	Solid
+	Update buttons	Update buttons
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.
 	Spacing	Spacing
 	Card style	Card style
 	Classic	Classic
