@@ -63,8 +63,8 @@
 	Checking…	მოწმდება…
 	Not available	მიუწვდომელია
 	Offline	ოფლაინ
-	Downloading {done} of {total}	ჩამოიტვირთება: {done} / {total}
-	Downloading…	ჩამოიტვირთება…
+	Downloading {done} of {total}	ჩამოტვირთვა: {done} / {total}
+	Downloading…	ჩამოტვირთვა…
 	Reconnecting…	კავშირის აღდგენა…
 	Verifying…	გადამოწმება…
 	Installing, then restarting…	ინსტალაცია, შემდეგ გადატვირთვა…
@@ -156,7 +156,7 @@
 	Open link	ბმულის გახსნა
 	Update	განახლება
 	{name} icon	{name}-ის ხატულა
-	by {name}	ავტორი: {name}
+	by {name}	ავტ. {name}
 	Loading ArtCraft Launcher…	ArtCraft Launcher იტვირთება…
 	Cancel update	განახლების გაუქმება
 	Stop waiting; the update can be started again later	ლოდინის შეწყვეტა; განახლების დაწყება მოგვიანებითაც შეიძლება
@@ -168,20 +168,20 @@
 	Retry install	ინსტალაციის ხელახლა ცდა
 	Retry update	განახლების ხელახლა ცდა
 	Retry update to {version}	განახლების ხელახლა ცდა: {version}
-	Move down	ქვემოთ გადატანა
-	Move up	ზემოთ გადატანა
-	Pin to top	ზევით დამაგრება
-	Pinned	დამაგრებული
-	Pin {name} to top	{name}-ის ზევით დამაგრება
-	Unpin {name}	{name}-ის დამაგრების მოხსნა
+	Move down	ჩამოწევა
+	Move up	აწევა
+	Pin to top	ზევით ჩამაგრება
+	Pinned	ჩამაგრებული
+	Pin {name} to top	{name}-ის ზევით ჩამაგრება
+	Unpin {name}	{name}-ის ჩამაგრების მოხსნა
 	Reorder {name}	{name}-ის თანმიმდევრობის შეცვლა
-	Unpin	დამაგრების მოხსნა
+	Unpin	ჩამაგრების მოხსნა
 	The download is still here. It's checked again, then installed.	ჩამოტვირთული ფაილი ისევ აქ არის. ჯერ ხელახლა შემოწმდება, შემდეგ დაინსტალირდება.
 	Waiting for another app…	სხვა აპლიკაციის მოლოდინი…
 	Waiting for another download…	სხვა ჩამოტვირთვის მოლოდინი…
 	Simultaneous downloads	ერთდროული ჩამოტვირთვები
 	No limit	შეზღუდვის გარეშე
-	Downloads running together share your connection, so each one is slower.	ერთად მიმდინარე ჩამოტვირთვები კავშირს იზიარებენ, ამიტომ თითოეული უფრო ნელია.
+	Downloads running together share your connection, so each one is slower.	ერთდროულად მიმდინარე ჩამოტვირთვები თქვენს კავშირს ინაწილებს, ამიტომ თითოეული უფრო ნელა მიდის.
 	Waiting for other installs…	სხვა ინსტალაციების მოლოდინი…
 
 # Package formats offered for download (PackageKind::label)
@@ -192,7 +192,7 @@
 	RPM package (.rpm)	RPM პაკეტი (.rpm)
 	Arch package (.pkg.tar.zst)	Arch-ის პაკეტი (.pkg.tar.zst)
 	Flatpak bundle	Flatpak პაკეტი
-	FreeBSD package (.pkg)	FreeBSD package (.pkg)
+	FreeBSD package (.pkg)	FreeBSD-ის პაკეტი (.pkg)
 	Tarball (.tar.gz)	tar-არქივი (.tar.gz)
 
 # Contextual: each app's tagline, keyed by app id
@@ -210,7 +210,7 @@ gridcraft	Spreadsheets and data	ელცხრილები და მონ�
 craft-anything	Find out how any software works, then craft your own	გაიგეთ, როგორ მუშაობს ნებისმიერი პროგრამა, და შექმენით საკუთარი
 cadcraft	Computer-aided design and drafting	დაპროექტება და ნახაზები
 soundcraft	Recording, editing and mixing audio	აუდიოს ჩაწერა, რედაქტირება და მიქსირება
-loopcraft	Pattern-based music workstation	მუსიკის შექმნა განმეორებადი მუსიკალური ფრაზებით
+loopcraft	Pattern-based music workstation	პატერნებზე დაფუძნებული მუსიკალური სამუშაო სადგური
 figcraft	Interface design and prototyping	ინტერფეისის დიზაინი და პროტოტიპირება
 solidcraft	Parametric 3D CAD	პარამეტრული 3D დაპროექტება
 mailcraft	Mail, calendar and contacts	ფოსტა, კალენდარი და კონტაქტები
@@ -437,7 +437,7 @@ column	Author	ავტორი
 	Download selected version	არჩეული ვერსიის ჩამოტვირთვა
 	Older launcher versions require a manual reinstall.	Launcher-ის ძველ ვერსიებს ხელით ხელახალი ინსტალაცია სჭირდება.
 	Your files may not open in older versions.	თქვენი ფაილები შეიძლება ძველ ვერსიებში არ გაიხსნას.
-	Enable automatic installs in Settings to follow new nightly builds.	ახალი ღამის ვერსიების მისაღებად პარამეტრებში ჩართეთ ავტომატური ინსტალაცია.
+	Enable automatic installs in Settings to follow new nightly builds.	ახალი ღამის აწყობების მისაღებად პარამეტრებში ჩართეთ ავტომატური ინსტალაცია.
 texturecraft	3D texture painting	3D ტექსტურების ხატვა
 texturecraft	Paint materials on 3D models and export textures.	3D მოდელებზე მასალებით ხატვა და ტექსტურების ექსპორტი.
 texturecraft	Materials	მასალები
@@ -454,33 +454,33 @@ materialcraft	Live previews	ცოცხალი წინასწარი �
 materialcraft	Preview materials in 2D and on 3D models.	მასალების წინასწარი ნახვა 2D-ში და 3D მოდელებზე.
 	Download size: {size}	ჩამოტვირთვის ზომა: {size}
 anicraft	2D vector animation	2D ვექტორული ანიმაცია
-anicraft	Vector animation on a timeline you know.	ვექტორული ანიმაცია ნაცნობ ქრონოლოგიაზე.
-anicraft	Open-source 2D vector animation, built in pure Rust.	ღია კოდის 2D ვექტორული ანიმაცია, შექმნილი სუფთა Rust-ში.
+anicraft	Vector animation on a timeline you know.	ვექტორული ანიმაცია ნაცნობ ტაიმლაინზე.
+anicraft	Open-source 2D vector animation, built in pure Rust.	ღია კოდის 2D ვექტორული ანიმაცია, შექმნილი სუფთა Rust-ზე.
 anicraft	Familiar by design	ნაცნობი დიზაინი
-anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	სცენა, ხელსაწყოები, დროის ხაზი, ფენები, საკვანძო კადრები, თვისებები და ბიბლიოთეკა იქ, სადაც ანიმატორები ელიან.
-anicraft	Tweens that ease	გლუვი ანიმაცია
-anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	კლასიკური ანიმაციური გადასვლები რვა წინასწარ დაყენებული პარამეტრით და ფორმის გარდაქმნით.
-	Version pinned to {version}. Click to unlock.	ვერსია ფიქსირებულია {version}-ზე. განსაბლოკად დააწკაპუნეთ.
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	სცენა, ხელსაწყოები, ტაიმლაინი, შრეები, საკვანძო კადრები, „თვისებები“ და „ბიბლიოთეკა“ იქაა, სადაც ანიმატორები ელიან; შუალედური კადრებისთვის ხახვის ფენებიც არის.
+anicraft	Tweens that ease	ინტერპოლაცია შენელებით
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	კლასიკური ინტერპოლაცია შენელების რვა პრესეტითა და საკუთარი შენელების მრუდებით, აგრეთვე ფორმის ინტერპოლაცია, რომელიც ერთ ვექტორულ კონტურს მეორედ გარდაქმნის.
+	Version pinned to {version}. Click to unlock.	ვერსია ფიქსირებულია: {version}. განსაბლოკად დაწკაპეთ.
 	Unlock version?	განიბლოკოს ვერსია?
-	{app} is pinned to {version}. Follow the latest release instead?	{app} ფიქსირებულია {version} ვერსიაზე. სანაცვლოდ გამოიყენოთ უახლესი გამოშვება?
+	{app} is pinned to {version}. Follow the latest release instead?	{app} ფიქსირებულია {version} ვერსიაზე. ამის ნაცვლად უახლეს გამოშვებას მიჰყვეს?
 	Unlock	განბლოკვა
 
 	AI agents	AI აგენტები
-	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	სანამ ეს ჩართულია, MCP-ის მქონე AI აპებს, მაგალითად Claude-ს, Cursor-ს ან LM Studio-ს, ერთი ჩანაწერით შეუძლიათ ყველა დაინსტალირებულ Craft აპთან მუშაობა. გამორთვისას ვერცერთი აგენტი ვერ მიაღწევს მათ და აქ დამატებული ჩანაწერები წაიშლება.
-	Quick install	სწრაფი დაყენება
-	Adds the Craft apps to that client. Restart the client afterwards.	ამატებს Craft აპებს ამ კლიენტში. შემდეგ კლიენტი გადატვირთეთ.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	სანამ ეს ჩართულია, AI აპლიკაციებს, რომლებიც MCP-ს იყენებს (მაგალითად, Claude, Cursor ან LM Studio), ერთი ჩანაწერით შეუძლია ყველა დაინსტალირებულ Craft აპლიკაციასთან მუშაობა. სანამ გამორთულია, მათთან ვერცერთი აგენტი ვერ მივა, აქ დამატებული ჩანაწერები კი წაიშლება.
+	Quick install	სწრაფი ინსტალაცია
+	Adds the Craft apps to that client. Restart the client afterwards.	Craft აპლიკაციებს ამ კლიენტში ამატებს. ამის შემდეგ კლიენტი გადატვირთეთ.
 	Other clients	სხვა კლიენტები
 	Copy the configuration and paste it into the client's MCP settings.	დააკოპირეთ კონფიგურაცია და ჩასვით კლიენტის MCP პარამეტრებში.
 	Copy JSON	JSON-ის კოპირება
 	Copy for VS Code	კოპირება VS Code-ისთვის
 	Copy for Codex (TOML)	კოპირება Codex-ისთვის (TOML)
 	Configuration copied.	კონფიგურაცია დაკოპირდა.
-	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} MCP სერვერებს მხოლოდ გაშვებისას ტვირთავს, ამიტომ Craft აპები გადატვირთვის შემდეგ გამოჩნდება. გადატვირთვა ხურავს {client}-ს, მათ შორის პასუხს, რომელსაც ახლა წერს.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} MCP სერვერებს მხოლოდ გაშვებისას ტვირთავს, ამიტომ Craft აპლიკაციები გადატვირთვის შემდეგ გამოჩნდება. გადატვირთვისას {client} დაიხურება და ის პასუხიც შეწყდება, რომელსაც ჯერ კიდევ წერს.
 	Restart {client}	{client}-ის გადატვირთვა
-	Restarting {client}…	{client} გადაიტვირთება…
-	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Craft კარიბჭე (craft-ai-mcp) გამშვების გვერდით არ არის დაინსტალირებული.
-	Let AI agents use Craft apps	AI აგენტებს Craft აპების გამოყენების ნება
-	Apps agents can reach: {count}	აგენტებისთვის ხელმისაწვდომი აპები: {count}
+	Restarting {client}…	{client}-ის გადატვირთვა…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Craft-ის კარიბჭე (craft-ai-mcp) ArtCraft Launcher-ის გვერდით არ არის დაინსტალირებული.
+	Let AI agents use Craft apps	AI აგენტებისთვის Craft აპლიკაციების გამოყენების დაშვება
+	Apps agents can reach: {count}	აგენტებისთვის ხელმისაწვდომი აპლიკაციები: {count}
 	Added	დამატებულია
 	Remove	წაშლა
 	Add	დამატება
@@ -488,141 +488,141 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Fonts	შრიფტები
 	Allow font downloads	შრიფტების ჩამოტვირთვის დაშვება
 	Couldn't change the font download setting: {e}	შრიფტების ჩამოტვირთვის პარამეტრის შეცვლა ვერ მოხერხდა: {e}
-	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	შრიფტები მათი წყაროებიდან მხოლოდ მაშინ ჩამოიტვირთება, როცა შრიფტს აინსტალირებთ. შრიფტების გადახედვას ქვემოთ საკუთარი პარამეტრი აქვს. ამ პარამეტრს ყველა Craft აპლიკაცია იზიარებს.
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	შრიფტები თავიანთი წყაროებიდან მხოლოდ მაშინ ჩამოიტვირთება, როცა შრიფტს აინსტალირებთ. შრიფტების ნიმუშებს ქვემოთ საკუთარი პარამეტრი აქვს. ამ პარამეტრს ყველა Craft აპლიკაცია იზიარებს.
 	Sources	წყაროები
 	Apps	აპლიკაციები
 	Fonts for every Craft app	შრიფტები ყველა Craft აპლიკაციისთვის
 # The font preview settings in Settings' Fonts box.
-	Show font previews	შრიფტების გადახედვის ჩვენება
+	Show font previews	შრიფტების ნიმუშების ჩვენება
 	Advanced	დამატებითი
-	Font preview server	შრიფტების გადახედვის სერვერი
+	Font preview server	შრიფტების ნიმუშების სერვერი
 	Couldn't use this server: {e}	ამ სერვერის გამოყენება ვერ მოხერხდა: {e}
-	Couldn't change the font previews setting: {e}	შრიფტების გადახედვის პარამეტრის შეცვლა ვერ მოხერხდა: {e}
-	Set by {name} in the environment.	დაყენებულია გარემოში {name}-ით.
-	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	დაუინსტალირებელი შრიფტების გადახედვა ამ სერვერიდან ჩანს და ინსტალაციაც ჯერ მას ცდის. ცარიელი ნიშნავს ნაგულისხმევ სერვერს.
+	Couldn't change the font previews setting: {e}	შრიფტების ნიმუშების პარამეტრის შეცვლა ვერ მოხერხდა: {e}
+	Set by {name} in the environment.	დაყენებულია გარემოს ცვლადით {name}.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	დაუინსტალირებელი შრიფტების ნიმუშები ამ სერვერიდან ჩანს და ინსტალაციაც პირველ რიგში მას მიმართავს. თუ ველი ცარიელია, გამოიყენება ნაგულისხმევი სერვერი.
 
 # New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
-	Enable developer builds	Enable developer builds
-	Enable developer builds?	Enable developer builds?
-	Install developer build	Install developer build
-	New builds as the apps evolve. Stable copies stay separate.	New builds as the apps evolve. Stable copies stay separate.
-	No developer build is available yet.	No developer build is available yet.
-	Only this developer build will be removed. Stable copies and user data are kept.	Only this developer build will be removed. Stable copies and user data are kept.
-	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.
-	Open stable	Open stable
-	Developer Builds	Developer Builds
-	Developer Build	Developer Build
-	Developer builds are off. Installed copies and their data are kept.	Developer builds are off. Installed copies and their data are kept.
-	Developer build installation is unavailable on this platform.	Developer build installation is unavailable on this platform.
-	Show installed copy	Show installed copy
-	Stable	Stable
-	These are developer builds. They will have issues and may lose work.	These are developer builds. They will have issues and may lose work.
-	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.
-	Try nightly builds	Try nightly builds
-	Turn off developer builds	Turn off developer builds
-	Uninstall developer build	Uninstall developer build
-	Uninstall developer build?	Uninstall developer build?
-	Uninstall developer build…	Uninstall developer build…
+	Enable developer builds	დეველოპერული აწყობების ჩართვა
+	Enable developer builds?	დეველოპერული აწყობების ჩართვა?
+	Install developer build	დეველოპერული აწყობის ინსტალაცია
+	New builds as the apps evolve. Stable copies stay separate.	ახალი ვერსიები აპლიკაციების განვითარების კვალდაკვალ. სტაბილური ასლები ცალკე რჩება.
+	No developer build is available yet.	დეველოპერული აწყობა ჯერ ხელმისაწვდომი არ არის.
+	Only this developer build will be removed. Stable copies and user data are kept.	წაიშლება მხოლოდ ეს დეველოპერული აწყობა. სტაბილური ასლები და მომხმარებლის მონაცემები შენარჩუნდება.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	მხოლოდ გადამოწმებული, იზოლირებული ვერსიების ინსტალაციაა შესაძლებელი. გამორთვა დაინსტალირებულ ასლებსა და მათ მონაცემებს არასოდეს შლის.
+	Open stable	სტაბილური ვერსიის გახსნა
+	Developer Builds	დეველოპერული აწყობები
+	Developer Build	დეველოპერული აწყობა
+	Developer builds are off. Installed copies and their data are kept.	დეველოპერული აწყობები გამორთულია. დაინსტალირებული ასლები და მათი მონაცემები შენარჩუნებულია.
+	Developer build installation is unavailable on this platform.	ამ პლატფორმაზე დეველოპერული აწყობების ინსტალაცია მიუწვდომელია.
+	Show installed copy	დაინსტალირებული ასლის ჩვენება
+	Stable	სტაბილური
+	These are developer builds. They will have issues and may lose work.	ეს დეველოპერული აწყობებია. მათში იქნება ხარვეზები და შესაძლოა ნამუშევარი დაიკარგოს.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	ისინი ცალკე ინსტალირდება, ცალკე პარამეტრებით. შეინახეთ სარეზერვო ასლები: უფრო ახალ ვერსიაში შენახული ფაილები შესაძლოა სტაბილურ ვერსიებში არ გაიხსნას.
+	Try nightly builds	ღამის აწყობების გამოცდა
+	Turn off developer builds	დეველოპერული აწყობების გამორთვა
+	Uninstall developer build	დეველოპერული აწყობის დეინსტალაცია
+	Uninstall developer build?	დეველოპერული აწყობის დეინსტალაცია?
+	Uninstall developer build…	დეველოპერული აწყობის დეინსტალაცია…
 
 # Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
-	Developer builds are off.	Developer builds are off.
-	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.
-	Installed developer build	Installed developer build
-	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly builds use a separate install and settings. Stable updates stay unchanged.
+	Developer builds are off.	დეველოპერული აწყობები გამორთულია.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	დაინსტალირებული ასლები და მათი მონაცემები შენარჩუნებულია. ახალი აწყობების მოსაძიებლად პარამეტრებში ჩართეთ დეველოპერული აწყობები.
+	Installed developer build	დაინსტალირებული დეველოპერული აწყობა
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	ღამის აწყობებს ცალკე ინსტალაცია და პარამეტრები აქვს. სტაბილური განახლებები უცვლელი რჩება.
 
 # Availability-only Developer Builds destination. English fallback, except the channel paragraph:
 # its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
-	Could not check for developer builds.	Could not check for developer builds.
-	No developer builds are available yet.	No developer builds are available yet.
-	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	წინასწარი ვერსიების არხი ყოველ ღამე ავტომატურად განახლდება უახლესი კოდით. მასში შეიძლება იყოს შეცდომები, წარმადობისა და სტაბილურობის პრობლემები და დაუსრულებელი ფუნქციები. მნიშვნელოვანი სამუშაოსთვის გამოიყენეთ სტაბილური არხი.
-	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
-	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
+	Could not check for developer builds.	დეველოპერული აწყობების შემოწმება ვერ მოხერხდა.
+	No developer builds are available yet.	დეველოპერული აწყობები ჯერ ხელმისაწვდომი არ არის.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	დეველოპერული არხი ყოველ ღამე ავტომატურად განახლდება უახლესი კოდით. მასში შეიძლება იყოს შეცდომები, წარმადობისა და სტაბილურობის პრობლემები და დაუსრულებელი ფუნქციები. მნიშვნელოვანი სამუშაოსთვის გამოიყენეთ სტაბილური არხი.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	დეველოპერული არხი ყოველ ღამე ავტომატურად განახლდება უახლესი კოდით. {warning} მნიშვნელოვანი სამუშაოსთვის გამოიყენეთ სტაბილური არხი.
+	It may have bugs, performance and stability issues, and unfinished work.	მასში შეიძლება იყოს შეცდომები, წარმადობისა და სტაბილურობის პრობლემები და დაუსრულებელი ფუნქციები.
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
-	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	წინასწარი ვერსიები სიახლეების ადრე გამოცდის საშუალებას გაძლევთ, თუმცა მათში იქნება ხარვეზები და შესაძლოა შეუნახავი ნამუშევარი დაიკარგოს.
-	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	ისინი სტაბილური აპლიკაციების გვერდით, საკუთარი პარამეტრებითა და მონაცემებით ყენდება და თქვენს სტაბილურ გარემოს უცვლელად ტოვებს. მნიშვნელოვანი ფაილების წინასწარ ვერსიაში გახსნამდე ყოველთვის შექმენით მათი სარეზერვო ასლები, რადგან უფრო ახალ ვერსიებში შენახული ფაილები შესაძლოა სტაბილურ ვერსიებში აღარ გაიხსნას.
-	You can turn this off at any time without deleting your installed developer builds or their data.	ამ პარამეტრის გამორთვა ნებისმიერ დროს შეგიძლიათ, დაინსტალირებული წინასწარი ვერსიებისა და მათი მონაცემების წაშლის გარეშე.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	დეველოპერული აწყობები სიახლეების ადრე გამოცდის საშუალებას გაძლევთ, თუმცა მათში იქნება ხარვეზები და შესაძლოა შეუნახავი ნამუშევარი დაიკარგოს.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	ისინი სტაბილური აპლიკაციების გვერდით, საკუთარი პარამეტრებითა და მონაცემებით ინსტალირდება და თქვენს სტაბილურ გარემოს უცვლელად ტოვებს. მნიშვნელოვანი ფაილების დეველოპერულ აწყობაში გახსნამდე ყოველთვის შექმენით მათი სარეზერვო ასლები, რადგან უფრო ახალ ვერსიებში შენახული ფაილები შესაძლოა სტაბილურ ვერსიებში აღარ გაიხსნას.
+	You can turn this off at any time without deleting your installed developer builds or their data.	ამ პარამეტრის გამორთვა ნებისმიერ დროს შეგიძლიათ, დაინსტალირებული დეველოპერული აწყობებისა და მათი მონაცემების წაშლის გარეშე.
 
 # Nightly build calendar date (date-only, never publication time or a local timestamp).
 	{month}/{day}/{year}	{day}.{month}.{year}
 
 # Distinct nightly discovery; ordinary beta/RC filtering remains unchanged.
 	Nightly builds	ღამის აწყობები
-	Discover nightly builds (Developer Builds page)	ღამის აწყობების მოძიება (Developer Builds გვერდი)
+	Discover nightly builds (Developer Builds page)	ღამის აწყობების მოძიება (გვერდი „დეველოპერული აწყობები“)
 	Separate installs, settings and data. Turning this off keeps installed copies and their data.	ცალკე ინსტალაციები, პარამეტრები და მონაცემები. გამორთვა ინარჩუნებს დაინსტალირებულ ასლებსა და მათ მონაცემებს.
-	Developer builds aren't available on this platform yet.	Developer builds aren't available on this platform yet.
-	Betas and release candidates can replace your stable installation.	ბეტა და გამოშვების კანდიდატმა ვერსიებმა შეიძლება ჩაანაცვლოს თქვენი სტაბილური ინსტალაცია.
+	Developer builds aren't available on this platform yet.	ამ პლატფორმაზე დეველოპერული აწყობები ჯერ ხელმისაწვდომი არ არის.
+	Betas and release candidates can replace your stable installation.	ბეტა-ვერსიებმა და გამოშვების კანდიდატებმა შეიძლება ჩაანაცვლოს თქვენი სტაბილური ინსტალაცია.
 
 # Nightly status (English fallback; localization is maintained upstream).
-	Previous verified result is stale. Check again before installing.	Previous verified result is stale. Check again before installing.
-	Last verified: {ago}	Last verified: {ago}
-	Last attempt: {ago}	Last attempt: {ago}
-	Retry available in {minutes} min	Retry available in {minutes} min
+	Previous verified result is stale. Check again before installing.	წინა გადამოწმების შედეგი მოძველებულია. ინსტალაციამდე ხელახლა შეამოწმეთ.
+	Last verified: {ago}	ბოლო გადამოწმება: {ago}
+	Last attempt: {ago}	ბოლო მცდელობა: {ago}
+	Retry available in {minutes} min	ხელახლა ცდა შესაძლებელი იქნება {minutes} წუთში
 	Announcements	განცხადებები
 	No announcements	განცხადებები არ არის
 @plural	Announcements, {n} unread|Announcements, {n} unread	განცხადებები, {n} წაუკითხავი|განცხადებები, {n} წაუკითხავი
 # Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
-	Go back to {version}?	Go back to {version}?
-	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
-	Go back	Go back
-	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
-	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
-@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+	Go back to {version}?	დაბრუნდეთ ვერსიაზე {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} გამოქვეყნებული არ არის, ამიტომ თუ {chosen} ვერსიაზე დაბრუნება ვერ მოხერხდა, ArtCraft Launcher ამის ნაცვლად ხელახლა დააინსტალირებს {fallback} ვერსიას. დიდი ალბათობით, სწორედ ეს ვერსია გაქვთ.
+	Go back	დაბრუნება
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} აღარ არის გამოქვეყნებული, ამიტომ თუ {chosen} ვერსიაზე დაბრუნება ვერ მოხერხდა, ArtCraft Launcher მის აღდგენას ვერ შეძლებს და {app} დაინსტალირებული აღარ იქნება. ამის შემდეგ შეგიძლიათ ის ხელახლა დააინსტალიროთ ArtCraft Launcher-იდან.
+	Going back to an older version of {app} isn't available for this kind of install yet.	ინსტალაციის ამ ტიპისთვის {app}-ის ძველ ვერსიაზე დაბრუნება ჯერ მიუწვდომელია.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	ამ დეველოპერული აწყობის გადამოწმება სერვერის მიერ დადგენილ ხელახლა ცდის ვადას ელოდება. კატალოგის განახლება ამ ლოდინს ვერ გამოტოვებს.
 
 # Developer Builds card and operation feedback
-	Available · {date}	Available · {date}
-	Available: {version}	Available: {version}
-	Build details	Build details
-	Build info is outdated.	Build info is outdated.
-	Check for updates.	Check for updates.
-	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
-	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
-	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
-	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
-	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
-	Couldn’t verify the latest build.	Couldn’t verify the latest build.
-	Installed · {date}	Installed · {date}
-	Installed: {version}	Installed: {version}
-	Last seen	Last seen
-	Last seen · {date}	Last seen · {date}
-	Last seen: {version}	Last seen: {version}
-	No verified build information.	No verified build information.
-	Not checked yet.	Not checked yet.
-	This build can’t be installed.	This build can’t be installed.
-	Update available · {date}	Update available · {date}
-	Wait for the next check.	Wait for the next check.
-	{app} developer build: {reason}	{app} developer build: {reason}
-	Check for updates to install.	Check for updates to install.
-	Show in folder	Show in folder
-	Check details	Check details
-	Couldn’t check for developer builds.	Couldn’t check for developer builds.
-	Developer builds need attention.	Developer builds need attention.
-	No developer builds available · checked {ago}	No developer builds available · checked {ago}
-	Some apps couldn’t be checked.	Some apps couldn’t be checked.
-	Some apps still need to be checked.	Some apps still need to be checked.
-	Try checking again.	Try checking again.
+	Available · {date}	ხელმისაწვდომია · {date}
+	Available: {version}	ხელმისაწვდომია: {version}
+	Build details	აწყობის დეტალები
+	Build info is outdated.	აწყობის ინფორმაცია მოძველებულია.
+	Check for updates.	შეამოწმეთ განახლებები.
+	Couldn’t check {app} for updates: {reason}	{app}-ის განახლებების შემოწმება ვერ მოხერხდა: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	{app}-ის დეველოპერული აწყობის ინსტალაციის დასრულება ვერ მოხერხდა: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	{app}-ის დეველოპერული აწყობის დეინსტალაციის დასრულება ვერ მოხერხდა: {reason}
+	Couldn’t open the {app} developer build: {reason}	{app}-ის დეველოპერული აწყობა ვერ გაიხსნა: {reason}
+	Couldn’t show the {app} developer build: {reason}	{app}-ის დეველოპერული აწყობის ჩვენება ვერ მოხერხდა: {reason}
+	Couldn’t verify the latest build.	უახლესი აწყობის გადამოწმება ვერ მოხერხდა.
+	Installed · {date}	დაინსტალირებულია · {date}
+	Installed: {version}	დაინსტალირებულია: {version}
+	Last seen	ბოლოს აღმოჩენილი
+	Last seen · {date}	ბოლოს აღმოჩენილი · {date}
+	Last seen: {version}	ბოლოს აღმოჩენილი: {version}
+	No verified build information.	გადამოწმებული ინფორმაცია აწყობის შესახებ არ არის.
+	Not checked yet.	ჯერ არ შემოწმებულა.
+	This build can’t be installed.	ამ აწყობის ინსტალაცია შეუძლებელია.
+	Update available · {date}	ხელმისაწვდომია განახლება · {date}
+	Wait for the next check.	დაელოდეთ შემდეგ შემოწმებას.
+	{app} developer build: {reason}	{app}-ის დეველოპერული აწყობა: {reason}
+	Check for updates to install.	ინსტალაციისთვის შეამოწმეთ განახლებები.
+	Show in folder	საქაღალდეში ჩვენება
+	Check details	შემოწმების დეტალები
+	Couldn’t check for developer builds.	დეველოპერული აწყობების შემოწმება ვერ მოხერხდა.
+	Developer builds need attention.	დეველოპერული აწყობები ყურადღებას საჭიროებს.
+	No developer builds available · checked {ago}	დეველოპერული აწყობები ხელმისაწვდომი არ არის · შემოწმდა {ago}
+	Some apps couldn’t be checked.	ზოგიერთი აპლიკაციის შემოწმება ვერ მოხერხდა.
+	Some apps still need to be checked.	ზოგიერთი აპლიკაცია ჯერ კიდევ შესამოწმებელია.
+	Try checking again.	სცადეთ ხელახლა შემოწმება.
 	Nightly only	მხოლოდ ღამის ვერსია
-	Available in Developer Builds	ხელმისაწვდომია Developer Builds-ში
+	Available in Developer Builds	ხელმისაწვდომია დეველოპერულ აწყობებში
 stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრაფარეტებისა და ლაზერული ჭრის სტუდია
 	Icon size	ხატულის ზომა
 	Small	პატარა
 	Medium	საშუალო
 	Large	დიდი
-	All apps	ყველა აპი
+	All apps	ყველა აპლიკაცია
 	Extensions	გაფართოებები
 	Filter extensions	გაფართოებების გაფილტვრა
 	No matching extensions	შესაბამისი გაფართოებები ვერ მოიძებნა
 	Retry	ხელახლა ცდა
 	Connection lost	კავშირი გაწყდა
-	Installed for the Craft apps only: the copy into the system font folder was refused	დაყენებულია მხოლოდ Craft-ის აპებისთვის: სისტემის შრიფტების საქაღალდეში კოპირება უარყოფილია
-	The font is no longer installed, so it was not shared	შრიფტი აღარ არის დაყენებული, ამიტომ არ გაზიარებულა
+	Installed for the Craft apps only: the copy into the system font folder was refused	დაინსტალირებულია მხოლოდ Craft აპლიკაციებისთვის: სისტემის შრიფტების საქაღალდეში კოპირება უარყოფილია
+	The font is no longer installed, so it was not shared	შრიფტი აღარ არის დაინსტალირებული, ამიტომ არ გაზიარებულა
 	Previous	წინა
 	Next	შემდეგი
 	General	ზოგადი
 	Storage	საცავი
 	Overview	მიმოხილვა
-	Gallery	Gallery
+	Gallery	გალერეა
 	Manage	მართვა
 	Discover	აღმოჩენა
 	View	ხედი
@@ -637,14 +637,14 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Description	აღწერა
 	Publisher	გამომცემელი
 	Actions	მოქმედებები
-	Search apps, fonts, extensions	აპების, შრიფტებისა და გაფართოებების ძიება
+	Search apps, fonts, extensions	აპლიკაციების, შრიფტებისა და გაფართოებების ძიება
 	Loading…	იტვირთება…
 	Results: {count}	შედეგები: {count}
-	About this app	ამ აპის შესახებ
+	About this app	ამ აპლიკაციის შესახებ
 	Installation	ინსტალაცია
 	Top rated	მაღალი შეფასებით
-	Browse by Craft app	დათვალიერება Craft აპის მიხედვით
-	New on craft.ing	ახალი craft.ing-ზე
+	Browse by Craft app	დათვალიერება Craft აპლიკაციის მიხედვით
+	New on craft.ing	სიახლეები craft.ing-ზე
 	Theme	თემა
 	Density	სიმჭიდროვე
 	Compact	კომპაქტური
@@ -653,449 +653,449 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Unread	წაუკითხავი
 	Mark all read	ყველას წაკითხულად მონიშვნა
 	View announcement	განცხადების ნახვა
-	Add a community app	თემის აპის დამატება
-	Browse community projects on craft.ing.	დაათვალიერეთ თემის პროექტები craft.ing-ზე.
+	Add a community app	საზოგადოების აპლიკაციის დამატება
+	Browse community projects on craft.ing.	დაათვალიერეთ საზოგადოების პროექტები craft.ing-ზე.
 	Open Extensions	გაფართოებების გახსნა
-	Custom app icons	აპების მორგებული ხატულები
+	Custom app icons	აპლიკაციების მორგებული ხატულები
 	Change icon	ხატულის შეცვლა
 	Set icon	ხატულის დაყენება
-	Reset icon	ხატულის აღდგენა
+	Reset icon	ხატულის ჩამოყრა
 	{count} downloads · {size}	{count} ჩამოტვირთვა · {size}
 	All categories	ყველა კატეგორია
 	Close matches for “{query}”	„{query}“ — მსგავსი შედეგები
-	Works with	Works with
-	Mode	Mode
-	Themes and presets	Themes and presets
-	Show less	Show less
-	View all	View all
+	Works with	თავსებადია
+	Mode	რეჟიმი
+	Themes and presets	თემები და პრესეტები
+	Show less	ნაკლების ჩვენება
+	View all	ყველას ნახვა
 	Update all	ყველას განახლება
-	Sort available: {order}	Sort available: {order}
-	No stable release	No stable release
-	Featured	Featured
-	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
-	Logo	Logo
-	The ArtCraft logo in the header.	The ArtCraft logo in the header.
-	Wordmark	Wordmark
-	Wordmark, accent A	Wordmark, accent A
-	Accent wordmark	Accent wordmark
-	A mark	A mark
-	Accent A mark	Accent A mark
-	A mark on accent	A mark on accent
-	Comfortable gives controls more room.	Comfortable gives controls more room.
-	Scales interface text.	Scales interface text.
-	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
-	{count} styles	{count} styles
-	View details	View details
-	Catalog source	Catalog source
-	App access	App access
-	Reset filters	Reset filters
-	Script	Script
-	Any script	Any script
-	Any language	Any language
-	Source	Source
-	All sources	All sources
-	Catalog order	Catalog order
-	Styles	Styles
-	Category	Category
-	All types	All types
-	{count} extensions	{count} extensions
+	Sort available: {order}	სორტირება: {order}
+	No stable release	სტაბილური გამოშვება არ არის
+	Featured	გამორჩეული
+	Match suite follows the theme chosen in ThemeCraft.	„ნაკრების მიხედვით“ მიჰყვება ThemeCraft-ში არჩეულ თემას.
+	Logo	ლოგო
+	The ArtCraft logo in the header.	ArtCraft-ის ლოგო ფანჯრის ზედა ზოლში.
+	Wordmark	ტექსტური ლოგო
+	Wordmark, accent A	ტექსტური ლოგო, A აქცენტის ფერით
+	Accent wordmark	ტექსტური ლოგო აქცენტის ფერით
+	A mark	A ნიშანი
+	Accent A mark	A ნიშანი აქცენტის ფერით
+	A mark on accent	A ნიშანი აქცენტის ფერის ფონზე
+	Comfortable gives controls more room.	„თავისუფალი“ მართვის ელემენტებს მეტ ადგილს აძლევს.
+	Scales interface text.	ცვლის ინტერფეისის ტექსტის ზომას.
+	Sets the app icon size on catalog cards.	განსაზღვრავს აპლიკაციების ხატულების ზომას კატალოგის ბარათებზე.
+	{count} styles	{count} სტილი
+	View details	დეტალების ნახვა
+	Catalog source	კატალოგის წყარო
+	App access	აპლიკაციებზე წვდომა
+	Reset filters	ფილტრების ჩამოყრა
+	Script	დამწერლობა
+	Any script	ნებისმიერი დამწერლობა
+	Any language	ნებისმიერი ენა
+	Source	წყარო
+	All sources	ყველა წყარო
+	Catalog order	კატალოგის რიგით
+	Styles	სტილები
+	Category	კატეგორია
+	All types	ყველა ტიპი
+	{count} extensions	{count} გაფართოება
 	By {name}	ავტორი: {name}
 	Current Version	დაინსტალირებული ვერსია
-	Available Version	Available Version
-	Search apps, fonts	Search apps, fonts
-	AI connections	AI connections
-	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
-	Release	Release
-	App size	App size
-	Beta	Beta
-	Support	Support
-	Source code	Source code
-	App website	App website
-	Release history	Release history
-	What's new in {version}	What's new in {version}
-	Released {date} · {channel}	Released {date} · {channel}
-	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
-	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
-	Pause	Pause
-	Downloading {name} {version}	Downloading {name} {version}
+	Available Version	ხელმისაწვდომი ვერსია
+	Search apps, fonts	აპლიკაციებისა და შრიფტების ძიება
+	AI connections	AI კავშირები
+	AI provider connections are not configurable in this build yet.	AI პროვაიდერებთან კავშირების კონფიგურაცია ამ ვერსიაში ჯერ შეუძლებელია.
+	Release	გამოშვება
+	App size	აპლიკაციის ზომა
+	Beta	ბეტა
+	Support	მხარდაჭერა
+	Source code	საწყისი კოდი
+	App website	აპლიკაციის ვებსაიტი
+	Release history	გამოშვებების ისტორია
+	What's new in {version}	რა არის ახალი ვერსიაში {version}
+	Released {date} · {channel}	გამოშვების თარიღი: {date} · {channel}
+	Installing {version} keeps it pinned.	{version} ვერსიის ინსტალაციის შემდეგ ის ფიქსირებული დარჩება.
+	Files saved by a newer version may not open in an older one.	უფრო ახალ ვერსიაში შენახული ფაილები შეიძლება ძველ ვერსიაში არ გაიხსნას.
+	Pause	პაუზა
+	Downloading {name} {version}	ჩამოტვირთვა: {name} {version}
 	Nightly settings	ღამის აწყობების პარამეტრები
 	Build {id}	აწყობა {id}
-	Custom	Custom
-	Lock card order	Lock card order
-	Unlock card order	Unlock card order
-	Back to top	Back to top
-	Installed with	Installed with
-	Pinned to {version}	Pinned to {version}
-	Location	Location
-	Copy path	Copy path
-	Launch options	Launch options
-	Keep running in the tray	Keep running in the tray
-	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
-	Open on the current desktop	Open on the current desktop
-	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
-	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
-	Start with Windows	Start with Windows
-	Start at login	Start at login
-	Only show apps made by the Craft team.	Only show apps made by the Craft team.
-	Open Discord	Open Discord
-	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
-	Automatic	Automatic
-	Runtime & folders	Runtime & folders
-	Tray status	Tray status
-	Active	Active
-	On	On
-	Off	Off
-	Install scope	Install scope
-	Per user	Per user
-	All users	All users
-	Program folder	Program folder
-	Config & logs	Config & logs
-	Open config	Open config
-	Open logs	Open logs
-	Couldn't open the folder: {e}	Couldn't open the folder: {e}
-	How often the launcher looks for new versions.	How often the launcher looks for new versions.
-	Install updates automatically	Install updates automatically
-	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
-	Notify me when an update is ready	Notify me when an update is ready
-	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
-	Ask for permission once	Ask for permission once
-	One prompt covers every app when you update them all.	One prompt covers every app when you update them all.
-	Release channel	Release channel
-	Beta gets features early and can replace your stable installation. Each app can override this.	Beta gets features early and can replace your stable installation. Each app can override this.
-	Default channel	Default channel
-	Check now	Check now
-	Stay on the newest version, or keep one you choose.	Stay on the newest version, or keep one you choose.
-	Version {version} is available	Version {version} is available
-	Up to date · checked {ago}	Up to date · checked {ago}
-	Full release notes	Full release notes
-	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Group apps not installed	Group apps not installed
-	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
-	Layout	Layout
-	App icons	App icons
-	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
-	Custom icon	Custom icon
-	Default icon	Default icon
-	Change	Change
-	Reset	Reset
-	Live preview	Live preview
-	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
-	Update app shortcuts	Update app shortcuts
-	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
-	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
-	Shortcut updated	Shortcut updated
-	Shortcut is shared by all users	Shortcut is shared by all users
-	No shortcut to update	No shortcut to update
-	Shortcut not updated	Shortcut not updated
-	Measuring…	Measuring…
-	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
-	Downloads cache	Downloads cache
-	Clear cache	Clear cache
-	Finish or cancel downloads before clearing the cache	Finish or cancel downloads before clearing the cache
-	Couldn't clear the cache: {e}	Couldn't clear the cache: {e}
-	Storage locations	Storage locations
-	Installed apps	Installed apps
-	Installer cache	Installer cache
-	Downloads cache cleared	Downloads cache cleared
-	Space used by apps	Space used by apps
-	{size} in total	{size} in total
-	{count} installed	{count} installed
-	Disk & folders	Disk & folders
-	Disk	Disk
-	Drive {name}	Drive {name}
-	{size} free	{size} free
-	{used} used of {total}	{used} used of {total}
-	Open apps	Open apps
-	Open cache	Open cache
-	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
-	Moving downloads…	Moving downloads…
-	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
-	Moving…	Moving…
-	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
-	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
-	Wait until this app's current job has finished.	Wait until this app's current job has finished.
-	Move {name}	Move {name}
-	Move	Move
-	Open {name}	Open {name}
-	Agent apps	Agent apps
-	MCP config preview	MCP config preview
-	Snippet copied by Copy JSON	Snippet copied by Copy JSON
-	No supported AI app was found on this computer.	No supported AI app was found on this computer.
-	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
-	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
-	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
-	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
-	Keep fonts in Craft apps only	Keep fonts in Craft apps only
-	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}
-	Empty uses the default server. Installs try it first.	Empty uses the default server. Installs try it first.
-	Default	Default
-	Shared fonts	Shared fonts
-	This computer has no shared font folder.	This computer has no shared font folder.
-	Shared folder	Shared folder
-	Every Craft app reads its fonts from this folder.	Every Craft app reads its fonts from this folder.
-	Open fonts folder	Open fonts folder
-	Font sources	Font sources
-	Built-in index	Built-in index
-	Remove {source}	Remove {source}
-	Not curated	Not curated
-	Changed since added	Changed since added
-	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
-	Add a source	Add a source
-	Index address	Index address
-	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
-	Downloading the sources…	Downloading the sources…
-	Update sources	Update sources
-	Allow downloads to update	Allow downloads to update
-	Added. It downloads once downloads are allowed.	Added. It downloads once downloads are allowed.
-	The source couldn't be added: {error}	The source couldn't be added: {error}
-	The source couldn't be removed: {error}	The source couldn't be removed: {error}
-	{families} across {sources}	{families} across {sources}
-	Update extensions automatically	Update extensions automatically
-	Coming later. The launcher does not install or update extensions yet.	Coming later. The launcher does not install or update extensions yet.
-	Extra plugin folder	Extra plugin folder
-	Coming later. The launcher does not load plugins from a folder yet.	Coming later. The launcher does not load plugins from a folder yet.
-	Safety	Safety
-	Extensions from other makers	Extensions from other makers
-	Coming later, once review and signing are in place.	Coming later, once review and signing are in place.
-	The launcher lists extensions from craft.ing. It does not install or track them yet.	The launcher lists extensions from craft.ing. It does not install or track them yet.
-	Network	Network
-	Proxy	Proxy
-	System	System
-	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
-	Reset the launcher	Reset the launcher
-	Reset…	Reset…
-	This cannot be undone.	This cannot be undone.
-	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
-	Settings were reset.	Settings were reset.
-	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
-	Diagnostics	Diagnostics
-	Platform	Platform
-	Unknown	Unknown
-	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
-	Copy diagnostics	Copy diagnostics
-	Diagnostics copied.	Diagnostics copied.
-	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
-	On this computer	On this computer
-	Online	Online
-	Key saved	Key saved
-	Manage {name}	Manage {name}
-	No AI connection is saved yet.	No AI connection is saved yet.
-	Add connection	Add connection
-	Which app uses which	Which app uses which
-	No app has chosen a connection of its own.	No app has chosen a connection of its own.
-	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
-	Credentials & routing	Credentials & routing
-	Saved keys	Saved keys
-	Local connections	Local connections
-	Feature flag	Feature flag
-	Flag key	Flag key
-	Hidden (off)	Hidden (off)
-	This page shows only while the flag is on.	This page shows only while the flag is on.
-	Test all connections	Test all connections
-	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
-	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
-	Apps agents can use	Apps agents can use
-	Change app access	Change app access
-	Changing this comes later.	Changing this comes later.
-	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
-	All installed apps	All installed apps
-	Includes apps you install later.	Includes apps you install later.
-	Only apps I choose	Only apps I choose
-	New apps stay off until you turn them on.	New apps stay off until you turn them on.
-	Search installed apps	Search installed apps
-	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
-	No app matches the search.	No app matches the search.
-	{count} of {total} apps	{count} of {total} apps
-	MCP connections	MCP connections
-	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
-	MCP clients	MCP clients
-	Apps MCP clients can use	Apps MCP clients can use
-	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
-	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
-	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
-	Nightly builds are on	Nightly builds are on
-	Nightly builds are off	Nightly builds are off
-	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
-	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
-	Turn off Nightly builds	Turn off Nightly builds
-	Enable Nightly builds…	Enable Nightly builds…
-	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
-	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
-	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
-	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
-	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
-	Diagnostics & backup	Diagnostics & backup
-	UI engine	UI engine
-	Config file	Config file
-	Before resetting	Before resetting
-	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
-	Export settings…	Export settings…
-	Settings exported.	Settings exported.
-	Couldn't export the settings: {e}	Couldn't export the settings: {e}
-	Enable Nightly builds?	Enable Nightly builds?
-	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
-	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
-	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
-	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
-	Enable Nightly builds	Enable Nightly builds
-	API & Local Models	API & Local Models
-	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
-	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
-	Works with app	Works with app
-	Publisher (craft.ing)	Publisher (craft.ing)
-	Official	Official
-	{count} matching on craft.ing	{count} matching on craft.ing
-	List	List
-	Font	Font
-	Styles & source	Styles & source
-	Clear all	Clear all
-	{matched} of {total} fonts	{matched} of {total} fonts
-	Shared AI models	Shared AI models
-	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
-	Open models	Open models
-	Browse by type	Browse by type
-	Type	Type
-	Not rated yet	Not rated yet
-	Rating	Rating
-	Sort by	Sort by
-	Listed	Listed
-	Tags	Tags
-	Links	Links
-	License	License
-	Wiki	Wiki
-	Partner	Partner
-	Games	Games
-	Plugins	Plugins
-	Mods	Mods
-	Themes	Themes
-	Show	Show
-	Hide	Hide
-	Match suite	Match suite
-	{name} copy	{name} copy
-	The copy could not be given an id.	The copy could not be given an id.
-	That change would make the theme invalid: {error}	That change would make the theme invalid: {error}
-	The theme shown has no file to edit. Choose another theme above.	The theme shown has no file to edit. Choose another theme above.
-	Colors	Colors
-	Header	Header
-	Buttons	Buttons
-	Corners	Corners
-	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
-	Edges	Edges
-	Flat, or a fine bevel on controls and cards.	Flat, or a fine bevel on controls and cards.
-	Unsaved changes	Unsaved changes
-	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
-	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
-	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.
-	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
-	Discard	Discard
-	Saving…	Saving…
-	Accent	Accent
-	Base	Base
-	Success	Success
-	Warning	Warning
-	Error	Error
-	Info	Info
-	Square	Square
-	Rounded	Rounded
-	Flat	Flat
-	Bevel	Bevel
-	My theme	My theme
-	There is nothing to save.	There is nothing to save.
-	A save is still on its way.	A save is still on its way.
-	The theme was not saved: {error}	The theme was not saved: {error}
-	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
-	Exact colors	Exact colors
-	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
-	Your themes	Your themes
-	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
-	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
-	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
-	Renamed in every Craft app.	Renamed in every Craft app.
-	New name for {name}	New name for {name}
-	Delete {name} from every Craft app? This cannot be undone.	Delete {name} from every Craft app? This cannot be undone.
-	Delete	Delete
-	Shown in every Craft app	Shown in every Craft app
-	Shown in the launcher	Shown in the launcher
-	Saved	Saved
-	Every Craft app shows this theme. Choose another in ThemeCraft first.	Every Craft app shows this theme. Choose another in ThemeCraft first.
-	Rename	Rename
-	A sample of this button style. It does nothing.	A sample of this button style. It does nothing.
-	Primary	Primary
-	Secondary	Secondary
-	Danger	Danger
-	Field	Field
-	Switch	Switch
-	A change is still on its way.	A change is still on its way.
-	A theme needs a name.	A theme needs a name.
-	That theme is no longer in your themes.	That theme is no longer in your themes.
-	The theme was not renamed: {error}	The theme was not renamed: {error}
-	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
-	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
-	How round	How round
-	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
-	{size} pt	{size} pt
-	Spacing	Spacing
-	Card style	Card style
-	Classic	Classic
-	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
-	Modern	Modern
+	Custom	საკუთარი რიგით
+	Lock card order	ბარათების რიგის ჩაკეტვა
+	Unlock card order	ბარათების რიგის განბლოკვა
+	Back to top	ზემოთ დაბრუნება
+	Installed with	ინსტალაციის საშუალება
+	Pinned to {version}	ფიქსირებულია ვერსიაზე {version}
+	Location	მდებარეობა
+	Copy path	მისამართის კოპირება
+	Launch options	გაშვების პარამეტრები
+	Keep running in the tray	მუშაობის გაგრძელება შეტყობინებების არეში
+	When you close the window. Open or quit it from the tray icon.	ფანჯრის დახურვისას. გახსენით ან დახურეთ ის შეტყობინებების არეში მისი ხატულით.
+	Open on the current desktop	გახსნა მიმდინარე სამუშაო მაგიდაზე
+	Shows the window on the desktop you are using.	ფანჯარა იმ სამუშაო მაგიდაზე გამოჩნდება, რომელსაც ახლა იყენებთ.
+	Opens ArtCraft Launcher when you sign in.	ArtCraft Launcher სისტემაში შესვლისას გაიხსნება.
+	Start with Windows	Windows-თან ერთად გაშვება
+	Start at login	გაშვება სისტემაში შესვლისას
+	Only show apps made by the Craft team.	მხოლოდ Craft-ის გუნდის მიერ შექმნილი აპლიკაციების ჩვენება.
+	Open Discord	Discord-ის გახსნა
+	The launcher follows your system language unless you pick one.	ArtCraft Launcher სისტემის ენას იყენებს, თუ სხვას არ აირჩევთ.
+	Automatic	ავტომატური
+	Runtime & folders	სამუშაო გარემო და საქაღალდეები
+	Tray status	შეტყობინებების არის სტატუსი
+	Active	აქტიური
+	On	ჩართული
+	Off	გამორთული
+	Install scope	ინსტალაციის ტიპი
+	Per user	მიმდინარე მომხმარებლისთვის
+	All users	ყველა მომხმარებლისთვის
+	Program folder	პროგრამის საქაღალდე
+	Config & logs	კონფიგურაცია და ჟურნალები
+	Open config	კონფიგურაციის გახსნა
+	Open logs	ჟურნალების გახსნა
+	Couldn't open the folder: {e}	საქაღალდე ვერ გაიხსნა: {e}
+	How often the launcher looks for new versions.	რამდენად ხშირად ეძებს ArtCraft Launcher ახალ ვერსიებს.
+	Install updates automatically	განახლებების ავტომატური ინსტალაცია
+	Downloads and installs app updates in the background.	აპლიკაციების განახლებებს ფონურ რეჟიმში ჩამოტვირთავს და დააინსტალირებს.
+	Notify me when an update is ready	შეტყობინება, როცა განახლება მზად არის
+	Shows a notification when an installed app has an update.	შეტყობინებას აჩვენებს, როცა დაინსტალირებულ აპლიკაციას განახლება აქვს.
+	Ask for permission once	ნებართვის მოთხოვნა მხოლოდ ერთხელ
+	One prompt covers every app when you update them all.	ყველა აპლიკაციის ერთად განახლებისას ერთი მოთხოვნა ყველა მათგანს მოიცავს.
+	Release channel	გამოშვების არხი
+	Beta gets features early and can replace your stable installation. Each app can override this.	ბეტა ახალ შესაძლებლობებს ადრე იღებს და შეიძლება თქვენი სტაბილური ინსტალაცია ჩაანაცვლოს. ეს პარამეტრი თითოეული აპლიკაციისთვის ცალკე შეიძლება შეიცვალოს.
+	Default channel	ნაგულისხმევი არხი
+	Check now	ახლავე შემოწმება
+	Stay on the newest version, or keep one you choose.	მიჰყევით უახლეს ვერსიას ან შეინარჩუნეთ თქვენ მიერ არჩეული.
+	Version {version} is available	ხელმისაწვდომია ვერსია {version}
+	Up to date · checked {ago}	უახლესი ვერსიაა · შემოწმდა {ago}
+	Full release notes	გამოშვების სრული შენიშვნები
+	Scales text only. Controls and icons stay the same size.	ცვლის მხოლოდ ტექსტის ზომას. მართვის ელემენტები და ხატულები იმავე ზომის რჩება.
+	Group apps not installed	დაუინსტალირებელი აპლიკაციების დაჯგუფება
+	Lists apps you have not installed in their own section at the bottom of Apps.	აპლიკაციებს, რომლებიც არ გაქვთ დაინსტალირებული, გვერდის „აპლიკაციები“ ბოლოში ცალკე განყოფილებაში აჩვენებს.
+	Layout	განლაგება
+	App icons	აპლიკაციების ხატულები
+	ArtCraft apps only · Community apps keep their own icons	მხოლოდ ArtCraft-ის აპლიკაციები · საზოგადოების აპლიკაციები საკუთარ ხატულებს ინარჩუნებს
+	Custom icon	მორგებული ხატულა
+	Default icon	ნაგულისხმევი ხატულა
+	Change	შეცვლა
+	Reset	ჩამოყრა
+	Live preview	ცოცხალი წინასწარი ნახვა
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	„რეჟიმი“, „სიმჭიდროვე“, „ტექსტის ზომა“ და „ხატულის ზომა“ ამ ნიმუშს არჩევისთანავე ცვლის. „ტექსტის ზომა“ მხოლოდ ტექსტს ადიდებს ან აპატარავებს, „ხატულის ზომა“ — აპლიკაციების ხატულებს.
+	Update app shortcuts	აპლიკაციების მალსახმობების განახლება
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	აპლიკაციის მორგებული ხატულის დაყენებისას განახლდეს სამუშაო მაგიდისა და Start მენიუს მალსახმობების ხატულებიც
+	Also update the app's menu icon when you set a custom app icon	აპლიკაციის მორგებული ხატულის დაყენებისას განახლდეს აპლიკაციის მენიუს ხატულაც
+	Shortcut updated	მალსახმობი განახლდა
+	Shortcut is shared by all users	მალსახმობი ყველა მომხმარებლისთვის საერთოა
+	No shortcut to update	გასაახლებელი მალსახმობი არ არის
+	Shortcut not updated	მალსახმობი არ განახლდა
+	Measuring…	გაზომვა…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	შეჩერებული და დაუსრულებელი ჩამოტვირთვები: {size}. ისინი 30 დღის შემდეგ წაიშლება.
+	Downloads cache	ჩამოტვირთვების ქეში
+	Clear cache	ქეშის გასუფთავება
+	Finish or cancel downloads before clearing the cache	ქეშის გასუფთავებამდე დაასრულეთ ან გააუქმეთ ჩამოტვირთვები
+	Couldn't clear the cache: {e}	ქეშის გასუფთავება ვერ მოხერხდა: {e}
+	Storage locations	შენახვის ადგილები
+	Installed apps	დაინსტალირებული აპლიკაციები
+	Installer cache	ინსტალერების ქეში
+	Downloads cache cleared	ჩამოტვირთვების ქეში გასუფთავდა
+	Space used by apps	აპლიკაციების მიერ დაკავებული ადგილი
+	{size} in total	სულ {size}
+	{count} installed	დაინსტალირებულია: {count}
+	Disk & folders	დისკი და საქაღალდეები
+	Disk	დისკი
+	Drive {name}	დისკი {name}
+	{size} free	თავისუფალია {size}
+	{used} used of {total}	დაკავებულია {used} / {total}
+	Open apps	აპლიკაციების საქაღალდის გახსნა
+	Open cache	ქეშის გახსნა
+	Couldn't move the downloads: {e}	ჩამოტვირთვების გადატანა ვერ მოხერხდა: {e}
+	Moving downloads…	ჩამოტვირთვების გადატანა…
+	Change moves the downloads there, into a folder of the launcher's own.	„შეცვლა“ ჩამოტვირთვებს იქ გადაიტანს, ArtCraft Launcher-ის საკუთარ საქაღალდეში.
+	Moving…	გადატანა…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	დაინსტალირებულია ყველა მომხმარებლისთვის. მის გადასატანად საჭიროა ArtCraft Launcher-ის ხელმოწერილი დამხმარე პროგრამა, რომელიც ჯერ ხელმისაწვდომი არ არის.
+	The system's installer keeps this copy, so the launcher can't move it.	ამ ასლს სისტემის ინსტალერი მართავს, ამიტომ ArtCraft Launcher მას ვერ გადაიტანს.
+	Wait until this app's current job has finished.	დაელოდეთ, სანამ ამ აპლიკაციის მიმდინარე ოპერაცია დასრულდება.
+	Move {name}	გადატანა: {name}
+	Move	გადატანა
+	Open {name}	გახსნა: {name}
+	Agent apps	AI აგენტების აპლიკაციები
+	MCP config preview	MCP კონფიგურაციის წინასწარი ხედი
+	Snippet copied by Copy JSON	ფრაგმენტი, რომელსაც „JSON-ის კოპირება“ აკოპირებს
+	No supported AI app was found on this computer.	ამ კომპიუტერზე მხარდაჭერილი AI აპლიკაცია ვერ მოიძებნა.
+	The configuration shows here while the Craft gateway is installed.	კონფიგურაცია აქ ჩანს, სანამ Craft-ის კარიბჭე დაინსტალირებულია.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	შრიფტები თავიანთი წყაროებიდან მხოლოდ მაშინ ჩამოიტვირთება, როცა შრიფტს აინსტალირებთ. ამ პარამეტრს ყველა Craft აპლიკაცია იზიარებს.
+	Fonts you haven't installed show a preview from the font server.	დაუინსტალირებელი შრიფტების ნიმუშები შრიფტების სერვერიდან ჩანს.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	გამორთვისას ინსტალაცია შრიფტებს სისტემის შრიფტების საქაღალდეშიც აკოპირებს, ყველა აპლიკაციისთვის. უკვე დაინსტალირებული შრიფტები თავიანთ პარამეტრს ინარჩუნებს.
+	Keep fonts in Craft apps only	შრიფტები მხოლოდ Craft აპლიკაციებისთვის
+	Couldn't change where new fonts go: {e}	ახალი შრიფტების ადგილის შეცვლა ვერ მოხერხდა: {e}
+	Empty uses the default server. Installs try it first.	თუ ველი ცარიელია, გამოიყენება ნაგულისხმევი სერვერი. ინსტალაცია პირველ რიგში მას მიმართავს.
+	Default	ნაგულისხმევი
+	Shared fonts	საერთო შრიფტები
+	This computer has no shared font folder.	ამ კომპიუტერზე შრიფტების საერთო საქაღალდე არ არის.
+	Shared folder	საერთო საქაღალდე
+	Every Craft app reads its fonts from this folder.	ყველა Craft აპლიკაცია შრიფტებს ამ საქაღალდიდან კითხულობს.
+	Open fonts folder	შრიფტების საქაღალდის გახსნა
+	Font sources	შრიფტების წყაროები
+	Built-in index	ჩაშენებული ინდექსი
+	Remove {source}	წაშლა: {source}
+	Not curated	განუხილველი
+	Changed since added	შეიცვალა დამატების შემდეგ
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	ამ მისამართზე არსებული ინდექსი არ ემთხვევა იქიდან პირველად ჩამოტვირთულს. ამ წყაროდან ინსტალაციამდე შეამოწმეთ ის.
+	Add a source	წყაროს დამატება
+	Index address	ინდექსის მისამართი
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	თქვენ მიერ დამატებული წყარო განხილული არ არის: დაამატეთ მხოლოდ ის ინდექსები, რომლებსაც ენდობით. ყოველი შრიფტი გამოყენებამდე მაინც მოწმდება თავისი ინდექსის მიხედვით.
+	Downloading the sources…	წყაროების ჩამოტვირთვა…
+	Update sources	წყაროების განახლება
+	Allow downloads to update	განახლებისთვის დაუშვით ჩამოტვირთვები
+	Added. It downloads once downloads are allowed.	დაემატა. ჩამოიტვირთება, როგორც კი ჩამოტვირთვებს დაუშვებთ.
+	The source couldn't be added: {error}	წყაროს დამატება ვერ მოხერხდა: {error}
+	The source couldn't be removed: {error}	წყაროს წაშლა ვერ მოხერხდა: {error}
+	{families} across {sources}	{families} · {sources}
+	Update extensions automatically	გაფართოებების ავტომატური განახლება
+	Coming later. The launcher does not install or update extensions yet.	მოგვიანებით დაემატება. ArtCraft Launcher ჯერ არ აინსტალირებს და არ აახლებს გაფართოებებს.
+	Extra plugin folder	პლაგინების დამატებითი საქაღალდე
+	Coming later. The launcher does not load plugins from a folder yet.	მოგვიანებით დაემატება. ArtCraft Launcher ჯერ არ ტვირთავს პლაგინებს საქაღალდიდან.
+	Safety	უსაფრთხოება
+	Extensions from other makers	სხვა შემქმნელების გაფართოებები
+	Coming later, once review and signing are in place.	მოგვიანებით დაემატება, როცა განხილვა და ხელმოწერა ამოქმედდება.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	ArtCraft Launcher craft.ing-ის გაფართოებებს აჩვენებს, მაგრამ ჯერ არ აინსტალირებს მათ და არ ადევნებს თვალს.
+	Network	ქსელი
+	Proxy	პროქსი
+	System	სისტემა
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	ჯერ პროქსის გარემოს ცვლადები გამოიყენება, შემდეგ კი სისტემის პროქსი. ავტომატური კონფიგურაცია მხარდაჭერილი არ არის.
+	Reset the launcher	ArtCraft Launcher-ის ჩამოყრა
+	Reset…	ჩამოყრა…
+	This cannot be undone.	ამის დაბრუნება შეუძლებელია.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	ყველა პარამეტრს ნაგულისხმევ მნიშვნელობას უბრუნებს და ჩამოტვირთვების ქეშს ასუფთავებს. დაინსტალირებული აპლიკაციები და თქვენი ფაილები შენარჩუნდება.
+	Settings were reset.	პარამეტრები ჩამოიყარა.
+	Settings were reset. The download cache was not cleared: {e}	პარამეტრები ჩამოიყარა. ჩამოტვირთვების ქეში არ გასუფთავდა: {e}
+	Diagnostics	დიაგნოსტიკა
+	Platform	პლატფორმა
+	Unknown	უცნობი
+	Before you reset, copy the settings file from the config folder.	ჩამოყრამდე დააკოპირეთ პარამეტრების ფაილი კონფიგურაციის საქაღალდიდან.
+	Copy diagnostics	დიაგნოსტიკის კოპირება
+	Diagnostics copied.	დიაგნოსტიკა დაკოპირდა.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	მოგვიანებით დაემატება. ArtCraft Launcher აჩვენებს Craft აპლიკაციებისთვის შენახულ კავშირებს, მაგრამ ჯერ ვერ ამატებს, ცვლის ან ამოწმებს მათ.
+	On this computer	ამ კომპიუტერზე
+	Online	ონლაინ
+	Key saved	გასაღები შენახულია
+	Manage {name}	მართვა: {name}
+	No AI connection is saved yet.	AI კავშირი ჯერ არ არის შენახული.
+	Add connection	კავშირის დამატება
+	Which app uses which	რომელი აპლიკაცია რომელს იყენებს
+	No app has chosen a connection of its own.	არც ერთ აპლიკაციას საკუთარი კავშირი არ აურჩევია.
+	Apps without a choice of their own use the default connection.	აპლიკაციები, რომლებსაც საკუთარი არჩევანი არ აქვთ, ნაგულისხმევ კავშირს იყენებს.
+	Credentials & routing	ავტორიზაციის მონაცემები და მარშრუტიზაცია
+	Saved keys	შენახული გასაღებები
+	Local connections	ლოკალური კავშირები
+	Feature flag	ფუნქციის ფლაგი
+	Flag key	ფლაგის გასაღები
+	Hidden (off)	დამალული (გამორთული)
+	This page shows only while the flag is on.	ეს გვერდი მხოლოდ მაშინ ჩანს, როცა ფლაგი ჩართულია.
+	Test all connections	ყველა კავშირის შემოწმება
+	All {count} installed apps. An app you install later is included.	ყველა დაინსტალირებული აპლიკაცია ({count}). მოგვიანებით დაინსტალირებული აპლიკაციაც შედის.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	დაინსტალირებული აპლიკაციები: {count} / {total}. ახალი აპლიკაციები გამორთული რჩება, სანამ არ ჩართავთ.
+	Apps agents can use	აგენტებისთვის ხელმისაწვდომი აპლიკაციები
+	Change app access	აპლიკაციებზე წვდომის შეცვლა
+	Changing this comes later.	ამის შეცვლა მოგვიანებით გახდება შესაძლებელი.
+	Choose which Craft apps AI agents can use.	აირჩიეთ, რომელი Craft აპლიკაციების გამოყენება შეეძლებათ AI აგენტებს.
+	All installed apps	ყველა დაინსტალირებული აპლიკაცია
+	Includes apps you install later.	მოიცავს მოგვიანებით დაინსტალირებულ აპლიკაციებსაც.
+	Only apps I choose	მხოლოდ ჩემ მიერ არჩეული აპლიკაციები
+	New apps stay off until you turn them on.	ახალი აპლიკაციები გამორთული რჩება, სანამ არ ჩართავთ.
+	Search installed apps	დაინსტალირებული აპლიკაციების ძიება
+	No installed Craft app works with agents yet.	ჯერ არც ერთი დაინსტალირებული Craft აპლიკაცია არ მუშაობს აგენტებთან.
+	No app matches the search.	ძიების შესაბამისი აპლიკაცია ვერ მოიძებნა.
+	{count} of {total} apps	აპლიკაციები: {count} / {total}
+	MCP connections	MCP კავშირები
+	Allow MCP connections to Craft apps	Craft აპლიკაციებთან MCP კავშირების დაშვება
+	MCP clients	MCP კლიენტები
+	Apps MCP clients can use	MCP კლიენტებისთვის ხელმისაწვდომი აპლიკაციები
+	Choose which Craft apps MCP clients can use.	აირჩიეთ, რომელი Craft აპლიკაციების გამოყენება შეეძლებათ MCP კლიენტებს.
+	No installed Craft app works with MCP yet.	ჯერ არც ერთი დაინსტალირებული Craft აპლიკაცია არ მუშაობს MCP-სთან.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	სანამ ეს ჩართულია, AI აპლიკაციებს, რომლებიც MCP-ს იყენებს (მაგალითად, Claude, Cursor ან LM Studio), ერთი ჩანაწერით შეუძლია ყველა დაინსტალირებულ Craft აპლიკაციასთან მუშაობა. სანამ გამორთულია, მათთან ვერცერთი MCP კლიენტი ვერ მივა, აქ დამატებული ჩანაწერები კი წაიშლება.
+	Nightly builds are on	ღამის აწყობები ჩართულია
+	Nightly builds are off	ღამის აწყობები გამორთულია
+	Experimental apps with separate installations, settings and data.	ექსპერიმენტული აპლიკაციები ცალკე ინსტალაციებით, პარამეტრებითა და მონაცემებით.
+	Turning this off keeps installed Nightly copies and their data.	გამორთვა ღამის ვერსიების დაინსტალირებულ ასლებსა და მათ მონაცემებს ინარჩუნებს.
+	Turn off Nightly builds	ღამის აწყობების გამორთვა
+	Enable Nightly builds…	ღამის აწყობების ჩართვა…
+	Nightly apps don't take MCP connections yet.	ღამის ვერსიები ჯერ MCP კავშირებს არ იღებს.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	ჯერ ჩართეთ ღამის აწყობები. ნაგულისხმევად გამორთულია მაშინაც, როცა ღამის აწყობები ჩართულია.
+	Allow MCP connections for Nightly apps	ღამის ვერსიებისთვის MCP კავშირების დაშვება
+	Uses the Windows setting unless you set one.	გამოიყენება Windows-ის პარამეტრი, თუ საკუთარს არ დააყენებთ.
+	Clears settings and caches. Installed apps and your files stay.	პარამეტრებს ჩამოყრის და ქეშს ასუფთავებს. დაინსტალირებული აპლიკაციები და თქვენი ფაილები შენარჩუნდება.
+	Diagnostics & backup	დიაგნოსტიკა და სარეზერვო ასლი
+	UI engine	ინტერფეისის ძრავა
+	Config file	კონფიგურაციის ფაილი
+	Before resetting	ჩამოყრამდე
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	ArtCraft Launcher-ის ჩამოყრამდე შეინახეთ app.ron-ის ასლი ან დააკოპირეთ დიაგნოსტიკა.
+	Export settings…	პარამეტრების ექსპორტირება…
+	Settings exported.	პარამეტრების ექსპორტირება დასრულდა.
+	Couldn't export the settings: {e}	პარამეტრების ექსპორტირება ვერ მოხერხდა: {e}
+	Enable Nightly builds?	ღამის აწყობების ჩართვა?
+	Experimental builds may crash or lose unsaved work.	ექსპერიმენტული აწყობები შეიძლება ავარიულად დაიხუროს, შეუნახავი ნამუშევარი კი დაიკარგოს.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	თითოეული ღამის ვერსია თავისი სტაბილური აპლიკაციის გვერდით ინსტალირდება, ცალკე პარამეტრებითა და მონაცემებით.
+	Back up important files. Files saved in Nightly may not open in Stable.	შექმენით მნიშვნელოვანი ფაილების სარეზერვო ასლები. ღამის ვერსიაში შენახული ფაილები შეიძლება სტაბილურ ვერსიაში არ გაიხსნას.
+	Enabling discovery does not install any apps.	მოძიების ჩართვა არც ერთ აპლიკაციას არ აინსტალირებს.
+	Enable Nightly builds	ღამის აწყობების ჩართვა
+	API & Local Models	API და ლოკალური მოდელები
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	ცვლილება ამოქმედდება, როცა AI აპლიკაცია შემდეგ ჯერზე დაუკავშირდება. უკვე გაშვებული AI აპლიკაცია იმ აპლიკაციებს ინარჩუნებს, რომლებითაც დაიწყო მუშაობა.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows ამ აპლიკაციას წაშლის და შემდეგ ხელახლა დააინსტალირებს თქვენ მიერ არჩეულ საქაღალდეში. ამისთვის ინტერნეტთან კავშირია საჭირო.
+	Works with app	თავსებადი აპლიკაცია
+	Publisher (craft.ing)	გამომცემელი (craft.ing)
+	Official	ოფიციალური
+	{count} matching on craft.ing	craft.ing-ზე შესაბამისი: {count}
+	List	სია
+	Font	შრიფტი
+	Styles & source	სტილები და წყარო
+	Clear all	ყველას გასუფთავება
+	{matched} of {total} fonts	შრიფტები: {matched} / {total}
+	Shared AI models	საერთო AI მოდელები
+	Model files the Craft apps share. Change the folder in an app's AI settings.	მოდელების ფაილები, რომლებიც Craft აპლიკაციებს საერთო აქვს. საქაღალდე შეცვალეთ აპლიკაციის AI პარამეტრებში.
+	Open models	მოდელების საქაღალდის გახსნა
+	Browse by type	დათვალიერება ტიპის მიხედვით
+	Type	ტიპი
+	Not rated yet	ჯერ არ შეფასებულა
+	Rating	შეფასება
+	Sort by	სორტირება:
+	Listed	დამატების თარიღი
+	Tags	ტეგები
+	Links	ბმულები
+	License	ლიცენზია
+	Wiki	ვიკი
+	Partner	პარტნიორი
+	Games	თამაშები
+	Plugins	პლაგინები
+	Mods	მოდები
+	Themes	თემები
+	Show	ჩვენება
+	Hide	დამალვა
+	Match suite	ნაკრების მიხედვით
+	{name} copy	{name} (ასლი)
+	The copy could not be given an id.	ასლს იდენტიფიკატორი ვერ მიენიჭა.
+	That change would make the theme invalid: {error}	ეს ცვლილება თემას არასწორს გახდიდა: {error}
+	The theme shown has no file to edit. Choose another theme above.	ნაჩვენებ თემას რედაქტირებადი ფაილი არ აქვს. ზემოთ აირჩიეთ სხვა თემა.
+	Colors	ფერები
+	Header	ზედა ზოლი
+	Buttons	ღილაკები
+	Corners	კუთხეები
+	Buttons, fields, menus and cards follow them.	მათ მიჰყვება ღილაკები, ველები, მენიუები და ბარათები.
+	Edges	კიდეები
+	Flat, or a fine bevel on controls and cards.	ბრტყელი, ან მართვის ელემენტებსა და ბარათებზე მსუბუქი რელიეფი.
+	Unsaved changes	შეუნახავი ცვლილებები
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	შენახულია თქვენს თემებში და ჩანს ArtCraft Launcher-ში. დანარჩენის შესაცვლელად გახსენით ის ThemeCraft-ში.
+	Saved to your themes and shown in every Craft app.	შენახულია თქვენს თემებში და ჩანს ყველა Craft აპლიკაციაში.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	შენახულია თქვენს თემებში. იმავე დროს სხვა Craft აპლიკაციამ თემა აირჩია, ამიტომ ყველა აპლიკაცია ისევ იმ თემას აჩვენებს. ყველა აპლიკაციაში საჩვენებლად აირჩიეთ ეს თემა ThemeCraft-ში.
+	Saved to your themes, but not shown in every Craft app: {error}	შენახულია თქვენს თემებში, მაგრამ ყველა Craft აპლიკაციაში არ ჩანს: {error}
+	Discard	უგულებელყოფა
+	Saving…	ინახება…
+	Accent	აქცენტი
+	Base	საბაზო
+	Success	წარმატება
+	Warning	გაფრთხილება
+	Error	შეცდომა
+	Info	ინფორმაცია
+	Square	მართი
+	Rounded	მომრგვალებული
+	Flat	ბრტყელი
+	Bevel	რელიეფური
+	My theme	ჩემი თემა
+	There is nothing to save.	შესანახი არაფერია.
+	A save is still on its way.	შენახვა ჯერ კიდევ მიმდინარეობს.
+	The theme was not saved: {error}	თემა ვერ შეინახა: {error}
+	The suite folder did not answer the save. Try again.	ნაკრების საქაღალდემ შენახვაზე პასუხი არ დააბრუნა. კვლავ სცადეთ.
+	Exact colors	ზუსტი ფერები
+	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	თითოეული ფერი გამოიყენება ზუსტად ისე, როგორც აირჩიეთ. გამორთვისას თემა ფერებს თავის გვერდებსა და ტექსტს მოარგებს.
+	Your themes	თქვენი თემები
+	Themes you save from the editor. Every Craft app lists them.	რედაქტორიდან შენახული თემები. მათ ყველა Craft აპლიკაცია აჩვენებს.
+	None yet. Save as new makes a theme of your own here.	ჯერ არცერთი. „ახლად შენახვა“ აქ თქვენს საკუთარ თემას შექმნის.
+	Deleted from your themes in every Craft app.	წაიშალა თქვენი თემებიდან ყველა Craft აპლიკაციაში.
+	Renamed in every Craft app.	სახელი შეიცვალა ყველა Craft აპლიკაციაში.
+	New name for {name}	{name} — ახალი სახელი
+	Delete {name} from every Craft app? This cannot be undone.	წაიშალოს {name} ყველა Craft აპლიკაციიდან? ამის დაბრუნება შეუძლებელია.
+	Delete	წაშლა
+	Shown in every Craft app	ჩანს ყველა Craft აპლიკაციაში
+	Shown in the launcher	ჩანს ArtCraft Launcher-ში
+	Saved	შენახულია
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	ამ თემას ყველა Craft აპლიკაცია აჩვენებს. ჯერ ThemeCraft-ში აირჩიეთ სხვა.
+	Rename	სახელის შეცვლა
+	A sample of this button style. It does nothing.	ამ სტილის ღილაკის ნიმუში. არაფერს აკეთებს.
+	Primary	ძირითადი
+	Secondary	მეორეხარისხოვანი
+	Danger	საშიში
+	Field	ველი
+	Switch	გადამრთველი
+	A change is still on its way.	ცვლილება ჯერ კიდევ მიმდინარეობს.
+	A theme needs a name.	თემას სახელი სჭირდება.
+	That theme is no longer in your themes.	ეს თემა თქვენს თემებში აღარ არის.
+	The theme was not renamed: {error}	თემის სახელი ვერ შეიცვალა: {error}
+	The suite folder did not answer. Try again.	ნაკრების საქაღალდემ პასუხი არ დააბრუნა. კვლავ სცადეთ.
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	ნაკრების საქაღალდემ პასუხი არ დააბრუნა. თემა შესაძლოა უკვე თქვენს თემებშია: ფაილის ხელახლა დამატებამდე შეამოწმეთ.
+	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	„აქცენტი“ და „საბაზო“ მთელ თემას განსაზღვრავს. „ზედა ზოლი“, „ღილაკები“ და „ბარათები“ ისე ჩანს, როგორც აირჩიეთ, სანამ ახალი „საბაზო“ მათ არ ჩამოყრის. „წარმატება“, „გაფრთხილება“, „შეცდომა“ და „ინფორმაცია“ შეტყობინებებს აღნიშნავს.
+	How round	მომრგვალება
+	From slight rounding to pills. Every button, field, menu and card follows it.	მსუბუქი მომრგვალებიდან კაფსულის ფორმამდე. მას მიჰყვება ყველა ღილაკი, ველი, მენიუ და ბარათი.
+	{size} pt	{size} პტ
+	Spacing	ინტერვალი
+	Card style	ბარათის სტილი
+	Classic	კლასიკური
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	„კლასიკური“ ვერსიასა და GitHub-ის ბმულს თითოეული ბარათის ზედა ნაწილში აჩვენებს, გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“.
+	Modern	თანამედროვე
 	GitHub: {name}	GitHub: {name}
-	Card height	Card height
-	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
-	Square cards (1:1).	Square cards (1:1).
-	In a window one column wide, a card keeps its own height.	In a window one column wide, a card keeps its own height.
-	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
-	Between the original shape and square.	Between the original shape and square.
-	Taller than square.	Taller than square.
-	Card gap	Card gap
-	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Room between cards in Apps and Nightly. At 0% the cards share their edges.
-	Color on hover	Color on hover
-	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
-	Compact cards	Compact cards
-	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
-	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.
-	Restore defaults	Restore defaults
-	Customize	Customize
-	Display	Display
-	Add a theme	Add a theme
-	Add theme from file	Add theme from file
-	Added to the themes of every Craft app.	Added to the themes of every Craft app.
-	Built-in	Built-in
-	Built-in. Customize it, then Save as new makes a theme of your own.	Built-in. Customize it, then Save as new makes a theme of your own.
-	Export	Export
-	Follow the system or choose a mode. The same for every theme.	Follow the system or choose a mode. The same for every theme.
-	In the whole launcher	In the whole launcher
-	Installed themes	Installed themes
-	It is checked, then added as a theme of its own in every Craft app.	It is checked, then added as a theme of its own in every Craft app.
-	None yet. Add a theme file someone shared with you.	None yet. Add a theme file someone shared with you.
-	Room between buttons, cells and sections.	Room between buttons, cells and sections.
-	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.
-	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.
-	That file is too large to be a theme.	That file is too large to be a theme.
-	The theme file was not saved: {error}	The theme file was not saved: {error}
-	Theme file saved.	Theme file saved.
-	Themes added from a file someone shared.	Themes added from a file someone shared.
-	The theme was not added: {error}	The theme was not added: {error}
-	The theme was not exported: {error}	The theme was not exported: {error}
-	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
-	In Apps and Nightly	In Apps and Nightly
-	Save as new	Save as new
-	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
-	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.
-	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
-	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
-	This theme was deleted in another Craft app. Save as new keeps your changes.	This theme was deleted in another Craft app. Save as new keeps your changes.
-	Saved to your themes and shown in the launcher.	Saved to your themes and shown in the launcher.
-	Save your theme changes?	Save your theme changes?
-	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
-	{name} has changes that are not saved. Leaving without saving drops them.	{name} has changes that are not saved. Leaving without saving drops them.
-	Cards	Cards
-	The theme was not deleted: {error}	The theme was not deleted: {error}
+	Card height	ბარათის სიმაღლე
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	ბარათებს თავდაპირველი ფორმა აქვს. გადაათრიეთ, რომ გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“ ისინი უფრო მაღალი გახდეს.
+	Square cards (1:1).	კვადრატული ბარათები (1:1).
+	In a window one column wide, a card keeps its own height.	ერთსვეტიან ფანჯარაში ბარათი საკუთარ სიმაღლეს ინარჩუნებს.
+	Cards are as tall for their width as the original is wide for its height.	ბარათის სიმაღლე სიგანესთან ისე შეეფარდება, როგორც თავდაპირველის სიგანე — სიმაღლეს.
+	Between the original shape and square.	თავდაპირველ ფორმასა და კვადრატს შორის.
+	Taller than square.	კვადრატზე მაღალი.
+	Card gap	ბარათებს შორის დაშორება
+	Room between cards in Apps and Nightly. At 0% the cards share their edges.	მანძილი ბარათებს შორის გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“. 0%-ზე ბარათებს საერთო კიდეები აქვს.
+	Color on hover	ფერი კურსორის მიტანისას
+	A card under the pointer takes its app's color in Apps and Nightly.	გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“ ბარათი, რომელზეც კურსორია მიტანილი, თავისი აპლიკაციის ფერს იღებს.
+	Compact cards	კომპაქტური ბარათები
+	Cards in Apps and Nightly show only the icon, the name and the buttons.	ბარათები გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“ მხოლოდ ხატულას, სახელსა და ღილაკებს აჩვენებს.
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	ბარათები გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“ მხოლოდ ზედა ზოლს, ხატულას, სახელსა და ღილაკებს აჩვენებს.
+	Restore defaults	ნაგულისხმევის აღდგენა
+	Customize	მორგება
+	Display	ჩვენება
+	Add a theme	თემის დამატება
+	Add theme from file	თემის დამატება ფაილიდან
+	Added to the themes of every Craft app.	დაემატა ყველა Craft აპლიკაციის თემებს.
+	Built-in	ჩაშენებული
+	Built-in. Customize it, then Save as new makes a theme of your own.	ჩაშენებული. მოარგეთ, შემდეგ კი „ახლად შენახვა“ მისგან თქვენს საკუთარ თემას შექმნის.
+	Export	ექსპორტირება
+	Follow the system or choose a mode. The same for every theme.	მიჰყევით სისტემას ან აირჩიეთ რეჟიმი. ერთნაირია ყველა თემისთვის.
+	In the whole launcher	მთელ ArtCraft Launcher-ში
+	Installed themes	დაინსტალირებული თემები
+	It is checked, then added as a theme of its own in every Craft app.	ფაილი მოწმდება და შემდეგ ყველა Craft აპლიკაციაში ცალკე თემად ემატება.
+	None yet. Add a theme file someone shared with you.	ჯერ არცერთი. დაამატეთ თემის ფაილი, რომელიც ვინმემ გაგიზიარათ.
+	Room between buttons, cells and sections.	მანძილი ღილაკებს, უჯრებსა და განყოფილებებს შორის.
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	ინახავს ამ თემას გასაზიარებელ ფაილად. მისი ბარათები, ინტერვალები და ლოგო ArtCraft Launcher-ში რჩება.
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	განსაზღვრავს აპლიკაციების ხატულების ზომას ბარათებზე, გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“. მას ასევე ცვლის ღილაკი „ხედი“ გვერდზე „აპლიკაციები“.
+	That file is too large to be a theme.	ეს ფაილი თემისთვის ზედმეტად დიდია.
+	The theme file was not saved: {error}	თემის ფაილი ვერ შეინახა: {error}
+	Theme file saved.	თემის ფაილი შენახულია.
+	Themes added from a file someone shared.	თემები, რომლებიც ვინმეს გაზიარებული ფაილიდან დაემატა.
+	The theme was not added: {error}	თემა ვერ დაემატა: {error}
+	The theme was not exported: {error}	თემის ექსპორტირება ვერ მოხერხდა: {error}
+	This theme has unsaved changes. Save or discard them in Customize.	ამ თემას შეუნახავი ცვლილებები აქვს. შეინახეთ ან უგულებელყავით ისინი გვერდზე „მორგება“.
+	In Apps and Nightly	გვერდებზე „აპლიკაციები“ და „ღამის ვერსია“
+	Save as new	ახლად შენახვა
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	ჩაშენებული თემების შეცვლა შეუძლებელია. „ახლად შენახვა“ თქვენს საკუთარ თემას შექმნის.
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	ადრე შენახული ბარათების, ინტერვალებისა და ლოგოს ცვლილებები კვლავ ჩანს. „ნაგულისხმევის აღდგენა“ მათ მოაშორებს.
+	Save changes this theme of yours. Save as new makes another.	„შენახვა“ თქვენს ამ თემას ცვლის. „ახლად შენახვა“ კიდევ ერთს შექმნის.
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	აქ შენახული თემები მუდმივად არ ინახება. ისინი ArtCraft Launcher-ის დახურვამდე ან ხელახლა ჩატვირთვამდე რჩება.
+	This theme was deleted in another Craft app. Save as new keeps your changes.	ეს თემა სხვა Craft აპლიკაციაში წაიშალა. „ახლად შენახვა“ თქვენს ცვლილებებს შეინახავს.
+	Saved to your themes and shown in the launcher.	შენახულია თქვენს თემებში და ჩანს ArtCraft Launcher-ში.
+	Save your theme changes?	შეინახოთ თემის ცვლილებები?
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} შეუნახავ ცვლილებებს შეიცავს. სხვა თემის შენახვის გარეშე არჩევისას ისინი დაიკარგება.
+	{name} has changes that are not saved. Leaving without saving drops them.	{name} შეუნახავ ცვლილებებს შეიცავს. შენახვის გარეშე გასვლისას ისინი დაიკარგება.
+	Cards	ბარათები
+	The theme was not deleted: {error}	თემა ვერ წაიშალა: {error}
 
 # Empty Nightly page (English fallback until translated in craft-i18n).
-	Check again	Check again
-	Check for updates to find developer builds.	Check for updates to find developer builds.
-	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
-	Looking for developer builds…	Looking for developer builds…
-	No developer builds are available right now.	No developer builds are available right now.
+	Check again	ხელახლა შემოწმება
+	Check for updates to find developer builds.	დეველოპერული აწყობების მოსაძიებლად შეამოწმეთ განახლებები.
+	Couldn’t load developer builds. Check your connection and try again.	დეველოპერული აწყობების ჩატვირთვა ვერ მოხერხდა. შეამოწმეთ კავშირი და კვლავ სცადეთ.
+	Looking for developer builds…	დეველოპერული აწყობების ძიება…
+	No developer builds are available right now.	ამჟამად დეველოპერული აწყობები ხელმისაწვდომი არ არის.
