@@ -158,7 +158,7 @@ pub struct Tokens {
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
-    /// The text colours drawn as picked, hard to read or not ([`Self::text_on`]).
+    /// The text colours drawn as picked, hard to read or not ([`Self::ink_on`], [`Self::muted_on`]).
     pub(crate) kept: crate::theme_map::Kept,
 }
 
@@ -254,12 +254,17 @@ impl Tokens {
         }
     }
 
-    /// `text`, one of the text colours, as it is drawn on `on`: moved until it reads there, but for
-    /// one kept as picked (Exact colors). For the surfaces a person can pick far from the page, the
-    /// buttons and the header, which one text colour cannot always serve beside the page.
-    pub(crate) fn text_on(&self, text: Color32, on: Color32) -> Color32 {
-        let kept = (self.kept.text && [self.ink, self.ink_strong].contains(&text)) || (self.kept.muted && [self.muted, self.faint].contains(&text));
-        if kept { text } else { crate::theme_map::readable(text, on) }
+    /// The body text colour as it is drawn on `on`: moved until it reads there, but for one kept as
+    /// picked (Exact colors). For the surfaces a person can pick far from the page, the buttons and
+    /// the header, which one text colour cannot always serve beside the page.
+    pub(crate) fn ink_on(&self, on: Color32) -> Color32 {
+        if self.kept.text { self.ink } else { crate::theme_map::readable(self.ink, on) }
+    }
+
+    /// The muted text colour as it is drawn on `on`, as [`Self::ink_on`]. Each asks after its own
+    /// pick: the two can be one colour with only one of them kept.
+    pub(crate) fn muted_on(&self, on: Color32) -> Color32 {
+        if self.kept.muted { self.muted } else { crate::theme_map::readable(self.muted, on) }
     }
 
     /// How type and controls are shaped: the same in every palette ([`Skin`]).
@@ -364,7 +369,7 @@ fn visuals(t: &Tokens) -> Visuals {
 /// `ui.scope`.
 pub(crate) fn text_on_controls(ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let ink = t.text_on(t.ink, t.control);
+    let ink = t.ink_on(t.control);
     if ink == t.ink {
         return;
     }

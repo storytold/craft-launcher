@@ -50,7 +50,7 @@ pub(crate) fn square(ui: &mut Ui, mark: Mark<'_>, tone: Tone, busy: bool) -> Res
     let hovered = resp.hovered() && !busy;
     let (fill, ink) = match (tone, hovered) {
         (Tone::Raised, true) => (t.hover, t.ink_strong),
-        (Tone::Raised, false) => (t.control, t.text_on(t.muted, t.control)),
+        (Tone::Raised, false) => (t.control, t.muted_on(t.control)),
         (Tone::Sunken, true) => (t.hover, t.ink_strong),
         (Tone::Sunken, false) => (t.sunken, t.muted),
         (Tone::Lit, _) => (t.invert_bg, t.invert_fg),

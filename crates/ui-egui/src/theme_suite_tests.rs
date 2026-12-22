@@ -513,7 +513,9 @@ fn text_reads_on_the_page_and_on_buttons_picked_far_from_it() {
     for text in [dark.ink, dark.muted, dark.faint] {
         assert!(reads_on_page(text, &dark), "{text:?}");
         assert!([dark.hover, dark.pressed, dark.selected, dark.popover].into_iter().all(|on| reads(text, on)), "{text:?} on a state");
-        assert!(reads(dark.text_on(text, dark.control), dark.control) && reads(dark.text_on(text, dark.top_bar), dark.top_bar), "{text:?}");
+    }
+    for on in [dark.control, dark.top_bar] {
+        assert!(reads(dark.ink_on(on), on) && reads(dark.muted_on(on), on), "{on:?}");
     }
     for kind in [Kind::Primary, Kind::Update, Kind::Toolbar, Kind::ToolbarUpdate, Kind::TableAction, Kind::TableUpdate, Kind::Secondary] {
         for (hovered, pressed) in [(false, false), (true, false), (true, true)] {
@@ -544,9 +546,32 @@ fn the_launchers_palettes_keep_their_text_on_controls() {
     for palette in Palette::ALL {
         for t in [true, false].map(|dark| Tokens::of(palette, dark)) {
             for on in [t.control, t.table_action, t.top_bar] {
-                assert_eq!((t.text_on(t.ink, on), t.text_on(t.muted, on)), (t.ink, t.muted), "{palette:?}, dark {}", t.dark);
+                assert_eq!((t.ink_on(on), t.muted_on(on)), (t.ink, t.muted), "{palette:?}, dark {}", t.dark);
             }
         }
+    }
+}
+
+/// Text and Muted can be one colour with only one of them picked in an Exact theme. The picked one is
+/// drawn as picked on a button far from the page, and the other is still moved until it reads.
+#[test]
+fn an_exact_pick_does_not_keep_the_other_text_colour_of_the_same_value() {
+    use crate::theme_draft::{Part, set_exact, set_part};
+    use crate::widgets::{Kind, button_look};
+    let theme = own_theme(Palette::ArtCraft).expect("the Modern theme");
+    let white_buttons = set_part(theme, Part::Buttons, craft_theme::Rgba::rgb(255, 255, 255)).expect("valid");
+    let exact = set_exact(&white_buttons, true).expect("valid");
+    let [before, _] = drafted(&exact);
+    let reads = |text: egui::Color32, t: &Tokens| craft_theme::contrast_ratio(text.into(), t.control.into()) >= 4.5;
+    for (picked, value) in [(Part::Muted, before.ink), (Part::Text, before.muted)] {
+        let [t, _] = drafted(&set_part(&exact, picked, value.into()).expect("valid"));
+        assert_eq!((t.ink, t.muted, t.control), (value, value, egui::Color32::WHITE), "{picked:?} is picked in the other's colour");
+        let (ink, muted) = (t.ink_on(t.control), t.muted_on(t.control));
+        let (own, other) = if picked == Part::Text { (ink, muted) } else { (muted, ink) };
+        assert_eq!(own, value, "{picked:?} is drawn as picked");
+        assert!(!reads(value, &t) && reads(other, &t), "{picked:?} is picked: the other is {other:?}");
+        let (_, _, label) = button_look(&t, Kind::Primary, false, false);
+        assert_eq!(label, ink, "a button's label is Text");
     }
 }
 

@@ -344,7 +344,7 @@ fn window_button(ui: &mut Ui, button: WindowButton, height: f32, sense: Sense) -
     let (fill, ink) = match (button, resp.hovered()) {
         (WindowButton::Close, true) => (Color32::from_rgb(0xc4, 0x2b, 0x1c), Color32::WHITE),
         (_, true) => (t.line, t.ink_strong),
-        (_, false) => (Color32::TRANSPARENT, t.text_on(t.muted, t.top_bar)),
+        (_, false) => (Color32::TRANSPARENT, t.muted_on(t.top_bar)),
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::ZERO, fill);
@@ -510,8 +510,10 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub enum Kind {
     TableAction,
     TableUpdate,
-    /// Explicit opt-in action.
+    /// Explicit opt-in action. Its label always reads, a text colour kept as picked or not.
     Consent,
+    /// The way out beside [`Kind::Consent`]: as [`Kind::Secondary`], and its label always reads.
+    Decline,
     /// Raised control surface.
     Primary,
     /// Installs an update, on a card and in the details page: as [`Kind::Primary`], and solid in
@@ -579,18 +581,20 @@ pub(crate) fn button_look(t: &Tokens, kind: Kind, hovered: bool, pressed: bool) 
     if let Some(look) = classic_update_look(t, kind, hovered, pressed) {
         return look;
     }
-    match kind {
+    let (fill, border, label) = match kind {
         Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, t.bad),
         Kind::Danger => (t.surface, t.line_strong, t.bad),
         _ if pressed => (t.pressed, t.accent, t.ink),
         _ if hovered => (t.hover, t.hover_border, t.ink),
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
-        Kind::TableAction => (t.table_action, t.table_action_border, t.text_on(t.ink, t.table_action)),
+        Kind::TableAction => (t.table_action, t.table_action_border, t.ink_on(t.table_action)),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
-        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.text_on(t.ink, t.control)),
-        Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.text_on(t.ink, t.control)),
-        Kind::Secondary => (t.surface, t.line_strong, t.ink),
-    }
+        Kind::Primary | Kind::Update => (t.control, t.line_strong, t.ink_on(t.control)),
+        Kind::Toolbar | Kind::ToolbarUpdate => (t.control, t.line, t.ink_on(t.control)),
+        Kind::Secondary | Kind::Decline => (t.surface, t.line_strong, t.ink),
+    };
+    let label = if matches!(kind, Kind::Consent | Kind::Decline) { crate::theme_map::readable(label, fill) } else { label };
+    (fill, border, label)
 }
 
 /// The Classic theme's mark on a button that installs an update (Update on a card, in the table
@@ -1134,7 +1138,7 @@ pub fn menu_separator(ui: &mut Ui) {
 pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl FnOnce(&mut Ui) -> R) -> Response {
     let t = Tokens::get(ui.ctx());
     let in_table = size == crate::density::table_control_h(ui);
-    let tint = if in_table { t.text_on(t.muted, t.table_action) } else { t.muted };
+    let tint = if in_table { t.muted_on(t.table_action) } else { t.muted };
     let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/ellipsis.svg")).fit_to_exact_size(vec2(16.0, 16.0)).tint(tint);
     let btn = egui::Button::image(icon).fill(Color32::TRANSPARENT).min_size(vec2(size, size));
     let response = ui

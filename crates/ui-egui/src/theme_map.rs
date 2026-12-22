@@ -187,7 +187,7 @@ fn all_surfaces(t: &Tokens) -> Vec<Color32> {
 }
 
 /// [`all_surfaces`] but for those a person picks beside the page, the buttons and the header. Text
-/// on these is fitted where it is drawn ([`Tokens::text_on`]).
+/// on these is fitted where it is drawn ([`Tokens::ink_on`]).
 fn surfaces_not_picked(t: &Tokens) -> Vec<Color32> {
     all_surfaces(&Tokens { control: t.surface, table_action: t.surface, top_bar: t.surface, ..*t })
 }
@@ -258,7 +258,7 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
 /// Holds body, muted and faint text to 4.5:1 on every surface text is drawn on. Where no colour
 /// reads on them all, as with buttons picked far from the page, it is held on those nobody picks,
 /// or else on the page: a picked surface is not moved for a text colour, and text on it is fitted
-/// where it is drawn ([`Tokens::text_on`]). `own`: a palette of
+/// where it is drawn ([`Tokens::ink_on`]). `own`: a palette of
 /// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 and 3:1 on
 /// the page, so they are drawn as they are.
 ///
