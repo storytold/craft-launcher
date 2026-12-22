@@ -10164,6 +10164,125 @@ fn a_built_in_theme_is_never_saved_over() {
     assert_eq!(copy_tile(&mut h), copy);
 }
 
+/// The solid Update buttons are Classic's, and a theme made from it keeps them: an edit to its
+/// shape or colours works on a copy, which used to draw them outlined. Outlined is a change to the
+/// draft like any other.
+#[test]
+fn a_theme_made_from_classic_keeps_its_solid_update_buttons() {
+    use artcraft_launcher_ui_egui::theme_suite::ThemeSource;
+    let mut h = theme_builder();
+    let solid = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_layout_shown().update_look.is_solid();
+    assert!(!solid(&h));
+    click_button(&mut h, "Classic · Theme");
+    assert!(solid(&h));
+    open_settings_page(&mut h, "Appearance", "Customize");
+    flip_switch(&mut h, "Rounded");
+    assert!(h.state().as_ref().unwrap().theme_has_unsaved_changes() && solid(&h), "the copy being edited is solid");
+    // Each choice is saved as made: Outlined over Classic's own Solid, then Solid again.
+    for (choice, save) in [("Outlined", "Save as new"), ("Solid", "Save")] {
+        flip_switch(&mut h, choice);
+        assert_eq!(solid(&h), choice == "Solid");
+        click_button(&mut h, save);
+        h.run_steps(8);
+        let ui = h.state().as_ref().unwrap();
+        assert_eq!(ui.settings.theme_source, ThemeSource::Mine);
+        assert!(!ui.theme_has_unsaved_changes(), "{choice} is saved");
+        assert_eq!(ui.settings.update_look.is_solid(), choice == "Solid", "the theme saved is {choice}");
+    }
+}
+
+/// The Update colour is one of the theme's colours: it is there while the buttons are outlined, and
+/// a colour picked for them makes them solid. Every hex field shows its whole value.
+#[test]
+fn a_picked_update_colour_makes_the_buttons_solid() {
+    use artcraft_launcher_ui_egui::update_look::UpdateLook;
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let look = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_layout_shown().update_look;
+    assert_eq!(look(&h), UpdateLook::Outlined);
+    h.get_by_role_and_label(Role::TextInput, "Update").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Update").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Update").type_text("#ff0000");
+    h.run_steps(4);
+    assert_eq!(look(&h), UpdateLook::Solid(Some([255, 0, 0])));
+    // The widths where a line holds three, two and one colour.
+    for width in [1500.0, 1280.0, 760.0] {
+        h.set_size(egui::vec2(width, 1100.0));
+        h.run_steps(4);
+        let font = egui::TextStyle::Monospace.resolve(&h.ctx.global_style());
+        let value = h.ctx.fonts_mut(|fonts| fonts.layout_no_wrap("#ff0000".to_owned(), font, egui::Color32::WHITE).size().x);
+        let field = h.get_by_role_and_label(Role::TextInput, "Update").rect().width();
+        assert!(field >= value + 16.0, "{width}: a {field} field cuts a {value} value");
+    }
+}
+
+/// The edge of each solid Update button stands out from what is really painted under it, on a card
+/// at rest and under the pointer, in a table row at rest and under the pointer, on the details page
+/// and in the toolbar. The theme's cards are a mid grey, far from its page, and Update is that grey
+/// too, so only the edge can stand out.
+#[test]
+fn a_solid_update_buttons_edge_stands_out_from_what_is_painted_under_it() {
+    use egui::accesskit::Role;
+    fn fills(shape: &egui::Shape, clip: egui::Rect, at: egui::Pos2, out: &mut Vec<egui::epaint::RectShape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| fills(shape, clip, at, out)),
+            egui::Shape::Rect(rect) if rect.fill.a() > 0 && rect.rect.intersect(clip).contains(at) => out.push(rect.clone()),
+            _ => {}
+        }
+    }
+    let check = |h: &Harness<'static, Option<LauncherUi>>, label: &str, place: &str| {
+        let button = h.query_all_by_role_and_label(Role::Button, label).last().unwrap_or_else(|| panic!("{place}: no {label}")).rect();
+        // Beside the label, which is not a rectangle.
+        let at = button.left_center() + egui::vec2(4.0, 0.0);
+        let mut found = Vec::new();
+        h.output().shapes.iter().for_each(|clipped| fills(&clipped.shape, clipped.clip_rect, at, &mut found));
+        let own = found.iter().rposition(|rect| rect.rect.expand(0.5).contains_rect(button) && button.expand(0.5).contains_rect(rect.rect));
+        let own = own.unwrap_or_else(|| panic!("{place}: {label} paints its fill"));
+        let under = found[..own].iter().fold(egui::Color32::BLACK, |under, rect| under.blend(rect.fill));
+        let ratio = craft_theme::contrast_ratio(found[own].stroke.color.into(), under.into());
+        assert!(ratio >= 3.0, "{place}: the edge {:?} is {ratio:.2} on {under:?}", found[own].stroke.color);
+        (under, found[own].fill)
+    };
+    let mut h = theme_builder();
+    for name in ["Cards", "Update"] {
+        h.get_by_role_and_label(Role::TextInput, name).scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::TextInput, name).click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.get_by_role_and_label(Role::TextInput, name).type_text("#696969");
+        h.run_steps(4);
+    }
+    flip_switch(&mut h, "Color on hover");
+    click_button(&mut h, "Save as new");
+    h.get_by_label("Done").click();
+    h.run_steps(8);
+    let grey = egui::Color32::from_gray(0x69);
+    let update = "Update to 0.5.0";
+    let (under, rest) = check(&h, update, "card");
+    assert_eq!(under, grey, "the picked card colour is under the button");
+    check(&h, "Update all (2)", "toolbar");
+    h.get_by_role_and_label(Role::Button, update).hover();
+    h.run_steps(20);
+    let (under, hovered) = check(&h, update, "card under the pointer");
+    assert!(under != grey && hovered != rest, "the card and its button answer the pointer");
+    h.state_mut().as_mut().unwrap().settings.view = ViewMode::Table;
+    h.run_steps(8);
+    h.hover_at(egui::pos2(1.0, 1.0));
+    h.run_steps(8);
+    let (_, rest) = check(&h, update, "row");
+    h.get_by_role_and_label(Role::Button, update).hover();
+    h.run_steps(8);
+    let (_, hovered) = check(&h, update, "row under the pointer");
+    assert_ne!(hovered, rest, "the button in the row answers the pointer");
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(12);
+    check(&h, update, "details page");
+}
+
 /// Choosing another theme with unsaved changes asks first, and never locks the tiles: Cancel and
 /// Escape keep the changes and the theme, Discard drops them and shows the theme chosen, and Save
 /// as new keeps them in a theme of the person's own before the theme chosen is shown.

@@ -82,6 +82,7 @@ mod settings_theme_library;
 mod settings_theme_preview;
 mod settings_theme_save;
 mod settings_theme_tiles;
+mod settings_theme_update;
 mod settings_updates;
 mod sheet;
 pub mod skin;
@@ -100,6 +101,7 @@ pub mod theme_suite;
 mod toggle;
 #[cfg(not(target_arch = "wasm32"))]
 mod ui_fonts;
+pub mod update_look;
 mod version_menu;
 mod version_preview;
 mod versions;
