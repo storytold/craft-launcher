@@ -1501,7 +1501,7 @@ pub(crate) mod linux {
 
     use super::{
         CraftApp, INSTALLER, InstallSource, Installed, JobPhase, PackageKind, Path, PathBuf, Paths, Record, SHARED_CALL, SYSTEM_BIN_DIRS, Stop,
-        cancelled, find_in, pkexec, process, run_as_root, swap_into_place, tree, turn,
+        cancelled, find_in, pkexec, process, root_outcome, run_as_root, swap_into_place, tree, turn,
     };
 
     /// apt waits this long for another package tool (a software centre, automatic updates) to
@@ -1815,11 +1815,16 @@ pub(crate) mod linux {
                 let scope = installation.map_or_else(|| "--user".to_string(), |name| crate::packages::flatpak_scope(Some(name)));
                 let install_one = || {
                     log::info!("executing flatpak install --reinstall --bundle for {}", file.display());
-                    let output = process::flatpak_command()
+                    let system = scope != "--user";
+                    let output = bundle_install_command(system, process::in_sandbox())?
                         .args(["install", &scope, "-y", "--noninteractive", "--reinstall", "--bundle"])
                         .arg(f)
                         .output()
                         .map_err(|e| format!("couldn't start Flatpak ({e})"))?;
+                    // pkexec's own exits: the password prompt was dismissed or refused.
+                    if system && matches!(output.status.code(), Some(126 | 127)) {
+                        return root_outcome(output.status.code());
+                    }
                     if output.status.success() {
                         log::info!("flatpak install succeeded for {}", file.display());
                         Ok(())
@@ -1839,6 +1844,25 @@ pub(crate) mod linux {
             }
             other => Err(format!("{} isn't a system package", other.label())),
         }
+    }
+
+    /// The `flatpak` that installs a bundle. Flatpak's system helper refuses a system-wide bundle
+    /// install without asking for a password ("ConfigureRemote/InstallBundle not allowed for user"),
+    /// so a system or named installation is written as root through `pkexec`, which does ask.
+    pub(super) fn bundle_install_command(system: bool, sandbox: bool) -> Result<std::process::Command, String> {
+        if !system {
+            return Ok(process::flatpak_command());
+        }
+        if sandbox {
+            let mut cmd = process::command("flatpak-spawn");
+            cmd.args(["--host", "pkexec", "/usr/bin/flatpak"]);
+            return Ok(cmd);
+        }
+        let pkexec = pkexec().ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
+        let flatpak = system_tool("flatpak").ok_or("flatpak isn't installed")?;
+        let mut cmd = process::command(pkexec);
+        cmd.arg(flatpak);
+        Ok(cmd)
     }
 
     pub fn remove_package(app: &CraftApp, installed: &Installed, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
@@ -4703,6 +4727,21 @@ mod tests {
         assert_eq!(calls.len(), 2, "each dnf reinstall must run on its own: {calls:?}");
         assert!(calls.iter().all(|c| c.len() == 4 && c[..3] == ["dnf", "reinstall", "-y"]));
         assert_eq!(results, (Ok(()), Err("reinstall failed".into())));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_bundle_installs_ask_for_root() {
+        let args = |cmd: std::process::Command| {
+            std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        let host = args(linux::bundle_install_command(true, true).unwrap());
+        assert!(host.starts_with(&["flatpak-spawn".into(), "--host".into(), "pkexec".into()]), "{host:?}");
+        assert!(!args(linux::bundle_install_command(false, true).unwrap()).contains(&"pkexec".to_string()));
+        assert!(!args(linux::bundle_install_command(false, false).unwrap()).contains(&"pkexec".to_string()));
+        if let Ok(cmd) = linux::bundle_install_command(true, false) {
+            assert!(args(cmd)[0].ends_with("/pkexec"));
+        }
     }
 
     #[cfg(target_os = "linux")]
