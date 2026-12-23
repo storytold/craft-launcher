@@ -775,7 +775,7 @@ impl LauncherUi {
                     ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 };
                 if listing && waiting {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                 } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
                     // The mixed list did search the apps, so it still says none of them match.
                     let said = ui.label(search_scope::none_found(scope));
