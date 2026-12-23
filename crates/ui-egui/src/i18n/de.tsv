@@ -1120,3 +1120,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.
 	Switch to Flatpak	Switch to Flatpak
 	Switch to AppImage	Switch to AppImage
+	Pick a color from the window	Pick a color from the window
+	Copy {hex}	Copy {hex}
+	Copied	Copied
+	Hue	Hue
+	Saturation and brightness	Saturation and brightness
+	The window's colors could not be read.	The window's colors could not be read.
+	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. Click or press Enter to pick it, Escape to cancel.

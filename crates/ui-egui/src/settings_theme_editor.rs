@@ -35,10 +35,6 @@ const HEX_W: f32 = 100.0;
 /// The room between a colour's parts, and between one colour and the next.
 const PART_GAP: f32 = 6.0;
 const SEED_GAP: f32 = 18.0;
-/// The side of the colour picker's square, and the length of its hue bar and its sample. egui's
-/// own colour button sets a width for its popup; a popup of our own has to as well, or the
-/// picker draws at a slider's 100 points beside a row of R, G and B fields twice as wide.
-const PICKER_W: f32 = 240.0;
 /// What the picker's popup keeps of the window's height above and below its body: its own margin
 /// and border, and a gap to the window's edge.
 const PICKER_EDGE: f32 = 24.0;
@@ -80,10 +76,6 @@ fn color32(color: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
-fn rgba(color: Color32) -> Rgba {
-    Rgba(color.to_srgba_unmultiplied())
-}
-
 /// Where the editor and the save bar keep the last refusal between frames.
 pub(crate) fn error_id() -> egui::Id {
     egui::Id::unique("theme-editor-error")
@@ -104,9 +96,10 @@ fn parse_hex(text: &str) -> Option<Rgba> {
 
 /// The swatch that opens the colour picker. Returns the colour picked this frame.
 ///
-/// shortcut: egui's own picker in a house-styled popup, not craft-color-ui's `ColorPopover`, which
-/// needs the craft-ui runtime that the launcher installs only for Fonts (and `tests/ui.rs` not at
-/// all). Move to `ColorPopover` once the launcher installs that runtime for every page.
+/// shortcut: the launcher's own picker (`color_picker`, `color_dropper`), not craft-color-ui's
+/// `ColorPopover`, which needs the craft-ui runtime that the launcher installs only for Fonts (and
+/// `tests/ui.rs` not at all). Move to `ColorPopover` once the launcher installs that runtime for
+/// every page.
 fn colour_well(ui: &mut Ui, name: &str, current: Rgba, t: &Tokens) -> Option<Rgba> {
     let size = vec2(WELL, WELL);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -116,8 +109,8 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, t: &Tokens) -> Option<Rgb
     let edge = if response.hovered() { t.line_strong } else { t.line };
     ui.painter().rect(rect, 0.0, color32(current), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     widgets::paint_focus(ui, &response, t);
-    let mut color = color32(current);
-    let mut changed = false;
+    let popup = egui::Popup::default_response_id(&response);
+    let mut edit = crate::color_picker::Edit::default();
     egui::Popup::from_toggle_button_response(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .accessible_name(name)
@@ -127,11 +120,24 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, t: &Tokens) -> Option<Rgb
             // then, so the hue bar and the fields under the square stay reachable.
             let room = ui.ctx().content_rect().height() - 2.0 * PICKER_EDGE;
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                ui.spacing_mut().slider_width = PICKER_W;
-                changed = egui::color_picker::color_picker_color32(ui, &mut color, egui::color_picker::Alpha::Opaque);
+                edit = crate::color_picker::color_picker(ui, response.id, current, t);
             });
         });
-    (changed && rgba(color) != current).then(|| rgba(color))
+    if edit.eyedropper {
+        // The popup closes so the colours under it can be picked too.
+        egui::Popup::close_id(ui.ctx(), popup);
+        crate::color_dropper::start(ui.ctx(), response.id);
+    }
+    // After the popup: the click that picks is over by the time the popup is back, so it does not
+    // count as a click outside it.
+    if let Some(end) = crate::color_dropper::show(ui.ctx(), response.id, rect.center(), t) {
+        egui::Popup::open_id(ui.ctx(), popup);
+        response.request_focus();
+        if let crate::color_dropper::End::Picked(color) = end {
+            edit.color = Some(color);
+        }
+    }
+    edit.color.filter(|color| *color != current)
 }
 
 /// The hex field beside a well: the keyboard's way to a colour. A valid `#rrggbb` applies as it is
@@ -195,6 +201,9 @@ impl LauncherUi {
     pub(crate) fn settings_theme_editor(&mut self, ui: &mut Ui, shown: Option<&ThemeDef>) {
         let t = Tokens::get(ui.ctx());
         let mode = if t.dark { Mode::Dark } else { Mode::Light };
+        if crate::color_dropper::take_failure(ui.ctx()) {
+            self.toast_from_ui(tl!("The window's colors could not be read."), true);
+        }
         let Some(shown) = shown.cloned() else {
             rows_card(ui, |ui| {
                 stacked_row(ui, tl!("Theme"), tl!("The theme shown has no file to edit. Choose another theme above."), 10.0, |_, _| {})
@@ -424,6 +433,46 @@ mod tests {
         assert!(!popups.is_empty(), "the picker is open");
         for popup in popups {
             assert!(window.contains_rect(popup), "the picker {popup:?} is outside the {screen:?} window");
+        }
+    }
+
+    /// The eyedropper takes the colour drawn under the click, with the picker's popup out of the
+    /// way, and the picker comes back. Escape leaves it with no colour picked.
+    #[test]
+    fn the_eyedropper_picks_a_colour_from_the_window() {
+        use egui_kittest::kittest::Queryable as _;
+        let sample = Rgba([200, 30, 90, 255]);
+        let spot = egui::Rect::from_min_size(egui::pos2(60.0, 80.0), vec2(120.0, 120.0));
+        let start = Rgba([51, 102, 153, 255]);
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(800.0, 600.0)).build_ui_state(
+            |ui, picked: &mut Rgba| {
+                egui_extras::install_image_loaders(ui.ctx());
+                let t = Tokens::get(ui.ctx());
+                ui.painter().rect_filled(spot, 0.0, color32(sample));
+                if let Some(color) = colour_well(ui, "Accent", *picked, &t) {
+                    *picked = color;
+                }
+            },
+            start,
+        );
+        harness.run();
+        harness.get_by_role(egui::accesskit::Role::ColorWell).click();
+        harness.run();
+        for (escape, expected) in [(true, start), (false, sample)] {
+            harness.get_by_label("Pick a color from the window").click();
+            harness.run_steps(4);
+            assert!(crate::color_dropper::active(&harness.ctx) && !egui::Popup::is_any_open(&harness.ctx), "the popup is out of the way");
+            if escape {
+                harness.key_press(egui::Key::Escape);
+            } else {
+                harness.hover_at(spot.center());
+                harness.run_steps(2);
+                harness.drag_at(spot.center());
+                harness.drop_at(spot.center());
+            }
+            harness.run_steps(4);
+            assert_eq!(*harness.state(), expected);
+            assert!(!crate::color_dropper::active(&harness.ctx) && egui::Popup::is_any_open(&harness.ctx), "the picker is back");
         }
     }
 }
