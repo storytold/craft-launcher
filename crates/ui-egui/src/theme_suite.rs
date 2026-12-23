@@ -272,7 +272,7 @@ pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, 
             (color.text.normal, color.text.muted, color.text.faint) = (text.normal, text.muted, text.faint);
             // High contrast is asked for to read better, so there every text colour is fitted.
             if s.appearance.contrast == Contrast::Standard {
-                kept = crate::theme_draft::kept_text(theme);
+                kept = crate::theme_draft::kept_text(theme, s.resolved.variant_used);
             }
         }
         crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept)

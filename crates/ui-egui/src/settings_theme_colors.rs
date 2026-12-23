@@ -1,22 +1,26 @@
-//! Settings > Appearance > Customize, the Colors rows of the theme editor's card, in two
-//! steps: "Overall look", the two colours the whole theme comes from, in larger
+//! Settings > Appearance > Customize, the Colors rows of the theme editor's card: which mode is
+//! edited, then two steps: "Overall look", the two colours the whole theme comes from, in larger
 //! swatches, and "Fine-tune", the colours that change one thing each. A colour is its swatch and its
 //! name; the exact value is in the picker the swatch opens (`color_picker`), so the page stays calm.
 //!
-//! The Update colour is here with the others, though it is kept in the theme's layout and not in
-//! its file (`update_look`): where a colour is stored is not the person's concern. The row that
-//! makes the Update buttons solid is `settings_theme_update`.
+//! Invariants:
+//! - The Light and Dark switch shows the whole window in that mode while Customize is open
+//!   (`LauncherUi::customize_mode`). The Mode setting is not touched, and is back on leaving.
+//! - A pick changes the mode shown and no other ([`Swatch::set`], `ThemeLayout::with_update_fill`).
+//! - The Update colour is here with the others, though it is kept in the theme's layout and not in
+//!   its file (`update_look`): where a colour is stored is not the person's concern. The row that
+//!   makes the Update buttons solid is `settings_theme_update`.
 
 use craft_theme::edit::Seed;
-use craft_theme::{Mode, Rgba, ThemeDef};
+use craft_theme::{Mode, Rgba, ThemeDef, Variants};
 use egui::{Color32, RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
 use crate::color_columns::columns;
 use crate::settings_dialog::{ROW_PAD, scaled, setting_row, stacked_row};
-use crate::theme::Tokens;
+use crate::theme::{ThemeChoice, Tokens};
 use crate::theme_draft::{Part, Swatch};
-use crate::widgets;
+use crate::widgets::{self, Cell};
 
 /// The side of a colour's swatch: under Fine-tune, and larger for the colours of the overall look.
 const WELL: f32 = 28.0;
@@ -169,9 +173,10 @@ fn names_beside(room: f32) -> bool {
 }
 
 impl LauncherUi {
-    /// The Colors rows: the overall look, and the colours to fine-tune.
+    /// The Colors rows: the mode switch, the overall look, and the colours to fine-tune.
     pub(crate) fn theme_colors(&mut self, ui: &mut Ui, shown: &ThemeDef, t: &Tokens) {
-        let update_fill = Rgba::from(self.theme_layout_shown().update_look.fill_when_solid(t));
+        self.color_mode_row(ui, shown);
+        let update_fill = Rgba::from(self.theme_layout_shown().update_look_in(t.dark).fill_when_solid(t));
         let label = |color: GridColor| match color {
             GridColor::Theme(swatch) => swatch.label(),
             GridColor::Update => tl!("Update"),
@@ -188,7 +193,7 @@ impl LauncherUi {
             }
         };
         setting_row(ui, tl!("Overall look"), tl!("Two colors shape the whole theme."), |ui, _| {
-            // The two stand as far apart as the cells of the rows below.
+            // The two stand under the Light and Dark cells of the row above, at their width.
             let width = crate::settings_dialog::choice(ui, 2).x;
             // A row's control is laid out from the right, which would put Base first.
             let left_to_right = egui::Layout::left_to_right(egui::Align::Center);
@@ -219,25 +224,52 @@ impl LauncherUi {
         match picked {
             Some((GridColor::Theme(swatch), color)) => {
                 let exact = crate::theme_draft::is_exact(shown);
-                self.edit_theme(ui, shown, |theme| swatch.set(theme, color, exact));
+                self.edit_theme(ui, shown, |theme| swatch.set(theme, mode_of(t), color, exact));
             }
             // A colour picked for buttons that are outlined is a wish for solid ones.
             Some((GridColor::Update, Rgba([r, g, b, _]))) => {
-                let update_look = crate::update_look::UpdateLook::Solid(Some([r, g, b]));
-                self.draft_theme_layout(crate::theme_layout::ThemeLayout { update_look, ..self.theme_layout_shown() });
+                let layout = self.theme_layout_shown().with_update_fill(t.dark, [r, g, b]);
+                self.draft_theme_layout(layout);
             }
             None => {}
         }
     }
 
-    /// Under Exact colors: the picked text colours that are hard to read somewhere, by mode, as
-    /// one pick serves both. Nothing is drawn while they all read.
+    /// Which mode is shown and edited. A theme with one mode says so: it looks the same in both, so
+    /// a switch would change nothing.
+    fn color_mode_row(&mut self, ui: &mut Ui, shown: &ThemeDef) {
+        let [light, dark] = &self.suite.look().themes;
+        // The suite can pair a light theme with a dark one, each with its own mode.
+        let paired = light.as_ref().map(|theme| &theme.id) != dark.as_ref().map(|theme| &theme.id);
+        if shown.variants != Variants::Both && !paired {
+            let only = if shown.variants.mode_for(Mode::Dark) == Mode::Dark {
+                tl!("This theme has only a dark mode.")
+            } else {
+                tl!("This theme has only a light mode.")
+            };
+            setting_row(ui, tl!("Colors"), only, |_, _| {});
+            return;
+        }
+        let now = ui.ctx().theme() == egui::Theme::Dark;
+        let mut dark = now;
+        let cells = [(false, tl!("Light")), (true, tl!("Dark"))].map(|(value, label)| (value, Cell { label, tip: label, count: None }));
+        setting_row(ui, tl!("Colors"), tl!("Light and dark have their own colors."), |ui, _| {
+            widgets::cells_filled(ui, &mut dark, &cells, &[crate::settings_dialog::choice(ui, 2); 2]);
+        });
+        if dark != now {
+            self.customize_mode = Some(if dark { ThemeChoice::Dark } else { ThemeChoice::Light });
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Under Exact colors: the picked text colours that are hard to read somewhere, by mode.
+    /// Nothing is drawn while they all read.
     pub(crate) fn hard_to_read_note(&self, ui: &mut Ui, shown: &ThemeDef) {
-        let kept = crate::theme_draft::kept_text(shown);
         let look = self.suite.look();
         // A theme of one variant draws the same in both modes, which is one line.
         let modes = [Some(look.tokens(true)), Some(look.tokens(false)).filter(|light| light.dark != look.tokens(true).dark)];
         for t in modes.into_iter().flatten() {
+            let kept = crate::theme_draft::kept_text(shown, mode_of(&t));
             let hard = [(kept.text, Part::Text, t.ink), (kept.muted, Part::Muted, t.muted)]
                 .into_iter()
                 .filter(|&(kept, _, color)| kept && !crate::theme_map::reads_everywhere(color, &t))

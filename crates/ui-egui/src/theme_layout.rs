@@ -50,6 +50,10 @@ pub struct ThemeLayout {
     /// The Update buttons. Absent in entries saved before it joined the group: outlined, until
     /// the first sync gives an entry with Classic cards solid ones.
     pub update_look: UpdateLook,
+    /// The solid Update buttons of the light mode, where they have a colour of their own there. A
+    /// field and not another kind of [`UpdateLook`]: launcher 0.21.1 reads the same settings file,
+    /// skips a field it does not know, and would drop every setting over a kind it does not know.
+    pub update_light: Option<UpdateLook>,
     pub logo: LogoStyle,
     /// Spacing (`density::SPACING`). Absent in entries saved before it joined the group: 100.
     pub spacing_pct: u16,
@@ -70,6 +74,7 @@ impl ThemeLayout {
         card_colour_hover: false,
         card_minimal: false,
         update_look: UpdateLook::Outlined,
+        update_light: None,
         logo: LogoStyle::AccentA,
         spacing_pct: 100,
     };
@@ -103,9 +108,24 @@ impl ThemeLayout {
             card_colour_hover: settings.card_colour_hover,
             card_minimal: settings.card_minimal,
             update_look: settings.update_look,
+            update_light: settings.update_light,
             logo: settings.logo,
             spacing_pct: settings.spacing_pct,
         }
+    }
+
+    /// The Update buttons in the dark or the light mode. Both are outlined, or both solid.
+    pub fn update_look_in(self, dark: bool) -> UpdateLook {
+        self.update_light.filter(|_| !dark && self.update_look.is_solid()).unwrap_or(self.update_look)
+    }
+
+    /// Solid Update buttons filled with `color` in the dark or the light mode, and as they were in
+    /// the other: outlined ones get the theme's own fill there.
+    pub(crate) fn with_update_fill(self, dark: bool, color: [u8; 3]) -> Self {
+        let picked = UpdateLook::Solid(Some(color));
+        let other = Some(self.update_look_in(!dark)).filter(|look| look.is_solid()).unwrap_or(UpdateLook::Solid(None));
+        let (in_dark, in_light) = if dark { (picked, other) } else { (other, picked) };
+        Self { update_look: in_dark, update_light: Some(in_light).filter(|look| *look != in_dark), ..self }
     }
 
     fn apply(self, settings: &mut Settings) {
@@ -115,6 +135,7 @@ impl ThemeLayout {
         settings.card_colour_hover = self.card_colour_hover;
         settings.card_minimal = self.card_minimal;
         settings.update_look = self.update_look;
+        settings.update_light = self.update_light;
         settings.logo = self.logo;
         settings.spacing_pct = self.spacing_pct;
     }

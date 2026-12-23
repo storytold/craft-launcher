@@ -9,8 +9,9 @@
 //!   the accent's derived colours; the other seeds clear their colour families.
 //! - A theme that is not the user's own (a built-in, the launcher's own) is never changed: the first
 //!   edit makes a copy with a new `user.` id ([`copy_named`]).
-//! - The header, the buttons, the cards and the text have no seed: the editor pins their colours as picked
-//!   ([`Part`]).
+//! - A colour is set in one mode (`set_seed_in`, `set_part_in`); the other mode keeps its own.
+//! - The header, the buttons, the cards and the text have no seed: the editor pins their colours
+//!   as picked ([`Part`]).
 //! - The launcher draws a theme's shape unless the theme gives the launcher a shape of its own (the
 //!   suite default does, to keep it square); Corners, the roundness and Edges read and change the
 //!   one it draws.
@@ -21,8 +22,8 @@ use std::ops::RangeInclusive;
 use craft_theme::edit::{self, Edit, Seed, ShapeValue};
 use craft_theme::format::FormatErrors;
 use craft_theme::{
-    AppId, AppOverrides, Appearance, ColorToken, Contrast, EdgeSeed, Mode, ModePins, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed, Size, TextSize,
-    ThemeDef, ThemeId, Variants,
+    AccentSeeds, AppId, AppOverrides, Appearance, ColorToken, Contrast, EdgeSeed, Mode, ModePins, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed,
+    Size, TextSize, ThemeDef, ThemeId, Variants,
 };
 use std::borrow::Cow;
 
@@ -77,15 +78,15 @@ impl Swatch {
         }
     }
 
-    /// `theme` with this colour set to `color`. With `exact` a seed's own colour stays exact
-    /// ([`set_exact`]); a part is always exact.
-    pub fn set(self, theme: &ThemeDef, color: Rgba, exact: bool) -> Result<ThemeDef, FormatErrors> {
+    /// `theme` with this colour set to `color` in `mode`; its other mode stays as it is. With `exact`
+    /// a seed's own colour stays exact ([`set_exact`]); a part is always exact.
+    pub fn set(self, theme: &ThemeDef, mode: Mode, color: Rgba, exact: bool) -> Result<ThemeDef, FormatErrors> {
         match self {
             Self::Seed(seed) => {
-                let out = set_seed(theme, seed, color)?;
+                let out = set_seed_in(theme, mode, seed, color)?;
                 if exact { set_exact(&out, true) } else { Ok(out) }
             }
-            Self::Part(part) => set_part(theme, part, color),
+            Self::Part(part) => set_part_in(theme, mode, part, color),
         }
     }
 }
@@ -103,28 +104,25 @@ fn modes(theme: &ThemeDef) -> impl Iterator<Item = Mode> + use<> {
     [Mode::Light, Mode::Dark].into_iter().filter(move |&mode| variants.mode_for(mode) == mode)
 }
 
-/// `theme` with `part` pinned to `color` in each mode it has, in the theme's own layer. It is cleared from
-/// every layer first, so no app or high contrast pin hides it. A new Base keeps it ([`set_seed`]).
-pub fn set_part(theme: &ThemeDef, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
+/// `theme` with `part` pinned to `color` in `mode`, in the theme's own layer. It is cleared from that
+/// mode of every layer first, so no app or high contrast pin hides it. A new Base keeps it
+/// ([`set_seed_in`]).
+pub fn set_part_in(theme: &ThemeDef, mode: Mode, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
     let mut out = theme.clone();
-    pin_part(&mut out, part, color);
+    pin_part(&mut out, mode, part, color);
     out.validate()?;
     Ok(out)
 }
 
-/// Pins `part` as [`set_part`] does. A pick in the very colour a built-in theme pins the part to
+/// Pins `part` as [`set_part_in`] does. A pick in the very colour a built-in theme pins the part to
 /// leaves the theme's layer as it was, so there the launcher's own layer has the pick too, which
 /// tells it from the built-in's pin ([`picked_color`]).
-fn pin_part(theme: &mut ThemeDef, part: Part, color: Rgba) {
-    clear_pins(theme, |own| part.tokens().contains(&own));
+fn pin_part(theme: &mut ThemeDef, mode: Mode, part: Part, color: Rgba) {
+    clear_pins_in(theme, &[mode], |own| part.tokens().contains(&own));
     let pins = || part.tokens().iter().map(|&token| (token, color));
-    for mode in modes(theme) {
-        theme.pins.get_mut(mode).colors.extend(pins());
-    }
-    if let Some(app) = launcher().filter(|_| is_built_in_pin(theme, part)) {
-        for mode in modes(theme) {
-            theme.apps.entry(app.clone()).or_default().pins.get_mut(mode).colors.extend(pins());
-        }
+    theme.pins.get_mut(mode).colors.extend(pins());
+    if let Some(app) = launcher().filter(|_| is_built_in_pin(theme, mode, part)) {
+        theme.apps.entry(app).or_default().pins.get_mut(mode).colors.extend(pins());
     }
 }
 
@@ -204,15 +202,20 @@ fn derived_prefixes(seed: Seed) -> &'static [&'static str] {
     }
 }
 
-/// Removes the colour pins and references of the tokens `drop` names from every layer. An app's
-/// block that this leaves empty goes too, so a pick marked there ([`pin_part`]) leaves nothing behind.
+/// Removes the colour pins and references of the tokens `drop` names from every layer and mode.
 fn clear_pins(theme: &mut ThemeDef, drop: impl Fn(ColorToken) -> bool) {
+    clear_pins_in(theme, &[Mode::Light, Mode::Dark], drop);
+}
+
+/// [`clear_pins`] in `modes` only. An app's block that this leaves empty goes too, so a pick marked
+/// there ([`pin_part`]) leaves nothing behind.
+fn clear_pins_in(theme: &mut ThemeDef, modes: &[Mode], drop: impl Fn(ColorToken) -> bool) {
     let empty = AppOverrides::default();
     let had: Vec<AppId> = theme.apps.iter().filter(|(_, own)| **own != empty).map(|(app, _)| app.clone()).collect();
     let apps = theme.apps.values_mut().flat_map(|app| [&mut app.pins, &mut app.high_contrast]);
     for layer in [&mut theme.pins, &mut theme.high_contrast].into_iter().chain(apps) {
-        for pins in [&mut layer.light, &mut layer.dark] {
-            let Pins { colors, refs } = pins;
+        for &mode in modes {
+            let Pins { colors, refs } = layer.get_mut(mode);
             colors.retain(|token, _| !drop(*token));
             refs.retain(|token, _| !drop(*token));
         }
@@ -220,59 +223,99 @@ fn clear_pins(theme: &mut ThemeDef, drop: impl Fn(ColorToken) -> bool) {
     theme.apps.retain(|app, own| *own != empty || !had.contains(app));
 }
 
-/// The colour `part` was picked in, or `None` when nobody picked it. A pick is pinned to one colour in
-/// every mode the theme has, as [`set_part`] does. The suite's and the launcher's own pins differ by
-/// mode, and those of a built-in theme of one mode are known by [`is_built_in_pin`].
-fn picked_color(theme: &ThemeDef, part: Part) -> Option<Rgba> {
-    let pinned =
-        |layer: &ModePins, color| modes(theme).all(|mode| part.tokens().iter().all(|token| layer.get(mode).colors.get(token) == Some(&color)));
-    let color = *theme.pins.get(modes(theme).next()?).colors.get(part.tokens().first()?)?;
+/// The colour `part` was picked in for `mode`, or `None` when nobody picked it there: it is pinned to
+/// one colour, and not as a built-in theme pins it ([`is_built_in_pin`]) unless it is marked as a
+/// pick ([`pin_part`]).
+fn picked_color(theme: &ThemeDef, mode: Mode, part: Part) -> Option<Rgba> {
+    let pinned = |layer: &ModePins, color| part.tokens().iter().all(|token| layer.get(mode).colors.get(token) == Some(&color));
+    let color = *theme.pins.get(mode).colors.get(part.tokens().first()?)?;
     let marked = || launcher().and_then(|app| theme.apps.get(&app)).is_some_and(|own| pinned(&own.pins, color));
-    (pinned(&theme.pins, color) && (!is_built_in_pin(theme, part) || marked())).then_some(color)
+    (pinned(&theme.pins, color) && (!is_built_in_pin(theme, mode, part) || marked())).then_some(color)
 }
 
-/// Whether `theme` has `part` as a built-in theme of one mode pins it, and its Base was not changed
-/// since: the built-in's lines are still pinned. A new Base clears those, and no part or accent sets
-/// them, so without them a pin is a pick, whatever its colour.
+/// Whether only Base changes `token`: no swatch of its own does. Exact colors pins the page to Base
+/// itself, so the page says nothing about Base.
+fn is_of_base(token: ColorToken) -> bool {
+    derived_prefixes(Seed::Neutral).iter().any(|prefix| token.path().starts_with(prefix))
+        && Some(token) != exact_token(Seed::Neutral)
+        && !Part::ALL.iter().any(|part| part.tokens().contains(&token))
+}
+
+/// Whether `theme` has `part` in `mode` as a built-in theme (the suite's or the launcher's own) pins
+/// it, and its Base was not changed there since: another colour that only Base changes is still the
+/// built-in's. A new Base clears those, so without them a pin is a pick, whatever its colour.
 ///
-/// shortcut: a one-mode theme that is no built-in's copy (made in ThemeCraft, or shared by someone)
-/// has its own pins taken for picks, so a new Base leaves them. Compare with the theme the draft was
-/// copied from once drafts record it (`based_on`).
-fn is_built_in_pin(theme: &ThemeDef, part: Part) -> bool {
-    craft_theme::builtins().iter().filter(|own| own.variants != Variants::Both && own.variants == theme.variants).any(|own| {
-        modes(own).all(|mode| {
-            let (own, pins) = (&own.pins.get(mode).colors, &theme.pins.get(mode).colors);
-            let untouched = own.iter().any(|(token, color)| token.path().starts_with("line.") && pins.get(token) == Some(color));
-            untouched && part.tokens().iter().all(|token| own.get(token) == pins.get(token))
-        })
+/// shortcut: a theme that is no built-in's copy (made in ThemeCraft, or shared by someone) has its
+/// own pins taken for picks, so a new Base leaves them. Compare with the theme the draft was copied
+/// from once drafts record it (`based_on`).
+fn is_built_in_pin(theme: &ThemeDef, mode: Mode, part: Part) -> bool {
+    let launchers = crate::theme::Palette::ALL.into_iter().filter_map(crate::theme_suite::own_theme);
+    craft_theme::builtins().iter().chain(launchers).filter(|own| own.variants == theme.variants).any(|own| {
+        let (own, pins) = (&own.pins.get(mode).colors, &theme.pins.get(mode).colors);
+        let untouched = own.iter().any(|(token, color)| is_of_base(*token) && pins.get(token) == Some(color));
+        untouched && part.tokens().iter().all(|token| own.get(token) == pins.get(token))
     })
 }
 
-/// `theme` with `seed` set to `color` in both modes, the colours that seed derives no longer
-/// pinned, so they follow it. A part the person picked ([`picked_color`]) keeps its pick.
-pub fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
-    let mut out = if seed == Seed::Accent {
-        theme.with_accent(color)
-    } else {
-        let mut out = edit::apply(theme, &Edit::SetSeed { seed, color })?;
-        for mode in [Mode::Light, Mode::Dark] {
-            if seed_color(&out, seed, mode) != color {
-                out = edit::apply(&out, &Edit::SetModeSeed { mode, seed, color: None })?;
-            }
-        }
-        let prefixes = derived_prefixes(seed);
-        clear_pins(&mut out, |token| prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
-        out
-    };
-    // Both ways free colours that a pick has: Base every surface and text, and `with_accent` the
-    // text on each surface that shows the accent.
+/// `theme` with `seed` set to `color` in `mode`, the colours that seed derives there no longer
+/// pinned, so they follow it. A part the person picked ([`picked_color`]) keeps its pick, and the
+/// theme's other mode stays as it is.
+pub fn set_seed_in(theme: &ThemeDef, mode: Mode, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
+    let mut out = if seed == Seed::Accent { with_accent_in(theme, mode, color) } else { with_seed_in(theme, mode, seed, color)? };
+    // Both ways free colours that a pick has: Base every surface and text, and the accent the text on
+    // each surface that shows it.
     for part in Part::ALL {
-        if let Some(pick) = picked_color(theme, part) {
-            pin_part(&mut out, part, pick);
+        if let Some(pick) = picked_color(theme, mode, part) {
+            pin_part(&mut out, mode, part, pick);
         }
     }
     out.validate()?;
     Ok(out)
+}
+
+fn with_seed_in(theme: &ThemeDef, mode: Mode, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
+    let mut out = if theme.variants == Variants::Both {
+        edit::apply(theme, &Edit::SetModeSeed { mode, seed, color: Some(color) })?
+    } else {
+        // The only mode it has: the theme's own seed is that mode's.
+        let out = edit::apply(theme, &Edit::SetSeed { seed, color })?;
+        if seed_color(&out, seed, mode) == color { out } else { edit::apply(&out, &Edit::SetModeSeed { mode, seed, color: None })? }
+    };
+    let prefixes = derived_prefixes(seed);
+    clear_pins_in(&mut out, &[mode], |token| prefixes.iter().any(|prefix| token.path().starts_with(prefix)));
+    Ok(out)
+}
+
+fn with_accent_in(theme: &ThemeDef, mode: Mode, color: Rgba) -> ThemeDef {
+    if theme.variants != Variants::Both {
+        return theme.with_accent(color);
+    }
+    let accent = |of: Mode| if of == mode { color } else { seed_color(theme, Seed::Accent, of) };
+    let mut out = theme.with_accents(AccentSeeds { light: accent(Mode::Light), dark: accent(Mode::Dark) });
+    // craft-theme frees the accent's colours in both modes: the other mode gets its own back.
+    let other = if mode == Mode::Dark { Mode::Light } else { Mode::Dark };
+    let restore = |to: &mut ModePins, from: &ModePins| *to.get_mut(other) = from.get(other).clone();
+    restore(&mut out.pins, &theme.pins);
+    restore(&mut out.high_contrast, &theme.high_contrast);
+    for (app, own) in &mut out.apps {
+        if let Some(from) = theme.apps.get(app) {
+            restore(&mut own.pins, &from.pins);
+            restore(&mut own.high_contrast, &from.high_contrast);
+        }
+    }
+    out
+}
+
+/// [`set_seed_in`] each mode the theme has.
+#[cfg(test)]
+pub(crate) fn set_seed(theme: &ThemeDef, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
+    modes(theme).try_fold(theme.clone(), |theme, mode| set_seed_in(&theme, mode, seed, color))
+}
+
+/// [`set_part_in`] each mode the theme has.
+#[cfg(test)]
+pub(crate) fn set_part(theme: &ThemeDef, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
+    modes(theme).try_fold(theme.clone(), |theme, mode| set_part_in(&theme, mode, part, color))
 }
 
 /// The token that shows a seed's own colour: the page for Base, the accent fill for Accent, the
@@ -322,15 +365,16 @@ pub fn set_exact(theme: &ThemeDef, exact: bool) -> Result<ThemeDef, FormatErrors
 /// The suite tunes text nobody picked to the pinned page. A white Base is a white page in the dark
 /// mode too, over dark cards, and the text became one mid grey on both, so turning Exact colors on
 /// lost the text colours the editor showed (Jeremy, 22/12/2026). A picked text colour is pinned,
-/// so it is the same in both themes.
+/// so it is the same tuned or not.
 pub(crate) fn text_theme(theme: &ThemeDef) -> Option<ThemeDef> {
     is_exact(theme).then(|| set_exact(theme, false).ok()).flatten()
 }
 
-/// The text colours an exact `theme` keeps as picked ([`picked_color`]). The others are still fitted.
-pub(crate) fn kept_text(theme: &ThemeDef) -> Kept {
+/// The text colours an exact `theme` keeps as picked in `mode` ([`picked_color`]). The others are
+/// still fitted.
+pub(crate) fn kept_text(theme: &ThemeDef, mode: Mode) -> Kept {
     let exact = is_exact(theme);
-    let picked = |part| exact && picked_color(theme, part).is_some();
+    let picked = |part| exact && picked_color(theme, mode, part).is_some();
     Kept { text: picked(Part::Text), muted: picked(Part::Muted) }
 }
 

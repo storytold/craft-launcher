@@ -146,7 +146,7 @@ impl LauncherUi {
     fn preview_caption(&self, ui: &mut Ui, t: &Tokens) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(RichText::new(self.settings.theme.label()).size(scaled(ui, 12.0)).color(t.accent_ink));
+            ui.label(RichText::new(self.mode_shown().label()).size(scaled(ui, 12.0)).color(t.accent_ink));
             let rest = format!(
                 " · {} · {}% · {}",
                 if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },

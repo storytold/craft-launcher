@@ -362,6 +362,9 @@ pub struct LauncherUi {
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
+    /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
+    /// is shown again once the person leaves the page.
+    pub(crate) customize_mode: Option<theme::ThemeChoice>,
     /// The Mode and the suite look's revision last applied.
     applied_theme: Option<(theme::ThemeChoice, u64)>,
     /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
@@ -544,6 +547,7 @@ impl LauncherUi {
             detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
+            customize_mode: None,
             applied_theme: None,
             suite,
             theme_build: crate::theme_builder::ThemeBuild::default(),
@@ -1459,7 +1463,10 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        let look = (self.settings.theme, self.suite.revision());
+        if !self.on_customize() {
+            self.customize_mode = None;
+        }
+        let look = (self.mode_shown(), self.suite.revision());
         if self.applied_theme != Some(look) {
             theme::apply_look(&ctx, look.0, self.suite.look());
             #[cfg(not(target_arch = "wasm32"))]
@@ -1473,7 +1480,7 @@ impl LauncherUi {
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
         crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
-        crate::update_look::set(ui.ctx(), shown.update_look);
+        crate::update_look::set(ui.ctx(), shown.update_look_in(Tokens::get(ui.ctx()).dark));
         motion::set_software(&ctx, host.software_rendering());
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
