@@ -1005,7 +1005,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	The theme was not saved: {error}	The theme was not saved: {error}
 	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
 	Exact colors	Exact colors
-	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.
+	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.
 	Hard to read in dark mode, kept as picked: {colors}.	Hard to read in dark mode, kept as picked: {colors}.
 	Hard to read in light mode, kept as picked: {colors}.	Hard to read in light mode, kept as picked: {colors}.
 	Your themes	Your themes
@@ -1138,3 +1138,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Background	Background
 	Follow overall look	Follow overall look
 	{color}, picked	{color}, picked
+	Lightened so text stays readable: {colors}.	Lightened so text stays readable: {colors}.
+	Darkened so text stays readable: {colors}.	Darkened so text stays readable: {colors}.

@@ -97,5 +97,6 @@ pub(crate) const fn tokens(dark: bool) -> Tokens {
         warn: hex(if dark { 0xff_c14d } else { 0x8a_5800 }),
         bad: hex(bad_rgb),
         kept: crate::theme_map::Kept::NONE,
+        apart: false,
     }
 }

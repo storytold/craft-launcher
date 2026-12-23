@@ -160,6 +160,9 @@ pub struct Tokens {
     pub bad: Color32,
     /// The text colours drawn as picked, hard to read or not ([`Self::ink_on`], [`Self::muted_on`]).
     pub(crate) kept: crate::theme_map::Kept,
+    /// No one text colour reads on every surface of this theme, so text is fitted to the surface it is
+    /// painted on (`text_surface`).
+    pub(crate) apart: bool,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -233,6 +236,7 @@ impl Tokens {
             warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
             bad: appearance_color(dark, 0xf58f99, 0xb42335),
             kept: crate::theme_map::Kept::NONE,
+            apart: false,
         }
     }
 
@@ -276,9 +280,11 @@ impl Tokens {
         Stroke::new(1.0, self.line)
     }
 
-    /// An app's text colour (`--app-ink`): readable on this appearance's background.
+    /// An app's text colour (`--app-ink`): readable on this appearance's background, and on cards
+    /// picked far from it.
     pub fn app_ink(&self, app: &artcraft_launcher_core::CraftApp) -> Color32 {
-        rgb(if self.dark { app.ink_dark } else { app.ink_light })
+        let ink = rgb(if self.dark { app.ink_dark } else { app.ink_light });
+        if self.apart { crate::theme_map::readable(ink, self.surface) } else { ink }
     }
 
     /// Column headings of the catalog (wide and narrow) and extension tables: the framework's muted text token,
@@ -417,6 +423,8 @@ pub fn apply_look(ctx: &egui::Context, choice: ThemeChoice, look: &crate::theme_
 
 fn apply_tokens(ctx: &egui::Context, choice: ThemeChoice, palette: Palette, dark: Tokens, light: Tokens) {
     set_palette(ctx, palette);
+    // Added once: egui keeps one plugin of a kind.
+    ctx.add_plugin(crate::text_surface::TextSurface);
     ctx.data_mut(|data| data.insert_temp(applied_id(), Applied { dark, light }));
     let skin = Skin::LAUNCHER;
     ctx.set_visuals_of(egui::Theme::Dark, visuals(&dark));

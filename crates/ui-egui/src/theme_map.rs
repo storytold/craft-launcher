@@ -7,9 +7,9 @@
 //!
 //! Invariants: every colour is opaque (a translucent suite colour is laid over `surface.panel`,
 //! where the suite measures it), and [`fit`] holds the launcher's own contrast minimums whatever
-//! the theme, without moving a colour that already meets them. One text colour serves every page
-//! surface, so surfaces too far apart for any text colour are brought nearer the panel. The one
-//! exception is a text colour the person picked with Exact colors on ([`Kept`]): it is drawn as
+//! the theme, without moving a colour that already meets them. A surface is never moved: where they
+//! are too far apart for one text colour, text is fitted to the surface it is painted on
+//! ([`Tokens::apart`], `text_surface`). The one exception is a text colour the person picked with Exact colors on ([`Kept`]): it is drawn as
 //! picked, and the theme editor says so where it is hard to read.
 
 use craft_theme::{ColorTokens, Rgba, contrast_ratio, ensure_contrast};
@@ -262,10 +262,8 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
 /// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 on
 /// the page, so they are drawn as they are.
 ///
-/// A theme can pin surfaces no one colour reads on (white, black and a mid grey): then the panel
-/// keeps its colour, the muted text is fitted to it, and every other background text is drawn on
-/// moves until that text reads on it. The other text colours are fitted to the moved backgrounds
-/// too; one that cannot read on them all becomes the muted colour.
+/// A theme can have surfaces no one colour reads on (white cards on a black page): they keep their
+/// colours, and so does the text, which is fitted as it is painted ([`Tokens::apart`]).
 fn fit_page_text(t: &mut Tokens, own: bool) {
     let page = page(t);
     let muted = reach(t.muted, &page, 4.5);
@@ -280,21 +278,32 @@ fn fit_page_text(t: &mut Tokens, own: bool) {
         for color in [&mut t.ink, &mut t.ink_strong] {
             *color = fit_to(*color, &tiers, 4.5, t.muted);
         }
+        t.apart = !own && ![t.ink, t.muted, t.faint].into_iter().all(|color| reads(color, &all, 4.5));
         return;
     }
-    let (panel, text) = (t.surface, reach(t.muted, &[t.surface], 4.5));
-    t.muted = text;
-    let mut on = vec![panel];
-    for background in text_backgrounds(t) {
-        *background = reach(*background, &[text], 4.5);
-        on.push(*background);
+    t.apart = true;
+}
+
+/// The lightest a text colour of a theme fitted where it is painted ([`Tokens::apart`]) can be. egui
+/// draws a picture in its own colours by tinting it white, so white text could not be told from an app's
+/// icon, which is never changed (`text_surface`).
+pub(crate) const TEXT_WHITE: Color32 = Color32::from_gray(0xfa);
+
+/// Moves the white among the text colours of `t` that are not kept as picked to [`TEXT_WHITE`].
+fn no_white_text(t: &mut Tokens) {
+    let kept = t.kept;
+    let picked = [t.ink, t.ink_strong, t.muted, t.faint];
+    for color in text_colors(t).into_iter().filter(|color| **color == Color32::WHITE) {
+        *color = TEXT_WHITE;
     }
-    // Behind the danger button's text only.
-    t.danger_hover = reach(t.danger_hover, &[text], 4.5);
-    on.push(t.danger_hover);
-    for color in text_colors(t) {
-        let fitted = reach(*color, &on, 4.5);
-        *color = if reads(fitted, &on, 4.5) { fitted } else { text };
+    if t.muted == Color32::WHITE {
+        t.muted = TEXT_WHITE;
+    }
+    if kept.text {
+        [t.ink, t.ink_strong] = [picked[0], picked[1]];
+    }
+    if kept.muted {
+        [t.muted, t.faint] = [picked[2], picked[3]];
     }
 }
 
@@ -303,6 +312,13 @@ pub(crate) fn with_readable_text(mut t: Tokens) -> Tokens {
     if t.kept.text || t.kept.muted {
         t.kept = Kept::NONE;
         fit_page_text(&mut t, false);
+        if t.apart {
+            // Told by these colours, which are not the kept ones (`text_surface`).
+            for color in [&mut t.ink, &mut t.ink_strong, &mut t.muted, &mut t.faint] {
+                *color = reach(*color, &[t.surface], 4.5);
+            }
+            no_white_text(&mut t);
+        }
     }
     t
 }
@@ -320,7 +336,19 @@ fn fit(mut t: Tokens, kept: Kept, own: bool) -> Tokens {
     if kept.muted {
         (t.muted, t.faint) = (picked.muted, picked.faint);
     }
+    if t.apart && kept.text != kept.muted {
+        // `text_surface` tells text by its colour, so the text it fits is a step off the pick it leaves.
+        let (own, others) =
+            if kept.text { ([t.ink, t.ink_strong], [&mut t.muted, &mut t.faint]) } else { ([t.muted, t.faint], [&mut t.ink, &mut t.ink_strong]) };
+        for other in others.into_iter().filter(|other| own.contains(other) && !reads(**other, &page(&picked), 4.5)) {
+            let [r, g, b, _] = other.to_array();
+            *other = Color32::from_rgb(r, g, if b > 0 { b - 1 } else { 1 });
+        }
+    }
     t.kept = kept;
+    if t.apart {
+        no_white_text(&mut t);
+    }
     t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
     // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
     // mode the knob is edged in muted text, so it first moves away from that.

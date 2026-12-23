@@ -10528,3 +10528,83 @@ fn a_picked_colour_says_so_and_can_follow_the_overall_look_again() {
     flip_switch(&mut h, "Light");
     assert!(says_picked(&h, "Header"), "the light mode keeps its pick");
 }
+
+/// The page says which picked colours are not drawn as picked, and which way they went: text that
+/// would not read, and a page too far from the cards for text to read on both. It says nothing of
+/// colours drawn as picked.
+#[test]
+fn a_pick_that_is_not_drawn_as_picked_is_said() {
+    let mut h = theme_builder();
+    let tokens = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+    let said =
+        |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label_contains("so text stays readable").and_then(|node| node.accesskit_node().value());
+    type_colour(&mut h, "Header", "#301020");
+    assert_eq!(said(&h), None);
+    type_colour(&mut h, "Body", "#000000");
+    assert_ne!(tokens(&h).muted, egui::Color32::BLACK);
+    assert_eq!(said(&h).as_deref(), Some("Lightened so text stays readable: Body."));
+    follow_overall_look(&mut h, "Body");
+    assert_eq!(said(&h), None);
+    type_colour(&mut h, "Cards", "#ffffff");
+    type_colour(&mut h, "Headings", "#ffff80");
+    assert_eq!(said(&h).as_deref(), Some("Darkened so text stays readable: Headings."));
+}
+
+/// White cards on a black page, with a blue header and blue buttons: each is drawn as picked, whatever
+/// the others are, and the text on every page reads on what is painted under it.
+#[test]
+fn surfaces_picked_far_apart_stay_as_picked_and_their_text_reads() {
+    use egui::{Color32, Rect, Shape};
+    fn unreadable(shape: &Shape, clip: Rect, fills: &mut Vec<(Rect, Option<Color32>)>, out: &mut Vec<String>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| unreadable(shape, clip, fills, out)),
+            Shape::Rect(rect) if rect.fill.a() > 0 => fills.push((rect.rect.intersect(clip), rect.brush.is_none().then_some(rect.fill))),
+            Shape::Mesh(mesh) => fills.push((mesh.calc_bounds().intersect(clip), None)),
+            Shape::Text(text) if clip.contains(text.visual_bounding_rect().center()) => {
+                let at = text.visual_bounding_rect().center();
+                // An icon tinted under the text is no surface; only a picture as large as the text is.
+                let Some((_, Some(on))) = fills.iter().rev().find(|(rect, fill)| rect.contains(at) && fill.is_none_or(|fill| fill.a() == 255)) else {
+                    return;
+                };
+                let section = text.galley.job.sections.first().map(|section| section.format.color);
+                let vertex = text.galley.rows.iter().flat_map(|row| &row.visuals.mesh.vertices).map(|vertex| vertex.color).next();
+                let color = text.override_text_color.or(vertex.filter(|color| *color != Color32::PLACEHOLDER)).unwrap_or(text.fallback_color);
+                let ratio = craft_theme::contrast_ratio(color.into(), (*on).into());
+                // A disabled control's text is faded.
+                if color.a() == 255 && ratio < 4.4 {
+                    out.push(format!("{:?} is {color:?} on {on:?}: {ratio:.2}, drawn from {section:?}", text.galley.text()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let check = |h: &Harness<'_, Option<LauncherUi>>, place: &str| {
+        let (mut fills, mut out) = (Vec::new(), Vec::new());
+        h.output().shapes.iter().for_each(|clipped| unreadable(&clipped.shape, clipped.clip_rect, &mut fills, &mut out));
+        assert!(out.is_empty(), "{place}: {out:#?}");
+    };
+    let mut h = theme_builder();
+    let picks = [("Background", "#000000"), ("Header", "#0080ff"), ("Buttons", "#0080ff"), ("Cards", "#ffffff")];
+    for (name, hex) in picks {
+        type_colour(&mut h, name, hex);
+    }
+    let t = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+    let blue = Color32::from_rgb(0, 0x80, 0xff);
+    assert_eq!((t.bg, t.top_bar, t.control, t.surface), (Color32::BLACK, blue, blue, Color32::WHITE));
+    for page in ["Themes", "Display", "App icons", "Customize"] {
+        appearance_page(&mut h, page);
+        h.run_steps(4);
+        check(&h, page);
+    }
+    click_button(&mut h, "Save as new");
+    h.get_by_label("Done").click();
+    h.run_steps(8);
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        h.state_mut().as_mut().unwrap().settings.view = view;
+        h.run_steps(8);
+        check(&h, &format!("{view:?}"));
+    }
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(12);
+    check(&h, "details page");
+}
