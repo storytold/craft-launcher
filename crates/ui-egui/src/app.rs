@@ -1073,6 +1073,7 @@ impl LauncherUi {
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
                 self.backend.send(Command::Detect);
+                self.nightly.sync_catalog(self.platform, &self.settings);
                 true
             }
             Event::Latest { app, latest, from } => {
@@ -2318,6 +2319,138 @@ mod tests {
         );
         assert!(ui.entry(id).unwrap().detected);
         assert_eq!(sent.borrow().as_slice(), &[Command::Detect]);
+    }
+
+    #[test]
+    fn catalog_event_syncs_nightly_entries_and_requests_refresh_after_in_flight_check() {
+        struct NightlySpy {
+            sent: Rc<RefCell<Vec<Command>>>,
+            events: Rc<RefCell<Vec<Event>>>,
+        }
+        impl Backend for NightlySpy {
+            fn send(&mut self, command: Command) {
+                self.sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                std::mem::take(&mut *self.events.borrow_mut())
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn now(&self) -> i64 {
+                1_000_000
+            }
+        }
+        struct HostSpy {
+            stable_sent: Rc<RefCell<Vec<Command>>>,
+            nightly_sent: Rc<RefCell<Vec<Command>>>,
+            nightly_events: Rc<RefCell<Vec<Event>>>,
+        }
+        impl Backend for HostSpy {
+            fn send(&mut self, command: Command) {
+                self.stable_sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+                Some(Box::new(NightlySpy { sent: self.nightly_sent.clone(), events: self.nightly_events.clone() }))
+            }
+            fn now(&self) -> i64 {
+                1_000_000
+            }
+        }
+
+        let stable_sent = Rc::new(RefCell::new(Vec::new()));
+        let nightly_sent = Rc::new(RefCell::new(Vec::new()));
+        let nightly_events = Rc::new(RefCell::new(Vec::new()));
+        let ctx = egui::Context::default();
+        let mut ui = LauncherUi::new(
+            &ctx,
+            Box::new(HostSpy { stable_sent, nightly_sent: nightly_sent.clone(), nightly_events: nightly_events.clone() }),
+            Settings { nightly_enabled: true, ..Settings::default() },
+        );
+        let expected: Vec<&str> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|a| a.has_separate_nightly_channel() && a.runs_on(artcraft_launcher_core::Os::Linux))
+            .map(|a| a.id)
+            .collect();
+        let kept_id = ui.nightly.entries[0].app.id;
+        ui.nightly.entries[0].detected = true;
+
+        // First: catalog updates while a Nightly sweep is already in-flight.
+        nightly_events.borrow_mut().push(Event::CheckStarted);
+        let _ = ui.nightly.logic(&ui.settings);
+        nightly_sent.borrow_mut().clear();
+
+        ui.nightly.entries.pop();
+        ui.nightly.entries.reverse();
+        assert!(ui.handle(Event::CatalogUpdated));
+        assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
+        assert!(ui.nightly.entries.iter().find(|e| e.app.id == kept_id).unwrap().detected);
+        assert!(nightly_sent.borrow().contains(&Command::Detect));
+        assert!(
+            !nightly_sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })),
+            "must wait until the in-flight Nightly sweep completes before asking again: {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Once the in-flight sweep ends, Nightly immediately triggers a follow-up check/replay.
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().push(Event::CheckFinished {
+            at: 1_000_000,
+            source: artcraft_launcher_core::protocol::Source::Feed,
+            rate_limited_until: None,
+        });
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected follow-up Nightly check after CheckFinished: {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Second: catalog updates while Nightly appears idle -> Detect and CheckForUpdates fire at once.
+        nightly_sent.borrow_mut().clear();
+        ui.nightly.entries.pop();
+        assert!(ui.handle(Event::CatalogUpdated));
+        assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
+        assert!(nightly_sent.borrow().contains(&Command::Detect));
+        assert!(nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }));
+
+        // Third: if an earlier pre-catalog sweep had already started on the backend before
+        // CheckStarted reached the UI, that sweep ends without updating the new app; Nightly
+        // retries once after CheckFinished and does not loop on a subsequent CheckFinished.
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
+        ]);
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected one follow-up Nightly check when pre-catalog sweep missed new app: {:?}",
+            nightly_sent.borrow()
+        );
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
+        ]);
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            !nightly_sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })),
+            "follow-up check must be bounded to one retry: {:?}",
+            nightly_sent.borrow()
+        );
     }
 
     /// The last screen order sent to the backend for its download queue.

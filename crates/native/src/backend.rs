@@ -871,6 +871,65 @@ impl NativeBackend {
             .collect()
     }
 
+    /// Re-emits known Nightly offers for apps not already queued in the current sweep (for example
+    /// after the UI adds a newly cataloged official app whose earlier `Latest` event arrived before
+    /// `Event::CatalogUpdated`, or after a restart whose startup cache replay ran before the
+    /// hosted catalog activated). Populates missing entries from the signed disk cache without
+    /// replacing fresher in-memory listings or authoritative absences.
+    fn replay_nightly_offers(&self, skip_keys: &[String]) {
+        let Some(platform) = self.platform else { return };
+        let apps: Vec<_> =
+            self.nightly_apps().into_iter().filter(|app| !skip_keys.iter().any(|key| key == &crate::nightly_lookup::key(app, platform))).collect();
+        if apps.is_empty() {
+            return;
+        }
+        let missing = {
+            let latest = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            apps.iter().any(|app| !latest.contains_key(app.id))
+        };
+        let feed = missing.then(|| load_signed_nightly_feed(&self.paths)).flatten();
+        let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+        let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+        if !options.nightly_enabled {
+            return;
+        }
+        let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = crate::now();
+        let system = self.shared.last_system_kinds();
+        for app in apps {
+            let existing = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+            let release = match existing {
+                Some(release) => Some(release),
+                None => {
+                    let key = crate::nightly_lookup::key(&app, platform);
+                    let record = state.record(&key);
+                    if record.no_compatible_build() {
+                        None
+                    } else {
+                        feed.as_ref().and_then(|feed| crate::nightly_lookup::catalog_listing(feed, &app, record.tag.as_deref())).map(|listing| {
+                            self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), listing.clone());
+                            self.shared.store_latest(app.id, &listing.release);
+                            listing.release
+                        })
+                    }
+                }
+            };
+            let Some(release) = release else { continue };
+            let installable = nightly_installable(
+                &app,
+                &self.shared,
+                Some(platform),
+                &options,
+                &system,
+                options.nightly_enabled && nightly_offer_ready(&app, &self.shared, platform, &state, now),
+            );
+            self.shared.emit_all([
+                Event::Installable { app: app.id.into(), installable },
+                Event::Latest { app: app.id.into(), latest: LatestRelease::Found(release), from: Origin::ArtCraftApi },
+            ]);
+        }
+    }
+
     fn replay_nightly_status(&self, clock: impl FnOnce() -> i64) {
         let Some(platform) = self.platform else { return };
         let apps = self.nightly_apps();
@@ -972,6 +1031,7 @@ impl NativeBackend {
                 drop(state);
                 drop(options);
                 drop(reporting);
+                self.replay_nightly_offers(&[]);
                 self.replay_nightly_status(crate::now);
                 return;
             }
@@ -1000,6 +1060,7 @@ impl NativeBackend {
             (chosen, state.generation)
         };
         self.shared.checking.store(true, Ordering::SeqCst);
+        self.replay_nightly_offers(&chosen);
         self.replay_nightly_status(crate::now);
         let shared = self.shared.clone();
         let paths = self.paths.clone();

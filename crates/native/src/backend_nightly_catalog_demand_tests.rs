@@ -1289,3 +1289,36 @@ fn review_followup_other_verification_failures_and_storage_failure_stay_blocked(
         }
     }
 }
+
+#[test]
+fn check_nightly_replays_cached_offer_when_nothing_is_due() {
+    let (_temp, mut backend, requests) = setup();
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), move |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("background transport asked GitHub: {url}"),
+    }));
+    backend.check(false);
+    let initial = backend.poll();
+    assert!(
+        initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+        "cold sweep should publish a listing: {initial:?}"
+    );
+    requests.lock().unwrap().clear();
+
+    // Simulate the UI missing the initial Latest event (e.g. before Event::CatalogUpdated added the
+    // app to NightlyState) and even a restart whose startup replay_cache ran before hosted_catalog
+    // activated the app (so self.shared.latest does not yet hold it).
+    backend.shared.latest.lock().unwrap().remove(app().id);
+    backend.shared.nightly_listings.lock().unwrap().remove(app().id);
+    backend.check(false);
+    assert!(requests.lock().unwrap().is_empty(), "fresh schedule must not hit the network again");
+    let replayed = backend.poll();
+    assert!(
+        replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+        "expected cached Nightly offer replay when nothing is due: {replayed:?}"
+    );
+    let (installable, status) = last_for_app(&replayed);
+    assert_eq!(installable, Some(true), "{replayed:?}");
+    assert!(status.is_some_and(|s| !s.stale && s.current_verified_at(crate::now()).is_some()), "{replayed:?}");
+}
