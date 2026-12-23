@@ -128,6 +128,22 @@ impl ThemeLayout {
         Self { update_look: in_dark, update_light: Some(in_light).filter(|look| *look != in_dark), ..self }
     }
 
+    /// Whether the Update colour of the dark or the light mode was picked.
+    pub(crate) fn update_fill_is_picked(self, dark: bool) -> bool {
+        matches!(self.update_look_in(dark), UpdateLook::Solid(Some(_)))
+    }
+
+    /// The picked Update colour of the dark or the light mode let go: the buttons stay solid, in the
+    /// theme's own fill. The other mode stays as it is.
+    pub(crate) fn without_update_fill(self, dark: bool) -> Self {
+        if !self.update_fill_is_picked(dark) {
+            return self;
+        }
+        let (own, other) = (UpdateLook::Solid(None), self.update_look_in(!dark));
+        let (in_dark, in_light) = if dark { (own, other) } else { (other, own) };
+        Self { update_look: in_dark, update_light: Some(in_light).filter(|look| *look != in_dark), ..self }
+    }
+
     fn apply(self, settings: &mut Settings) {
         settings.card_look = self.card_look;
         settings.card_shape_pct = self.card_shape_pct;

@@ -10483,3 +10483,48 @@ fn a_new_card_colour_does_not_change_the_page() {
     let beside = |t: &artcraft_launcher_ui_egui::theme::Tokens| [t.bg, t.top_bar, t.control, t.sunken, t.popover, t.line, t.hover, t.selected];
     assert_eq!(beside(&after), beside(&before));
 }
+
+/// Opens the picker of the colour `name` and lets its pick go.
+fn follow_overall_look(h: &mut Harness<'_, Option<LauncherUi>>, name: &str) {
+    colour_swatch(h, name).scroll_to_me();
+    h.run_steps(4);
+    colour_swatch(h, name).click();
+    h.run_steps(4);
+    h.get_by_label("Follow overall look").scroll_to_me();
+    h.run_steps(4);
+    h.get_by_label("Follow overall look").click();
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "{name}: the picker closed");
+}
+
+/// A picked colour says so on its swatch, and Follow overall look in its picker lets it go, with the
+/// keyboard back on the swatch. The window is then as before the pick, in the mode shown only.
+#[test]
+fn a_picked_colour_says_so_and_can_follow_the_overall_look_again() {
+    let mut h = theme_builder();
+    let tokens = |h: &Harness<'_, Option<LauncherUi>>| {
+        let t = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+        [t.bg, t.sunken, t.surface, t.top_bar, t.control, t.popover, t.line, t.hover, t.selected, t.ink, t.muted]
+    };
+    let says_picked = |h: &Harness<'_, Option<LauncherUi>>, name| colour_swatch(h, name).accesskit_node().label().unwrap().ends_with(", picked");
+    let before = tokens(&h);
+    for name in ["Header", "Cards", "Update"] {
+        assert!(!says_picked(&h, name), "{name}: nobody picked it");
+        type_colour(&mut h, name, "#c03060");
+        assert!(says_picked(&h, name), "{name}");
+    }
+    assert_ne!(tokens(&h), before);
+    flip_switch(&mut h, "Light");
+    assert!(!says_picked(&h, "Header"), "picked in the dark mode only");
+    type_colour(&mut h, "Header", "#c03060");
+    flip_switch(&mut h, "Dark");
+    for name in ["Header", "Cards", "Update"] {
+        follow_overall_look(&mut h, name);
+        assert!(!says_picked(&h, name) && colour_swatch(&h, name).accesskit_node().is_focused(), "{name}");
+    }
+    assert_eq!(tokens(&h), before);
+    let layout = h.state().as_ref().unwrap().theme_layout_shown();
+    assert!(!format!("{:?}", layout.update_look_in(true)).contains("Some"), "the Update buttons have no colour of their own");
+    flip_switch(&mut h, "Light");
+    assert!(says_picked(&h, "Header"), "the light mode keeps its pick");
+}

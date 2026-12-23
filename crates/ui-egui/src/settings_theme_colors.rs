@@ -6,6 +6,8 @@
 //! Invariants:
 //! - The Light and Dark switch shows the whole window in that mode while Customize is open
 //!   (`LauncherUi::customize_mode`). The Mode setting is not touched, and is back on leaving.
+//! - A colour that follows the overall look until it is picked (`Standing::Picked`) shows a mark on
+//!   its swatch once it is, and its picker lets the pick go.
 //! - A pick changes the mode shown and no other ([`Swatch::set`], `ThemeLayout::with_update_fill`).
 //! - The Update colour is here with the others, though it is kept in the theme's layout and not in
 //!   its file (`update_look`): where a colour is stored is not the person's concern. The row that
@@ -20,11 +22,15 @@ use crate::color_columns::columns;
 use crate::settings_dialog::{ROW_PAD, scaled, setting_row, stacked_row};
 use crate::theme::{ThemeChoice, Tokens};
 use crate::theme_draft::{Part, Swatch};
+use crate::theme_layout::ThemeLayout;
 use crate::widgets::{self, Cell};
 
 /// The side of a colour's swatch: under Fine-tune, and larger for the colours of the overall look.
 const WELL: f32 = 28.0;
 const WELL_LARGE: f32 = 44.0;
+/// The side of the mark on a picked colour's swatch, and its distance from the swatch's edges.
+const MARK: f32 = 9.0;
+const MARK_INSET: f32 = 3.0;
 /// The room between a swatch and its name, and the least height of the two: the whole of it is the
 /// button.
 const NAME_GAP: f32 = 8.0;
@@ -48,6 +54,47 @@ enum GridColor {
     Update,
 }
 
+impl GridColor {
+    /// What this colour does in the mode of `t`.
+    fn standing(self, shown: &ThemeDef, layout: ThemeLayout, t: &Tokens) -> Standing {
+        let of_pick = |picked| if picked { Standing::Picked } else { Standing::Follows };
+        match self {
+            Self::Theme(Swatch::Seed(_)) => Standing::Seed,
+            Self::Theme(Swatch::Part(part)) => of_pick(crate::theme_draft::is_picked(shown, mode_of(t), part)),
+            Self::Update => of_pick(layout.update_fill_is_picked(t.dark)),
+        }
+    }
+}
+
+/// What a colour does in the theme as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// It has its own colour always, and nothing to follow.
+    Seed,
+    /// Nobody picked it: it follows the overall look.
+    Follows,
+    Picked,
+}
+
+impl Standing {
+    /// Whether there is a pick to let go. `None` for a colour that has nothing to follow.
+    fn picked(self) -> Option<bool> {
+        match self {
+            Self::Seed => None,
+            Self::Follows => Some(false),
+            Self::Picked => Some(true),
+        }
+    }
+}
+
+/// What a colour's picker was used for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Pick(Rgba),
+    /// The pick is let go, and the colour follows the overall look.
+    Release,
+}
+
 /// The colours the whole theme comes from.
 const OVERALL: [Seed; 2] = [Seed::Accent, Seed::Neutral];
 
@@ -69,21 +116,31 @@ fn mode_of(t: &Tokens) -> Mode {
 }
 
 /// A colour's swatch, `well` a side, and its name, `width` wide in all: one button that opens the
-/// colour picker.
-/// Returns the colour picked this frame.
+/// colour picker. `standing` is [`GridColor::standing`].
+/// Returns what changed this frame.
 ///
 /// shortcut: the launcher's own picker (`color_picker`, `color_dropper`), not craft-color-ui's
 /// `ColorPopover`, which needs the craft-ui runtime that the launcher installs only for Fonts (and
 /// `tests/ui.rs` not at all). Move to `ColorPopover` once the launcher installs that runtime for
 /// every page.
-fn colour_well(ui: &mut Ui, name: &str, current: Rgba, width: f32, well: f32, t: &Tokens) -> Option<Rgba> {
+fn colour_well(ui: &mut Ui, name: &str, current: Rgba, standing: Standing, width: f32, well: f32, t: &Tokens) -> Option<Change> {
     let (cell, _) = ui.allocate_exact_size(vec2(width, scaled(ui, CELL_H).max(well)), egui::Sense::hover());
     let rect = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - well / 2.0), vec2(well, well));
     let response = ui.interact(cell, egui::Id::unique("theme-editor-seed").with(name), egui::Sense::click());
-    let spoken = format!("{name} {}", current.to_hex());
+    let mut spoken = format!("{name} {}", current.to_hex());
+    if standing == Standing::Picked {
+        spoken = crate::i18n::fmt(tl!("{color}, picked"), &[("color", &spoken)]);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &spoken));
     let edge = if response.hovered() { t.line_strong } else { t.line };
     ui.painter().rect(rect, 0.0, color32(current), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    if standing == Standing::Picked {
+        // The text colour in a rim of the card's: one of the two stands out from any swatch.
+        let corner = egui::pos2(rect.right() - MARK_INSET - MARK, rect.top() + MARK_INSET);
+        let mark = egui::Rect::from_min_size(corner, vec2(MARK, MARK));
+        let rim = egui::Stroke::new(1.5, t.surface);
+        ui.painter().rect(mark, 0.0, crate::theme_map::readable_ink(t), rim, egui::StrokeKind::Inside);
+    }
     let text_left = rect.right() + NAME_GAP;
     let galley = name_galley(ui, name, egui::TextWrapMode::Truncate, cell.right() - text_left, t);
     ui.painter().galley(egui::pos2(text_left, cell.center().y - galley.size().y / 2.0), galley, t.ink);
@@ -99,7 +156,7 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, width: f32, well: f32, t:
             // then, so the hue bar and the fields under the square stay reachable.
             let room = ui.ctx().content_rect().height() - 2.0 * PICKER_EDGE;
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-                edit = crate::color_picker::color_picker(ui, response.id, current, t);
+                edit = crate::color_picker::color_picker(ui, response.id, current, standing.picked(), t);
             });
         });
     if edit.eyedropper {
@@ -116,7 +173,13 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, width: f32, well: f32, t:
             edit.color = Some(color);
         }
     }
-    edit.color.filter(|color| *color != current)
+    if edit.release {
+        // Its button is off now, so the keyboard goes back to the swatch.
+        egui::Popup::close_id(ui.ctx(), popup);
+        response.request_focus();
+        return Some(Change::Release);
+    }
+    edit.color.filter(|color| *color != current).map(Change::Pick)
 }
 
 fn name_galley(ui: &Ui, name: &str, wrap: egui::TextWrapMode, room: f32, t: &Tokens) -> std::sync::Arc<egui::Galley> {
@@ -176,20 +239,21 @@ impl LauncherUi {
     /// The Colors rows: the mode switch, the overall look, and the colours to fine-tune.
     pub(crate) fn theme_colors(&mut self, ui: &mut Ui, shown: &ThemeDef, t: &Tokens) {
         self.color_mode_row(ui, shown);
-        let update_fill = Rgba::from(self.theme_layout_shown().update_look_in(t.dark).fill_when_solid(t));
+        let layout = self.theme_layout_shown();
+        let update_fill = Rgba::from(layout.update_look_in(t.dark).fill_when_solid(t));
         let label = |color: GridColor| match color {
             GridColor::Theme(swatch) => swatch.label(),
             GridColor::Update => tl!("Update"),
         };
-        let mut picked = None;
+        let mut changed = None;
         let mut well = |ui: &mut Ui, color: GridColor, width: f32, side: f32| {
             let current = match color {
                 GridColor::Theme(swatch) => swatch.color(shown, mode_of(t)),
                 GridColor::Update => Some(update_fill),
             };
             let Some(current) = current else { return };
-            if let Some(pick) = colour_well(ui, label(color), current, width, side, t) {
-                picked = Some((color, pick));
+            if let Some(change) = colour_well(ui, label(color), current, color.standing(shown, layout, t), width, side, t) {
+                changed = Some((color, change));
             }
         };
         setting_row(ui, tl!("Overall look"), tl!("Two colors shape the whole theme."), |ui, _| {
@@ -204,7 +268,7 @@ impl LauncherUi {
                 }
             });
         });
-        let help = tl!("Change one part at a time. Your picks stay when the overall look changes.");
+        let help = tl!("Marked colors are your picks. They stay when the overall look changes.");
         stacked_row(ui, tl!("Fine-tune"), help, ROW_PAD, |ui, _| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = vec2(CELL_GAP, 4.0);
@@ -221,17 +285,21 @@ impl LauncherUi {
                 }
             });
         });
-        match picked {
-            Some((GridColor::Theme(swatch), color)) => {
+        match changed {
+            Some((GridColor::Theme(swatch), Change::Pick(color))) => {
                 let exact = crate::theme_draft::is_exact(shown);
                 self.edit_theme(ui, shown, |theme| swatch.set(theme, mode_of(t), color, exact));
             }
             // A colour picked for buttons that are outlined is a wish for solid ones.
-            Some((GridColor::Update, Rgba([r, g, b, _]))) => {
-                let layout = self.theme_layout_shown().with_update_fill(t.dark, [r, g, b]);
-                self.draft_theme_layout(layout);
+            Some((GridColor::Update, Change::Pick(Rgba([r, g, b, _])))) => {
+                self.draft_theme_layout(layout.with_update_fill(t.dark, [r, g, b]));
             }
-            None => {}
+            Some((GridColor::Theme(Swatch::Part(part)), Change::Release)) => {
+                self.edit_theme(ui, shown, |theme| crate::theme_draft::release_part_in(theme, mode_of(t), part));
+            }
+            Some((GridColor::Update, Change::Release)) => self.draft_theme_layout(layout.without_update_fill(t.dark)),
+            // A seed has nothing to follow, and its picker no button for it.
+            Some((GridColor::Theme(Swatch::Seed(_)), Change::Release)) | None => {}
         }
     }
 
@@ -319,8 +387,10 @@ mod tests {
             let t = Tokens::get(ui.ctx());
             // The well sits half way down, as in the editor: the picker fits neither over nor under it.
             ui.add_space(screen.y / 2.0);
-            colour_well(ui, SWATCHES[0].label(), current, CELL_W, WELL, &t);
+            colour_well(ui, SWATCHES[0].label(), current, Standing::Picked, CELL_W, WELL, &t);
         });
+        // The picker's button is in the launcher's own font.
+        crate::theme::install_fonts(&harness.ctx, None);
         harness.run();
         harness.get_by_role(egui::accesskit::Role::ColorWell).click();
         harness.run();
@@ -350,7 +420,7 @@ mod tests {
                 egui_extras::install_image_loaders(ui.ctx());
                 let t = Tokens::get(ui.ctx());
                 ui.painter().rect_filled(spot, 0.0, color32(sample));
-                if let Some(color) = colour_well(ui, "Accent", *picked, CELL_W, WELL, &t) {
+                if let Some(Change::Pick(color)) = colour_well(ui, "Accent", *picked, Standing::Seed, CELL_W, WELL, &t) {
                     *picked = color;
                 }
             },
