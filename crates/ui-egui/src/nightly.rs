@@ -328,6 +328,8 @@ pub(crate) struct NightlyState {
     requested_at: Option<i64>,
     statuses: BTreeMap<String, NightlyStatus>,
     checking: bool,
+    catalog_refresh_pending: bool,
+    catalog_added_apps: Vec<&'static str>,
     // Only live check failures, never replayed statuses, should raise a toast.
     // Keep per-app failures until CheckFinished so an unreleased app's "no current candidate"
     // error can be suppressed when other apps in the same signed catalog loaded cleanly.
@@ -363,11 +365,49 @@ impl NightlyState {
             requested_at: None,
             statuses: BTreeMap::new(),
             checking: false,
+            catalog_refresh_pending: false,
+            catalog_added_apps: Vec::new(),
             check_failures: Vec::new(),
             storage_notices: Vec::new(),
             scheduling_error: None,
             uninstall: None,
             uninstall_focus: false,
+        }
+    }
+
+    /// Brings Nightly's roster in step after `hosted_catalog` activates a newer signed catalog.
+    /// Existing entries keep their detected/latest/job state; newly added official apps trigger
+    /// detection and a follow-up check (or replay once any in-flight check finishes) so their
+    /// cards appear without restarting or waiting for the next hourly sweep.
+    pub fn sync_catalog(&mut self, platform: Option<Platform>, settings: &Settings) {
+        let catalog = artcraft_launcher_core::hosted_catalog::apps();
+        let mut added = false;
+        for app in catalog.iter().filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os))) {
+            if let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app.id) {
+                entry.app = app;
+            } else {
+                self.entries.push(AppEntry::new(app));
+                if !self.catalog_added_apps.contains(&app.id) {
+                    self.catalog_added_apps.push(app.id);
+                }
+                added = true;
+            }
+        }
+        self.entries.sort_by_key(|entry| catalog.iter().position(|app| app.id == entry.app.id));
+        if !added {
+            return;
+        }
+        self.catalog_refresh_pending = true;
+        if self.backend.is_none() {
+            return;
+        }
+        self.configure(settings);
+        let Some(backend) = &mut self.backend else { return };
+        backend.send(Command::Detect);
+        if self.available && settings.nightly_enabled && !self.checking {
+            self.catalog_refresh_pending = false;
+            self.requested_at = Some(backend.now());
+            backend.send(Command::CheckForUpdates { force: false });
         }
     }
 
@@ -536,14 +576,22 @@ impl NightlyState {
                     // Only a launcher-budget hold is worth saying out loud on this page: a server's
                     // own backoff arrives through each app's status.
                     self.held_back_until = rate_limited_until;
-                }
-                Event::NightlyStatus { app, mut status } => {
-                    if self.entries.iter().any(|entry| entry.app.id == app) {
-                        status.message = status.message.map(|message| message.chars().take(512).collect());
-                        self.statuses.insert(app, status);
-                        self.attempted_at = self.statuses.values().filter_map(|status| status.attempted_at).max();
-                        self.checked_at = self.statuses.values().filter_map(|status| status.verified_at).max();
+                    // If a pre-catalog sweep was already in flight on the backend when CatalogUpdated
+                    // arrived (before CheckStarted reached the UI), our immediate CheckForUpdates
+                    // was coalesced into it. Ask once more now that the sweep has ended.
+                    if !self.catalog_added_apps.is_empty() {
+                        self.catalog_added_apps.clear();
+                        self.catalog_refresh_pending = true;
                     }
+                }
+                Event::NightlyStatus { app, mut status } if self.entries.iter().any(|entry| entry.app.id == app) => {
+                    if status.attempted_at.is_some() || status.verified_at.is_some() || status.retry_at.is_some() || status.message.is_some() {
+                        self.catalog_added_apps.retain(|id| *id != app);
+                    }
+                    status.message = status.message.map(|message| message.chars().take(512).collect());
+                    self.statuses.insert(app, status);
+                    self.attempted_at = self.statuses.values().filter_map(|status| status.attempted_at).max();
+                    self.checked_at = self.statuses.values().filter_map(|status| status.verified_at).max();
                 }
                 Event::Latest { app, mut latest, from } => {
                     // An in-flight check can finish after consent is withdrawn. It must not
@@ -640,11 +688,15 @@ impl NightlyState {
         // A future request permits one replacement, which resets this baseline to now.
         let request_allowed = self.requested_at.is_none_or(|at| now < at || now.saturating_sub(at) >= 60);
         let retry_allowed = self.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
-        if self.available && settings.nightly_enabled && !self.checking && due && request_allowed && retry_allowed {
+        let scheduled = due && request_allowed && retry_allowed;
+        if self.available && settings.nightly_enabled && !self.checking && (self.catalog_refresh_pending || scheduled) {
+            self.catalog_refresh_pending = false;
             // A request is not a successful verification, including when Native coalesces it.
             self.requested_at = Some(now);
-            // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
-            self.held_back_until = None;
+            if scheduled {
+                // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
+                self.held_back_until = None;
+            }
             backend.send(Command::CheckForUpdates { force: false });
         }
         failure_toasts
