@@ -184,7 +184,7 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
             let full = format!("{} · {}", item.name, tl!("View details"));
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &full));
             if response.hovered() {
-                ui.painter().set(fill, egui::Shape::rect_filled(rect, 0.0, t.hover));
+                ui.painter().set(fill, egui::Shape::rect_filled(rect, 0.0, t.hover_on(t.surface)));
             }
             if response.has_focus() {
                 ui.painter().rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);

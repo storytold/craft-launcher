@@ -175,11 +175,11 @@ pub(crate) fn nav_icon_joined(
         p.rect_filled(rect, CornerRadius::ZERO, t.segment_selected);
         p.rect_filled(rect.with_min_y(rect.bottom() - 2.0), CornerRadius::ZERO, t.accent);
     } else if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, t.hover);
+        p.rect_filled(rect, CornerRadius::ZERO, t.hover_on(t.top_bar));
     }
     p.vline(rect.left() + 0.5, rect.y_range(), t.hairline());
     if busy {
-        egui::Spinner::new().size(16.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
+        paint_busy_spinner(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), t.muted);
     } else {
         let tint = if hovered || selected { t.ink_strong } else { t.muted };
         egui::Image::new(icon).tint(tint).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
@@ -601,7 +601,12 @@ pub(crate) fn button_look(t: &Tokens, update: UpdateLook, kind: Kind, hovered: b
         Kind::Danger if hovered || pressed => (t.danger_hover, t.danger_border, crate::theme_map::readable(t.bad, t.danger_hover)),
         Kind::Danger => (t.surface, t.line_strong, crate::theme_map::readable(t.bad, t.surface)),
         _ if pressed => (t.pressed, t.accent, t.ink_on(t.pressed)),
-        _ if hovered => (t.hover, t.hover_border, t.ink_on(t.hover)),
+        Kind::Consent | Kind::TableUpdate if hovered => (t.hover, t.hover_border, t.ink_on(t.hover)),
+        _ if hovered => {
+            let (rest, _, _) = button_look(t, update, kind, false, false);
+            let fill = t.hover_on(rest);
+            (fill, t.hover_border, t.ink_on(fill))
+        }
         Kind::Consent => (t.consent_action, t.consent_action, Color32::WHITE),
         Kind::TableAction => (t.table_action, t.table_action_border, t.ink_on(t.table_action)),
         Kind::TableUpdate => (t.table_update, t.table_update_border, t.ink),
@@ -868,7 +873,7 @@ fn paint_cell<T: PartialEq + Copy>(
     let hovered = resp.hovered();
     let (fill, ink) = match (on, hovered) {
         (true, _) => (t.segment_selected, t.ink_strong),
-        (false, true) => (t.hover, t.ink_strong),
+        (false, true) => (t.hover_on(t.sunken), t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
     let round = shape::joined(t.shape.control, rect, left, right);
@@ -896,6 +901,36 @@ fn paint_cell<T: PartialEq + Copy>(
     (rect, changed)
 }
 
+/// Draw the existing busy mark at the software renderer's pace. Keep the stock spinner on GPU.
+pub(crate) fn paint_busy_spinner(ui: &Ui, rect: Rect, color: Color32) {
+    let pace = crate::motion::tick(ui.ctx(), std::time::Duration::ZERO);
+    if pace.is_zero() {
+        egui::Spinner::new().size(rect.height().min(rect.width())).color(color).paint_at(ui, rect);
+        return;
+    }
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.ctx().request_repaint_after(pace);
+    let steps = (ui.input(|i| i.time) / pace.as_secs_f64()).floor();
+    let start = (steps * std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU) as f32;
+    let radius = (rect.height().min(rect.width()) * 0.5 - 2.0).max(0.0);
+    const POINTS: usize = 24;
+    let points =
+        (0..=POINTS).map(|i| rect.center() + radius * egui::Vec2::angled(start + i as f32 / POINTS as f32 * 1.5 * std::f32::consts::PI)).collect();
+    ui.painter().add(egui::Shape::line(points, Stroke::new(3.0, color)));
+}
+
+/// Standalone busy indicators retain the stock spinner's extent and accessibility role.
+pub(crate) fn busy_spinner(ui: &mut Ui, size: Option<f32>, color: Option<Color32>) -> Response {
+    let size = size.unwrap_or_else(|| ui.spacing().interact_size.y);
+    let color = color.unwrap_or_else(|| ui.visuals().strong_text_color());
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, tl!("Loading…")));
+    paint_busy_spinner(ui, rect, color);
+    response
+}
+
 /// A slim square progress bar with a caption above it.
 pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color32, width: f32) {
     let t = Tokens::get(ui.ctx());
@@ -918,7 +953,7 @@ pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color3
                     p.rect_filled(seg, CornerRadius::ZERO, color);
                 }
             }
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), std::time::Duration::ZERO));
         }
     }
     p.text(egui::pos2(rect.left(), rect.top() + 9.0), egui::Align2::LEFT_CENTER, caption, egui::FontId::new(12.0, theme::medium()), t.muted);
@@ -1191,6 +1226,16 @@ pub fn context_menu_popup<R>(target: &Response, primary: bool, add_contents: imp
     styled_menu(popup, ctx, add_contents);
 }
 
+/// Lights the rows of the menu or dropdown list `ui` for the menu's own fill: egui has one hover
+/// fill, the buttons'.
+pub(crate) fn menu_rows(ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let widgets = &mut ui.visuals_mut().widgets;
+    for (state, fill) in [(&mut widgets.hovered, t.menu_item_hover), (&mut widgets.active, crate::theme_map::lit(t.pressed, t.popover))] {
+        (state.bg_fill, state.weak_bg_fill) = (fill, fill);
+    }
+}
+
 fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: impl FnOnce(&mut Ui) -> R) {
     let t = Tokens::get(ctx);
     // Jeremy's mockup (03/12): a card with a 1 px border (corners from the theme), 8 px above and below the rows,
@@ -1213,6 +1258,7 @@ fn styled_menu<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add_contents: imp
             w.expansion = 0.0;
             w.bg_stroke = Stroke::NONE;
         }
+        menu_rows(ui);
         add_contents(ui)
     });
 }
@@ -1280,6 +1326,7 @@ pub fn filter_dropdown(ui: &mut Ui, combo: egui::ComboBox, add_contents: impl Fn
     let shown = combo.show_ui(ui, |ui| {
         let at = (ui.layer_id(), ui.ctx().cumulative_pass_nr());
         ui.data_mut(|d| d.insert_temp(filter_dropdown_key(), at));
+        menu_rows(ui);
         let response = add_contents(ui);
         if response.clicked() {
             picked_without_pointer = !response.clicked_by(egui::PointerButton::Primary);

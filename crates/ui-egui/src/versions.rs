@@ -261,7 +261,7 @@ impl LauncherUi {
         ui.scope(|ui| {
             let widgets = &mut ui.visuals_mut().widgets;
             for (state, fill) in
-                [(&mut widgets.inactive, egui::Color32::TRANSPARENT), (&mut widgets.hovered, t.hover), (&mut widgets.active, t.pressed)]
+                [(&mut widgets.inactive, egui::Color32::TRANSPARENT), (&mut widgets.hovered, t.hover_on(t.surface)), (&mut widgets.active, t.pressed)]
             {
                 state.weak_bg_fill = fill;
                 state.bg_fill = fill;
@@ -317,7 +317,7 @@ impl LauncherUi {
             }
             match &list {
                 None => {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                     ui.label(tl!("Checking…"));
                 }
                 Some(Err(why)) => {
@@ -351,7 +351,10 @@ impl LauncherUi {
                 .selected_text(summary)
                 .width(width)
                 .height(390.0)
-                .show_ui(ui, &mut list)
+                .show_ui(ui, |ui| {
+                    crate::widgets::menu_rows(ui);
+                    list(ui);
+                })
                 .response
                 .labelled_by(label);
         } else {

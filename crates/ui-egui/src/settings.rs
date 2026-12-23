@@ -134,6 +134,8 @@ pub struct Settings {
     pub card_minimal: bool,
     /// How the buttons that install an update are drawn (`update_look`).
     pub update_look: crate::update_look::UpdateLook,
+    /// The light mode's own, where it has one (`ThemeLayout::update_light`).
+    pub update_light: Option<crate::update_look::UpdateLook>,
     /// How the ArtCraft logo is drawn in the header.
     pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
@@ -437,6 +439,7 @@ impl Default for Settings {
             card_minimal: false,
             card_look: crate::card_style::CardLook::Modern,
             update_look: crate::update_look::UpdateLook::Outlined,
+            update_light: None,
             logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,
