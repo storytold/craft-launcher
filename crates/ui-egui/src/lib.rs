@@ -92,6 +92,7 @@ mod sheet;
 pub mod skin;
 mod slider;
 mod table;
+mod text_surface;
 pub mod theme;
 pub mod theme_builder;
 mod theme_draft;

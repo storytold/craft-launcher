@@ -305,7 +305,7 @@ impl LauncherUi {
             self.suite.draft().cloned().or_else(|| self.suite.look().themes[usize::from(ui.ctx().theme() == egui::Theme::Dark)].as_deref().cloned());
         let info = shown.and_then(|theme| crate::theme_draft::drawn_color(&theme, mode, "status.info.text")).map(|c| {
             let [r, g, b, _] = c.0;
-            egui::Color32::from_rgb(r, g, b)
+            crate::theme_map::readable(egui::Color32::from_rgb(r, g, b), t.sunken)
         });
         ui.horizontal_wrapped(|ui| {
             for (label, color) in [(tl!("Success"), Some(t.good)), (tl!("Warning"), Some(t.warn)), (tl!("Error"), Some(t.bad)), (tl!("Info"), info)] {

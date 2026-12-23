@@ -192,6 +192,48 @@ fn natural_width(ui: &Ui, name: &str, t: &Tokens) -> f32 {
     (WELL + NAME_GAP + name_galley(ui, name, egui::TextWrapMode::Extend, f32::INFINITY, t).size().x).ceil()
 }
 
+/// The colour the launcher draws `part` in, for text on a card.
+fn drawn(part: Part, t: &Tokens) -> Color32 {
+    match part {
+        Part::Background => t.bg,
+        Part::Header => t.top_bar,
+        Part::Buttons => t.control,
+        Part::Cards => t.surface,
+        Part::Text => t.ink_on(t.surface),
+        Part::Muted => t.muted_on(t.surface),
+    }
+}
+
+/// Whether nobody could tell `a` from `b`: white text is drawn a step off white (`theme_map::TEXT_WHITE`).
+fn same_to_the_eye(a: Color32, b: Color32) -> bool {
+    a.to_array().into_iter().zip(b.to_array()).all(|(a, b)| a.abs_diff(b) <= 5)
+}
+
+/// What to say of the colours picked in the mode of `t` that are not drawn as picked, or `None`
+/// where all are: text is moved until it reads (`theme_map`), and high contrast moves more.
+fn moved_text(shown: &ThemeDef, t: &Tokens) -> Option<String> {
+    let mode = mode_of(t);
+    let (mut lighter, mut darker) = (Vec::new(), Vec::new());
+    for part in Part::ALL.into_iter().filter(|&part| crate::theme_draft::is_picked(shown, mode, part)) {
+        let Some(pick) = Swatch::Part(part).color(shown, mode).filter(|&pick| !same_to_the_eye(color32(pick), drawn(part, t))) else { continue };
+        let from_black = |color: Rgba| craft_theme::contrast_ratio(color, Rgba::from(Color32::BLACK));
+        let moved = if from_black(drawn(part, t).into()) >= from_black(pick) { &mut lighter } else { &mut darker };
+        moved.push(part.label());
+    }
+    let lines = [(tl!("Lightened so text stays readable: {colors}."), lighter), (tl!("Darkened so text stays readable: {colors}."), darker)];
+    let said = lines.into_iter().filter(|(_, colors)| !colors.is_empty());
+    let said = said.map(|(text, colors)| crate::i18n::fmt(text, &[("colors", &colors.join(", "))])).collect::<Vec<_>>();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// A line about the colours, which a screen reader says when it comes up. It reads whatever the
+/// text colours picked.
+fn note(ui: &mut Ui, text: String) {
+    let ink = crate::theme_map::readable_ink(&Tokens::get(ui.ctx()));
+    let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+    ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
+}
+
 /// A group of Fine-tune: its name, and its colours beside it, or under it where the room is short.
 /// `beside` is [`names_beside`] and `widths` the columns' ([`columns`]). `well` draws one colour at a
 /// width and a swatch side.
@@ -283,6 +325,10 @@ impl LauncherUi {
                     }
                     fine_group(ui, group, &colors, beside, &widths, t, &mut well);
                 }
+                if let Some(text) = moved_text(shown, t) {
+                    ui.add_space(4.0);
+                    note(ui, text);
+                }
             });
         });
         match changed {
@@ -351,10 +397,7 @@ impl LauncherUi {
             } else {
                 tl!("Hard to read in light mode, kept as picked: {colors}.")
             };
-            let text = crate::i18n::fmt(text, &[("colors", &hard.join(", "))]);
-            let ink = crate::theme_map::readable_ink(&Tokens::get(ui.ctx()));
-            let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
-            ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            note(ui, crate::i18n::fmt(text, &[("colors", &hard.join(", "))]));
             ui.add_space(6.0);
         }
     }

@@ -89,9 +89,7 @@ impl LauncherUi {
                 ui,
                 &mut exact,
                 tl!("Exact colors"),
-                tl!(
-                    "Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text."
-                ),
+                tl!("Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text."),
             );
             self.hard_to_read_note(ui, &shown);
             if exact != was_exact {
