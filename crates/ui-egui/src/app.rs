@@ -2326,6 +2326,7 @@ mod tests {
         struct NightlySpy {
             sent: Rc<RefCell<Vec<Command>>>,
             events: Rc<RefCell<Vec<Event>>>,
+            clock: Rc<RefCell<i64>>,
         }
         impl Backend for NightlySpy {
             fn send(&mut self, command: Command) {
@@ -2341,13 +2342,14 @@ mod tests {
                 Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
             }
             fn now(&self) -> i64 {
-                1_000_000
+                *self.clock.borrow()
             }
         }
         struct HostSpy {
             stable_sent: Rc<RefCell<Vec<Command>>>,
             nightly_sent: Rc<RefCell<Vec<Command>>>,
             nightly_events: Rc<RefCell<Vec<Event>>>,
+            nightly_clock: Rc<RefCell<i64>>,
         }
         impl Backend for HostSpy {
             fn send(&mut self, command: Command) {
@@ -2363,20 +2365,26 @@ mod tests {
                 Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
             }
             fn nightly_context(&self) -> Option<Box<dyn Backend>> {
-                Some(Box::new(NightlySpy { sent: self.nightly_sent.clone(), events: self.nightly_events.clone() }))
+                Some(Box::new(NightlySpy { sent: self.nightly_sent.clone(), events: self.nightly_events.clone(), clock: self.nightly_clock.clone() }))
             }
             fn now(&self) -> i64 {
-                1_000_000
+                *self.nightly_clock.borrow()
             }
         }
 
         let stable_sent = Rc::new(RefCell::new(Vec::new()));
         let nightly_sent = Rc::new(RefCell::new(Vec::new()));
         let nightly_events = Rc::new(RefCell::new(Vec::new()));
+        let nightly_clock = Rc::new(RefCell::new(1_000_000));
         let ctx = egui::Context::default();
         let mut ui = LauncherUi::new(
             &ctx,
-            Box::new(HostSpy { stable_sent, nightly_sent: nightly_sent.clone(), nightly_events: nightly_events.clone() }),
+            Box::new(HostSpy {
+                stable_sent,
+                nightly_sent: nightly_sent.clone(),
+                nightly_events: nightly_events.clone(),
+                nightly_clock: nightly_clock.clone(),
+            }),
             Settings { nightly_enabled: true, ..Settings::default() },
         );
         let expected: Vec<&str> = artcraft_launcher_core::hosted_catalog::apps()
@@ -2420,30 +2428,61 @@ mod tests {
 
         // Second: catalog updates while Nightly appears idle -> Detect and CheckForUpdates fire at once.
         nightly_sent.borrow_mut().clear();
-        ui.nightly.entries.pop();
+        let added_id = ui.nightly.entries.pop().unwrap().app.id;
         assert!(ui.handle(Event::CatalogUpdated));
         assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
         assert!(nightly_sent.borrow().contains(&Command::Detect));
         assert!(nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }));
 
-        // Third: if an earlier pre-catalog sweep had already started on the backend before
-        // CheckStarted reached the UI, that sweep ends without updating the new app; Nightly
-        // retries once after CheckFinished and does not loop on a subsequent CheckFinished.
+        // Third: a replayed cached Latest(Found) without a check status must NOT cancel the
+        // bounded follow-up after an earlier pre-catalog sweep ends; and if that sweep ends with a
+        // catalog-budget hold, the hold deadline is preserved across the catalog follow-up so the
+        // scheduled post-hold sweep still runs once the deadline passes.
+        let hold_until = 1_000_300;
         nightly_sent.borrow_mut().clear();
         nightly_events.borrow_mut().extend([
+            Event::Latest {
+                app: added_id.into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                    tag: "v0.1.0-nightly.1".into(),
+                    name: "v0.1.0-nightly.1".into(),
+                    version: artcraft_launcher_core::version::parse("0.1.0-nightly.1"),
+                    notes: String::new(),
+                    published_at: None,
+                    prerelease: true,
+                    assets: Vec::new(),
+                    html_url: String::new(),
+                }),
+                from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+            },
+            Event::NightlyStatus {
+                app: kept_id.into(),
+                status: artcraft_launcher_core::protocol::NightlyStatus { attempted_at: Some(1_000_000), ..Default::default() },
+            },
             Event::CheckStarted,
-            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
+            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: Some(hold_until) },
         ]);
         let _ = ui.nightly.logic(&ui.settings);
         assert!(
             nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
-            "expected one follow-up Nightly check when pre-catalog sweep missed new app: {:?}",
+            "expected one follow-up Nightly check even after cached Latest replay: {:?}",
+            nightly_sent.borrow()
+        );
+        // Native honored the hold without emitting CheckStarted/CheckFinished; advancing past the
+        // hold deadline must still trigger the scheduled post-hold sweep, and a subsequent
+        // CheckFinished must not loop.
+        nightly_sent.borrow_mut().clear();
+        *nightly_clock.borrow_mut() = hold_until;
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected preserved hold deadline to fire once elapsed: {:?}",
             nightly_sent.borrow()
         );
         nightly_sent.borrow_mut().clear();
         nightly_events.borrow_mut().extend([
             Event::CheckStarted,
-            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
+            Event::CheckFinished { at: hold_until, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
         ]);
         let _ = ui.nightly.logic(&ui.settings);
         assert!(

@@ -407,7 +407,6 @@ impl NightlyState {
         if self.available && settings.nightly_enabled && !self.checking {
             self.catalog_refresh_pending = false;
             self.requested_at = Some(backend.now());
-            self.held_back_until = None;
             backend.send(Command::CheckForUpdates { force: false });
         }
     }
@@ -601,7 +600,6 @@ impl NightlyState {
                         && settings.nightly_enabled
                         && let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app)
                     {
-                        self.catalog_added_apps.retain(|id| *id != app);
                         if let LatestRelease::Failed(why) = &mut latest {
                             *why = why.chars().take(512).collect();
                             if self.checking && !self.check_failures.iter().any(|(failed_app, _)| failed_app == &app) {
@@ -690,13 +688,15 @@ impl NightlyState {
         // A future request permits one replacement, which resets this baseline to now.
         let request_allowed = self.requested_at.is_none_or(|at| now < at || now.saturating_sub(at) >= 60);
         let retry_allowed = self.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
-        if self.available && settings.nightly_enabled && !self.checking && (self.catalog_refresh_pending || (due && request_allowed && retry_allowed))
-        {
+        let scheduled = due && request_allowed && retry_allowed;
+        if self.available && settings.nightly_enabled && !self.checking && (self.catalog_refresh_pending || scheduled) {
             self.catalog_refresh_pending = false;
             // A request is not a successful verification, including when Native coalesces it.
             self.requested_at = Some(now);
-            // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
-            self.held_back_until = None;
+            if scheduled {
+                // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
+                self.held_back_until = None;
+            }
             backend.send(Command::CheckForUpdates { force: false });
         }
         failure_toasts
