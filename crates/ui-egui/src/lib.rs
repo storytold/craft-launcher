@@ -83,6 +83,7 @@ mod settings_theme_builder;
 mod settings_theme_colors;
 mod settings_theme_editor;
 mod settings_theme_library;
+mod settings_theme_name;
 mod settings_theme_preview;
 mod settings_theme_save;
 mod settings_theme_tiles;
