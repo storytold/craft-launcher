@@ -775,7 +775,7 @@ impl LauncherUi {
                     ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 };
                 if listing && waiting {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                 } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
                     // The mixed list did search the apps, so it still says none of them match.
                     let said = ui.label(search_scope::none_found(scope));
@@ -1145,6 +1145,8 @@ impl LauncherUi {
         ui.scope(|ui| {
             if wide {
                 crate::bar::dropdown_style(ui);
+            } else {
+                crate::theme::text_on_controls(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
             let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice)).collect();

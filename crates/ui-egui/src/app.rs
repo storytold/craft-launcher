@@ -59,6 +59,10 @@ pub trait Host {
     fn reduce_motion(&self) -> bool {
         false
     }
+    /// The active window uses a CPU graphics adapter; avoid display-rate animation.
+    fn software_rendering(&self) -> bool {
+        false
+    }
     fn load_app_icon(&self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
         Ok(None)
     }
@@ -248,6 +252,11 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// Asks before installing the app in format `to` and removing the old copy.
+    SwitchFormat {
+        app: String,
+        to: artcraft_launcher_core::PackageKind,
+    },
 }
 
 impl Dialog {
@@ -265,6 +274,7 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::SwitchFormat { app, .. } => ("switch-format", app),
         }
     }
 }
@@ -1463,9 +1473,11 @@ impl LauncherUi {
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
         crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
+        crate::update_look::set(ui.ctx(), shown.update_look);
+        motion::set_software(&ctx, host.software_rendering());
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
-            self.reduce_motion = host.reduce_motion();
+            self.reduce_motion = host.reduce_motion() || host.software_rendering();
             self.motion_recheck = now + motion::RECHECK_EVERY;
         }
         if self.applied_motion != Some(self.reduce_motion) {
@@ -1475,7 +1487,7 @@ impl LauncherUi {
         self.discord_url = host.discord_url();
         let tokens = Tokens::get(&ctx);
         if self.entries.iter().any(|e| e.job.is_some()) || self.checking {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(motion::tick(&ctx, Duration::from_millis(50)));
         }
 
         self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
@@ -2109,6 +2121,39 @@ mod tests {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
+    }
+
+    struct SoftwareHost;
+    impl Host for SoftwareHost {
+        fn software_rendering(&self) -> bool {
+            true
+        }
+    }
+
+    fn repaint_delay_while_checking(host: &mut dyn Host) -> (Duration, f32) {
+        let (mut launcher, _, ctx) = launcher();
+        launcher.checking = true;
+        let mut delay = Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, host));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        (delay, ctx.global_style().animation_time)
+    }
+
+    #[test]
+    fn software_drawing_redraws_less_often_and_without_animations() {
+        let (gpu_delay, gpu_animation) = repaint_delay_while_checking(&mut NoHost);
+        let (software_delay, software_animation) = repaint_delay_while_checking(&mut SoftwareHost);
+        assert!(software_delay > gpu_delay, "software {software_delay:?}, GPU {gpu_delay:?}");
+        assert!(gpu_animation > 0.0);
+        assert_eq!(software_animation, 0.0);
     }
 
     #[test]

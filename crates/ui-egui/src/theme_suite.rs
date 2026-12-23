@@ -257,17 +257,28 @@ pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, 
         [Some(Palette::Legacy), Some(Palette::Legacy)] => Palette::Legacy,
         _ => Palette::ArtCraft,
     };
-    let [light, dark] = shown.each_ref().map(|s| {
+    let themes = shown.each_ref().map(|s| lookup(&s.theme).map(Arc::new));
+    let ([light, dark], [light_theme, dark_theme]) = (&shown, &themes);
+    let [light, dark] = [(light, light_theme), (dark, dark_theme)].map(|(s, theme)| {
         // A single-variant theme shows its own variant in the other mode too.
         let is_dark = s.resolved.variant_used == Mode::Dark;
         // The launcher's own themes keep their tuned colours where the suite has no token; high
         // contrast moves pinned colours, so it derives them all.
         let tuned = own_palette(&s.theme).filter(|_| s.appearance.contrast == Contrast::Standard).map(|p| Tokens::of(p, is_dark));
-        crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape))
+        let mut color = s.resolved.tokens.color;
+        let mut kept = crate::theme_map::Kept::default();
+        if let Some((theme, text_theme)) = theme.as_deref().and_then(|theme| Some((theme, crate::theme_draft::text_theme(theme)?))) {
+            let text = craft_theme::resolve(&text_theme, s.appearance, app.as_ref()).tokens.color.text;
+            (color.text.normal, color.text.muted, color.text.faint) = (text.normal, text.muted, text.faint);
+            // High contrast is asked for to read better, so there every text colour is fitted.
+            if s.appearance.contrast == Contrast::Standard {
+                kept = crate::theme_draft::kept_text(theme);
+            }
+        }
+        crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept)
     });
     // The suite has one contrast for both modes.
     let [contrast, _] = shown.each_ref().map(|s| s.appearance.contrast);
-    let themes = shown.map(|s| lookup(&s.theme).map(Arc::new));
     Look { dark, light, palette: skin, themes, contrast }
 }
 

@@ -116,7 +116,7 @@ impl LauncherUi {
                     match &notice {
                         Some(Notice::Checking) => {
                             ui.horizontal(|ui| {
-                                ui.spinner();
+                                crate::widgets::busy_spinner(ui, None, None);
                                 ui.label(tl!("Checking…"));
                             });
                         }
