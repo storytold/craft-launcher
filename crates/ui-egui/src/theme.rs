@@ -47,11 +47,12 @@ pub enum Palette {
 impl Palette {
     pub const ALL: [Self; 2] = [Self::ArtCraft, Self::Legacy];
 
-    /// The name in the Theme picker. "ArtCraft" is the brand and is not translated.
+    /// The name in the Theme picker: the names of the two card styles (`CardLook::label`), which
+    /// these themes bring. The identifiers keep the names the themes had first, as saved settings do.
     pub fn label(self) -> &'static str {
         match self {
-            Self::ArtCraft => "ArtCraft",
-            Self::Legacy => crate::i18n::t("Legacy"),
+            Self::ArtCraft => crate::i18n::t("Modern"),
+            Self::Legacy => crate::i18n::t("Classic"),
         }
     }
 }
@@ -157,6 +158,8 @@ pub struct Tokens {
     pub good: Color32,
     pub warn: Color32,
     pub bad: Color32,
+    /// The text colours drawn as picked, hard to read or not ([`Self::ink_on`], [`Self::muted_on`]).
+    pub(crate) kept: crate::theme_map::Kept,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -183,7 +186,7 @@ impl Tokens {
             ink: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
             ink_strong: appearance_color(dark, 0xf2f3f5, 0x1a1d24),
             muted: appearance_color(dark, 0xa0a3ac, 0x5b5f69),
-            faint: appearance_color(dark, 0x6e7380, 0x7b818e),
+            faint: appearance_color(dark, 0x7d8390, 0x6d717e),
             line: appearance_color(dark, 0x2b3039, 0xd3d8e2),
             line_strong: appearance_color(dark, 0x404957, 0xc9d0dd),
             table_divider: appearance_color(dark, 0x222630, 0xe7ebf1),
@@ -229,6 +232,7 @@ impl Tokens {
             good: appearance_color(dark, 0x3fd6b8, 0x0a7563),
             warn: appearance_color(dark, 0xffbe4f, 0x9a6100),
             bad: appearance_color(dark, 0xf58f99, 0xb42335),
+            kept: crate::theme_map::Kept::NONE,
         }
     }
 
@@ -248,6 +252,19 @@ impl Tokens {
             Some(applied) => applied.light,
             None => Self::of(palette(ctx), dark),
         }
+    }
+
+    /// The body text colour as it is drawn on `on`: moved until it reads there, but for one kept as
+    /// picked (Exact colors). For the surfaces a person can pick far from the page, the buttons and
+    /// the header, which one text colour cannot always serve beside the page.
+    pub(crate) fn ink_on(&self, on: Color32) -> Color32 {
+        if self.kept.text { self.ink } else { crate::theme_map::readable(self.ink, on) }
+    }
+
+    /// The muted text colour as it is drawn on `on`, as [`Self::ink_on`]. Each asks after its own
+    /// pick: the two can be one colour with only one of them kept.
+    pub(crate) fn muted_on(&self, on: Color32) -> Color32 {
+        if self.kept.muted { self.muted } else { crate::theme_map::readable(self.muted, on) }
     }
 
     /// How type and controls are shaped: the same in every palette ([`Skin`]).
@@ -344,6 +361,42 @@ fn visuals(t: &Tokens) -> Visuals {
         w.expansion = 0.0;
     }
     v
+}
+
+/// Makes the text of egui's own buttons and dropdowns in `ui` read on the control fill they have at
+/// rest. egui gives one text colour to all their states, so where the theme's own does not read
+/// there they keep that fill in every state, and their edge answers the pointer. Call it inside a
+/// `ui.scope`.
+pub(crate) fn text_on_controls(ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    let ink = t.ink_on(t.control);
+    if ink == t.ink {
+        return;
+    }
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(ink);
+    for state in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        (state.bg_fill, state.weak_bg_fill, state.fg_stroke.color) = (t.control, t.control, ink);
+    }
+}
+
+/// Runs `draw` with every text colour moved until it reads, one kept as picked (Exact colors) too.
+/// For a prompt that is answered on what it says: a removal, a consent, a message to acknowledge.
+pub(crate) fn with_readable_text<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let Some(applied) = ctx.data(|data| data.get_temp::<Applied>(applied_id())) else { return draw() };
+    let set = |applied: Applied| {
+        ctx.data_mut(|data| data.insert_temp(applied_id(), applied));
+        ctx.set_visuals_of(egui::Theme::Dark, visuals(&applied.dark));
+        ctx.set_visuals_of(egui::Theme::Light, visuals(&applied.light));
+    };
+    if [applied.dark, applied.light].iter().all(|t| t.kept == crate::theme_map::Kept::NONE) {
+        return draw();
+    }
+    let fit = crate::theme_map::with_readable_text;
+    set(Applied { dark: fit(applied.dark), light: fit(applied.light) });
+    let drawn = draw();
+    set(applied);
+    drawn
 }
 
 /// Applies both appearances of the ArtCraft palette (egui switches between them with the theme
@@ -509,14 +562,15 @@ mod tests {
         }
     }
 
-    /// Legacy's faint text (version labels, the footer) reads at WCAG AA on the page and in wells.
+    /// The faint text (version labels, the footer) reads at WCAG AA on the page, in wells and on a
+    /// table row under the pointer.
     #[test]
-    fn legacy_faint_text_reads_at_aa_contrast() {
-        for dark in [true, false] {
-            let t = Tokens::of(Palette::Legacy, dark);
-            for (name, surface) in [("bg", t.bg), ("surface", t.surface), ("sunken", t.sunken)] {
+    fn faint_text_reads_at_aa_contrast() {
+        for t in every_palette() {
+            let page = [("bg", t.bg), ("surface", t.surface), ("table header", t.table_header), ("context", t.context_surface)];
+            for (name, surface) in page.into_iter().chain([("sunken", t.sunken), ("row", t.table_row_hover)]) {
                 let ratio = contrast(t.faint, surface);
-                assert!(ratio >= 4.5, "faint on {name} is {ratio:.2}:1 (dark: {dark})");
+                assert!(ratio >= 4.5, "{:?}: faint on {name} is {ratio:.2}:1 (dark: {})", t.palette, t.dark);
             }
         }
     }

@@ -133,6 +133,12 @@ impl UpdateLabels {
     }
 }
 
+/// The look of the button `UpdateLabels` names. Solid in the Classic theme only where it installs
+/// an update: Retry install, for an app that is not installed yet, is a first install.
+fn update_kind(status: &AppStatus) -> Kind {
+    if *status == AppStatus::UpdateAvailable { Kind::Update } else { Kind::Primary }
+}
+
 /// The Open half beside a waiting update: its label, naming the installed version, and what it
 /// does in full (its tooltip and accessible name). `None` unless an installed copy waits for an
 /// update.
@@ -769,7 +775,7 @@ impl LauncherUi {
                     ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
                 };
                 if listing && waiting {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                 } else if listing && hits.is_empty() && (scope != Some(Scope::Extensions) || catalog_error.is_none()) {
                     // The mixed list did search the apps, so it still says none of them match.
                     let said = ui.label(search_scope::none_found(scope));
@@ -1139,21 +1145,15 @@ impl LauncherUi {
         ui.scope(|ui| {
             if wide {
                 crate::bar::dropdown_style(ui);
+            } else {
+                crate::theme::text_on_controls(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
-            let longest = choices
-                .clone()
-                .map(|&choice| {
-                    // Laid out as the combo box lays out its caption, so the measure is exact.
-                    egui::WidgetText::from(RichText::new(grid_sort_label(choice)).size(13.0))
-                        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button)
-                        .size()
-                        .x
-                })
-                .fold(0.0, f32::max);
+            let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice)).collect();
+            let width = crate::bar::dropdown_width(ui, labels.iter().map(String::as_str));
             let response = egui::ComboBox::from_id_salt("sort")
                 .selected_text(RichText::new(order.as_str()).size(13.0))
-                .width((longest + 36.0).max(SORT_W))
+                .width(width.max(SORT_W))
                 .show_ui(ui, |ui| {
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -1348,7 +1348,7 @@ impl LauncherUi {
         let (cols, card_w) = layout.columns(width);
         let mut rows = ids.chunks(cols).peekable();
         while let Some(row) = rows.next() {
-            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w, cols);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             for (column, id) in row.iter().enumerate() {
                 let min = area.min + vec2(column as f32 * (card_w + layout.gap), 0.0);
@@ -1375,7 +1375,7 @@ impl LauncherUi {
             if !ids.is_empty() {
                 ui.add_space(8.0);
             }
-            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w);
+            let height = crate::card_parts::card_row_height(ui, self.settings.icon_size, card_w, cols);
             let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             self.community_bridge(ui, Rect::from_min_size(area.min, vec2(card_w, height)));
         }
@@ -2074,7 +2074,7 @@ impl LauncherUi {
             && let Some(update) = UpdateLabels::of(primary)
         {
             // Right to left: the update at the right, Open before it.
-            let resp = widgets::button(ui, &update.label, Kind::Primary, 128.0);
+            let resp = widgets::button(ui, &update.label, update_kind(status), 128.0);
             let resp = match update.tip {
                 Some(tip) => resp.on_hover_text(tip),
                 None => resp,
@@ -2381,7 +2381,7 @@ impl LauncherUi {
             let (open, install) = widgets::split_button(
                 ui,
                 widgets::Half { label: &about, kind: Kind::Secondary, enabled: true },
-                widgets::Half { label: &update.label, kind: Kind::Primary, enabled: true },
+                widgets::Half { label: &update.label, kind: update_kind(status), enabled: true },
                 split,
             );
             if open.on_hover_text(&about).clicked() {
@@ -2397,7 +2397,7 @@ impl LauncherUi {
             return;
         }
         // Shortened to fit, it is still read out in full.
-        let resp = widgets::labelled_button(ui, fitted(ui, &update.label, &update.shorter, main_w), &update.label, Kind::Primary, main_w);
+        let resp = widgets::labelled_button(ui, fitted(ui, &update.label, &update.shorter, main_w), &update.label, update_kind(status), main_w);
         let resp = match update.tip {
             Some(tip) => resp.on_hover_text(tip),
             None => resp,

@@ -970,7 +970,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Themes	Themes
 	Show	Show
 	Hide	Hide
-	Legacy	Legacy
 	Match suite	Match suite
 	{name} copy	{name} copy
 	The copy could not be given an id.	The copy could not be given an id.
@@ -1006,7 +1005,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	The theme was not saved: {error}	The theme was not saved: {error}
 	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
 	Exact colors	Exact colors
-	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
+	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.
+	Hard to read in dark mode, kept as picked: {colors}.	Hard to read in dark mode, kept as picked: {colors}.
+	Hard to read in light mode, kept as picked: {colors}.	Hard to read in light mode, kept as picked: {colors}.
 	Your themes	Your themes
 	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
 	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
@@ -1032,10 +1033,16 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	The theme was not renamed: {error}	The theme was not renamed: {error}
 	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
+	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.
+	Headings	Headings
+	Body	Body
 	How round	How round
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
+	Outlined	Outlined
+	Solid	Solid
+	Update buttons	Update buttons
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.
 	Spacing	Spacing
 	Card style	Card style
 	Classic	Classic
@@ -1044,7 +1051,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	GitHub: {name}	GitHub: {name}
 	Card height	Card height
 	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
-	Square cards (1:1). They stay square at any window size.	Square cards (1:1). They stay square at any window size.
+	Square cards (1:1).	Square cards (1:1).
+	In a window one column wide, a card keeps its own height.	In a window one column wide, a card keeps its own height.
 	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
 	Between the original shape and square.	Between the original shape and square.
 	Taller than square.	Taller than square.
@@ -1099,3 +1107,15 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
 	Looking for developer builds…	Looking for developer builds…
 	No developer builds are available right now.	No developer builds are available right now.
+
+# Switching an installed app to another format (English fallback until translated in craft-i18n).
+	Switch to Flatpak…	Switch to Flatpak…
+	Switch to AppImage…	Switch to AppImage…
+	Switch {name} to a Flatpak?	Switch {name} to a Flatpak?
+	Switch {name} to an AppImage?	Switch {name} to an AppImage?
+	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.
+	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.
+	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.
+	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.
+	Switch to Flatpak	Switch to Flatpak
+	Switch to AppImage	Switch to AppImage

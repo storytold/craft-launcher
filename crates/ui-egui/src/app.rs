@@ -59,6 +59,10 @@ pub trait Host {
     fn reduce_motion(&self) -> bool {
         false
     }
+    /// The active window uses a CPU graphics adapter; avoid display-rate animation.
+    fn software_rendering(&self) -> bool {
+        false
+    }
     fn load_app_icon(&self, _app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
         Ok(None)
     }
@@ -248,6 +252,11 @@ pub(crate) enum Dialog {
         app: String,
         flags: String,
     },
+    /// Asks before installing the app in format `to` and removing the old copy.
+    SwitchFormat {
+        app: String,
+        to: artcraft_launcher_core::PackageKind,
+    },
 }
 
 impl Dialog {
@@ -265,6 +274,7 @@ impl Dialog {
             Dialog::LauncherUpdate(r) => ("launcher-update", &r.tag),
             Dialog::Versions(id) => ("versions", id),
             Dialog::LaunchFlags { app, .. } => ("launch-flags", app),
+            Dialog::SwitchFormat { app, .. } => ("switch-format", app),
         }
     }
 }
@@ -468,12 +478,12 @@ impl LauncherUi {
         let lang = effective_lang(&settings.language);
         let cjk_font = lang.needs_cjk_font().then_some(lang);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
-        let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings));
+        let flags = backend.feature_flags();
+        let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings, flags.themecraft_sync));
         theme::set_palette(ctx, suite.look().palette);
         theme::install_fonts(ctx, cjk_font);
         egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
-        let flags = backend.feature_flags();
         let platform = backend.platform();
         let mut settings = settings;
         settings.migrate();
@@ -997,7 +1007,7 @@ impl LauncherUi {
         // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
         // here, so it does with no window too: a window closed to the tray before the answer
         // would otherwise leave the settings on the theme from before.
-        self.suite.refresh(&crate::theme_suite::Wanted::of(&self.settings));
+        self.suite.refresh(&self.wanted_theme());
         self.apply_saved_theme();
         // A kept version's card notes a newer release; that needs the app's published list.
         self.request_pinned_lists();
@@ -1425,12 +1435,12 @@ impl LauncherUi {
             self.fonts_ready = false;
         }
         // A change in the suite (ThemeCraft) or in the Theme setting resolves the colours again.
-        let wanted = crate::theme_suite::Wanted::of(&self.settings);
+        let wanted = self.wanted_theme();
         self.suite.refresh(&wanted);
         self.apply_saved_theme();
         // A finished save or delete changed the theme the settings ask for: this frame draws it,
         // not the one before, which would stay on screen until the next input.
-        let now = crate::theme_suite::Wanted::of(&self.settings);
+        let now = self.wanted_theme();
         if now != wanted {
             self.suite.refresh(&now);
         }
@@ -1458,14 +1468,16 @@ impl LauncherUi {
         }
         // Before the spacing, the card style and the header read them: a theme just chosen
         // brings its own.
-        self.settings.sync_theme_layout();
+        self.settings.sync_theme_layout(self.flags.themecraft_sync);
         // The Customize page's draft shows in the whole window until it is saved or dropped.
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
         crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
+        crate::update_look::set(ui.ctx(), shown.update_look);
+        motion::set_software(&ctx, host.software_rendering());
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
-            self.reduce_motion = host.reduce_motion();
+            self.reduce_motion = host.reduce_motion() || host.software_rendering();
             self.motion_recheck = now + motion::RECHECK_EVERY;
         }
         if self.applied_motion != Some(self.reduce_motion) {
@@ -1475,7 +1487,7 @@ impl LauncherUi {
         self.discord_url = host.discord_url();
         let tokens = Tokens::get(&ctx);
         if self.entries.iter().any(|e| e.job.is_some()) || self.checking {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(motion::tick(&ctx, Duration::from_millis(50)));
         }
 
         self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
@@ -1738,6 +1750,11 @@ impl LauncherUi {
         } else {
             page
         };
+    }
+
+    /// The theme the settings ask for, as the flags let it show (`Wanted::of`).
+    pub(crate) fn wanted_theme(&self) -> crate::theme_suite::Wanted {
+        crate::theme_suite::Wanted::of(&self.settings, self.flags.themecraft_sync)
     }
 
     /// Override evaluated launcher feature flags (used by preview routes and UI tests).
@@ -2106,13 +2123,46 @@ mod tests {
         (LauncherUi::new(&ctx, Box::new(backend), settings), sent, ctx)
     }
 
+    struct SoftwareHost;
+    impl Host for SoftwareHost {
+        fn software_rendering(&self) -> bool {
+            true
+        }
+    }
+
+    fn repaint_delay_while_checking(host: &mut dyn Host) -> (Duration, f32) {
+        let (mut launcher, _, ctx) = launcher();
+        launcher.checking = true;
+        let mut delay = Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, host));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        (delay, ctx.global_style().animation_time)
+    }
+
+    #[test]
+    fn software_drawing_redraws_less_often_and_without_animations() {
+        let (gpu_delay, gpu_animation) = repaint_delay_while_checking(&mut NoHost);
+        let (software_delay, software_animation) = repaint_delay_while_checking(&mut SoftwareHost);
+        assert!(software_delay > gpu_delay, "software {software_delay:?}, GPU {gpu_delay:?}");
+        assert!(gpu_animation > 0.0);
+        assert_eq!(software_animation, 0.0);
+    }
+
     #[test]
     fn a_layout_edit_while_saving_stays_unsaved() {
         use crate::theme_layout::ThemeLayout;
-        use crate::theme_suite::{Wanted, own_theme};
+        use crate::theme_suite::own_theme;
 
         let (mut ui, _, _) = launcher();
-        let wanted = Wanted::of(&ui.settings);
+        let wanted = ui.wanted_theme();
         ui.suite.refresh(&wanted);
         let original = ui.theme_layout_shown();
         let submitted = ThemeLayout { card_minimal: !original.card_minimal, ..original };

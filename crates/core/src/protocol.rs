@@ -70,6 +70,15 @@ pub enum Command {
         app: String,
         folder: String,
     },
+    /// Move an installed Linux app to the package format `to` (an AppImage to a Flatpak, or back),
+    /// when [`crate::format_switch::format_switch`] offers it: the latest release's `to` package is
+    /// downloaded, checked against its checksum and installed, then looked for, and only then is
+    /// the old copy removed the way `Uninstall` removes it. A failed install leaves the old copy
+    /// as it was. The app's settings are not moved. Refused where the switch isn't on offer.
+    SwitchFormat {
+        app: String,
+        to: PackageKind,
+    },
     /// Start an installed app, passing `args` (the user's launch flags) on its command line.
     Launch {
         app: String,
@@ -99,7 +108,9 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
-    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// While download statistics are paused, the desktop backend ignores this command, emits no
+    /// events (including cached totals), and skips the automatic pass after update checks.
+    /// When enabled, report the lifetime total with one [`Event::DownloadCount`] per app whose total
     /// is known: saved totals at once, then any older than a day asked again from GitHub at the
     /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
     /// this by itself after each update check. Asking again while one is running does nothing.

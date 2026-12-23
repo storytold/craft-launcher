@@ -1,15 +1,19 @@
-//! The bundled faces, and the font families widgets draw with. The launcher draws everything in
-//! Figtree, in every theme: a theme changes only colours ([`crate::skin`] says why).
+//! The bundled faces, and the font families widgets draw with. The launcher draws in Figtree, in
+//! every theme: a theme changes only colours ([`crate::skin`] says why). The one exception is the
+//! Classic card, which has the faces it had in v0.20.9 (`card_type`).
 //!
 //! Invariant: the faces fill every family in [`FAMILIES`], so no widget asks for a family that is
 //! not installed. One face may lead several families (Figtree 700 leads `bold`, `display` and
-//! `mono-bold`), so four faces fill seven families.
+//! `mono-bold`), so four Figtree faces fill seven families.
 
 use egui::FontFamily;
 use egui::epaint::text::VariationCoords;
 use egui::{FontData, FontTweak};
 
 const FIGTREE: &[u8] = include_bytes!("../../../assets/fonts/Figtree-Variable.ttf");
+const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
+const ARCHIVO: &[u8] = include_bytes!("../../../assets/fonts/Archivo-Variable.ttf");
+const GEIST_MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variable.ttf");
 
 /// A family by name, without the `Arc` a [`FontFamily`] holds, so faces can be `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +37,17 @@ pub(crate) const BOLD: Fam = Fam::Named("bold");
 pub(crate) const DISPLAY: Fam = Fam::Named("display");
 pub(crate) const MONO: Fam = Fam::Named("mono");
 pub(crate) const MONO_BOLD: Fam = Fam::Named("mono-bold");
+/// The Classic card's families (`card_type`): Inter 400, Archivo 620 at 118 % width, and Geist
+/// Mono 500 and 700.
+pub(crate) const CLASSIC_BODY: Fam = Fam::Named("classic-body");
+pub(crate) const CLASSIC_DISPLAY: Fam = Fam::Named("classic-display");
+pub(crate) const CLASSIC_MONO: Fam = Fam::Named("classic-mono");
+pub(crate) const CLASSIC_MONO_BOLD: Fam = Fam::Named("classic-mono-bold");
 
 /// Every family a face of ours leads. egui's monospace keeps egui's own faces.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const FAMILIES: [Fam; 7] = [Fam::Proportional, MEDIUM, SEMIBOLD, BOLD, DISPLAY, MONO, MONO_BOLD];
+pub(crate) const FAMILIES: [Fam; 11] =
+    [Fam::Proportional, MEDIUM, SEMIBOLD, BOLD, DISPLAY, MONO, MONO_BOLD, CLASSIC_BODY, CLASSIC_DISPLAY, CLASSIC_MONO, CLASSIC_MONO_BOLD];
 
 /// One bundled face: its name in the font stack, its file, its variation coordinates and the
 /// families it leads.
@@ -55,11 +66,15 @@ impl Face {
     }
 }
 
-const FACES: [Face; 4] = [
+const FACES: [Face; 8] = [
     Face { name: "Figtree", bytes: FIGTREE, coords: &[(*b"wght", 400.0)], families: &[Fam::Proportional] },
     Face { name: "Figtree-Medium", bytes: FIGTREE, coords: &[(*b"wght", 500.0)], families: &[MEDIUM] },
     Face { name: "Figtree-SemiBold", bytes: FIGTREE, coords: &[(*b"wght", 600.0)], families: &[SEMIBOLD, MONO] },
     Face { name: "Figtree-Bold", bytes: FIGTREE, coords: &[(*b"wght", 700.0)], families: &[BOLD, DISPLAY, MONO_BOLD] },
+    Face { name: "Inter", bytes: INTER, coords: &[(*b"wght", 400.0), (*b"opsz", 14.0)], families: &[CLASSIC_BODY] },
+    Face { name: "Archivo-Display", bytes: ARCHIVO, coords: &[(*b"wght", 620.0), (*b"wdth", 118.0)], families: &[CLASSIC_DISPLAY] },
+    Face { name: "GeistMono-Medium", bytes: GEIST_MONO, coords: &[(*b"wght", 500.0)], families: &[CLASSIC_MONO] },
+    Face { name: "GeistMono-Bold", bytes: GEIST_MONO, coords: &[(*b"wght", 700.0)], families: &[CLASSIC_MONO_BOLD] },
 ];
 
 /// The bundled faces.

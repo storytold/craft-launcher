@@ -194,7 +194,7 @@ impl FontsTab {
                 egui::UiBuilder::new().id_salt("font-sources-update").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             if fetching {
-                line.add(egui::Spinner::new().size(16.0).color(t.muted));
+                crate::widgets::busy_spinner(&mut line, Some(16.0), Some(t.muted));
                 note(&mut line, tl!("Downloading the sources…"));
             } else if !allowed {
                 note(&mut line, tl!("Allow downloads to update"));

@@ -571,7 +571,6 @@ impl FontGrid {
                 crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
                 let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.clone()).filter(|s| !s.is_empty()).collect();
                 let all = tl!("All categories");
-                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str));
                 let count = if shown.len() == self.families.len() {
                     crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
                 } else {
@@ -579,6 +578,9 @@ impl FontGrid {
                     crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
                 };
                 // No count until the installed fonts are marked: the list is not whole before that.
+                // The dropdown leaves the count its room, so the count stays clear of the tabs.
+                let after = if pending { 0.0 } else { crate::bar::count_width(ui, &count) };
+                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str), after);
                 if !pending {
                     crate::bar::count(ui, &count);
                 }

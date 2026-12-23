@@ -54,12 +54,27 @@ pub enum ThemeSource {
 impl ThemeSource {
     pub const ALL: [Self; 3] = [Self::Suite, Self::ArtCraft, Self::Legacy];
 
-    /// The name in the Theme picker. "ArtCraft" is the brand and is not translated.
+    /// The source the launcher draws and the Theme page marks as chosen: Match suite only while
+    /// the launcher `follows_suite` (the ThemeCraft sync flag), else the launcher's own Modern.
+    pub fn shown(self, follows_suite: bool) -> Self {
+        if self == Self::Suite && !follows_suite { Self::ArtCraft } else { self }
+    }
+
+    /// [`Self::shown`] for the setting as it is kept. My theme with no theme chosen (`has_own`)
+    /// is Match suite first: there is no theme of the person's own to draw, so the colours, the
+    /// layout and the choice marked on the Theme page all follow the one rule.
+    pub fn shown_for(self, has_own: bool, follows_suite: bool) -> Self {
+        let source = if self == Self::Mine && !has_own { Self::Suite } else { self };
+        source.shown(follows_suite)
+    }
+
+    /// The name in the Theme picker. ArtCraft shows as Modern and Legacy as Classic, the names of
+    /// the card styles they bring; the identifiers stay, as saved settings hold them.
     pub fn label(self) -> &'static str {
         match self {
             Self::Suite => crate::i18n::t("Match suite"),
-            Self::ArtCraft => "ArtCraft",
-            Self::Legacy => crate::i18n::t("Legacy"),
+            Self::ArtCraft => crate::i18n::t("Modern"),
+            Self::Legacy => crate::i18n::t("Classic"),
             Self::Mine => crate::i18n::t("My theme"),
         }
     }
@@ -183,10 +198,15 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    pub fn of(settings: &crate::settings::Settings) -> Self {
+    /// What `settings` asks for. `follows_suite`: the ThemeCraft sync flag
+    /// (`FeatureFlags::themecraft_sync`). While it is off the launcher follows no other app, so
+    /// Match suite, the default, draws as the launcher's own Modern theme. The setting itself is
+    /// left as it is, so Match suite is back the day the flag is on.
+    pub fn of(settings: &crate::settings::Settings, follows_suite: bool) -> Self {
+        let own = settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok());
         Self {
-            source: settings.theme_source,
-            own: settings.own_theme.as_deref().and_then(|id| ThemeId::parse_user(id).ok()),
+            source: settings.theme_source.shown_for(own.is_some(), follows_suite),
+            own,
             compact: settings.compact_density,
             text_percent: settings.text_scale_pct.unwrap_or(100),
         }
@@ -237,17 +257,28 @@ pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, 
         [Some(Palette::Legacy), Some(Palette::Legacy)] => Palette::Legacy,
         _ => Palette::ArtCraft,
     };
-    let [light, dark] = shown.each_ref().map(|s| {
+    let themes = shown.each_ref().map(|s| lookup(&s.theme).map(Arc::new));
+    let ([light, dark], [light_theme, dark_theme]) = (&shown, &themes);
+    let [light, dark] = [(light, light_theme), (dark, dark_theme)].map(|(s, theme)| {
         // A single-variant theme shows its own variant in the other mode too.
         let is_dark = s.resolved.variant_used == Mode::Dark;
         // The launcher's own themes keep their tuned colours where the suite has no token; high
         // contrast moves pinned colours, so it derives them all.
         let tuned = own_palette(&s.theme).filter(|_| s.appearance.contrast == Contrast::Standard).map(|p| Tokens::of(p, is_dark));
-        crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape))
+        let mut color = s.resolved.tokens.color;
+        let mut kept = crate::theme_map::Kept::default();
+        if let Some((theme, text_theme)) = theme.as_deref().and_then(|theme| Some((theme, crate::theme_draft::text_theme(theme)?))) {
+            let text = craft_theme::resolve(&text_theme, s.appearance, app.as_ref()).tokens.color.text;
+            (color.text.normal, color.text.muted, color.text.faint) = (text.normal, text.muted, text.faint);
+            // High contrast is asked for to read better, so there every text colour is fitted.
+            if s.appearance.contrast == Contrast::Standard {
+                kept = crate::theme_draft::kept_text(theme);
+            }
+        }
+        crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept)
     });
     // The suite has one contrast for both modes.
     let [contrast, _] = shown.each_ref().map(|s| s.appearance.contrast);
-    let themes = shown.map(|s| lookup(&s.theme).map(Arc::new));
     Look { dark, light, palette: skin, themes, contrast }
 }
 

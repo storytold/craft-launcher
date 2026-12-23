@@ -24,12 +24,13 @@ fn detected_copy(location: &Path, source: InstallSource) -> artcraft_launcher_co
     }
 }
 
-/// Gives the file at `path` execute permission, where the system has one.
+/// Gives the file at `path` execute permission for the user running the test, where the system
+/// has one. Nobody else needs to run a test fixture.
 fn make_executable(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     #[cfg(not(unix))]
     let _ = path;

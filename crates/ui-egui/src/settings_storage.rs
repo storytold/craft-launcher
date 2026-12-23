@@ -332,7 +332,7 @@ impl LauncherUi {
                 .new_child(egui::UiBuilder::new().id_salt("app-sizes-total").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             if storage.measuring {
                 // Folders are being walked off this thread: the list below is empty until then.
-                line.add(egui::Spinner::new().size(16.0).color(t.muted));
+                crate::widgets::busy_spinner(&mut line, Some(16.0), Some(t.muted));
                 line.label(RichText::new(tl!("Measuring…")).color(t.muted));
             } else {
                 let total = human_bytes(sizes.iter().map(|(_, bytes)| bytes).sum());

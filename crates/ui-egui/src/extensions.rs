@@ -252,12 +252,15 @@ impl Extensions {
                         .filter(|s| !s.is_empty())
                         .collect();
                     let kinds: Vec<String> = kinds.into_iter().map(str::to_owned).collect();
-                    crate::bar::dropdown(ui, "extension-kind", tl!("All types"), tl!("All"), &mut self.kind, kinds.iter().map(String::as_str));
-                    if let Some(Ok(page)) = &self.page {
+                    let count = self.page.as_ref().and_then(|page| page.as_ref().ok()).and_then(|page| {
                         let count = if self.tab == Tab::Installed { self.installed.as_ref().map(Vec::len) } else { page.total };
-                        if let Some(count) = count {
-                            crate::bar::count(ui, &fmt(tl!("{count} extensions"), &[("count", &count.to_string())]));
-                        }
+                        count.map(|count| fmt(tl!("{count} extensions"), &[("count", &count.to_string())]))
+                    });
+                    // The dropdown leaves the count its room, so the count stays clear of the tabs.
+                    let after = count.as_deref().map_or(0.0, |count| crate::bar::count_width(ui, count));
+                    crate::bar::dropdown(ui, "extension-kind", tl!("All types"), tl!("All"), &mut self.kind, kinds.iter().map(String::as_str), after);
+                    if let Some(count) = &count {
+                        crate::bar::count(ui, count);
                     }
                 });
             }
@@ -402,7 +405,7 @@ impl Extensions {
         });
         if self.pending.is_some() {
             ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.spinner());
+            ui.vertical_centered(|ui| crate::widgets::busy_spinner(ui, None, None));
         }
         // A later page failed: the listings above stay, and Retry asks for that page again.
         let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());
