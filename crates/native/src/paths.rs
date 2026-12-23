@@ -200,13 +200,66 @@ pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
 }
 
 /// Writes `bytes` to `path` via a temporary file and a rename, so a crash never leaves half a file.
+/// The file is flushed to the disk before the rename, so a power cut after it returns finds the
+/// new file whole, not an empty one: a move removes the old copy of an app only once the record
+/// naming the new one is written. The folder is flushed too, so the rename itself lasts;
+/// a caller that removes something on the strength of that asks [`write_atomic_saved`].
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_saved(path, bytes).map(drop)
+}
+
+/// Whether a file that was replaced is sure to outlast a power cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Lasting,
+    /// The new file is in place, but the disk failed to flush its folder: after a power cut the
+    /// old file may be back. Not an error, since the file has been replaced.
+    MayRevert,
+}
+
+/// [`write_atomic`], saying whether the replacement is sure to last.
+pub fn write_atomic_saved(path: &std::path::Path, bytes: &[u8]) -> Result<Saved, String> {
     let dir = path.parent().ok_or("no parent folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("couldn't create a temporary file in {} ({e})", dir.display()))?;
     tmp.write_all(bytes).map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
+    tmp.as_file().sync_all().map_err(|e| format!("couldn't write {} ({e})", tmp.path().display()))?;
     tmp.persist(path).map_err(|e| format!("couldn't replace {} ({e})", path.display()))?;
-    Ok(())
+    // The file is already whole; a failed flush costs only the rename's durability.
+    #[cfg(any(unix, windows))]
+    if let Err(e) = flush_folder(dir) {
+        log::warn!("couldn't flush {} ({e})", dir.display());
+        return Ok(Saved::MayRevert);
+    }
+    Ok(Saved::Lasting)
+}
+
+/// Flushes the names in `dir` to the disk. A disk that does not flush folders at all (some
+/// network and FUSE disks) says so, and that answer is not an error: there is nothing to wait for.
+#[cfg(unix)]
+pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use rustix::io::Errno;
+    let unsupported = |e: &std::io::Error| {
+        e.kind() == std::io::ErrorKind::Unsupported
+            || Errno::from_io_error(e).is_some_and(|n| n == Errno::INVAL || n == Errno::NOTSUP || n == Errno::OPNOTSUPP)
+    };
+    std::fs::File::open(dir).and_then(|folder| folder.sync_all()).or_else(|e| if unsupported(&e) { Ok(()) } else { Err(e) })
+}
+
+/// Flushes the names in `dir` to the disk. The rename that replaces a file does not wait for the
+/// disk on Windows, and flushing the file before it does not cover its new name. Any error counts:
+/// a disk that cannot do this has not said that the name lasts.
+///
+/// The folder is opened with the right to add a folder to it and no more, which is enough for
+/// Windows to flush it. Do not ask for the whole right to write: a person who may add folders to
+/// the root of the system disk, but no files, is refused that, and the flush would always fail.
+#[cfg(windows)]
+pub(crate) fn flush_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_SUBDIRECTORY: u32 = 0x0004;
+    // Without it Windows opens no folder at all.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::File::options().access_mode(FILE_ADD_SUBDIRECTORY).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir)?.sync_all()
 }
 
 /// `path` with the aliases in its longest existing ancestor resolved and the missing rest
@@ -269,6 +322,29 @@ mod tests {
         assert_eq!(paths.downloads(), paths.default_downloads(), "an edited file can't point at the person's own folder");
         assert_eq!(paths.choose_downloads(None).unwrap(), paths.default_downloads());
         assert_eq!(paths.downloads(), paths.default_downloads());
+    }
+
+    /// A folder flush that always failed would make every move keep its old copy.
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_replaced_file_lasts_on_a_disk_that_flushes_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("installed.json");
+        for text in ["first", "second"] {
+            assert_eq!(write_atomic_saved(&path, text.as_bytes()), Ok(Saved::Lasting));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        assert!(flush_folder(&root.path().join("missing")).is_err());
+    }
+
+    /// Windows lets a person add folders to the root of the system disk, but no files. An app moved
+    /// there would always keep its old copy if the flush asked for the right to write files. An
+    /// administrator has both rights, so run as one this passes either way.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_takes_only_new_folders_is_flushed() {
+        let root = PathBuf::from(format!("{}\\", std::env::var("SystemDrive").unwrap()));
+        flush_folder(&root).unwrap();
     }
 
     #[cfg(any(windows, unix))]

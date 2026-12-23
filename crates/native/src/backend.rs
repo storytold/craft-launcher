@@ -154,6 +154,10 @@ struct Shared {
     #[cfg(test)]
     nightly_catalog_fixture: Mutex<Option<Feed>>,
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
+    /// The format a paused [`Command::SwitchFormat`] was downloading, per app: the kept download
+    /// is that format's package, so it is what is reported, resumed and thrown away. Cleared when
+    /// the next job for the app ends, or when the download is thrown away.
+    paused_switches: Mutex<HashMap<String, PackageKind>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
     /// Process lifetime is shared; per-channel installed state and job views are not.
@@ -581,6 +585,7 @@ impl NativeBackend {
                 crate::nightly_lookup::State::default()
             }),
             download_sizes: Mutex::new(HashMap::new()),
+            paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             lifecycle,
@@ -1051,7 +1056,14 @@ impl NativeBackend {
                 } else {
                     crate::nightly_lookup::Outcome::Indeterminate(crate::http::NightlyHttpError {
                         over_budget: false,
-                        why: "The signed Developer Builds catalog is unavailable or has no current candidate. Refresh before installing; retained copies can still be opened.".into(),
+                        // Only a loaded catalog can tell us an app is absent. A failure must
+                        // stay visible even if a different app has a fresh cached omission.
+                        why: if catalog.is_some() {
+                            "The signed Developer Builds catalog has no current candidate for this app."
+                        } else {
+                            "The signed Developer Builds catalog is unavailable. Refresh before installing; retained copies can still be opened."
+                        }
+                        .into(),
                         retry_at: None,
                     })
                 };
@@ -1218,6 +1230,9 @@ impl NativeBackend {
 
     /// [`Command::FetchDownloadCounts`]: a pass of its own, for the automation interface.
     fn fetch_download_counts(&self) {
+        if !crate::download_counts::ENABLED {
+            return;
+        }
         let Some(http) = self.http.clone() else { return };
         let (shared, paths, platform) = (self.shared.clone(), self.paths.clone(), self.platform);
         std::thread::spawn(move || count_downloads(&shared, &http, &paths, load_feed(&paths).as_ref(), platform));
@@ -1251,6 +1266,7 @@ impl NativeBackend {
                     Err("Nightly cannot replace a Stable/custom path or join a shared installer batch.".into())
                 }
                 Work::Move(_) => Err("A Developer Build stays in its own folder and can't be moved.".into()),
+                Work::Switch(_) => Err("A Developer Build keeps the format it was installed with.".into()),
             }
         });
         if let Err(error) = admitted {
@@ -1308,6 +1324,7 @@ impl NativeBackend {
         let uninstall = matches!(work, Work::Uninstall);
         let launching = matches!(work, Work::Launch(_));
         let moving = matches!(work, Work::Move(_));
+        let switching = matches!(work, Work::Switch(_));
         let app = CraftApp::by_id(app_id)?;
         if self.platform.is_some_and(|p| !app.runs_on(p.os)) {
             return None;
@@ -1321,6 +1338,8 @@ impl NativeBackend {
                 "open"
             } else if moving {
                 "move"
+            } else if switching {
+                "format switch"
             } else {
                 "install/update"
             }
@@ -1406,11 +1425,14 @@ impl NativeBackend {
                     shared.emit(Event::Progress { app: app.id.to_string(), phase: JobPhase::Moving });
                     let job = MoveJob { folder, stop: &stop, http: http.as_ref(), platform, options: &options, source: source.as_deref() };
                     run_move(app, &shared, &paths, existing.as_ref(), record.as_ref(), &job)
+                } else if let Work::Switch(to) = &work {
+                    let job = switch_format::SwitchJob { to: *to, stop: &stop, http: http.as_ref(), platform, options: &options, place };
+                    switch_format::run(app, &shared, &paths, existing.as_ref(), record.as_ref(), job)
                 } else {
                     let (approved, batch) = match &work {
                         Work::Replace(path) => (Some(path.as_str()), None),
                         Work::Install(batch) => (None, batch.clone()),
-                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) => (None, None),
+                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) | Work::Switch(_) => (None, None),
                     };
                     let by_name = match &work {
                         Work::Chosen(chosen) => Some(chosen),
@@ -1454,6 +1476,7 @@ impl NativeBackend {
                         if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                             && !uninstall
                             && !moving
+                            && !switching
                             && release.version.as_ref().is_some_and(|v| landed_despite(&e, existing.as_ref(), found.as_ref(), v)) =>
                     {
                         log::warn!("{}: {e}; the new version is installed all the same", app.id);
@@ -1461,6 +1484,15 @@ impl NativeBackend {
                     }
                     (result, _) => result,
                 };
+                // A paused switch keeps the new format's download: the plan follows it until the
+                // next job for the app ends. Opening the app changes no download.
+                if !launching {
+                    let mut paused = shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner);
+                    match (&work, &result) {
+                        (Work::Switch(to), Err(e)) if is_paused(e) => paused.insert(app.id.to_string(), *to),
+                        _ => paused.remove(app.id),
+                    };
+                }
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
                 // Counted before the job's own report: a detection that read the app earlier in
@@ -1626,6 +1658,8 @@ enum Work {
     Chosen(Chosen),
     /// Move the installed copy into this folder (see [`Command::Move`]).
     Move(String),
+    /// Install the app in this format, then remove the old copy (see [`Command::SwitchFormat`]).
+    Switch(PackageKind),
 }
 
 impl Work {
@@ -1633,7 +1667,7 @@ impl Work {
         match self {
             Self::Launch(_) => NightlyOperation::Open,
             Self::Uninstall => NightlyOperation::Uninstall,
-            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) => NightlyOperation::Install,
+            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) | Self::Switch(_) => NightlyOperation::Install,
         }
     }
 }
@@ -2264,6 +2298,18 @@ fn run_install(
             return Err(flatpak_unsupported(app));
         }
     }
+    // Each copy of the launcher (the Flatpak build, a host build) keeps its own install record. A
+    // found AppImage another copy installed, whose marked menu entry runs that very file, is
+    // updated as this one's own: replaced, and its entry moved to the new copy.
+    #[cfg(target_os = "linux")]
+    let found_copy = existing;
+    let adopted = install::adopted_appimage(app, existing, record);
+    let adopted_copy =
+        adopted.as_ref().and(existing).map(|found| Installed { source: artcraft_launcher_core::InstallSource::Launcher, ..found.clone() });
+    let (existing, record) = match (adopted.as_ref(), adopted_copy.as_ref()) {
+        (Some(record), Some(copy)) => (Some(copy), Some(record)),
+        _ => (existing, record),
+    };
     let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), Asking::Install)?;
     // The person picked a release by name: install that one, or nothing.
@@ -2356,6 +2402,9 @@ fn run_install(
         last_emit = Instant::now();
         shared.emit(Event::Progress { app: app.id.to_string(), phase: p });
     };
+    // Before the job takes the place in an "Update all": when this fails, the place is still
+    // `batch`'s to give up, and the other updates do not wait for this one.
+    let guard = guard_folder(shared, paths, record)?;
     let mut job = Job {
         http,
         paths,
@@ -2373,6 +2422,9 @@ fn run_install(
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
+            if let Some((record, root)) = record.zip(guard) {
+                settle_guard(shared, paths, &record.path, root);
+            }
             // A failed Windows Installer downgrade that put `previous` back reports which
             // registration that package is in now; only then is a release recorded for it.
             if let Some(put_back) = job.put_back.take()
@@ -2383,19 +2435,28 @@ fn run_install(
             return Err(e);
         }
     };
+    #[cfg(target_os = "linux")]
+    let new_path = new_record.as_ref().map(|r| r.path.clone());
     // Windows Installer keeps only the numbers of the version: remember which release this was.
     let released =
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
     {
         let mut m = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = match new_record {
-            Some(r) => {
-                m.apps.insert(app.id.to_string(), r);
-                true
-            }
-            // Installed the platform's own way: any old launcher record is stale.
-            None => m.apps.remove(app.id).is_some(),
-        };
+        // The update is over: the new record, or none, stands for the folder from here.
+        let unmarked = guard.is_some_and(|root| crate::relocate::release(&mut m, root));
+        let changed = unmarked
+            | match new_record {
+                Some(r) => {
+                    // A copy an earlier update left without its program has one again.
+                    if let Some(root) = r.path.parent() {
+                        crate::relocate::release(&mut m, root);
+                    }
+                    m.apps.insert(app.id.to_string(), r);
+                    true
+                }
+                // Installed the platform's own way: any old launcher record is stale.
+                None => m.apps.remove(app.id).is_some(),
+            };
         let release_changed = match released {
             Some(r) => m.releases.insert(app.id.to_string(), r.clone()).as_ref() != Some(&r),
             None => m.releases.remove(app.id).is_some(),
@@ -2406,7 +2467,61 @@ fn run_install(
             log::warn!("couldn't save the install record: {e}");
         }
     }
-    Ok(installed_text(app, existing.is_some(), &release))
+    let done = installed_text(app, existing.is_some(), &release);
+    // A found AppImage the launcher can't show it wrote stays where it was: say so, and where.
+    #[cfg(target_os = "linux")]
+    if kind == PackageKind::AppImage
+        && let Some(new) = &new_path
+    {
+        match &adopted {
+            // The launcher's own copy: say what of its replacement didn't go through.
+            Some(adopted) => {
+                if let Some((kept, menu)) = install::linux::adopted_outcome(app, &adopted.path, new) {
+                    log::warn!("{}: after the update, older copy kept: {kept:?}, menu entry opens the new copy: {menu:?}", app.name);
+                    return Ok(adopted_outcome_text(&done, kept.as_deref(), menu));
+                }
+            }
+            None => {
+                if let Some((old, menu)) = install::linux::left_behind(app, found_copy, new) {
+                    log::warn!("{}: left the older copy {} in place; the launcher has no record of installing it", app.name, old.display());
+                    return Ok(left_behind_text(&done, &old, menu));
+                }
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// The result of an update of an AppImage the launcher took as its own whose replacement didn't
+/// fully go through (see [`install::linux::adopted_outcome`]): `kept` is the older copy that
+/// couldn't be removed; `menu` whether the menu entry opens the new copy, `None` when unknown.
+#[cfg(target_os = "linux")]
+fn adopted_outcome_text(done: &str, kept: Option<&std::path::Path>, menu: Option<bool>) -> String {
+    let mut text = format!("{done}.");
+    if let Some(old) = kept {
+        text.push_str(&format!(" The older copy {} couldn't be removed.", old.display()));
+    }
+    match menu {
+        Some(true) => {}
+        Some(false) => text.push_str(" The menu entry couldn't be updated to open the new version."),
+        None => text.push_str(" The menu entry couldn't be read to check that it opens the new version."),
+    }
+    text
+}
+
+/// The result of an update that left the older AppImage `old` in place (see
+/// [`install::linux::left_behind`]); `menu` whether the app's menu entry still opens it,
+/// `None` when its entry can't be read.
+#[cfg(target_os = "linux")]
+fn left_behind_text(done: &str, old: &std::path::Path, menu: Option<bool>) -> String {
+    let old = old.display();
+    match menu {
+        Some(true) => format!("{done}. {old} wasn't installed by this launcher, so it was left in place, and the menu still opens it."),
+        Some(false) => format!("{done}. {old} wasn't installed by this launcher, so it was left in place."),
+        None => format!(
+            "{done}. {old} wasn't installed by this launcher, so it was left in place; its menu entry couldn't be read to check whether it still opens it."
+        ),
+    }
 }
 
 /// Whether a job took `app` up or ended, or its install record changed, since a detection read
@@ -2421,12 +2536,52 @@ fn overtaken(shared: &Shared, app: &str, revision: u64, record: Option<&crate::m
 /// Saves `record` as the launcher's record of `app`. The copy in memory changes only once the
 /// file is written, so a failed save leaves both saying what is on disk.
 fn commit_record(app: &CraftApp, shared: &Shared, paths: &Paths, record: &crate::manifest::Record) -> Result<(), String> {
+    update_manifest(shared, paths, |manifest| {
+        manifest.apps.insert(app.id.to_string(), record.clone());
+    })
+    .map(drop)
+}
+
+/// Saves the launcher's records with `change` made, in one write. The copy in memory changes
+/// only once the file is written. Says whether the saved file is sure to outlast a power cut.
+fn update_manifest(shared: &Shared, paths: &Paths, change: impl FnOnce(&mut Manifest)) -> Result<crate::paths::Saved, String> {
     let mut manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
     let mut updated = manifest.clone();
-    updated.apps.insert(app.id.to_string(), record.clone());
-    updated.save(&paths.manifest())?;
+    change(&mut updated);
+    let saved = updated.save_lasting(&paths.manifest())?;
     *manifest = updated;
-    Ok(())
+    Ok(saved)
+}
+
+/// Before an update of a portable copy whose program is there: marks the copy's folder, and
+/// saves that. An update that takes the program away and cannot put it back leaves a record that
+/// names no program, so the record holds nothing ([`crate::relocate::holder`]), yet the folder
+/// still has the app's other files and a repair writes the program there again. With the mark no
+/// other app is moved inside it, after the launcher starts again too.
+///
+/// It is saved first, while the copy is whole: an update that cannot save it does not start, so
+/// no failure of the save leaves such a folder free. A copy whose program is already gone was
+/// removed outside the launcher and is not marked. [`settle_guard`] takes the mark off.
+fn guard_folder<'a>(shared: &Shared, paths: &Paths, record: Option<&'a crate::manifest::Record>) -> Result<Option<&'a std::path::Path>, String> {
+    let Some(root) = record.filter(|record| record.kind == PackageKind::PortableZip && record.path.is_file()).and_then(|r| r.path.parent()) else {
+        return Ok(None);
+    };
+    update_manifest(shared, paths, |manifest| crate::relocate::keep(manifest, root))
+        .map_err(|e| format!("The launcher couldn't save its install record ({e}), so nothing was changed."))?;
+    Ok(Some(root))
+}
+
+/// After the update [`guard_folder`] marked `root` for failed: when `program` is still there
+/// the old copy was put back, its record holds the folder, and the mark goes. A save that fails
+/// leaves the mark, which refuses more, not less. With the program gone the mark stays.
+fn settle_guard(shared: &Shared, paths: &Paths, program: &std::path::Path, root: &std::path::Path) {
+    if program.is_file()
+        && let Err(e) = update_manifest(shared, paths, |manifest| {
+            crate::relocate::release(manifest, root);
+        })
+    {
+        log::warn!("couldn't save that {} is its app's own again: {e}", root.display());
+    }
 }
 
 /// One move: the folder the person picked and the job's stop. The rest is what a Windows
@@ -2462,19 +2617,110 @@ fn run_move(
     if record.is_some_and(|record| crate::relocate::overlaps(record, &paths.downloads())) {
         return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
+    // Another portable app's folder moves whole too, and would take this app with it. Held to
+    // the end of the move, so a move started meanwhile sees this one's folder before any record
+    // names it. The folder the app leaves is held with it: the old copy can be out of its place
+    // for a while, and may then stay there whole.
+    let picked = std::path::Path::new(job.folder);
+    let old = record.filter(|record| record.kind == PackageKind::PortableZip).and_then(|record| record.path.parent());
+    let own = old.map(|_| picked.join(app.id));
+    let held = || {
+        let ask = |busy: &std::collections::HashSet<String>| {
+            let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::relocate::taken(&manifest, app.id, picked, |id, record| record.path.is_file() || busy.contains(id))
+        };
+        // An update takes the old program away before it writes the new one, so a program that
+        // is missing is asked about twice, with the running jobs read in between: an update at
+        // work at the first look is either still running at the second, or has put a program
+        // back by then. The two locks are never held together.
+        ask(&Default::default()).or_else(|| {
+            let busy = shared.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect();
+            ask(&busy)
+        })
+    };
+    let _place = crate::relocate::reserve(picked, own, old.map(std::path::Path::to_path_buf), held).map_err(|taken| match taken {
+        crate::relocate::Taken::Held(holder) => {
+            let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
+            format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder.")
+        }
+        crate::relocate::Taken::Coming => {
+            "Another app is being moved into or out of that folder right now. Try again when that move has finished.".to_string()
+        }
+        // Not "remove it first": what that copy saved since its move is in that folder only, and
+        // the move's own notice says how to keep it. A copy an update left without its program
+        // is repaired in that folder.
+        crate::relocate::Taken::Kept => {
+            "That folder is inside one that still holds an app's files after a move or an update. Choose another folder.".to_string()
+        }
+    })?;
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
     }
     let MoveJob { folder, stop, .. } = *job;
-    let mut commit = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
+    // A portable copy's old folder may be left whole, with no record to name it. It is marked in
+    // the write that switches the record, so it is held across that switch and after the
+    // launcher starts again.
+    let mut commit = |moved: &crate::manifest::Record| {
+        update_manifest(shared, paths, |manifest| {
+            manifest.apps.insert(app.id.to_string(), moved.clone());
+            if let Some(old) = old {
+                crate::relocate::keep(manifest, old);
+            }
+        })
+    };
     let moved = crate::relocate::move_install(app, &installed.location, record, std::path::Path::new(folder), &paths.cache, stop, &mut commit)?;
+    // An old copy that was removed is no longer held, and one that stayed is held where it is.
+    if let Some(old) = old
+        && let Err(e) = update_manifest(shared, paths, |manifest| crate::relocate::settle_old_copy(manifest, old, &moved))
+    {
+        log::warn!("couldn't save what became of the old copy in {}: {e}", old.display());
+    }
     let place = moved.record.path.parent().map_or_else(|| folder.to_string(), crate::relocate::shown);
-    Ok(if moved.left_behind == 0 {
-        format!("{} was moved to {place}", app.name)
+    // What the old copy saves from now on, when it quits for one, is in the old folder only.
+    let recover = "copy anything it saved since into the new folder before you remove the old one";
+    let kept = if let Some(at) = moved.old_at.as_deref().map(crate::relocate::shown) {
+        if moved.left_behind == 0 {
+            return Ok(format!("{} was moved to {place}. An empty folder of the old copy was left in {at}.", app.name));
+        }
+        let what = if moved.old_copy == crate::relocate::OldCopy::Removed { "Some files of the old copy were" } else { "The old copy was" };
+        format!(
+            "{} was moved to {place}. {what} left in {at}, because another folder took the old one's name. Quit the old copy if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::Running {
+        format!(
+            "{} was moved to {place}. It was running from the old folder, so the old copy was left there whole. Quit it, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::Unconfirmed {
+        format!(
+            "{} was moved to {place}. Windows didn't say whether it was still running from the old folder, so the old copy was left there whole. Quit it if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::InUse {
+        format!(
+            "{} was moved to {place}. Something in the old folder was in use or could not be checked, so the old copy was left there whole. Quit it if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::CopyUnsure {
+        format!(
+            "{} was moved to {place}. The disk didn't confirm that the new copy is saved for good, so the old copy was left in the old folder whole. Check that the app opens from the new folder. Quit the old copy if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.old_copy == crate::relocate::OldCopy::RecordUnsure {
+        format!(
+            "{} was moved to {place}. The disk didn't confirm that the launcher's record of the move is saved for good, so the old copy was left in the old folder whole. Quit it if it is open, then {recover}.",
+            app.name
+        )
+    } else if moved.left_behind == 0 {
+        return Ok(format!("{} was moved to {place}", app.name));
     } else {
-        format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name)
-    })
+        return Ok(format!("{} was moved to {place}. Some files of the old copy were left in the old folder.", app.name));
+    };
+    // Nothing says this again later, and a message that goes by itself is easily missed.
+    shared.emit(Event::Acknowledge { app: app.id.to_string(), message: kept.clone() });
+    Ok(kept)
 }
 
 /// What the launcher keeps of the Windows Installer copy it just installed from `release` (see
@@ -2913,7 +3159,15 @@ fn planned_download(
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
-    let (asset, kind) = planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?;
+    let switching = shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).copied();
+    let (asset, kind) = match switching {
+        // The paused switch's own package, not an update in the installed format.
+        Some(to) => {
+            let stems: Vec<&str> = app.stems().collect();
+            pick_asset(&release, &stems, platform?, &[to]).map(|(asset, kind)| (asset.clone(), kind))?
+        }
+        None => planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?,
+    };
     artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| (install::download_path(paths, &asset), kind, asset.size))
 }
 
@@ -3594,6 +3848,11 @@ fn native_platform() -> Option<Platform> {
 /// the totals belong to each app's own repo, which the stable catalog names (community apps: their
 /// pinned repo; renamed repos followed through the feed).
 fn count_downloads(shared: &Arc<Shared>, http: &Http, paths: &Paths, feed: Option<&Feed>, platform: Option<Platform>) {
+    // Both the automatic pass after refresh and the explicit command end here
+    // before consulting cached totals or spending any GitHub requests.
+    if !crate::download_counts::ENABLED {
+        return;
+    }
     // As in `check_plan`: a backend harness on a stub host never asks production GitHub.
     #[cfg(test)]
     if matches!(&shared.host, HostDetection::Stub(_)) {
@@ -3848,6 +4107,9 @@ impl Backend for NativeBackend {
             Command::Move { app, folder } => {
                 self.start_job(&app, Work::Move(folder));
             }
+            Command::SwitchFormat { app, to } => {
+                self.start_job(&app, Work::Switch(to));
+            }
             Command::Pause { app } => {
                 if let Some(stop) = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app) {
                     stop.pause();
@@ -3897,6 +4159,7 @@ impl Backend for NativeBackend {
                         {
                             http::discard(&dest, size);
                         }
+                        self.shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner).remove(&app);
                         drop(cache);
                         self.shared.emit(Event::Paused { app: app.clone(), download: None });
                         self.shared.emit(Event::ReadyToInstall { app, ready: false });
@@ -4112,6 +4375,8 @@ fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
 #[cfg(windows)]
 #[path = "backend_move_msi.rs"]
 mod move_msi;
+#[path = "backend_switch_format.rs"]
+mod switch_format;
 
 #[cfg(test)]
 #[path = "backend_nightly_phase1_tests.rs"]
@@ -4617,6 +4882,7 @@ mod tests {
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(crate::nightly_lookup::State::default()),
             download_sizes: Mutex::new(HashMap::new()),
+            paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             lifecycle: Arc::new(ProcessLifecycle::default()),
@@ -5293,6 +5559,50 @@ prerelease = true
         assert!(matches!(latest, Some(LatestRelease::Found(ref r)) if r.tag == "v0.7.0"), "{latest:?}");
     }
 
+    /// A whole check, not only `latest_for`, looks past the signed catalog saved on disk when the
+    /// user pressed Refresh and GitHub names something newer (#91).
+    #[test]
+    fn a_forced_sweep_looks_past_the_saved_signed_catalog() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML};
+        struct Ahead(AtomicUsize);
+        impl ReleaseSource for Ahead {
+            fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let found = Release { tag: "v9999.0.0".into(), version: version::parse("9999.0.0"), ..Release::default() };
+                Answer { latest: LatestRelease::Found(found), source: Source::GitHubApi }
+            }
+            fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+            fn newest_tag(&self, _repo: &str) -> Option<String> {
+                Some("v9999.0.0".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG) };
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&saved).unwrap()).unwrap();
+        let feed = load_feed(&paths).unwrap();
+        let now = feed.last_fetched.unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert!(matches!(feed.answer(app, now), FeedAnswer::Fresh(Some(_))), "the saved catalog vouches for a release");
+
+        let asked = |force| {
+            let github = Arc::new(Ahead(AtomicUsize::new(0)));
+            let source: Arc<dyn ReleaseSource> = github.clone();
+            let options = BackendOptions::default();
+            sweep(&Mutex::new(vec![app]), &None, Some(&feed), LOADED, &source, &Arc::new(shared()), &paths, (None, &options), force, now, None);
+            github.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(asked(false), 0, "an automatic check takes the fresh catalog's answer");
+        assert!(asked(true) > 0, "Refresh asks GitHub for the newer release");
+    }
+
     /// Refresh looks past a feed that is behind GitHub (#91).
     #[test]
     fn refresh_asks_github_when_its_redirect_names_a_newer_release_than_the_feed() {
@@ -5369,6 +5679,53 @@ prerelease = true
         assert!(overtaken(&backend.shared, APP, revision, read.as_ref()), "the old copy's answer must not follow the move's");
     }
 
+    /// An update that took a portable copy's program away and could not put it back leaves a
+    /// record that holds nothing. The folder still has the app's files, so it stays refused,
+    /// after the launcher starts again too. The mark is saved before the update starts, and an
+    /// update that cannot save it does not start. A copy whose program was already gone was
+    /// removed by the person, and holds nothing.
+    #[test]
+    fn a_folder_an_update_left_without_its_program_still_takes_no_other_app() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let (shared, paths) = (&backend.shared, &backend.paths);
+        let own = root.path().join("apps").join("photocraft");
+        std::fs::create_dir_all(own.join("data")).unwrap();
+        let record = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: own.join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        let inside = own.join("data");
+        let taken = || {
+            let restarted = Manifest::load(&paths.manifest());
+            crate::relocate::taken(&restarted, "filmcraft", &inside, |_, record| record.path.is_file())
+        };
+        assert_eq!(guard_folder(shared, paths, Some(&record)), Ok(None), "the program was gone before the update");
+        assert_eq!(taken(), None);
+
+        // The update takes the program away and cannot put it back.
+        std::fs::write(&record.path, b"program").unwrap();
+        let guard = guard_folder(shared, paths, Some(&record)).unwrap().unwrap();
+        std::fs::remove_file(&record.path).unwrap();
+        settle_guard(shared, paths, &record.path, guard);
+        assert_eq!(taken(), Some(crate::relocate::Taken::Kept));
+
+        // An update that put the old program back leaves the folder to its record.
+        std::fs::write(&record.path, b"program").unwrap();
+        settle_guard(shared, paths, &record.path, guard);
+        assert!(Manifest::load(&paths.manifest()).kept.is_empty() && shared.manifest.lock().unwrap().kept.is_empty());
+
+        // The record cannot be saved: the update is refused while the copy is whole.
+        std::fs::remove_file(paths.manifest()).unwrap();
+        std::fs::create_dir(paths.manifest()).unwrap();
+        assert!(guard_folder(shared, paths, Some(&record)).is_err());
+        assert!(record.path.is_file());
+    }
+
     #[test]
     fn a_detection_is_dropped_once_a_job_took_the_app_up_or_ended_under_it() {
         let root = tempfile::tempdir().unwrap();
@@ -5383,6 +5740,37 @@ prerelease = true
         // The job ends having changed no record, as a Windows Installer move does.
         drop(JobGuard { shared: backend.shared.clone(), app_id: APP.to_string(), completion: None });
         assert!(overtaken(&backend.shared, APP, during, read.as_ref()), "what was read inside the job must not follow the job's report");
+    }
+
+    /// A switch to a Flatpak that paused keeps the Flatpak's download, so that file is what is
+    /// reported (Resume and discard stay on the card), not an update in the installed format;
+    /// throwing it away ends that.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_paused_switch_plans_the_new_formats_download_until_it_is_thrown_away() {
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let location = dir.path().join("Applications").join(format!("{APP}-0.5.0-linux-x86_64.AppImage"));
+        let appimage = Installed {
+            version: version::parse("0.5.0"),
+            source: artcraft_launcher_core::InstallSource::AppImage,
+            location: location.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        backend.shared.installed.lock().unwrap().insert(APP.into(), appimage);
+        let app = CraftApp::by_id(APP).unwrap();
+        let plan = |backend: &NativeBackend| {
+            planned_download(app, &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).map(|(_, kind, _)| kind)
+        };
+        assert_eq!(plan(&backend), Some(PackageKind::AppImage), "an update keeps the AppImage");
+        backend.shared.paused_switches.lock().unwrap().insert(APP.into(), PackageKind::Flatpak);
+        assert_eq!(plan(&backend), Some(PackageKind::Flatpak));
+        backend.send(Command::Cancel { app: APP.into() });
+        assert_eq!(plan(&backend), Some(PackageKind::AppImage), "the thrown-away switch no longer steers the plan");
     }
 
     /// A PhotoCraft release with one file per platform and format, so whichever this machine
@@ -5667,6 +6055,23 @@ prerelease = true
     /// so an answer doesn't depend on the computer the test runs on.
     fn system_installs(backend: &NativeBackend, available: Vec<PackageKind>) {
         *backend.shared.system.lock().unwrap() = Some((Instant::now(), install::SystemKinds { available, can_pacman: false }));
+    }
+
+    #[test]
+    fn paused_totals_leave_cached_counts_untouched_and_make_no_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let cache = paths.download_counts();
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        let saved = br#"{"repos":{"storytold/photocraft":{"asked_at":1,"total":10}}}"#;
+        std::fs::write(&cache, saved).unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().without_token().with_test_transport(requests.clone(), |_, _| Ok(None));
+        let shared = Arc::new(Shared { host: HostDetection::System, ..shared() });
+        count_downloads(&shared, &http, &paths, None, None);
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(shared.events.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read(cache).unwrap(), saved);
     }
 
     #[test]

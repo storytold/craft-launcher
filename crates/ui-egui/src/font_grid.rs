@@ -2,6 +2,8 @@
 //! share the filters, the preview settings and the verified font store.
 use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
 use std::collections::{BTreeSet, HashMap};
+
+use preview_fonts::PreviewFonts;
 use std::sync::{Arc, mpsc};
 
 use craft_font_manager::Catalog;
@@ -16,6 +18,7 @@ mod cards;
 mod controls;
 mod list;
 mod load;
+mod preview_fonts;
 mod scroll;
 use controls::font_preview_bar;
 
@@ -100,8 +103,9 @@ pub(crate) struct FontGrid {
     pub(crate) specimens: HashMap<String, &'static [u8]>,
     category: String,
     installed_generation: Option<u64>,
-    registered_bytes: usize,
-    requested: BTreeSet<String>,
+    preview_fonts: PreviewFonts,
+    /// Preview fonts to remove from the context once no new font set was installed this pass.
+    to_drop: Vec<String>,
     previews: Option<Previews>,
     pending_previews: HashMap<PreviewKey, String>,
     preview_available: bool,
@@ -275,26 +279,43 @@ impl FontGrid {
 
     /// Drops resources and clocks tied to a destroyed `egui::Context` (e.g. reopening from tray on Wayland).
     pub(crate) fn detach_context(&mut self) {
-        self.registered_bytes = 0;
-        self.requested.clear();
+        self.preview_fonts.clear();
+        self.to_drop.clear();
         self.previews = None;
         self.pending_previews.clear();
         self.preview_available = false;
         self.check_preview_after = 0.0;
     }
 
+    /// Forgets the preview faces registered in the context's fonts, after the launcher installed a
+    /// new font stack (Theme, Text size or a CJK face) that no longer holds them, so they register
+    /// again and their bytes count afresh. The preview pool and its clock stay, and so do the
+    /// previews it is still fetching: they register when they arrive, and are not asked for twice.
+    pub(crate) fn fonts_replaced(&mut self) {
+        self.preview_fonts.clear();
+        self.to_drop.clear();
+        for key in self.pending_previews.values() {
+            self.preview_fonts.ask(key);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_registrations_for_test(&self) -> bool {
+        !self.preview_fonts.is_empty()
+    }
+
     #[cfg(test)]
     pub(crate) fn seed_context_state_for_test(&mut self) {
-        self.registered_bytes = 4096;
-        self.requested.insert("library-preview/Abel".into());
+        self.preview_fonts.seed_for_test();
+        self.to_drop.push("library-preview/Abel".into());
         self.preview_available = true;
         self.check_preview_after = 42.0;
     }
 
     #[cfg(test)]
     pub(crate) fn has_context_state_for_test(&self) -> bool {
-        self.registered_bytes > 0
-            || !self.requested.is_empty()
+        !self.preview_fonts.is_empty()
+            || !self.to_drop.is_empty()
             || self.previews.is_some()
             || !self.pending_previews.is_empty()
             || self.preview_available
@@ -304,18 +325,23 @@ impl FontGrid {
     fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
         let key = format!("library-preview/{}", item.family);
         let family = FontFamily::Name(key.clone().into());
-        if ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let in_context = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
+        self.preview_fonts.drawn(&key, pass, in_context);
+        if in_context {
             return family;
         }
+        if !self.preview_fonts.may_ask(&key, pass) {
+            return FontFamily::Proportional;
+        }
         if let Some(bytes) = self.specimens.get(&item.family).copied() {
+            self.preview_fonts.ask(&key);
             self.register(ui, &key, bytes.to_vec(), 0);
             return FontFamily::Proportional;
         }
-        if self.registered_bytes >= 16 * 1024 * 1024 || self.requested.contains(&key) {
-            return FontFamily::Proportional;
-        }
         if item.installed {
-            self.requested.insert(key.clone());
+            // Asked for even when the file is too large to show, so it is not read again.
+            self.preview_fonts.ask(&key);
             let faces = catalog.load_family(&item.family);
             if let Some(face) = faces.first()
                 && face.data.bytes.len() <= 4 * 1024 * 1024
@@ -329,19 +355,27 @@ impl FontGrid {
             && let Some(file) = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))
             && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
         {
-            self.requested.insert(key.clone());
+            self.preview_fonts.ask(&key);
             self.pending_previews.insert(preview.clone(), key);
             pool.request(preview, 0);
         }
         FontFamily::Proportional
     }
 
+    /// Registers `key`'s font, dropping the previews drawn longest ago when the budget is full
+    /// ([`preview_fonts`]). A font that cannot fit yet is asked for again later.
     fn register(&mut self, ui: &Ui, key: &str, bytes: Vec<u8>, index: u32) {
         use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
-        if self.registered_bytes.saturating_add(bytes.len()) > 16 * 1024 * 1024 {
-            return;
+        let pass = ui.ctx().cumulative_pass_nr();
+        let len = bytes.len();
+        let Some(dropped) = self.preview_fonts.make_room(key, len, pass) else { return };
+        if !dropped.is_empty() {
+            // The drop happens on a later pass (`drop_previews`): ask for one, so the dropped fonts
+            // do not stay in memory until something else repaints.
+            self.to_drop.extend(dropped);
+            ui.ctx().request_repaint();
         }
-        self.registered_bytes += bytes.len();
+        self.preview_fonts.hold(key, len, pass);
         let mut data = egui::FontData::from_owned(bytes);
         data.index = index;
         ui.ctx().add_font(FontInsert::new(
@@ -351,6 +385,28 @@ impl FontGrid {
         ));
     }
 
+    /// Removes the dropped previews from the context's fonts. A pass that installed a new font set
+    /// waits: the set is not in the context until the next pass, and replacing the fonts now with
+    /// the old set minus the dropped ones would undo it. The new set has no previews anyway.
+    fn drop_previews(&mut self, ctx: &egui::Context) {
+        let pass = ctx.cumulative_pass_nr();
+        self.preview_fonts.tick(pass);
+        if self.to_drop.is_empty() {
+            return;
+        }
+        if crate::theme_fonts::fonts_installed_on(ctx) == Some(pass) {
+            ctx.request_repaint();
+            return;
+        }
+        let mut definitions = ctx.fonts(|fonts| fonts.definitions().clone());
+        for key in self.to_drop.drain(..) {
+            definitions.families.remove(&FontFamily::Name(key.as_str().into()));
+            definitions.font_data.remove(&key);
+        }
+        ctx.set_fonts(definitions);
+        // The new set only applies at the start of the next pass.
+        ctx.request_repaint();
+    }
     fn poll_previews(&mut self, ui: &Ui, store: &Arc<dyn Installer>) {
         if self.fixture {
             return;
@@ -457,6 +513,7 @@ impl FontGrid {
         if pending {
             ui.ctx().request_repaint_after(SCAN_POLL);
         }
+        self.drop_previews(ui.ctx());
         crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
             match rx.try_recv() {
@@ -514,7 +571,6 @@ impl FontGrid {
                 crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
                 let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.clone()).filter(|s| !s.is_empty()).collect();
                 let all = tl!("All categories");
-                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str));
                 let count = if shown.len() == self.families.len() {
                     crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
                 } else {
@@ -522,6 +578,9 @@ impl FontGrid {
                     crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
                 };
                 // No count until the installed fonts are marked: the list is not whole before that.
+                // The dropdown leaves the count its room, so the count stays clear of the tabs.
+                let after = if pending { 0.0 } else { crate::bar::count_width(ui, &count) };
+                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str), after);
                 if !pending {
                     crate::bar::count(ui, &count);
                 }

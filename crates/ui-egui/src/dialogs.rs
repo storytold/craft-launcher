@@ -19,6 +19,20 @@ impl LauncherUi {
     /// so a smaller prompt cannot inherit a taller one's last size, and closing (button, Escape or
     /// a click outside) discards the dialog.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        // These ask before something is removed, replaced or changed back: what they say has to be read.
+        let asks = matches!(
+            self.dialog,
+            Some(Dialog::ConfirmUninstall(_) | Dialog::Replace { .. } | Dialog::GoBackFallback { .. } | Dialog::UnlockVersion { .. })
+        );
+        if asks {
+            theme::with_readable_text(ctx, || self.dialog(ctx, host));
+        } else {
+            self.dialog(ctx, host);
+        }
+    }
+
+    /// The current modal, as [`Self::dialogs`] says.
+    fn dialog(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         let Some(mut dialog) = self.dialog.clone() else {
             // No dialog on screen: next time settings opens we want fresh MCP state.
             self.mcp_requested = false;
@@ -32,6 +46,7 @@ impl LauncherUi {
                 self.act_command(Command::McpState);
                 self.mcp_requested = true;
             }
+            self.job_message_popup(ctx);
             return;
         }
         let t = Tokens::get(ctx);
@@ -59,6 +74,7 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
+            Dialog::SwitchFormat { app, to } => modal.show(ctx, |ui| close = self.switch_format_dialog(ui, app, *to)),
         };
         if self.dialog.as_ref().is_some_and(|active| active.key() != dialog.key()) {
             // A control inside a dialog opened a different one; don't restore the old dialog.
@@ -81,37 +97,63 @@ impl LauncherUi {
         }
     }
 
-    /// The first current alert the user hasn't acknowledged, as a popup.
+    /// The first message a job left to be acknowledged, as a popup. With none, the first current
+    /// feed alert the user hasn't acknowledged.
     fn alert_popup(&mut self, ctx: &egui::Context) {
+        if self.job_message_popup(ctx) {
+            return;
+        }
         let now = self.backend.now();
         let Some(alert) = self.alerts.iter().find(|a| a.current(now) && !self.settings.dismissed_notices.contains(&a.id)).cloned() else { return };
+        if Self::acknowledged(ctx, egui::Id::unique("feed_alert").with(&alert.id), &alert.title, &alert.body, alert.link.as_deref()) {
+            self.settings.dismissed_notices.insert(alert.id);
+        }
+    }
+
+    /// The first message a job left to be acknowledged, as a popup, and whether there was one.
+    /// It shows over Settings too: a move starts there, and its message must not wait until
+    /// Settings closes (Settings leaves Escape alone while one waits).
+    fn job_message_popup(&mut self, ctx: &egui::Context) -> bool {
+        let Some((app, message)) = self.to_acknowledge.first().cloned() else { return false };
+        let title = self.entry(&app).map_or(app.as_str(), |e| e.app.name);
+        // The text is part of the id: two messages about one app are two popups.
+        if Self::acknowledged(ctx, egui::Id::unique("job_message").with(&message), title, &crate::i18n::msg(&message), None) {
+            self.to_acknowledge.remove(0);
+        }
+        true
+    }
+
+    /// A popup with a title, a text and OK, and whether OK was pressed. Only OK acknowledges it:
+    /// Escape or a click outside leaves it for later.
+    fn acknowledged(ctx: &egui::Context, id: egui::Id, title: &str, body: &str, link: Option<&str>) -> bool {
+        theme::with_readable_text(ctx, || Self::acknowledge_popup(ctx, id, title, body, link))
+    }
+
+    fn acknowledge_popup(ctx: &egui::Context, id: egui::Id, title: &str, body: &str, link: Option<&str>) -> bool {
         let t = Tokens::get(ctx);
-        let modal = crate::sheet::modal(egui::Id::unique("feed_alert").with(&alert.id)).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
+        let modal = crate::sheet::modal(id).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let mut ok = false;
         modal.show(ctx, |ui| {
             ui.set_width(440.0f32.min(ctx.content_rect().width() - 80.0));
-            ui.label(RichText::new(&alert.title).size(18.0).family(theme::semibold()).color(t.ink_strong));
+            ui.label(RichText::new(title).size(18.0).family(theme::semibold()).color(t.ink_strong));
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.5).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&alert.body).color(t.muted)).wrap());
+                ui.add(egui::Label::new(RichText::new(body).color(t.muted)).wrap());
             });
             ui.add_space(14.0);
             // A row: a right-to-left layout straight in the column would fill the height left.
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ok = widgets::button(ui, tl!("OK"), Kind::Primary, 90.0).clicked();
-                    if let Some(link) = &alert.link
-                        && widgets::button(ui, tl!("Open link"), Kind::Secondary, 110.0).on_hover_text(link.as_str()).clicked()
+                    if let Some(link) = link
+                        && widgets::button(ui, tl!("Open link"), Kind::Secondary, 110.0).on_hover_text(link).clicked()
                     {
                         widgets::open_external_link(ui.ctx(), link);
                     }
                 });
             });
         });
-        // Only OK acknowledges it: Escape or a click outside leaves it for later.
-        if ok {
-            self.settings.dismissed_notices.insert(alert.id);
-        }
+        ok
     }
 
     /// Draws the optional icon beside a heading and an optional subtitle. The icon is decorative so
@@ -247,6 +289,69 @@ impl LauncherUi {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::button(ui, tl!("Uninstall"), Kind::Danger, 110.0).clicked() {
                     self.act_command(Command::Uninstall { app: id.to_string() });
+                    close = true;
+                }
+                if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {
+                    close = true;
+                }
+            });
+        });
+        close
+    }
+
+    /// Confirms moving an installed app to the format `to`, and returns `true` when the dialog
+    /// should close. It says what happens in which order, that a failed install keeps the old
+    /// copy, and where the app's settings are afterwards: they are not moved. `SwitchFormat` is
+    /// queued only on confirmation, and only while the switch is still on offer.
+    fn switch_format_dialog(&mut self, ui: &mut egui::Ui, id: &str, to: artcraft_launcher_core::PackageKind) -> bool {
+        use artcraft_launcher_core::PackageKind;
+        let Some(entry) = self.entry(id).cloned() else { return true };
+        // A check or a settings change since the menu was opened can take the offer away.
+        let Some(switch) = self.format_switch(&entry).filter(|switch| switch.to == to) else { return true };
+        let t = Tokens::get(ui.ctx());
+        ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
+        let version = entry.release().map(artcraft_launcher_core::Release::version_label).unwrap_or_default();
+        let flatpak = match switch.from {
+            PackageKind::Flatpak => entry.installed.as_ref().and_then(|installed| installed.package.clone()).unwrap_or_else(|| entry.app.bundle_id()),
+            _ => entry.app.bundle_id(),
+        };
+        let args = [("name", entry.app.name), ("version", version.as_str()), ("id", flatpak.as_str())];
+        let (title, how, settings) = match to {
+            PackageKind::Flatpak => (
+                tl!("Switch {name} to a Flatpak?"),
+                tl!(
+                    "The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is."
+                ),
+                tl!(
+                    "As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings."
+                ),
+            ),
+            _ => (
+                tl!("Switch {name} to an AppImage?"),
+                tl!(
+                    "The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is."
+                ),
+                tl!("Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings."),
+            ),
+        };
+        Self::title(ui, crate::icons::app(id), &fmt(title, &args), "");
+        ui.label(RichText::new(fmt(how, &args)).color(t.muted));
+        ui.add_space(8.0);
+        ui.label(RichText::new(fmt(settings, &args)).color(t.muted));
+        ui.add_space(20.0);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let confirm = match to {
+                    PackageKind::Flatpak => tl!("Switch to Flatpak"),
+                    _ => tl!("Switch to AppImage"),
+                };
+                if widgets::button(ui, confirm, Kind::Primary, 160.0).clicked() {
+                    // Kept like a version picked by name, so Resume after a pause goes on with the
+                    // switch rather than updating the old format.
+                    let command = Command::SwitchFormat { app: id.to_string(), to };
+                    self.chosen_installs.insert(id.to_string(), command.clone());
+                    self.act_command(command);
                     close = true;
                 }
                 if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {

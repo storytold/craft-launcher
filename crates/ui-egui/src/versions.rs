@@ -246,7 +246,11 @@ impl LauncherUi {
     }
 
     pub(crate) fn version_combo(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: f32, label: egui::Id) -> bool {
-        self.version_combo_in(ui, id, app, Some(width), label)
+        ui.scope(|ui| {
+            crate::theme::text_on_controls(ui);
+            self.version_combo_in(ui, id, app, Some(width), label)
+        })
+        .inner
     }
 
     /// The details page's version dropdown (Jeremy's mockup, 03/12): as wide as its version, about
@@ -313,7 +317,7 @@ impl LauncherUi {
             }
             match &list {
                 None => {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                     ui.label(tl!("Checking…"));
                 }
                 Some(Err(why)) => {
@@ -382,6 +386,11 @@ impl LauncherUi {
     /// Launcher downgrades are manual. Only offer the published release selected above.
     pub(crate) fn launcher_version_notes(&self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
+        if !matches!(self.settings.launcher_version, VersionTrack::Pinned(_) | VersionTrack::Nightly) {
+            return;
+        }
+        // The gap under the card above only comes with a note, so a page without one ends at the card.
+        ui.add_space(crate::density::block_gap(ui));
         if let VersionTrack::Pinned(tag) = &self.settings.launcher_version {
             if let Some(release) =
                 self.version_lists.get(LAUNCHER_ID).and_then(|r| r.as_ref().ok()).and_then(|releases| releases.iter().find(|r| &r.tag == tag))
@@ -497,7 +506,7 @@ impl LauncherUi {
 /// "Oct 8, 2026 · 150 MB": what a version row says beside its tag, from the release's date and its
 /// download's published size. A size of zero means none was published, not an empty file.
 fn version_facts(date: Option<String>, size: Option<u64>) -> String {
-    let size = size.filter(|bytes| *bytes > 0).map(widgets::human_bytes);
+    let size = size.and_then(widgets::known_bytes);
     [date, size].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
