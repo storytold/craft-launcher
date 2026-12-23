@@ -10461,7 +10461,7 @@ fn the_names_of_the_colours_are_not_cut() {
         h.run_steps(4);
         let mut shown = Vec::new();
         h.output().shapes.iter().for_each(|clipped| texts(&clipped.shape, &mut shown));
-        for name in ["Headings", "Warning"] {
+        for name in ["Background", "Headings", "Warning"] {
             let mut of_name = shown.iter().filter(|galley| galley.text() == name).peekable();
             assert!(of_name.peek().is_some(), "{width}: {name} is not drawn");
             assert!(of_name.all(|galley| !galley.elided), "{width}: {name} is cut");
@@ -10508,7 +10508,7 @@ fn a_picked_colour_says_so_and_can_follow_the_overall_look_again() {
     };
     let says_picked = |h: &Harness<'_, Option<LauncherUi>>, name| colour_swatch(h, name).accesskit_node().label().unwrap().ends_with(", picked");
     let before = tokens(&h);
-    for name in ["Header", "Cards", "Update"] {
+    for name in ["Background", "Header", "Cards", "Update"] {
         assert!(!says_picked(&h, name), "{name}: nobody picked it");
         type_colour(&mut h, name, "#c03060");
         assert!(says_picked(&h, name), "{name}");
@@ -10518,7 +10518,7 @@ fn a_picked_colour_says_so_and_can_follow_the_overall_look_again() {
     assert!(!says_picked(&h, "Header"), "picked in the dark mode only");
     type_colour(&mut h, "Header", "#c03060");
     flip_switch(&mut h, "Dark");
-    for name in ["Header", "Cards", "Update"] {
+    for name in ["Header", "Cards", "Update", "Background"] {
         follow_overall_look(&mut h, name);
         assert!(!says_picked(&h, name) && colour_swatch(&h, name).accesskit_node().is_focused(), "{name}");
     }
