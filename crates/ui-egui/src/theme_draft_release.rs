@@ -26,6 +26,11 @@ pub(crate) fn is_picked(theme: &ThemeDef, mode: Mode, part: Part) -> bool {
     picked_color(theme, mode, part).is_some()
 }
 
+/// Whether every part that follows Base has a pick in `mode`, so that a new Base would show nowhere.
+pub(crate) fn base_is_covered(theme: &ThemeDef, mode: Mode) -> bool {
+    Part::ALL.into_iter().all(|part| is_picked(theme, mode, part))
+}
+
 /// `theme` with the pick of `part` in `mode` let go. A part nobody picked leaves `theme` as it is.
 pub(crate) fn release_part_in(theme: &ThemeDef, mode: Mode, part: Part) -> Result<ThemeDef, FormatErrors> {
     if !is_picked(theme, mode, part) {

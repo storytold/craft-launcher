@@ -627,7 +627,7 @@ pub use part::Part;
 
 #[path = "theme_draft_release.rs"]
 mod release;
-pub(crate) use release::{is_picked, release_part_in, rest_track};
+pub(crate) use release::{base_is_covered, is_picked, release_part_in, rest_track};
 
 #[cfg(test)]
 #[path = "theme_draft_tests.rs"]

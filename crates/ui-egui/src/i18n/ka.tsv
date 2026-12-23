@@ -982,6 +982,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	ვინილის, ტრ�
 	Tabs and fields	Tabs and fields
 	Selected	Selected
 	Menus	Menus
+	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.
+	{color}, locked	{color}, locked
 	Corners	Corners
 	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
 	Edges	Edges
