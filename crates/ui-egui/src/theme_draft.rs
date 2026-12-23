@@ -12,6 +12,9 @@
 //! - A colour is set in one mode (`set_seed_in`, `set_part_in`); the other mode keeps its own.
 //! - The header, the buttons, the cards and the text have no seed: the editor pins their colours
 //!   as picked ([`Part`]).
+//! - A picked card colour changes the cards and no more. The suite derives the page, the header, the
+//!   buttons, the lines and the states from the card colour where a theme leaves them open, so the
+//!   editor pins those as they were drawn ([`hold_beside_cards`]).
 //! - The launcher draws a theme's shape unless the theme gives the launcher a shape of its own (the
 //!   suite default does, to keep it square); Corners, the roundness and Edges read and change the
 //!   one it draws.
@@ -110,6 +113,9 @@ fn modes(theme: &ThemeDef) -> impl Iterator<Item = Mode> + use<> {
 pub fn set_part_in(theme: &ThemeDef, mode: Mode, part: Part, color: Rgba) -> Result<ThemeDef, FormatErrors> {
     let mut out = theme.clone();
     pin_part(&mut out, mode, part, color);
+    if part == Part::Cards {
+        hold_beside_cards(&mut out, mode, theme);
+    }
     out.validate()?;
     Ok(out)
 }
@@ -123,6 +129,43 @@ fn pin_part(theme: &mut ThemeDef, mode: Mode, part: Part, color: Rgba) {
     theme.pins.get_mut(mode).colors.extend(pins());
     if let Some(app) = launcher().filter(|_| is_built_in_pin(theme, mode, part)) {
         theme.apps.entry(app).or_default().pins.get_mut(mode).colors.extend(pins());
+    }
+}
+
+/// The colours the suite derives from the card colour where a theme does not pin them. The pressed
+/// state is not here: it follows the hovered one.
+const BESIDE_CARDS: [ColorToken; 10] = [
+    ColorToken::SurfaceBackground,
+    ColorToken::SurfaceSunken,
+    ColorToken::SurfaceRaised,
+    ColorToken::SurfaceChrome,
+    ColorToken::SurfaceControl,
+    ColorToken::LineBorder,
+    ColorToken::LineControlEdge,
+    ColorToken::LineDivider,
+    ColorToken::StateHover,
+    ColorToken::StateSelected,
+];
+
+/// Pins each of [`BESIDE_CARDS`] that the card pick moved in `mode` as `before` draws it, the same
+/// theme without the pick. A theme can also name the card colour for one (Classic's page does):
+/// that reference goes.
+///
+/// A colour with a swatch of its own goes in the launcher's layer only, where it is no pick
+/// ([`picked_color`]): it still follows a new Base, which clears these pins ([`set_seed_in`]).
+fn hold_beside_cards(theme: &mut ThemeDef, mode: Mode, before: &ThemeDef) {
+    let Some(app) = launcher() else { return };
+    let drawn = |theme: &ThemeDef| craft_theme::resolve(theme, standard(mode), Some(&app)).tokens;
+    let (was, now) = (drawn(before), drawn(theme));
+    for token in BESIDE_CARDS.into_iter().filter(|&token| now.color(token) != was.color(token)) {
+        if let Some(own) = theme.apps.get_mut(&app) {
+            own.pins.get_mut(mode).refs.remove(&token);
+        }
+        let has_swatch = Part::ALL.iter().any(|part| part.tokens().contains(&token));
+        let layer = if has_swatch { &mut theme.apps.entry(app.clone()).or_default().pins } else { &mut theme.pins };
+        let pins = layer.get_mut(mode);
+        pins.refs.remove(&token);
+        pins.colors.insert(token, was.color(token));
     }
 }
 
@@ -262,9 +305,18 @@ fn is_built_in_pin(theme: &ThemeDef, mode: Mode, part: Part) -> bool {
 /// theme's other mode stays as it is.
 pub fn set_seed_in(theme: &ThemeDef, mode: Mode, seed: Seed, color: Rgba) -> Result<ThemeDef, FormatErrors> {
     let mut out = if seed == Seed::Accent { with_accent_in(theme, mode, color) } else { with_seed_in(theme, mode, seed, color)? };
+    let unpicked = out.clone();
     // Both ways free colours that a pick has: Base every surface and text, and the accent the text on
     // each surface that shows it.
-    for part in Part::ALL {
+    if let Some(pick) = picked_color(theme, mode, Part::Cards) {
+        pin_part(&mut out, mode, Part::Cards, pick);
+        // Base frees the card colour and what is held beside it, which now follow the new Base.
+        if seed == Seed::Neutral {
+            hold_beside_cards(&mut out, mode, &unpicked);
+        }
+    }
+    // After the cards: a colour held beside them would hide its own pick.
+    for part in Part::ALL.into_iter().filter(|&part| part != Part::Cards) {
         if let Some(pick) = picked_color(theme, mode, part) {
             pin_part(&mut out, mode, part, pick);
         }
@@ -353,6 +405,13 @@ pub fn set_exact(theme: &ThemeDef, exact: bool) -> Result<ThemeDef, FormatErrors
                 let color = seed_color(&out, seed, mode);
                 out.pins.get_mut(mode).colors.insert(token, color);
             }
+        }
+    } else {
+        // The page was cleared with the exact colours, and would now follow a picked card colour.
+        for mode in modes(theme).filter(|&mode| picked_color(theme, mode, Part::Cards).is_some()) {
+            let mut unpicked = out.clone();
+            clear_pins_in(&mut unpicked, &[mode], |token| Part::Cards.tokens().contains(&token));
+            hold_beside_cards(&mut out, mode, &unpicked);
         }
     }
     out.validate()?;
