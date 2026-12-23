@@ -39,8 +39,9 @@ pub enum Swatch {
     Part(Part),
 }
 
-/// The editor's colours, in its order: the two seeds that shape the whole theme, the header, the
-/// buttons, the cards and the text, then the four status colours.
+/// The editor's colours: the two seeds that shape the whole theme, the parts, then the four status
+/// colours.
+#[cfg(test)]
 pub const SWATCHES: [Swatch; 11] = [
     Swatch::Seed(Seed::Accent),
     Swatch::Seed(Seed::Neutral),

@@ -1,5 +1,5 @@
-//! The body of the theme editor's colour picker: a row with the eyedropper, Copy and the R, G and B
-//! fields, a sample, the saturation and brightness square, and the hue bar.
+//! The body of the theme editor's colour picker: the eyedropper, Copy and the hex value, the R, G
+//! and B fields, a sample, the saturation and brightness square, and the hue bar.
 //!
 //! It stands in for egui's own picker, whose row starts with a U8/F switch (a number format that
 //! means nothing to a person picking a colour, and that egui applies to the whole app) and cannot
@@ -65,6 +65,12 @@ pub(crate) fn color_picker(ui: &mut Ui, id: egui::Id, current: Rgba, t: &Tokens)
     ui.horizontal(|ui| {
         edit.eyedropper = icon(ui, "pipette", tl!("Pick a color from the window")).clicked();
         copy_button(ui, id.with("copied"), current);
+        if let Some(color) = hex_field(ui, id, current) {
+            hsv = markers(color, None);
+            edit.color = Some(color);
+        }
+    });
+    ui.horizontal(|ui| {
         let Rgba([mut r, mut g, mut b, _]) = current;
         let field = vec2((ui.available_width() - 2.0 * GAP) / 3.0, crate::bar::h(ui));
         let mut changed = false;
@@ -127,6 +133,32 @@ fn copy_button(ui: &mut Ui, id: egui::Id, current: Rgba) {
         ui.ctx().copy_text(hex);
         ui.data_mut(|d| d.insert_temp(id, now));
     }
+}
+
+/// `#rrggbb`, with or without its `#`, as an opaque colour.
+fn parse_hex(text: &str) -> Option<Rgba> {
+    let text = text.trim();
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    (digits.len() == 6).then(|| Rgba::from_hex(&format!("#{digits}"))).flatten()
+}
+
+/// The exact value, in the rest of the buttons' line. A valid `#rrggbb` applies as it is typed;
+/// anything else waits, and leaving the field shows the colour in force again.
+fn hex_field(ui: &mut Ui, id: egui::Id, current: Rgba) -> Option<Rgba> {
+    // The text typed so far, kept between frames while the field has the keyboard.
+    let typed = id.with("typed");
+    let mut text = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or_else(|| current.to_hex());
+    let size = vec2(ui.available_width(), crate::bar::h(ui));
+    let field = egui::TextEdit::singleline(&mut text).id(id.with("hex")).char_limit(7).font(egui::TextStyle::Monospace);
+    let response = ui.add_sized(size, field.align(egui::Align2::LEFT_CENTER));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(tl!("Hex value")));
+    let picked = response.changed().then(|| parse_hex(&text)).flatten();
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(typed, text));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(typed));
+    }
+    picked.filter(|color| *color != current)
 }
 
 /// A rectangle filled by `color_at` (0 to 1 across and down), that takes a drag and the keyboard.

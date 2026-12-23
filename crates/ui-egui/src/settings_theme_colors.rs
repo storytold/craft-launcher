@@ -1,47 +1,42 @@
-//! Settings > Appearance > Customize, the Colors row of the theme editor's card: the theme's colours
-//! in a grid, each with its name, the well that opens the picker (`color_picker`) and its hex field.
+//! Settings > Appearance > Customize, the Colors rows of the theme editor's card, in two
+//! steps: "Overall look", the two colours the whole theme comes from, in larger
+//! swatches, and "Fine-tune", the colours that change one thing each. A colour is its swatch and its
+//! name; the exact value is in the picker the swatch opens (`color_picker`), so the page stays calm.
 //!
-//! The Update colour is in the grid with the others, though it is kept in the theme's layout and
-//! not in its file (`update_look`): where a colour is stored is not the person's concern. The row
-//! that makes the Update buttons solid is `settings_theme_update`.
+//! The Update colour is here with the others, though it is kept in the theme's layout and not in
+//! its file (`update_look`): where a colour is stored is not the person's concern. The row that
+//! makes the Update buttons solid is `settings_theme_update`.
 
+use craft_theme::edit::Seed;
 use craft_theme::{Mode, Rgba, ThemeDef};
 use egui::{Color32, RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
-use crate::settings_dialog::{scaled, stacked_row};
+use crate::color_columns::columns;
+use crate::settings_dialog::{ROW_PAD, scaled, setting_row, stacked_row};
 use crate::theme::Tokens;
-use crate::theme_draft::{Part, SWATCHES, Swatch};
+use crate::theme_draft::{Part, Swatch};
 use crate::widgets;
 
-/// One colour's place in the grid: its name, its well and its hex field, wide enough for a whole
-/// `#rrggbb` and the field's own margins.
-const SEED_NAME_W: f32 = 64.0;
+/// The side of a colour's swatch: under Fine-tune, and larger for the colours of the overall look.
 const WELL: f32 = 28.0;
-const HEX_W: f32 = 100.0;
-/// The room between a colour's parts, and between one colour and the next.
-const PART_GAP: f32 = 6.0;
-const SEED_GAP: f32 = 18.0;
+const WELL_LARGE: f32 = 44.0;
+/// The room between a swatch and its name, and the least height of the two: the whole of it is the
+/// button.
+const NAME_GAP: f32 = 8.0;
+const CELL_H: f32 = 32.0;
+/// The width of a colour in a narrow page, and the room between one and the next.
+const CELL_W: f32 = 108.0;
+const CELL_GAP: f32 = 8.0;
+/// The column of the groups' names, and the room for colours under which the name goes above them.
+const GROUP_W: f32 = 110.0;
+const ROOM_MIN: f32 = 2.0 * CELL_W + CELL_GAP;
 /// What the picker's popup keeps of the window's height above and below its body: its own margin
 /// and border, and a gap to the window's edge.
 const PICKER_EDGE: f32 = 24.0;
-/// The most colours on one line.
-const SEEDS_PER_LINE: usize = 3;
 
-/// How the colours share a line `available` wide: how many go on it, and the width of each one's
-/// hex field. The colours on a line take its whole width between them, and the hex field has
-/// what the name and the well leave, so no room is left over at the end of the line and the hex
-/// value is not cut. A field is never narrower than [`HEX_W`], on a line too narrow for one colour.
-fn seed_grid(available: f32) -> (usize, f32) {
-    let fixed = SEED_NAME_W + WELL + 2.0 * PART_GAP;
-    let one = fixed + HEX_W;
-    let per_line = ((available + SEED_GAP) / (one + SEED_GAP)).floor().clamp(1.0, SEEDS_PER_LINE as f32) as usize;
-    let cell = (available - (per_line - 1) as f32 * SEED_GAP) / per_line as f32;
-    (per_line, (cell - fixed).floor().max(HEX_W))
-}
-
-/// One colour of the grid.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// One colour of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GridColor {
     /// In the theme's file.
     Theme(Swatch),
@@ -49,13 +44,15 @@ enum GridColor {
     Update,
 }
 
-/// The grid's colours, in its order. Update comes before the two text colours, which puts those
-/// side by side on lines of two and of three.
-fn grid_colors() -> impl Iterator<Item = GridColor> {
-    SWATCHES.into_iter().flat_map(|swatch| {
-        let update = (swatch == Swatch::Part(Part::Text)).then_some(GridColor::Update);
-        [update, Some(GridColor::Theme(swatch))].into_iter().flatten()
-    })
+/// The colours the whole theme comes from.
+const OVERALL: [Seed; 2] = [Seed::Accent, Seed::Neutral];
+
+/// The groups of Fine-tune in their order: what one part of the window has for itself, and what
+/// marks a message.
+fn fine_groups() -> [(&'static str, Vec<GridColor>); 2] {
+    let parts = Part::ALL.into_iter().map(|part| GridColor::Theme(Swatch::Part(part))).chain([GridColor::Update]).collect();
+    let messages = [Seed::Good, Seed::Warn, Seed::Bad, Seed::Info].map(|seed| GridColor::Theme(Swatch::Seed(seed)));
+    [(tl!("Parts"), parts), (tl!("Messages"), messages.to_vec())]
 }
 
 fn color32(color: Rgba) -> Color32 {
@@ -63,33 +60,29 @@ fn color32(color: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
-/// A colour's well and hex field keep one id each, whatever is drawn around them, so the first
-/// edit (which adds the Name row) leaves the field's focus and the open picker where they were.
-fn seed_id(name: &str, part: &str) -> egui::Id {
-    egui::Id::unique("theme-editor-seed").with((name, part))
+fn mode_of(t: &Tokens) -> Mode {
+    if t.dark { Mode::Dark } else { Mode::Light }
 }
 
-/// `#rrggbb`, with or without its `#`, as an opaque colour.
-fn parse_hex(text: &str) -> Option<Rgba> {
-    let text = text.trim();
-    let digits = text.strip_prefix('#').unwrap_or(text);
-    (digits.len() == 6).then(|| Rgba::from_hex(&format!("#{digits}"))).flatten()
-}
-
-/// The swatch that opens the colour picker. Returns the colour picked this frame.
+/// A colour's swatch, `well` a side, and its name, `width` wide in all: one button that opens the
+/// colour picker.
+/// Returns the colour picked this frame.
 ///
 /// shortcut: the launcher's own picker (`color_picker`, `color_dropper`), not craft-color-ui's
 /// `ColorPopover`, which needs the craft-ui runtime that the launcher installs only for Fonts (and
 /// `tests/ui.rs` not at all). Move to `ColorPopover` once the launcher installs that runtime for
 /// every page.
-fn colour_well(ui: &mut Ui, name: &str, current: Rgba, t: &Tokens) -> Option<Rgba> {
-    let size = vec2(WELL, WELL);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let response = ui.interact(rect, seed_id(name, "well"), egui::Sense::click());
+fn colour_well(ui: &mut Ui, name: &str, current: Rgba, width: f32, well: f32, t: &Tokens) -> Option<Rgba> {
+    let (cell, _) = ui.allocate_exact_size(vec2(width, scaled(ui, CELL_H).max(well)), egui::Sense::hover());
+    let rect = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - well / 2.0), vec2(well, well));
+    let response = ui.interact(cell, egui::Id::unique("theme-editor-seed").with(name), egui::Sense::click());
     let spoken = format!("{name} {}", current.to_hex());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &spoken));
     let edge = if response.hovered() { t.line_strong } else { t.line };
     ui.painter().rect(rect, 0.0, color32(current), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    let text_left = rect.right() + NAME_GAP;
+    let galley = name_galley(ui, name, egui::TextWrapMode::Truncate, cell.right() - text_left, t);
+    ui.painter().galley(egui::pos2(text_left, cell.center().y - galley.size().y / 2.0), galley, t.ink);
     widgets::paint_focus(ui, &response, t);
     let popup = egui::Popup::default_response_id(&response);
     let mut edit = crate::color_picker::Edit::default();
@@ -122,67 +115,107 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, t: &Tokens) -> Option<Rgb
     edit.color.filter(|color| *color != current)
 }
 
-/// The hex field beside a well: the keyboard's way to a colour. A valid `#rrggbb` applies as it is
-/// typed; anything else waits, and leaving the field shows the colour in force again.
-/// `width`: the field's own, from [`seed_grid`].
-fn hex_field(ui: &mut Ui, name: &str, current: Rgba, label: egui::Id, width: f32) -> Option<Rgba> {
-    // The text typed so far, kept between frames while the field has the keyboard.
-    let id = seed_id(name, "typed");
-    let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| current.to_hex());
-    let field = egui::TextEdit::singleline(&mut text).id(seed_id(name, "hex")).char_limit(7).desired_width(width).font(egui::TextStyle::Monospace);
-    let response = ui.add(field).labelled_by(label);
-    let picked = response.changed().then(|| parse_hex(&text)).flatten();
-    if response.has_focus() {
-        ui.data_mut(|d| d.insert_temp(id, text));
-    } else {
-        ui.data_mut(|d| d.remove::<String>(id));
+fn name_galley(ui: &Ui, name: &str, wrap: egui::TextWrapMode, room: f32, t: &Tokens) -> std::sync::Arc<egui::Galley> {
+    let text = RichText::new(name).size(scaled(ui, 13.0)).color(t.ink);
+    egui::WidgetText::from(text).into_galley(ui, Some(wrap), room, egui::FontSelection::Default)
+}
+
+/// The width a colour under Fine-tune needs for its swatch and its whole name.
+fn natural_width(ui: &Ui, name: &str, t: &Tokens) -> f32 {
+    (WELL + NAME_GAP + name_galley(ui, name, egui::TextWrapMode::Extend, f32::INFINITY, t).size().x).ceil()
+}
+
+/// A group of Fine-tune: its name, and its colours beside it, or under it where the room is short.
+/// `beside` is [`names_beside`] and `widths` the columns' ([`columns`]). `well` draws one colour at a
+/// width and a swatch side.
+fn fine_group(
+    ui: &mut Ui,
+    group: &str,
+    colors: &[GridColor],
+    beside: bool,
+    widths: &[f32],
+    t: &Tokens,
+    well: &mut impl FnMut(&mut Ui, GridColor, f32, f32),
+) {
+    let mut swatches = |ui: &mut Ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = vec2(CELL_GAP, 4.0);
+            // egui does not wrap a layout inside a wrapping line, so the colours are dealt into
+            // lines here.
+            for line in colors.chunks(widths.len().max(1)) {
+                ui.horizontal(|ui| line.iter().zip(widths).for_each(|(&color, &width)| well(ui, color, width, WELL)));
+            }
+        });
+    };
+    let name = egui::Label::new(RichText::new(group).size(scaled(ui, 13.0)).color(t.muted)).truncate();
+    if !beside {
+        ui.add(name);
+        swatches(ui);
+        return;
     }
-    picked.filter(|color| *color != current)
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.allocate_ui_with_layout(vec2(GROUP_W, scaled(ui, CELL_H)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(GROUP_W);
+            ui.add(name);
+        });
+        swatches(ui);
+    });
+}
+
+/// Whether a group's name stands beside its colours in `room`, and not above them.
+fn names_beside(room: f32) -> bool {
+    room - GROUP_W >= ROOM_MIN
 }
 
 impl LauncherUi {
-    /// The Colors row: the theme's colours in their grid.
+    /// The Colors rows: the overall look, and the colours to fine-tune.
     pub(crate) fn theme_colors(&mut self, ui: &mut Ui, shown: &ThemeDef, t: &Tokens) {
-        let mode = if t.dark { Mode::Dark } else { Mode::Light };
-        let mut picked = None;
         let update_fill = Rgba::from(self.theme_layout_shown().update_look.fill_when_solid(t));
-        stacked_row(
-            ui,
-            tl!("Colors"),
-            tl!(
-                "Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages."
-            ),
-            10.0,
-            |ui, _| {
-                // egui does not wrap a layout inside a wrapping line, so the colours are dealt
-                // into lines here: as many as the card's width holds, three at most, sharing
-                // the line's width (`seed_grid`).
-                let (per_line, hex_w) = seed_grid(ui.available_width());
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(SEED_GAP, 10.0);
-                    for line in grid_colors().collect::<Vec<_>>().chunks(per_line) {
-                        ui.horizontal(|ui| {
-                            for &color in line {
-                                let (label, current) = match color {
-                                    GridColor::Theme(swatch) => (swatch.label(), swatch.color(shown, mode)),
-                                    GridColor::Update => (tl!("Update"), Some(update_fill)),
-                                };
-                                let Some(current) = current else { continue };
-                                ui.scope(|ui| {
-                                    ui.spacing_mut().item_spacing.x = PART_GAP;
-                                    let name = ui.add_sized(vec2(SEED_NAME_W, WELL), egui::Label::new(label).truncate()).id;
-                                    let well = colour_well(ui, label, current, t);
-                                    let typed = hex_field(ui, label, current, name, hex_w);
-                                    if let Some(pick) = well.or(typed) {
-                                        picked = Some((color, pick));
-                                    }
-                                });
-                            }
-                        });
+        let label = |color: GridColor| match color {
+            GridColor::Theme(swatch) => swatch.label(),
+            GridColor::Update => tl!("Update"),
+        };
+        let mut picked = None;
+        let mut well = |ui: &mut Ui, color: GridColor, width: f32, side: f32| {
+            let current = match color {
+                GridColor::Theme(swatch) => swatch.color(shown, mode_of(t)),
+                GridColor::Update => Some(update_fill),
+            };
+            let Some(current) = current else { return };
+            if let Some(pick) = colour_well(ui, label(color), current, width, side, t) {
+                picked = Some((color, pick));
+            }
+        };
+        setting_row(ui, tl!("Overall look"), tl!("Two colors shape the whole theme."), |ui, _| {
+            // The two stand as far apart as the cells of the rows below.
+            let width = crate::settings_dialog::choice(ui, 2).x;
+            // A row's control is laid out from the right, which would put Base first.
+            let left_to_right = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(vec2(2.0 * width, WELL_LARGE), left_to_right, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for seed in OVERALL {
+                    well(ui, GridColor::Theme(Swatch::Seed(seed)), width, WELL_LARGE);
+                }
+            });
+        });
+        let help = tl!("Change one part at a time. Your picks stay when the overall look changes.");
+        stacked_row(ui, tl!("Fine-tune"), help, ROW_PAD, |ui, _| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = vec2(CELL_GAP, 4.0);
+                let groups = fine_groups();
+                let beside = names_beside(ui.available_width());
+                let room = ui.available_width() - if beside { GROUP_W } else { 0.0 };
+                let needs = groups.each_ref().map(|(_, colors)| colors.iter().map(|&color| natural_width(ui, label(color), t)).collect::<Vec<_>>());
+                let widths = columns(room, CELL_GAP, &needs);
+                for (index, (group, colors)) in groups.into_iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(8.0);
                     }
-                });
-            },
-        );
+                    fine_group(ui, group, &colors, beside, &widths, t, &mut well);
+                }
+            });
+        });
         match picked {
             Some((GridColor::Theme(swatch), color)) => {
                 let exact = crate::theme_draft::is_exact(shown);
@@ -230,37 +263,17 @@ impl LauncherUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme_draft::SWATCHES;
 
-    /// The colours on a line take its whole width: nothing is left over at its end, a hex field
-    /// is never narrower than its own width, and a line holds three colours at most.
+    /// Every colour of the theme has a place, and only one.
     #[test]
-    fn the_colours_share_the_whole_line() {
-        let fixed = SEED_NAME_W + WELL + 2.0 * PART_GAP;
-        for available in [150.0_f32, 204.0, 300.0, 425.0, 426.0, 590.0, 648.0, 900.0, 1400.0] {
-            let (per_line, hex_w) = seed_grid(available);
-            assert!((1..=SEEDS_PER_LINE).contains(&per_line), "{available}: {per_line}");
-            assert!(hex_w >= HEX_W, "{available}: the hex value has its room ({hex_w})");
-            let used = per_line as f32 * (fixed + hex_w) + (per_line - 1) as f32 * SEED_GAP;
-            if available >= fixed + HEX_W {
-                // Within a point a colour of the line's end: the widths are whole points.
-                assert!(used <= available && available - used < per_line as f32, "{available}: {used} of it used");
-            }
+    fn every_colour_is_in_one_step() {
+        let overall = OVERALL.map(|seed| GridColor::Theme(Swatch::Seed(seed)));
+        let shown = overall.into_iter().chain(fine_groups().into_iter().flat_map(|(_, colors)| colors)).collect::<Vec<_>>();
+        for swatch in SWATCHES {
+            assert_eq!(shown.iter().filter(|&&color| color == GridColor::Theme(swatch)).count(), 1, "{}", swatch.label());
         }
-        assert_eq!(seed_grid(590.0).0, 2, "the card in a 1280 window holds two");
-        assert!(seed_grid(590.0).1 > HEX_W + 60.0, "and they take the room a third would not fit in");
-        assert_eq!(seed_grid(648.0), (3, HEX_W));
-    }
-
-    /// Headings and Body are read together, so no line break comes between them.
-    #[test]
-    fn the_two_text_colours_share_a_line() {
-        let colors = grid_colors().collect::<Vec<_>>();
-        for per_line in 2..=SEEDS_PER_LINE {
-            let together = colors
-                .chunks(per_line)
-                .any(|line| [Part::Text, Part::Muted].iter().all(|&part| line.contains(&GridColor::Theme(Swatch::Part(part)))));
-            assert!(together, "{per_line} on a line");
-        }
+        assert!(shown.contains(&GridColor::Update));
     }
 
     /// In a window shorter than the picker (1360 by 500 at 170 % zoom), the fields under the
@@ -274,7 +287,7 @@ mod tests {
             let t = Tokens::get(ui.ctx());
             // The well sits half way down, as in the editor: the picker fits neither over nor under it.
             ui.add_space(screen.y / 2.0);
-            colour_well(ui, SWATCHES[0].label(), current, &t);
+            colour_well(ui, SWATCHES[0].label(), current, CELL_W, WELL, &t);
         });
         harness.run();
         harness.get_by_role(egui::accesskit::Role::ColorWell).click();
@@ -305,7 +318,7 @@ mod tests {
                 egui_extras::install_image_loaders(ui.ctx());
                 let t = Tokens::get(ui.ctx());
                 ui.painter().rect_filled(spot, 0.0, color32(sample));
-                if let Some(color) = colour_well(ui, "Accent", *picked, &t) {
+                if let Some(color) = colour_well(ui, "Accent", *picked, CELL_W, WELL, &t) {
                     *picked = color;
                 }
             },
