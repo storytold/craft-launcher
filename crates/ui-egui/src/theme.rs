@@ -148,6 +148,11 @@ pub struct Tokens {
     /// The switch track (`crate::toggle`) when on and off, and its knob.
     pub toggle_track_on: Color32,
     pub toggle_track_off: Color32,
+    /// A slider's bar beyond its value.
+    pub slider_track: Color32,
+    /// Whether the bar of a switch that is off has a picked colour, and so needs an edge to be seen on a
+    /// card of that colour.
+    pub toggle_edged: bool,
     pub toggle_knob: Color32,
     pub card_hover_border: Color32,
     pub transfer_active: Color32,
@@ -225,6 +230,7 @@ impl Tokens {
             surface_button_hover: appearance_color(dark, 0x1b1f27, 0xf5f7fa),
             toggle_track_on: appearance_color(dark, 0x5468ff, 0x3b55e6),
             toggle_track_off: appearance_color(dark, 0x2b3039, 0xcfd5e0),
+            slider_track: appearance_color(dark, 0x404957, 0xc9d0dd),
             toggle_knob: appearance_color(dark, 0xf2f3f5, 0xffffff),
             card_hover_border: appearance_color(dark, 0x3a4252, 0xb8c1d1),
             transfer_active: appearance_color(dark, 0x8ea2ff, 0x4c5fe6),
@@ -237,6 +243,7 @@ impl Tokens {
             bad: appearance_color(dark, 0xf58f99, 0xb42335),
             kept: crate::theme_map::Kept::NONE,
             apart: false,
+            toggle_edged: false,
         }
     }
 
@@ -269,6 +276,12 @@ impl Tokens {
     /// pick: the two can be one colour with only one of them kept.
     pub(crate) fn muted_on(&self, on: Color32) -> Color32 {
         if self.kept.muted { self.muted } else { crate::theme_map::readable(self.muted, on) }
+    }
+
+    /// The fill under the pointer of a control or row that is `rest` otherwise: the theme's hover, or a
+    /// step from `rest` where that was picked far from it, so light tabs do not turn dark.
+    pub(crate) fn hover_on(&self, rest: Color32) -> Color32 {
+        crate::theme_map::lit(self.hover, rest)
     }
 
     /// How type and controls are shaped: the same in every palette ([`Skin`]).
@@ -344,6 +357,8 @@ fn visuals(t: &Tokens) -> Visuals {
     v.text_edit_bg_color = Some(t.sunken);
     v.faint_bg_color = t.sunken;
     v.code_bg_color = t.sunken;
+    // The caret stands in text fields, whose fill a person can pick.
+    v.text_cursor.stroke.color = crate::theme_map::readable(v.text_cursor.stroke.color, t.sunken);
     v.window_stroke = Stroke::new(1.0, t.line_strong);
     v.window_corner_radius = crate::theme_shape::radius(t.shape.surface);
     v.menu_corner_radius = crate::theme_shape::radius(t.shape.surface);

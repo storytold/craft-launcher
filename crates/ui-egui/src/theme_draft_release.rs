@@ -11,7 +11,9 @@
 
 use craft_theme::edit::Seed;
 use craft_theme::format::FormatErrors;
-use craft_theme::{AppOverrides, ColorToken, Mode, ModePins, ThemeDef, ThemeId};
+use craft_theme::{AppOverrides, Appearance, ColorToken, Mode, ModePins, ThemeDef, ThemeId};
+
+use crate::theme_map::RestTrack;
 
 use super::{BESIDE_CARDS, Part, clear_pins_in, is_exact, is_of_base, launcher, picked_color, seed_color, set_part_in, standard};
 
@@ -50,6 +52,19 @@ pub(crate) fn release_part_in(theme: &ThemeDef, mode: Mode, part: Part) -> Resul
     }
     out.validate()?;
     Ok(out)
+}
+
+/// Where the launcher takes the bar of a slider and of a switch that is off from, in `look`.
+pub(crate) fn rest_track(theme: &ThemeDef, look: Appearance) -> RestTrack {
+    if is_picked(theme, look.mode, Part::Fields) {
+        return RestTrack::Well;
+    }
+    if !is_picked(theme, look.mode, Part::Borders) {
+        return RestTrack::Theme;
+    }
+    release_part_in(theme, look.mode, Part::Borders).map_or(RestTrack::Theme, |free| {
+        RestTrack::Edge(craft_theme::resolve(&free, look, launcher().as_ref()).tokens.color(ColorToken::LineControlEdge))
+    })
 }
 
 /// The colours that the card pick of `theme` holds in place in `mode`: pinned beside the cards, by no

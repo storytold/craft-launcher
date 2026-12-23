@@ -10,8 +10,9 @@
 //! - A theme that is not the user's own (a built-in, the launcher's own) is never changed: the first
 //!   edit makes a copy with a new `user.` id ([`copy_named`]).
 //! - A colour is set in one mode (`set_seed_in`, `set_part_in`); the other mode keeps its own.
-//! - The page, the header, the buttons, the cards and the text have no seed: the editor pins their
-//!   colours as picked ([`Part`]), and a pick can be let go again (`theme_draft_release.rs`).
+//! - The page, the header, the buttons, the wells, the chosen cell, the menus, the cards, the borders and
+//!   the text have no seed: the editor pins their colours as picked ([`Part`]), and a pick can be let go again
+//!   (`theme_draft_release.rs`).
 //! - A picked card colour changes the cards and no more. The suite derives the page, the header, the
 //!   buttons, the lines and the states from the card colour where a theme leaves them open, so the
 //!   editor pins those as they were drawn ([`hold_beside_cards`]).
@@ -46,13 +47,17 @@ pub enum Swatch {
 /// The editor's colours: the two seeds that shape the whole theme, the parts, then the four status
 /// colours.
 #[cfg(test)]
-pub const SWATCHES: [Swatch; 12] = [
+pub const SWATCHES: [Swatch; 16] = [
     Swatch::Seed(Seed::Accent),
     Swatch::Seed(Seed::Neutral),
     Swatch::Part(Part::Background),
     Swatch::Part(Part::Header),
     Swatch::Part(Part::Buttons),
+    Swatch::Part(Part::Fields),
+    Swatch::Part(Part::Selected),
+    Swatch::Part(Part::Menus),
     Swatch::Part(Part::Cards),
+    Swatch::Part(Part::Borders),
     Swatch::Part(Part::Text),
     Swatch::Part(Part::Muted),
     Swatch::Seed(Seed::Good),
@@ -430,15 +435,26 @@ pub fn set_exact(theme: &ThemeDef, exact: bool) -> Result<ThemeDef, FormatErrors
     Ok(out)
 }
 
-/// The theme an exact `theme` takes its text colours from: itself, tuned. `None` for a theme that is
-/// not exact, which is its own.
+/// The theme `theme` takes its text colours from: itself, tuned and with no surface picked. `None` for
+/// a theme with neither Exact colors nor a picked surface, which is its own.
 ///
-/// The suite tunes text nobody picked to the pinned page. A white Base is a white page in the dark
-/// mode too, over dark cards, and the text became one mid grey on both, so turning Exact colors on
-/// lost the text colours the editor showed (Jeremy, 22/12/2026). A picked text colour is pinned,
-/// so it is the same tuned or not.
+/// The suite tunes text nobody picked to every surface at once. A white Base is a white page in the
+/// dark mode too, over dark cards, and the text became one mid grey on both, so turning Exact colors
+/// on lost the text colours the editor showed (Jeremy, 22/12/2026). A picked surface did the same:
+/// light tabs greyed the text on every page. Text on a surface picked far from the others is fitted
+/// where it is painted (`text_surface`). A picked text colour is pinned, so it is the same either way.
 pub(crate) fn text_theme(theme: &ThemeDef) -> Option<ThemeDef> {
-    is_exact(theme).then(|| set_exact(theme, false).ok()).flatten()
+    let surfaces = modes(theme).flat_map(|mode| Part::SURFACES.map(|part| (mode, part)));
+    let picked: Vec<(Mode, Part)> = surfaces.filter(|&(mode, part)| picked_color(theme, mode, part).is_some()).collect();
+    let tuned = is_exact(theme).then(|| set_exact(theme, false).ok()).flatten();
+    if picked.is_empty() {
+        return tuned;
+    }
+    let mut out = tuned.unwrap_or_else(|| theme.clone());
+    for (mode, part) in picked {
+        clear_pins_in(&mut out, &[mode], |token| part.tokens().contains(&token));
+    }
+    Some(out)
 }
 
 /// The text colours an exact `theme` keeps as picked in `mode` ([`picked_color`]). The others are
@@ -611,7 +627,7 @@ pub use part::Part;
 
 #[path = "theme_draft_release.rs"]
 mod release;
-pub(crate) use release::{is_picked, release_part_in};
+pub(crate) use release::{is_picked, release_part_in, rest_track};
 
 #[cfg(test)]
 #[path = "theme_draft_tests.rs"]

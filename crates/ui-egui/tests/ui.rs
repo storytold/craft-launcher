@@ -10304,13 +10304,16 @@ fn customize_edits_either_mode_and_gives_the_mode_back() {
     let light = tokens(&h);
     assert!(!light.dark, "the window shows the mode being edited");
     assert!(!h.state().as_ref().unwrap().theme_has_unsaved_changes(), "looking at a mode is no change");
-    type_colour(&mut h, "Header", "#c03060");
+    type_colour(&mut h, "Borders", "#c03060");
     let picked = tokens(&h);
-    assert_eq!((picked.top_bar, picked.surface), (egui::Color32::from_rgb(0xc0, 0x30, 0x60), light.surface));
+    assert_eq!(
+        (picked.line, picked.line_strong, picked.surface),
+        (egui::Color32::from_rgb(0xc0, 0x30, 0x60), egui::Color32::from_rgb(0xc0, 0x30, 0x60), light.surface)
+    );
     flip_switch(&mut h, "Dark");
-    assert_eq!(tokens(&h).top_bar, before.top_bar, "the dark header is as it was");
+    assert_eq!(tokens(&h).line, before.line, "the dark borders are as they were");
     flip_switch(&mut h, "Light");
-    assert_eq!(tokens(&h).top_bar, picked.top_bar);
+    assert_eq!(tokens(&h).line, picked.line);
     open_settings_page(&mut h, "Appearance", "Display");
     h.run_steps(4);
     assert!(tokens(&h).dark, "the person's own mode is back");
@@ -10457,11 +10460,11 @@ fn the_names_of_the_colours_are_not_cut() {
     for width in [1280.0, 1000.0, 760.0, 480.0] {
         h.set_size(egui::vec2(width, 1400.0));
         h.run_steps(8);
-        colour_swatch(&h, "Header").scroll_to_me();
+        colour_swatch(&h, "Tabs and fields").scroll_to_me();
         h.run_steps(4);
         let mut shown = Vec::new();
         h.output().shapes.iter().for_each(|clipped| texts(&clipped.shape, &mut shown));
-        for name in ["Background", "Headings", "Warning"] {
+        for name in ["Background", "Tabs and fields", "Selected", "Headings", "Warning"] {
             let mut of_name = shown.iter().filter(|galley| galley.text() == name).peekable();
             assert!(of_name.peek().is_some(), "{width}: {name} is not drawn");
             assert!(of_name.all(|galley| !galley.elided), "{width}: {name} is cut");
@@ -10550,8 +10553,9 @@ fn a_pick_that_is_not_drawn_as_picked_is_said() {
     assert_eq!(said(&h).as_deref(), Some("Darkened so text stays readable: Headings."));
 }
 
-/// White cards on a black page, with a blue header and blue buttons: each is drawn as picked, whatever
-/// the others are, and the text on every page reads on what is painted under it.
+/// White cards on a black page, with a blue header, buttons and chosen cells, and sand tabs and fields:
+/// each is drawn as picked, whatever the others are, and the text on every page reads on what is
+/// painted under it.
 #[test]
 fn surfaces_picked_far_apart_stay_as_picked_and_their_text_reads() {
     use egui::{Color32, Rect, Shape};
@@ -10584,13 +10588,22 @@ fn surfaces_picked_far_apart_stay_as_picked_and_their_text_reads() {
         assert!(out.is_empty(), "{place}: {out:#?}");
     };
     let mut h = theme_builder();
-    let picks = [("Background", "#000000"), ("Header", "#0080ff"), ("Buttons", "#0080ff"), ("Cards", "#ffffff")];
+    let blue = Color32::from_rgb(0, 0x80, 0xff);
+    let picks = [
+        ("Background", "#000000"),
+        ("Header", "#0080ff"),
+        ("Buttons", "#0080ff"),
+        ("Cards", "#ffffff"),
+        ("Tabs and fields", "#ffe0a0"),
+        ("Selected", "#0080ff"),
+        ("Menus", "#ffffff"),
+    ];
     for (name, hex) in picks {
         type_colour(&mut h, name, hex);
     }
     let t = artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
-    let blue = Color32::from_rgb(0, 0x80, 0xff);
     assert_eq!((t.bg, t.top_bar, t.control, t.surface), (Color32::BLACK, blue, blue, Color32::WHITE));
+    assert_eq!((t.sunken, t.segment_selected, t.popover), (Color32::from_rgb(0xff, 0xe0, 0xa0), blue, Color32::WHITE));
     for page in ["Themes", "Display", "App icons", "Customize"] {
         appearance_page(&mut h, page);
         h.run_steps(4);

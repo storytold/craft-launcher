@@ -275,7 +275,11 @@ pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, 
                 kept = crate::theme_draft::kept_text(theme, s.resolved.variant_used);
             }
         }
-        crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept)
+        let t = crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept);
+        // Of the variant drawn, which in a theme of one mode is not always the mode asked for.
+        let look = craft_theme::Appearance { mode: s.resolved.variant_used, ..s.appearance };
+        let track = theme.as_deref().map_or(crate::theme_map::RestTrack::Theme, |theme| crate::theme_draft::rest_track(theme, look));
+        crate::theme_map::with_rest_track(t, track)
     });
     // The suite has one contrast for both modes.
     let [contrast, _] = shown.each_ref().map(|s| s.appearance.contrast);
@@ -547,3 +551,7 @@ pub mod library;
 #[cfg(test)]
 #[path = "theme_suite_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "theme_suite_part_tests.rs"]
+mod part_tests;
