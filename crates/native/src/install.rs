@@ -679,9 +679,10 @@ fn destination(
         let exe = Path::new(&inst.location);
         return Ok(match kind {
             PackageKind::AppImage => previous.filter(|r| r.kind == kind).and_then(|r| {
-                // A copy moved since it was recorded is updated in the folder it is in now.
+                // A copy moved since it was recorded is updated in the folder it is in now. With the
+                // recorded folder gone, the update goes in the default one, as for a copy with no record.
                 let current = if moved_appimage(exe, r) { exe } else { r.path.as_path() };
-                current.parent().map(Path::to_path_buf)
+                current.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf)
             }),
             PackageKind::Msi => exe.parent().filter(|_| exe.is_absolute()).map(Path::to_path_buf),
             _ => None,
@@ -3719,6 +3720,7 @@ mod tests {
         let app = CraftApp::by_id("photocraft").unwrap();
         let rec = record("0.5.0", PackageKind::AppImage, dir.path().join("old").join("p.AppImage"), vec![], false);
         let moved = dir.path().join("moved");
+        std::fs::create_dir(&moved).unwrap();
         let mut found = Installed {
             version: None,
             source: InstallSource::AppImage,
@@ -3730,8 +3732,10 @@ mod tests {
         };
         let locations = InstallLocations::default();
         assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), Some(moved.clone()));
-        // Another file name is not the recorded copy: the recorded folder stands.
+        // Another file name is not the recorded copy: the recorded folder stands, unless it is gone.
         found.location = moved.join("mine.AppImage").display().to_string();
+        assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), None);
+        std::fs::create_dir(dir.path().join("old")).unwrap();
         assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), Some(dir.path().join("old")));
     }
 
