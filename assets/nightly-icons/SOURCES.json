@@ -18,6 +18,7 @@
     "gridcraft",
     "texturecraft",
     "materialcraft",
+    "stencilcraft",
     "craft-anything",
     "artcraft-launcher"
   ],
@@ -773,6 +774,33 @@
       "background_original": "#178a9c",
       "background_deep": "#14363b",
       "transform": "Only the first background rect fill changes; all foreground element bytes and accent colors remain unchanged. HSV saturation \u00d7 0.78 and value \u00d7 0.38, with approved Light/Design overrides."
+    },
+    "stencilcraft": {
+      "output": "stencilcraft.png",
+      "output_sha256": "095530b6a9d5349cddcb3ab252d3e0a936bbbd1f13ea2a4f2252e2aeda84fa46",
+      "repository": "storytold/stencilcraft",
+      "source_head": "95a92a9fa93915772929df2b056b0c6a5c5f9edd",
+      "sources": [
+        {
+          "path": "assets/app-icon/stencilcraft.svg",
+          "sha256": "4acd80bfb4c7d6b6853aca00ecd3213abc18d0cc5848ee83ac4dfdebb4c8e8de"
+        },
+        {
+          "path": "assets/app-icon/stencilcraft-nightly.png",
+          "sha256": "095530b6a9d5349cddcb3ab252d3e0a936bbbd1f13ea2a4f2252e2aeda84fa46"
+        },
+        {
+          "path": "assets/app-icon/nightly-provenance.json",
+          "sha256": "919f2ee37dfbf920bcb501eca9a40eda7b5013d721e615ecd35eca7c1110075b"
+        },
+        {
+          "path": "ASSETS.md",
+          "sha256": "574d838e7ce27f6be57435a1d6fa2cce1ce6727876eda65b93084e4d54ac4c2c"
+        }
+      ],
+      "background_original": "#702387",
+      "background_deep": "#2c0d36",
+      "transform": "Copied unmodified from storytold/stencilcraft assets/app-icon/stencilcraft-nightly.png (background field #702387 replaced with deep midnight plum #2c0d36 while keeping foreground paper #efe9dc and ink #0b0b0c unchanged; no badge, crescent or letter)."
     },
     "craft-anything": {
       "output": "craft-anything.png",

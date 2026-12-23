@@ -224,6 +224,7 @@ fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
         "gridcraft" => egui::include_image!("../../../assets/nightly-icons/gridcraft.png"),
         "texturecraft" => egui::include_image!("../../../assets/nightly-icons/texturecraft.png"),
         "materialcraft" => egui::include_image!("../../../assets/nightly-icons/materialcraft.png"),
+        "stencilcraft" => egui::include_image!("../../../assets/nightly-icons/stencilcraft.png"),
         "craft-anything" => egui::include_image!("../../../assets/nightly-icons/craft-anything.png"),
         artcraft_launcher_core::catalog::LAUNCHER_ID => egui::include_image!("../../../assets/nightly-icons/artcraft-launcher.png"),
         _ => return app(id),
@@ -240,7 +241,7 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_image, desaturate, in_greys, nightly_app, nightly_icon_revision, set_custom};
+    use super::{app, app_image, desaturate, in_greys, nightly_app, nightly_icon_revision, set_custom};
 
     #[test]
     fn a_custom_icon_is_grey_while_its_app_is_not_installed() {
@@ -264,6 +265,14 @@ mod tests {
         assert_eq!(nightly_icon_revision("photocraft"), "bundled");
         assert!(nightly_app("photocraft").is_some());
         assert!(nightly_app("nonexistent-app-id").is_none());
+
+        let Some(egui::ImageSource::Bytes { bytes: stable_bytes, .. }) = app("stencilcraft") else {
+            panic!("expected bundled stable bytes for stencilcraft");
+        };
+        let Some(egui::ImageSource::Bytes { bytes: nightly_bytes, .. }) = nightly_app("stencilcraft") else {
+            panic!("expected bundled nightly bytes for stencilcraft");
+        };
+        assert!(nightly_bytes.as_ref() != stable_bytes.as_ref(), "stencilcraft nightly icon must differ from stable");
     }
 
     #[test]
