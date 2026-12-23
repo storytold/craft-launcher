@@ -1290,6 +1290,36 @@ fn review_followup_other_verification_failures_and_storage_failure_stay_blocked(
 
 #[test]
 fn check_nightly_replays_cached_offer_when_nothing_is_due() {
+    // Part 1: fresh offer replay when nothing is due (uses `test_catalog` so `reconciled_at` is
+    // always fresh regardless of `BUILD_CATALOG_TOML` age in cached builds).
+    {
+        let (_temp, mut backend, _requests) = setup();
+        let (feed, _, _) = test_catalog(40);
+        *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(feed);
+        backend.http = Some(Http::new().unwrap());
+        backend.check(false);
+        let initial = backend.poll();
+        assert!(
+            initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+            "cold sweep should publish a fresh listing: {initial:?}"
+        );
+
+        // Second check while schedule is fresh must not start a new sweep, yet must replay the
+        // installable offer so a newly synced UI roster receives Latest(Found) and Installable(true).
+        backend.check(false);
+        let replayed = backend.poll();
+        assert!(!replayed.iter().any(|event| matches!(event, Event::CheckStarted)), "fresh schedule must not start another sweep: {replayed:?}");
+        assert!(
+            replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+            "expected cached Nightly offer replay when nothing is due: {replayed:?}"
+        );
+        let (installable, status) = last_for_app(&replayed);
+        assert_eq!(installable, Some(true), "{replayed:?}");
+        assert!(status.is_some_and(|s| !s.stale && s.current_verified_at(crate::now()).is_some()), "{replayed:?}");
+    }
+
+    // Part 2: signed disk-cache recovery when in-memory `latest` and `nightly_listings` are empty
+    // (e.g. after a restart whose startup `replay_cache` ran before `hosted_catalog` activated the app).
     let (_temp, mut backend, requests) = setup();
     backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), move |url, _| match url {
         CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
@@ -1300,25 +1330,25 @@ fn check_nightly_replays_cached_offer_when_nothing_is_due() {
     let initial = backend.poll();
     assert!(
         initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
-        "cold sweep should publish a listing: {initial:?}"
+        "cold sweep should publish a signed catalog listing: {initial:?}"
     );
     requests.lock().unwrap().clear();
 
-    // Simulate the UI missing the initial Latest event (e.g. before Event::CatalogUpdated added the
-    // app to NightlyState) and even a restart whose startup replay_cache ran before hosted_catalog
-    // activated the app (so self.shared.latest does not yet hold it).
     backend.shared.latest.lock().unwrap().remove(app().id);
     backend.shared.nightly_listings.lock().unwrap().remove(app().id);
     backend.check(false);
     assert!(requests.lock().unwrap().is_empty(), "fresh schedule must not hit the network again");
     let replayed = backend.poll();
+    assert!(!replayed.iter().any(|event| matches!(event, Event::CheckStarted)), "fresh schedule must not start another sweep: {replayed:?}");
     assert!(
         replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
-        "expected cached Nightly offer replay when nothing is due: {replayed:?}"
+        "expected signed disk cache replay when nothing is due: {replayed:?}"
     );
+    assert!(backend.shared.latest.lock().unwrap().contains_key(app().id));
+    assert!(backend.shared.nightly_listings.lock().unwrap().contains_key(app().id));
     let (installable, status) = last_for_app(&replayed);
-    assert_eq!(installable, Some(true), "{replayed:?}");
-    assert!(status.is_some_and(|s| !s.stale && s.current_verified_at(crate::now()).is_some()), "{replayed:?}");
+    assert!(installable.is_some(), "{replayed:?}");
+    assert!(status.is_some_and(|s| s.attempted_at.is_some()), "{replayed:?}");
 }
 
 #[test]
