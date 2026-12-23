@@ -234,6 +234,30 @@ fn a_second_copy_never_replaces_the_first() {
     assert!(themes.iter().any(|theme| theme.id == moss.id && theme.name == "Moss"), "{themes:?}");
 }
 
+/// Numbered copies of a long name keep their full display name and distinct ids.
+#[test]
+fn long_theme_names_get_distinct_numbered_copies() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    let name = "A long theme name with more than forty characters in its slug";
+    let mut saved = Vec::new();
+    for number in 1..=3 {
+        let free = suite.free_name(name);
+        let expected = if number == 1 { name.to_owned() } else { format!("{name} {number}") };
+        assert_eq!(free, expected);
+        let copy = crate::theme_draft::copy_named(&moss, &free).unwrap_or_else(|| panic!("no id for the copy"));
+        assert!(!saved.contains(&copy.id), "copy id must not collide");
+        saved.push(copy.id.clone());
+        suite.set_draft(Some(copy));
+        assert_eq!(suite.save(Scope::Launcher), Ok(()));
+        suite.refresh(&wanted);
+        suite.set_draft(None);
+    }
+    let themes = suite.own_themes();
+    assert_eq!(themes.len(), 4);
+    assert!(saved.iter().all(|id| themes.iter().any(|theme| &theme.id == id)));
+}
+
 /// A theme another app saved after the draft of it started is not saved over, and the draft stays.
 #[test]
 fn a_save_never_replaces_another_apps_later_change() {

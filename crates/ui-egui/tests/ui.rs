@@ -10697,6 +10697,20 @@ fn save_as_new_asks_for_the_themes_name() {
         .click();
     h.run_steps(4);
     assert!(open(&h) && h.query_by_label("Save your theme changes?").is_none(), "one pop-up at a time");
+    // Clicking outside Name your theme goes back to the unsaved-changes question rather than
+    // dismissing both modals in the same frame.
+    let outside = egui::pos2(8.0, 8.0);
+    h.drag_at(outside);
+    h.drop_at(outside);
+    h.run_steps(4);
+    assert!(!open(&h) && h.query_by_label("Save your theme changes?").is_some(), "outside click returns to the question");
+
+    h.get_all_by_role(Role::Button)
+        .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with("Save as new · ")))
+        .unwrap()
+        .click();
+    h.run_steps(4);
+    assert!(open(&h) && h.query_by_label("Save your theme changes?").is_none(), "one pop-up at a time");
     h.get_by_role_and_label(Role::Button, "Cancel · Name your theme").click();
     h.run_steps(4);
     assert!(!open(&h) && h.query_by_label("Save your theme changes?").is_some(), "back to the question");
@@ -10716,4 +10730,24 @@ fn save_as_new_asks_for_the_themes_name() {
     assert!(!open(&h) && !unsaved(&h));
     appearance_page(&mut h, "Themes");
     assert!(h.query_by_label("Moss · Theme").is_some(), "the theme has the name typed");
+
+    // Naming a built-in draft after an already-saved theme and typing that same name in Save as
+    // new still disambiguates it instead of saving a duplicate name.
+    click_button(&mut h, "Modern · Theme");
+    appearance_page(&mut h, "Customize");
+    type_colour(&mut h, "Accent", "#2a9d4b");
+    h.get_by_role_and_label(Role::TextInput, "Name").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Name").type_text("Moss");
+    h.run_steps(4);
+    click_button(&mut h, "Save as new");
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Theme name").type_text("Moss");
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(8);
+    appearance_page(&mut h, "Themes");
+    assert!(h.query_by_label("Moss 2 · Theme").is_some(), "duplicate name should be numbered");
 }

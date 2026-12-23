@@ -251,13 +251,16 @@ impl LauncherUi {
         let before = self.suite.draft().cloned();
         let base = before.clone().unwrap_or_else(|| shown.clone());
         let in_library = self.suite.in_library(&base.id);
-        // A draft of a built-in theme is a copy with an id of its own already (`edit_theme`).
-        let given = self.theme_build.new_name.take().filter(|name| *name != base.name || in_library || before.is_none());
-        let theme = if in_library || before.is_none() || given.is_some() {
-            let name = given.map_or_else(|| self.new_theme_name(shown), |name| self.suite.free_name(&name));
-            crate::theme_draft::copy_named(&base, &name).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
-        } else {
+        // A draft of a built-in theme is a copy with an id of its own already (`edit_theme`),
+        // unless its name now collides with a saved theme or the person chose another name.
+        let given = self.theme_build.new_name.take().map(|name| self.suite.free_name(&name));
+        let keep_base =
+            !in_library && before.is_some() && given.as_deref().is_none_or(|name| name == base.name) && self.suite.free_name(&base.name) == base.name;
+        let theme = if keep_base {
             base
+        } else {
+            let name = given.unwrap_or_else(|| self.new_theme_name(shown));
+            crate::theme_draft::copy_named(&base, &name).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
         };
         let submitted = (self.theme_layout_shown(), self.draft_origin());
         self.suite.save_as(theme, Scope::Launcher)?;

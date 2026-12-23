@@ -1130,3 +1130,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Estudio de vinilo, plantillas y
 	Darkened so text stays readable: {colors}.	Darkened so text stays readable: {colors}.
 	Name your theme	Name your theme
 	Theme name	Theme name
+	Red	Red
+	Green	Green
+	Blue	Blue
+	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%

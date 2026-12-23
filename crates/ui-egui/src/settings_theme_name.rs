@@ -31,6 +31,7 @@ impl LauncherUi {
     pub(crate) fn ask_theme_name(&mut self, ui: &Ui, shown: &ThemeDef) {
         let name = self.new_theme_name(shown);
         self.theme_build.naming = Some(Naming { name, opened: false, back: ui.memory(|m| m.focused()) });
+        ui.ctx().request_repaint();
     }
 
     /// The pop-up, while a name is asked for. Gives how the save went, once it was sent.
@@ -46,7 +47,7 @@ impl LauncherUi {
         let (mut save, mut cancel) = (false, false);
         let modal = crate::sheet::modal(egui::Id::unique("theme-name-ask")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let response = modal.show(ui.ctx(), |ui| {
-            ui.set_width(NAME_W.min(ui.ctx().content_rect().width() - 80.0));
+            ui.set_width(NAME_W.min((ui.ctx().content_rect().width() - 80.0).max(0.0)));
             ui.label(widgets::heading(tl!("Name your theme"), theme::DIALOG_TITLE, t.ink_strong));
             ui.add_space(10.0);
             let field = ui.add(egui::TextEdit::singleline(&mut naming.name).id(field_id).desired_width(f32::INFINITY));
