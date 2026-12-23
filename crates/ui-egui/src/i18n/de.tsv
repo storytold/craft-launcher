@@ -211,6 +211,7 @@ cadcraft	Computer-aided design and drafting	Computergestütztes Konstruieren und
 soundcraft	Recording, editing and mixing audio	Audio aufnehmen, bearbeiten und mischen
 loopcraft	Pattern-based music workstation	Musikworkstation für das Komponieren mit Patterns
 figcraft	Interface design and prototyping	Interface-Design und Prototyping
+boxcraft	Virtual machine manager	Verwaltung virtueller Maschinen
 
 # Contextual: month abbreviations for date rendering
 month	Jan	Jan.

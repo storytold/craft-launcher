@@ -211,6 +211,7 @@ cadcraft	Computer-aided design and drafting	Számítógépes tervezés és műsz
 soundcraft	Recording, editing and mixing audio	Hangrögzítés, hangszerkesztés és keverés
 loopcraft	Pattern-based music workstation	Zenei munkaállomás ismétlődő motívumokhoz
 figcraft	Interface design and prototyping	Felülettervezés és prototípus-készítés
+boxcraft	Virtual machine manager	Virtuális gépek kezelése
 
 # Contextual: month abbreviations for date rendering
 month	Jan	jan.
