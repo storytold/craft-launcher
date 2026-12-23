@@ -70,6 +70,15 @@ pub enum Command {
         app: String,
         folder: String,
     },
+    /// Move an installed Linux app to the package format `to` (an AppImage to a Flatpak, or back),
+    /// when [`crate::format_switch::format_switch`] offers it: the latest release's `to` package is
+    /// downloaded, checked against its checksum and installed, then looked for, and only then is
+    /// the old copy removed the way `Uninstall` removes it. A failed install leaves the old copy
+    /// as it was. The app's settings are not moved. Refused where the switch isn't on offer.
+    SwitchFormat {
+        app: String,
+        to: PackageKind,
+    },
     /// Start an installed app, passing `args` (the user's launch flags) on its command line.
     Launch {
         app: String,

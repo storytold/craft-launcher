@@ -76,6 +76,10 @@ pub(crate) struct ThemeBuild {
     layout: Option<ThemeLayout>,
     /// What was asked for while there were unsaved changes: the page asks what to do with them.
     pub(crate) asking: Option<Next>,
+    /// The name being asked for, after Save as new (`settings_theme_name`).
+    pub(crate) naming: Option<crate::settings_theme_name::Naming>,
+    /// The name given for the theme being saved as new. Without one it gets a name of its own.
+    pub(crate) new_name: Option<String>,
     /// What to do once the save in flight has finished (Save or Save as new in the ask).
     then: Option<Next>,
     /// A failure returned after the question closed. Show it when reopening the question.
@@ -233,18 +237,30 @@ impl LauncherUi {
         Ok(())
     }
 
+    /// The name Save as new suggests: the one typed for the draft, else that of a copy.
+    pub(crate) fn new_theme_name(&self, shown: &ThemeDef) -> String {
+        let draft = self.suite.draft();
+        let base = draft.unwrap_or(shown);
+        let in_library = self.suite.in_library(&base.id);
+        let named = if in_library { self.suite.theme(&base.id).is_some_and(|saved| saved.name != base.name) } else { draft.is_some() };
+        let name = if named { base.name.clone() } else { crate::i18n::fmt(tl!("{name} copy"), &[("name", &base.name)]) };
+        self.suite.free_name(&name)
+    }
+
     fn save_theme_as_new(&mut self, shown: &ThemeDef) -> Result<(), String> {
         let before = self.suite.draft().cloned();
         let base = before.clone().unwrap_or_else(|| shown.clone());
         let in_library = self.suite.in_library(&base.id);
-        // A draft of a built-in theme is a copy with an id of its own already (`edit_theme`).
-        let theme = if in_library || before.is_none() {
-            // A name typed for the draft is the new theme's. Else it is named as a copy.
-            let renamed = in_library && self.suite.theme(&base.id).is_some_and(|saved| saved.name != base.name);
-            let name = if renamed { base.name.clone() } else { crate::i18n::fmt(tl!("{name} copy"), &[("name", &base.name)]) };
-            crate::theme_draft::copy_named(&base, &self.suite.free_name(&name)).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
-        } else {
+        // A draft of a built-in theme is a copy with an id of its own already (`edit_theme`),
+        // unless its name now collides with a saved theme or the person chose another name.
+        let given = self.theme_build.new_name.take().map(|name| self.suite.free_name(&name));
+        let keep_base =
+            !in_library && before.is_some() && given.as_deref().is_none_or(|name| name == base.name) && self.suite.free_name(&base.name) == base.name;
+        let theme = if keep_base {
             base
+        } else {
+            let name = given.unwrap_or_else(|| self.new_theme_name(shown));
+            crate::theme_draft::copy_named(&base, &name).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
         };
         let submitted = (self.theme_layout_shown(), self.draft_origin());
         self.suite.save_as(theme, Scope::Launcher)?;
@@ -269,6 +285,16 @@ impl LauncherUi {
         } else {
             self.show_theme(pick);
         }
+    }
+
+    /// Whether Settings is open on Customize.
+    pub(crate) fn on_customize(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Settings)) && self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize
+    }
+
+    /// The mode the window is drawn in: the one Customize edits while it is open, else the setting.
+    pub(crate) fn mode_shown(&self) -> crate::theme::ThemeChoice {
+        self.customize_mode.unwrap_or(self.settings.theme)
     }
 
     /// Whether leaving Appearance in this frame is to be asked about: Settings is on Appearance

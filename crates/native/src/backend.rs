@@ -154,6 +154,10 @@ struct Shared {
     #[cfg(test)]
     nightly_catalog_fixture: Mutex<Option<Feed>>,
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
+    /// The format a paused [`Command::SwitchFormat`] was downloading, per app: the kept download
+    /// is that format's package, so it is what is reported, resumed and thrown away. Cleared when
+    /// the next job for the app ends, or when the download is thrown away.
+    paused_switches: Mutex<HashMap<String, PackageKind>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
     /// Process lifetime is shared; per-channel installed state and job views are not.
@@ -165,6 +169,8 @@ struct Shared {
     counting: AtomicBool,
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
+    /// A Nightly detection request arrived while a pass was already running.
+    detect_pending: AtomicBool,
     last_check: Mutex<Option<i64>>,
     /// When a forced check last asked GitHub (Unix seconds), for [`FORCED_REUSE`].
     last_forced: Mutex<Option<i64>>,
@@ -206,10 +212,24 @@ enum BusyFlag {
 struct BusyGuard {
     shared: Arc<Shared>,
     flag: BusyFlag,
+    disarmed: bool,
+}
+
+impl BusyGuard {
+    fn new(shared: Arc<Shared>, flag: BusyFlag) -> Self {
+        Self { shared, flag, disarmed: false }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
 }
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
         let flag = match self.flag {
             BusyFlag::Checking => &self.shared.checking,
             BusyFlag::Detecting => &self.shared.detecting,
@@ -581,6 +601,7 @@ impl NativeBackend {
                 crate::nightly_lookup::State::default()
             }),
             download_sizes: Mutex::new(HashMap::new()),
+            paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             lifecycle,
@@ -589,6 +610,7 @@ impl NativeBackend {
             checking: AtomicBool::new(false),
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
+            detect_pending: AtomicBool::new(false),
             launcher_release: Mutex::new(None),
             self_install: OnceLock::new(),
             self_updating: OnceLock::new(),
@@ -626,95 +648,108 @@ impl NativeBackend {
     /// Shows the saved answers from the last run straight away, before any network request: the
     /// release feed's where they're still fresh, GitHub's otherwise.
     fn detect_nightly_records(&self) {
+        self.shared.detect_pending.store(true, Ordering::SeqCst);
         if self.shared.detecting.swap(true, Ordering::SeqCst) {
             return;
         }
         let shared = self.shared.clone();
-        let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Detecting };
+        let mut busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
-            let _busy = busy;
-            let initial = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            // Every app with a separate channel recovers its own interrupted transaction; a
-            // failure is reported against that app, and an unreadable manifest stays a read error
-            // rather than an empty one.
-            let adapters: Vec<_> = platform
-                .map(|platform| {
-                    artcraft_launcher_core::hosted_catalog::apps()
+            loop {
+                shared.detect_pending.store(false, Ordering::SeqCst);
+                let initial = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                // Every app with a separate channel recovers its own interrupted transaction; a
+                // failure is reported against that app, and an unreadable manifest stays a read error
+                // rather than an empty one.
+                let adapters: Vec<_> = platform
+                    .map(|platform| {
+                        artcraft_launcher_core::hosted_catalog::apps()
+                            .iter()
+                            .chain(std::iter::once(&LAUNCHER))
+                            .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
+                            .filter_map(|app| crate::nightly_profile::for_app(app, platform).ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let refreshed = if adapters.is_empty() {
+                    Some(Manifest::default())
+                } else {
+                    let mut refreshed = None;
+                    let mut failed = false;
+                    for adapter in adapters {
+                        match crate::nightly_transaction::refresh(&paths, adapter) {
+                            Ok(manifest) => {
+                                #[cfg(target_os = "linux")]
+                                let manifest = match crate::nightly::reconcile_pending_package_op(&paths, adapter) {
+                                    Ok(Some(updated)) => updated,
+                                    Ok(None) => manifest,
+                                    Err(error) => {
+                                        failed = true;
+                                        shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                                        manifest
+                                    }
+                                };
+                                refreshed = Some(manifest);
+                            }
+                            Err(error) => {
+                                failed = true;
+                                shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                            }
+                        }
+                    }
+                    // A manifest read from any app is the shared record; only when none succeeded does
+                    // the stored manifest's own read decide between "no copy" and "unreadable".
+                    if failed && refreshed.is_none() { crate::nightly_transaction::stored_manifest(&paths).ok() } else { refreshed }
+                };
+                // An unreadable manifest is not evidence that no copy is owned: keep the last known
+                // record and publish nothing until a successful read can say what exists.
+                if let Some(refreshed) = refreshed {
+                    {
+                        let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+                        let mut current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
+                        if *current == initial {
+                            *current = refreshed;
+                        }
+                    }
+                    let valid = crate::nightly_profile::validate_paths(&paths).is_ok();
+                    if valid && let Err(error) = crate::nightly_profile::clean_downloads(&paths) {
+                        log::warn!("Nightly download-cache housekeeping was left unchanged: {error}");
+                    }
+                    for app in artcraft_launcher_core::hosted_catalog::apps()
                         .iter()
                         .chain(std::iter::once(&LAUNCHER))
-                        .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
-                        .filter_map(|app| crate::nightly_profile::for_app(app, platform).ok())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            let refreshed = if adapters.is_empty() {
-                Some(Manifest::default())
-            } else {
-                let mut refreshed = None;
-                let mut failed = false;
-                for adapter in adapters {
-                    match crate::nightly_transaction::refresh(&paths, adapter) {
-                        Ok(manifest) => {
-                            #[cfg(target_os = "linux")]
-                            let manifest = match crate::nightly::reconcile_pending_package_op(&paths, adapter) {
-                                Ok(Some(updated)) => updated,
-                                Ok(None) => manifest,
-                                Err(error) => {
-                                    failed = true;
-                                    shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
-                                    manifest
-                                }
-                            };
-                            refreshed = Some(manifest);
+                        .filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os)))
+                    {
+                        let snapshot = nightly_detection_snapshot(&shared, app);
+                        let found = nightly_detection_result(app, &snapshot, &paths, platform);
+                        #[cfg(test)]
+                        if app.id == "photocraft" {
+                            let hook = shared.nightly_detection_observer.lock().unwrap_or_else(PoisonError::into_inner).take();
+                            if let Some(hook) = hook {
+                                hook(found.as_ref().ok().and_then(Option::as_ref).is_none());
+                            }
                         }
-                        Err(error) => {
-                            failed = true;
-                            shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                        if !publish_nightly_detection_result(app, &snapshot, found, &shared, platform) {
+                            // At most one re-evaluation. Continued churn keeps the worker’s newer result,
+                            // rather than publishing an obsolete None or spinning while mutations run.
+                            let snapshot = nightly_detection_snapshot(&shared, app);
+                            let found = nightly_detection_result(app, &snapshot, &paths, platform);
+                            publish_nightly_detection_result(app, &snapshot, found, &shared, platform);
                         }
+                        report_partial(app, &shared, &paths, platform);
                     }
                 }
-                // A manifest read from any app is the shared record; only when none succeeded does
-                // the stored manifest's own read decide between "no copy" and "unreadable".
-                if failed && refreshed.is_none() { crate::nightly_transaction::stored_manifest(&paths).ok() } else { refreshed }
-            };
-            // An unreadable manifest is not evidence that no copy is owned: keep the last known
-            // record and publish nothing until a successful read can say what exists.
-            let Some(refreshed) = refreshed else { return };
-            {
-                let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-                let mut current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
-                if *current == initial {
-                    *current = refreshed;
+                if shared.detect_pending.load(Ordering::SeqCst) {
+                    continue;
                 }
-            }
-            let valid = crate::nightly_profile::validate_paths(&paths).is_ok();
-            if valid && let Err(error) = crate::nightly_profile::clean_downloads(&paths) {
-                log::warn!("Nightly download-cache housekeeping was left unchanged: {error}");
-            }
-            for app in artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .chain(std::iter::once(&LAUNCHER))
-                .filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os)))
-            {
-                let snapshot = nightly_detection_snapshot(&shared, app);
-                let found = nightly_detection_result(app, &snapshot, &paths, platform);
-                #[cfg(test)]
-                if app.id == "photocraft" {
-                    let hook = shared.nightly_detection_observer.lock().unwrap_or_else(PoisonError::into_inner).take();
-                    if let Some(hook) = hook {
-                        hook(found.as_ref().ok().and_then(Option::as_ref).is_none());
-                    }
+                shared.detecting.store(false, Ordering::SeqCst);
+                if shared.detect_pending.load(Ordering::SeqCst) && !shared.detecting.swap(true, Ordering::SeqCst) {
+                    continue;
                 }
-                if !publish_nightly_detection_result(app, &snapshot, found, &shared, platform) {
-                    // At most one re-evaluation. Continued churn keeps the worker’s newer result,
-                    // rather than publishing an obsolete None or spinning while mutations run.
-                    let snapshot = nightly_detection_snapshot(&shared, app);
-                    let found = nightly_detection_result(app, &snapshot, &paths, platform);
-                    publish_nightly_detection_result(app, &snapshot, found, &shared, platform);
-                }
-                report_partial(app, &shared, &paths, platform);
+                busy.disarm();
+                break;
             }
         });
     }
@@ -814,7 +849,7 @@ impl NativeBackend {
             return;
         }
         let shared = self.shared.clone();
-        let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Detecting };
+        let busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
@@ -864,6 +899,65 @@ impl NativeBackend {
             .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
             .copied()
             .collect()
+    }
+
+    /// Re-emits known Nightly offers for apps not already queued in the current sweep (for example
+    /// after the UI adds a newly cataloged official app whose earlier `Latest` event arrived before
+    /// `Event::CatalogUpdated`, or after a restart whose startup cache replay ran before the
+    /// hosted catalog activated). Populates missing entries from the signed disk cache without
+    /// replacing fresher in-memory listings or authoritative absences.
+    fn replay_nightly_offers(&self, skip_keys: &[String]) {
+        let Some(platform) = self.platform else { return };
+        let apps: Vec<_> =
+            self.nightly_apps().into_iter().filter(|app| !skip_keys.iter().any(|key| key == &crate::nightly_lookup::key(app, platform))).collect();
+        if apps.is_empty() {
+            return;
+        }
+        let missing = {
+            let latest = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            apps.iter().any(|app| !latest.contains_key(app.id))
+        };
+        let feed = missing.then(|| load_signed_nightly_feed(&self.paths)).flatten();
+        let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+        let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+        if !options.nightly_enabled {
+            return;
+        }
+        let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = crate::now();
+        let system = self.shared.last_system_kinds();
+        for app in apps {
+            let existing = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+            let release = match existing {
+                Some(release) => Some(release),
+                None => {
+                    let key = crate::nightly_lookup::key(&app, platform);
+                    let record = state.record(&key);
+                    if record.no_compatible_build() {
+                        None
+                    } else {
+                        feed.as_ref().and_then(|feed| crate::nightly_lookup::catalog_listing(feed, &app, record.tag.as_deref())).map(|listing| {
+                            self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), listing.clone());
+                            self.shared.store_latest(app.id, &listing.release);
+                            listing.release
+                        })
+                    }
+                }
+            };
+            let Some(release) = release else { continue };
+            let installable = nightly_installable(
+                &app,
+                &self.shared,
+                Some(platform),
+                &options,
+                &system,
+                options.nightly_enabled && nightly_offer_ready(&app, &self.shared, platform, &state, now),
+            );
+            self.shared.emit_all([
+                Event::Installable { app: app.id.into(), installable },
+                Event::Latest { app: app.id.into(), latest: LatestRelease::Found(release), from: Origin::ArtCraftApi },
+            ]);
+        }
     }
 
     fn replay_nightly_status(&self, clock: impl FnOnce() -> i64) {
@@ -967,6 +1061,7 @@ impl NativeBackend {
                 drop(state);
                 drop(options);
                 drop(reporting);
+                self.replay_nightly_offers(&[]);
                 self.replay_nightly_status(crate::now);
                 return;
             }
@@ -995,6 +1090,7 @@ impl NativeBackend {
             (chosen, state.generation)
         };
         self.shared.checking.store(true, Ordering::SeqCst);
+        self.replay_nightly_offers(&chosen);
         self.replay_nightly_status(crate::now);
         let shared = self.shared.clone();
         let paths = self.paths.clone();
@@ -1150,7 +1246,7 @@ impl NativeBackend {
         let force = self.shared.forced_now(force, now);
         self.shared.reusing_forced.store(pressed && !force, Ordering::SeqCst);
         let shared = self.shared.clone();
-        let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Checking };
+        let busy = BusyGuard::new(shared.clone(), BusyFlag::Checking);
         let paths = self.paths.clone();
         let platform = self.platform;
         let options = self.options();
@@ -1261,6 +1357,7 @@ impl NativeBackend {
                     Err("Nightly cannot replace a Stable/custom path or join a shared installer batch.".into())
                 }
                 Work::Move(_) => Err("A Developer Build stays in its own folder and can't be moved.".into()),
+                Work::Switch(_) => Err("A Developer Build keeps the format it was installed with.".into()),
             }
         });
         if let Err(error) = admitted {
@@ -1318,6 +1415,7 @@ impl NativeBackend {
         let uninstall = matches!(work, Work::Uninstall);
         let launching = matches!(work, Work::Launch(_));
         let moving = matches!(work, Work::Move(_));
+        let switching = matches!(work, Work::Switch(_));
         let app = CraftApp::by_id(app_id)?;
         if self.platform.is_some_and(|p| !app.runs_on(p.os)) {
             return None;
@@ -1331,6 +1429,8 @@ impl NativeBackend {
                 "open"
             } else if moving {
                 "move"
+            } else if switching {
+                "format switch"
             } else {
                 "install/update"
             }
@@ -1416,11 +1516,14 @@ impl NativeBackend {
                     shared.emit(Event::Progress { app: app.id.to_string(), phase: JobPhase::Moving });
                     let job = MoveJob { folder, stop: &stop, http: http.as_ref(), platform, options: &options, source: source.as_deref() };
                     run_move(app, &shared, &paths, existing.as_ref(), record.as_ref(), &job)
+                } else if let Work::Switch(to) = &work {
+                    let job = switch_format::SwitchJob { to: *to, stop: &stop, http: http.as_ref(), platform, options: &options, place };
+                    switch_format::run(app, &shared, &paths, existing.as_ref(), record.as_ref(), job)
                 } else {
                     let (approved, batch) = match &work {
                         Work::Replace(path) => (Some(path.as_str()), None),
                         Work::Install(batch) => (None, batch.clone()),
-                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) => (None, None),
+                        Work::Uninstall | Work::Launch(_) | Work::Chosen(_) | Work::Move(_) | Work::Switch(_) => (None, None),
                     };
                     let by_name = match &work {
                         Work::Chosen(chosen) => Some(chosen),
@@ -1464,6 +1567,7 @@ impl NativeBackend {
                         if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable
                             && !uninstall
                             && !moving
+                            && !switching
                             && release.version.as_ref().is_some_and(|v| landed_despite(&e, existing.as_ref(), found.as_ref(), v)) =>
                     {
                         log::warn!("{}: {e}; the new version is installed all the same", app.id);
@@ -1471,6 +1575,15 @@ impl NativeBackend {
                     }
                     (result, _) => result,
                 };
+                // A paused switch keeps the new format's download: the plan follows it until the
+                // next job for the app ends. Opening the app changes no download.
+                if !launching {
+                    let mut paused = shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner);
+                    match (&work, &result) {
+                        (Work::Switch(to), Err(e)) if is_paused(e) => paused.insert(app.id.to_string(), *to),
+                        _ => paused.remove(app.id),
+                    };
+                }
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
                 // Counted before the job's own report: a detection that read the app earlier in
@@ -1636,6 +1749,8 @@ enum Work {
     Chosen(Chosen),
     /// Move the installed copy into this folder (see [`Command::Move`]).
     Move(String),
+    /// Install the app in this format, then remove the old copy (see [`Command::SwitchFormat`]).
+    Switch(PackageKind),
 }
 
 impl Work {
@@ -1643,7 +1758,7 @@ impl Work {
         match self {
             Self::Launch(_) => NightlyOperation::Open,
             Self::Uninstall => NightlyOperation::Uninstall,
-            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) => NightlyOperation::Install,
+            Self::Install(_) | Self::Replace(_) | Self::Chosen(_) | Self::Move(_) | Self::Switch(_) => NightlyOperation::Install,
         }
     }
 }
@@ -2274,6 +2389,18 @@ fn run_install(
             return Err(flatpak_unsupported(app));
         }
     }
+    // Each copy of the launcher (the Flatpak build, a host build) keeps its own install record. A
+    // found AppImage another copy installed, whose marked menu entry runs that very file, is
+    // updated as this one's own: replaced, and its entry moved to the new copy.
+    #[cfg(target_os = "linux")]
+    let found_copy = existing;
+    let adopted = install::adopted_appimage(app, existing, record);
+    let adopted_copy =
+        adopted.as_ref().and(existing).map(|found| Installed { source: artcraft_launcher_core::InstallSource::Launcher, ..found.clone() });
+    let (existing, record) = match (adopted.as_ref(), adopted_copy.as_ref()) {
+        (Some(record), Some(copy)) => (Some(copy), Some(record)),
+        _ => (existing, record),
+    };
     let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), Asking::Install)?;
     // The person picked a release by name: install that one, or nothing.
@@ -2399,6 +2526,8 @@ fn run_install(
             return Err(e);
         }
     };
+    #[cfg(target_os = "linux")]
+    let new_path = new_record.as_ref().map(|r| r.path.clone());
     // Windows Installer keeps only the numbers of the version: remember which release this was.
     let released =
         if new_record.is_none() && kind == PackageKind::Msi { installed_release(&release, shared.host.registered(app).as_ref()) } else { None };
@@ -2429,7 +2558,61 @@ fn run_install(
             log::warn!("couldn't save the install record: {e}");
         }
     }
-    Ok(installed_text(app, existing.is_some(), &release))
+    let done = installed_text(app, existing.is_some(), &release);
+    // A found AppImage the launcher can't show it wrote stays where it was: say so, and where.
+    #[cfg(target_os = "linux")]
+    if kind == PackageKind::AppImage
+        && let Some(new) = &new_path
+    {
+        match &adopted {
+            // The launcher's own copy: say what of its replacement didn't go through.
+            Some(adopted) => {
+                if let Some((kept, menu)) = install::linux::adopted_outcome(app, &adopted.path, new) {
+                    log::warn!("{}: after the update, older copy kept: {kept:?}, menu entry opens the new copy: {menu:?}", app.name);
+                    return Ok(adopted_outcome_text(&done, kept.as_deref(), menu));
+                }
+            }
+            None => {
+                if let Some((old, menu)) = install::linux::left_behind(app, found_copy, new) {
+                    log::warn!("{}: left the older copy {} in place; the launcher has no record of installing it", app.name, old.display());
+                    return Ok(left_behind_text(&done, &old, menu));
+                }
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// The result of an update of an AppImage the launcher took as its own whose replacement didn't
+/// fully go through (see [`install::linux::adopted_outcome`]): `kept` is the older copy that
+/// couldn't be removed; `menu` whether the menu entry opens the new copy, `None` when unknown.
+#[cfg(target_os = "linux")]
+fn adopted_outcome_text(done: &str, kept: Option<&std::path::Path>, menu: Option<bool>) -> String {
+    let mut text = format!("{done}.");
+    if let Some(old) = kept {
+        text.push_str(&format!(" The older copy {} couldn't be removed.", old.display()));
+    }
+    match menu {
+        Some(true) => {}
+        Some(false) => text.push_str(" The menu entry couldn't be updated to open the new version."),
+        None => text.push_str(" The menu entry couldn't be read to check that it opens the new version."),
+    }
+    text
+}
+
+/// The result of an update that left the older AppImage `old` in place (see
+/// [`install::linux::left_behind`]); `menu` whether the app's menu entry still opens it,
+/// `None` when its entry can't be read.
+#[cfg(target_os = "linux")]
+fn left_behind_text(done: &str, old: &std::path::Path, menu: Option<bool>) -> String {
+    let old = old.display();
+    match menu {
+        Some(true) => format!("{done}. {old} wasn't installed by this launcher, so it was left in place, and the menu still opens it."),
+        Some(false) => format!("{done}. {old} wasn't installed by this launcher, so it was left in place."),
+        None => format!(
+            "{done}. {old} wasn't installed by this launcher, so it was left in place; its menu entry couldn't be read to check whether it still opens it."
+        ),
+    }
 }
 
 /// Whether a job took `app` up or ended, or its install record changed, since a detection read
@@ -3067,7 +3250,15 @@ fn planned_download(
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
-    let (asset, kind) = planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?;
+    let switching = shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).copied();
+    let (asset, kind) = match switching {
+        // The paused switch's own package, not an update in the installed format.
+        Some(to) => {
+            let stems: Vec<&str> = app.stems().collect();
+            pick_asset(&release, &stems, platform?, &[to]).map(|(asset, kind)| (asset.clone(), kind))?
+        }
+        None => planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?,
+    };
     artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| (install::download_path(paths, &asset), kind, asset.size))
 }
 
@@ -4007,6 +4198,9 @@ impl Backend for NativeBackend {
             Command::Move { app, folder } => {
                 self.start_job(&app, Work::Move(folder));
             }
+            Command::SwitchFormat { app, to } => {
+                self.start_job(&app, Work::Switch(to));
+            }
             Command::Pause { app } => {
                 if let Some(stop) = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).get(&app) {
                     stop.pause();
@@ -4056,6 +4250,7 @@ impl Backend for NativeBackend {
                         {
                             http::discard(&dest, size);
                         }
+                        self.shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner).remove(&app);
                         drop(cache);
                         self.shared.emit(Event::Paused { app: app.clone(), download: None });
                         self.shared.emit(Event::ReadyToInstall { app, ready: false });
@@ -4271,6 +4466,8 @@ fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
 #[cfg(windows)]
 #[path = "backend_move_msi.rs"]
 mod move_msi;
+#[path = "backend_switch_format.rs"]
+mod switch_format;
 
 #[cfg(test)]
 #[path = "backend_nightly_phase1_tests.rs"]
@@ -4776,6 +4973,7 @@ mod tests {
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(crate::nightly_lookup::State::default()),
             download_sizes: Mutex::new(HashMap::new()),
+            paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             lifecycle: Arc::new(ProcessLifecycle::default()),
@@ -4784,6 +4982,7 @@ mod tests {
             checking: AtomicBool::new(false),
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
+            detect_pending: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
@@ -5633,6 +5832,37 @@ prerelease = true
         // The job ends having changed no record, as a Windows Installer move does.
         drop(JobGuard { shared: backend.shared.clone(), app_id: APP.to_string(), completion: None });
         assert!(overtaken(&backend.shared, APP, during, read.as_ref()), "what was read inside the job must not follow the job's report");
+    }
+
+    /// A switch to a Flatpak that paused keeps the Flatpak's download, so that file is what is
+    /// reported (Resume and discard stay on the card), not an update in the installed format;
+    /// throwing it away ends that.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_paused_switch_plans_the_new_formats_download_until_it_is_thrown_away() {
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let location = dir.path().join("Applications").join(format!("{APP}-0.5.0-linux-x86_64.AppImage"));
+        let appimage = Installed {
+            version: version::parse("0.5.0"),
+            source: artcraft_launcher_core::InstallSource::AppImage,
+            location: location.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        backend.shared.installed.lock().unwrap().insert(APP.into(), appimage);
+        let app = CraftApp::by_id(APP).unwrap();
+        let plan = |backend: &NativeBackend| {
+            planned_download(app, &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).map(|(_, kind, _)| kind)
+        };
+        assert_eq!(plan(&backend), Some(PackageKind::AppImage), "an update keeps the AppImage");
+        backend.shared.paused_switches.lock().unwrap().insert(APP.into(), PackageKind::Flatpak);
+        assert_eq!(plan(&backend), Some(PackageKind::Flatpak));
+        backend.send(Command::Cancel { app: APP.into() });
+        assert_eq!(plan(&backend), Some(PackageKind::AppImage), "the thrown-away switch no longer steers the plan");
     }
 
     /// A PhotoCraft release with one file per platform and format, so whichever this machine
