@@ -1107,3 +1107,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
 	Looking for developer builds…	Looking for developer builds…
 	No developer builds are available right now.	No developer builds are available right now.
+
+# Screen-reader names of the title bar and the status bar on macOS (English fallback; translations are maintained in craft-i18n).
+	Title bar	Title bar
+	Status bar	Status bar

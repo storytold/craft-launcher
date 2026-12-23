@@ -30,7 +30,7 @@ craft-font-manager = { workspace = true }
 craft-host = { workspace = true }
 craft-i18n = { workspace = true }
 craft-ui = { workspace = true }
-craft-window = { workspace = true }
+craft-window = { workspace = true, features = ["ui"] }
 # `Network`, for the downloads default.
 craft-font-store = { workspace = true }
 # An older font store's manifest, whose families the launcher installs again.
