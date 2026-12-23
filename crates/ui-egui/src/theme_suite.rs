@@ -126,7 +126,7 @@ fn app_id() -> Option<AppId> {
 /// the suite default draws the launcher as it always has.
 // shortcut: the block is added here, not in craft-libs' artcraft.json; drop this once that file
 // carries `apps.artcraft-launcher` (proposed with the type and button keys).
-fn with_launcher_block(mut theme: ThemeDef) -> ThemeDef {
+pub(crate) fn with_launcher_block(mut theme: ThemeDef) -> ThemeDef {
     if let (Some(app), Some(own)) = (app_id(), own_theme(Palette::ArtCraft)) {
         theme.apps.entry(app).or_insert_with(|| AppOverrides {
             pins: own.pins.clone(),

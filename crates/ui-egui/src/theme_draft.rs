@@ -11,7 +11,7 @@
 //!   edit makes a copy with a new `user.` id ([`copy_named`]).
 //! - A colour is set in one mode (`set_seed_in`, `set_part_in`); the other mode keeps its own.
 //! - The header, the buttons, the cards and the text have no seed: the editor pins their colours
-//!   as picked ([`Part`]).
+//!   as picked ([`Part`]), and a pick can be let go again (`theme_draft_release.rs`).
 //! - A picked card colour changes the cards and no more. The suite derives the page, the header, the
 //!   buttons, the lines and the states from the card colour where a theme leaves them open, so the
 //!   editor pins those as they were drawn ([`hold_beside_cards`]).
@@ -596,6 +596,10 @@ pub fn copy_named(theme: &ThemeDef, name: &str) -> Option<ThemeDef> {
 #[path = "theme_draft_part.rs"]
 mod part;
 pub use part::Part;
+
+#[path = "theme_draft_release.rs"]
+mod release;
+pub(crate) use release::{is_picked, release_part_in};
 
 #[cfg(test)]
 #[path = "theme_draft_tests.rs"]

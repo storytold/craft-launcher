@@ -1,5 +1,6 @@
 //! The body of the theme editor's colour picker: the eyedropper, Copy and the hex value, the R, G
-//! and B fields, a sample, the saturation and brightness square, and the hue bar.
+//! and B fields, a sample, the saturation and brightness square, the hue bar, and for a colour that
+//! follows the overall look until it is picked, the button that lets the pick go.
 //!
 //! It stands in for egui's own picker, whose row starts with a U8/F switch (a number format that
 //! means nothing to a person picking a colour, and that egui applies to the whole app) and cannot
@@ -15,6 +16,7 @@ use egui::{Color32, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
 
 use crate::buttons::{Mark, Tone, square};
 use crate::theme::Tokens;
+use crate::widgets;
 
 /// The width of every row, enough for the two buttons and three fields that hold "R 255".
 const WIDTH: f32 = 264.0;
@@ -38,6 +40,8 @@ const COPIED_FOR: f64 = 1.5;
 pub(crate) struct Edit {
     pub color: Option<Rgba>,
     pub eyedropper: bool,
+    /// The pick is let go.
+    pub release: bool,
 }
 
 /// The markers' place for `color`: the remembered one while it still gives that colour.
@@ -54,8 +58,9 @@ fn to_rgba(hsv: HsvaGamma) -> Rgba {
     Rgba([r, g, b, 255])
 }
 
-/// Draws the picker for `current`. `id` keeps its state apart from another colour's.
-pub(crate) fn color_picker(ui: &mut Ui, id: egui::Id, current: Rgba, t: &Tokens) -> Edit {
+/// Draws the picker for `current`. `id` keeps its state apart from another colour's. `picked`: whether
+/// a colour that can follow the overall look is a pick, `None` for one that always has its own.
+pub(crate) fn color_picker(ui: &mut Ui, id: egui::Id, current: Rgba, picked: Option<bool>, t: &Tokens) -> Edit {
     let memory = id.with("picker-markers");
     let mut hsv = markers(current, ui.data(|d| d.get_temp(memory)));
     let mut edit = Edit::default();
@@ -104,6 +109,12 @@ pub(crate) fn color_picker(ui: &mut Ui, id: egui::Id, current: Rgba, t: &Tokens)
 
     if hsv != before {
         edit.color = Some(to_rgba(hsv));
+    }
+    if let Some(picked) = picked {
+        // There and off before the first pick, so the picker does not change size under the pointer.
+        ui.add_enabled_ui(picked, |ui| {
+            edit.release = widgets::button(ui, tl!("Follow overall look"), widgets::Kind::Secondary, WIDTH).clicked();
+        });
     }
     let of = edit.color.unwrap_or(current);
     ui.data_mut(|d| d.insert_temp(memory, (of, hsv)));
@@ -179,7 +190,7 @@ fn gradient(ui: &mut Ui, size: egui::Vec2, rows: usize, color_at: impl Fn(f32, f
     }
     ui.painter().add(mesh);
     ui.painter().rect_stroke(rect, 0.0, t.hairline(), egui::StrokeKind::Inside);
-    crate::widgets::paint_focus(ui, &response, t);
+    widgets::paint_focus(ui, &response, t);
     response
 }
 

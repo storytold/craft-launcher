@@ -1,5 +1,6 @@
 //! The parts of the window that have a colour of their own in the theme editor, beside the seeds: their
-//! names, and the suite tokens each is pinned in. How a pick is made is in `theme_draft`.
+//! names, and the suite tokens each is pinned in. How a pick is made and let go is in `theme_draft` and
+//! `theme_draft_release`.
 //!
 //! Invariant: no token is in two parts, so a pick of one never writes over another's.
 
