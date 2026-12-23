@@ -2132,6 +2132,9 @@ mod tests {
 
     fn repaint_delay_while_checking(host: &mut dyn Host) -> (Duration, f32) {
         let (mut launcher, _, ctx) = launcher();
+        // App icon decodes can request an immediate repaint on any pass. Keep that background
+        // work out of this context so the viewport delay reflects the UI's redraw pacing.
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
         launcher.checking = true;
         let mut delay = Duration::MAX;
         for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
@@ -2151,7 +2154,7 @@ mod tests {
     fn software_drawing_redraws_less_often_and_without_animations() {
         let (gpu_delay, gpu_animation) = repaint_delay_while_checking(&mut NoHost);
         let (software_delay, software_animation) = repaint_delay_while_checking(&mut SoftwareHost);
-        assert!(software_delay > gpu_delay, "software {software_delay:?}, GPU {gpu_delay:?}");
+        assert!(gpu_delay < software_delay && software_delay < Duration::MAX, "software {software_delay:?}, GPU {gpu_delay:?}");
         assert!(gpu_animation > 0.0);
         assert_eq!(software_animation, 0.0);
     }
