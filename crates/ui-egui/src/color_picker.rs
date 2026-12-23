@@ -240,23 +240,27 @@ fn moved(ui: &Ui, response: &Response, from: Pos2, vertical: bool, scale: f64) -
         return pos2(at.x.clamp(0.0, 1.0), if vertical { at.y.clamp(0.0, 1.0) } else { from.y });
     }
     let at_action = ui.input(|i| {
-        use egui::accesskit::{Action, ActionData};
-        let set = i
-            .accesskit_action_requests(response.id, Action::SetValue)
-            .filter_map(|request| match request.data {
-                Some(ActionData::NumericValue(value)) if value.is_finite() => Some((value / scale) as f32),
-                _ => None,
-            })
-            .last();
-        let steps = i.num_accesskit_action_requests(response.id, Action::Increment) as f32
-            - i.num_accesskit_action_requests(response.id, Action::Decrement) as f32;
-        (set, steps)
+        use egui::accesskit::{Action, ActionData, TreeId};
+        let mut at = None;
+        for event in &i.events {
+            if let egui::Event::AccessKitActionRequest(request) = event
+                && request.target_node == response.id.accesskit_id()
+                && request.target_tree == TreeId::ROOT
+            {
+                let x = at.unwrap_or(from.x);
+                let next = match (request.action, &request.data) {
+                    (Action::SetValue, Some(ActionData::NumericValue(value))) if value.is_finite() => (*value / scale) as f32,
+                    (Action::Increment, _) => x + KEY_STEP,
+                    (Action::Decrement, _) => x - KEY_STEP,
+                    _ => continue,
+                };
+                at = Some(next.clamp(0.0, 1.0));
+            }
+        }
+        at
     });
-    if let Some(x) = at_action.0 {
-        return pos2(x.clamp(0.0, 1.0), from.y);
-    }
-    if at_action.1 != 0.0 {
-        return pos2((from.x + at_action.1 * KEY_STEP).clamp(0.0, 1.0), from.y);
+    if let Some(x) = at_action {
+        return pos2(x, from.y);
     }
     if !response.has_focus() {
         return from;
@@ -337,6 +341,19 @@ mod tests {
         harness.run();
         let after_sat = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness").accesskit_node().numeric_value();
         assert!(after_sat > before_sat, "Increment should raise saturation: {before_sat:?} -> {after_sat:?}");
+        // The platform can deliver several actions in one frame. Apply them in their
+        // original order, including clipping at either end before the next action.
+        let square = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness");
+        square.set_value_accesskit(100.0);
+        square.increment_accesskit();
+        square.decrement_accesskit();
+        harness.run();
+        let square = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness");
+        assert_eq!(square.accesskit_node().numeric_value(), Some(99.0));
+        square.set_value_accesskit(50.0);
+        square.increment_accesskit();
+        harness.run();
+        assert_eq!(harness.get_by_role_and_label(Role::Slider, "Saturation and brightness").accesskit_node().numeric_value(), Some(51.0));
 
         let hue = harness.get_by_role_and_label(Role::Slider, "Hue");
         assert!(hue.accesskit_node().data().supports_action(Action::SetValue));

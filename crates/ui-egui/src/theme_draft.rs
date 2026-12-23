@@ -607,8 +607,23 @@ impl Edges {
 pub fn user_id(name: &str) -> Option<ThemeId> {
     let lower: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     let slug: Vec<&str> = lower.split('-').filter(|part| !part.is_empty()).collect();
-    let slug: String = slug.join("-").chars().take(40).collect();
-    let slug = slug.trim_end_matches('-');
+    let slug = slug.join("-");
+    // A collision suffix must survive truncation, or every numbered copy of a
+    // long name would map to the very same id. Slugs are ASCII at this point.
+    let slug = if slug.len() > 40 {
+        if let Some((stem, suffix)) = slug.rsplit_once('-')
+            && !suffix.is_empty()
+            && suffix.len() < 39
+            && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            let stem = &stem[..stem.len().min(40 - suffix.len() - 1)];
+            format!("{}-{suffix}", stem.trim_end_matches('-'))
+        } else {
+            slug[..40].trim_end_matches('-').to_owned()
+        }
+    } else {
+        slug
+    };
     ThemeId::parse_user(&format!("user.{slug}")).or_else(|_| ThemeId::parse_user("user.launcher-theme")).ok()
 }
 

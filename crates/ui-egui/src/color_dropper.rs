@@ -71,6 +71,14 @@ pub(crate) fn start(ctx: &Context, owner: egui::Id) {
         area: ctx.viewport_rect(),
         at: None,
     };
+    // The overlay has a known size and position. Seed its area on the arming frame,
+    // instead of letting egui make it non-interactable during its first sizing pass.
+    ctx.memory_mut(|memory| {
+        memory.areas_mut().set_state(
+            egui::LayerId::new(egui::Order::Foreground, state_id().with("layer")),
+            egui::AreaState { pivot_pos: Some(dropper.area.min), size: Some(dropper.area.size()), ..Default::default() },
+        );
+    });
     ctx.data_mut(|d| d.insert_temp(state_id(), dropper));
     ctx.request_repaint();
 }
@@ -250,35 +258,43 @@ mod tests {
         }
     }
 
-    /// While waiting for the screenshot, clicks are absorbed so controls underneath cannot fire.
+    /// While waiting for the screenshot, even the first click after arming is absorbed.
     #[test]
     fn pending_screenshot_blocks_clicks_underneath() {
         use egui_kittest::kittest::Queryable as _;
         let owner = egui::Id::unique("test-dropper-owner");
         let mut harness = egui_kittest::Harness::builder().with_size(vec2(400.0, 300.0)).build_ui_state(
-            |ui, clicks: &mut usize| {
+            |ui, (arm, clicks): &mut (bool, usize)| {
                 let t = Tokens::get(ui.ctx());
                 if ui.button("Behind").clicked() {
                     *clicks += 1;
                 }
+                if std::mem::take(arm) {
+                    start(ui.ctx(), owner);
+                    // A capture is pending but has not returned yet.
+                    ui.ctx().data_mut(|d| {
+                        if let Some(mut dropper) = d.get_temp::<Dropper>(state_id()) {
+                            dropper.asked = true;
+                            d.insert_temp(state_id(), dropper);
+                        }
+                    });
+                }
                 show(ui.ctx(), owner, pos2(10.0, 10.0), &t);
             },
-            0_usize,
+            (false, 0_usize),
         );
         harness.run();
         let behind = harness.get_by_label("Behind").rect().center();
-        start(&harness.ctx, owner);
-        // Simulate a pending capture that has already been requested but has not returned yet.
-        harness.ctx.data_mut(|d| {
-            if let Some(mut dropper) = d.get_temp::<Dropper>(state_id()) {
-                dropper.asked = true;
-                d.insert_temp(state_id(), dropper);
-            }
-        });
-        harness.run();
+        harness.state_mut().0 = true;
+        // Only the arming frame; do not warm up the overlay before clicking.
+        harness.run_steps(1);
+        harness.drag_at(behind);
+        harness.drop_at(behind);
+        harness.run_steps(1);
+        assert_eq!(harness.state().1, 0, "the first click must not reach the button behind the pending dropper");
         harness.drag_at(behind);
         harness.drop_at(behind);
         harness.run();
-        assert_eq!(*harness.state(), 0, "the button behind the pending dropper must not be clicked");
+        assert_eq!(harness.state().1, 0, "later clicks must also be blocked");
     }
 }
