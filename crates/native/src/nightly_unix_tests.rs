@@ -975,10 +975,18 @@ fn boxcraft_macos_layout_admits_vz_helper_security_doc_and_runtime_payloads_and_
     assert!(!boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/qemu/lib/libglib-2.0.0.dylib")));
     assert!(boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/qemu/share/doc/boxcraft-qemu/SOURCE-OFFER")));
 
-    // Arbitrary directories stay refused even for BoxCraft.
-    let mut unexpected = base.clone();
-    unexpected.push("BoxCraft Nightly.app/Contents/Resources/other/file.bin".into());
-    assert!(layout(boxcraft, &unexpected, &unexpected).is_err());
+    // Arbitrary directories and nested/unexpected files under qemu/bin or qemu/lib stay refused.
+    for bad in [
+        "BoxCraft Nightly.app/Contents/Resources/other/file.bin",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/lib/sub/libfoo.dylib",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/lib/not-a-dylib.bin",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/bin/other-tool",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/extra.bin",
+    ] {
+        let mut unexpected = with_qemu.clone();
+        unexpected.push(bad.into());
+        assert!(layout(boxcraft, &unexpected, &unexpected).is_err(), "{bad}");
+    }
 
     // verify_content requires boxcraft-vz to stay executable and data files to stay non-executable.
     let temp = tempfile::tempdir().unwrap();
@@ -1133,6 +1141,38 @@ fn boxcraft_linux_tarball_installs_runtime_payloads_strips_exec_bits_and_enforce
         .is_err()
     );
 
+    // Nested/unclassified libraries under qemu/lib/plugins or unexpected binaries under qemu/bin
+    // are refused instead of falling through as data.
+    for bad in ["qemu/lib/plugins/libfoo.so", "qemu/bin/other-tool", "qemu/unexpected.bin"] {
+        let bad_qemu = temp.path().join("bad-qemu.tar.gz");
+        archive(
+            &bad_qemu,
+            &[
+                ("boxcraft", wrapper, 0o755),
+                ("boxcraft-bin", &elf, 0o755),
+                ("boxcraft-nightly.png", b"png", 0o644),
+                ("qemu/share/doc/boxcraft-qemu/SOURCE-OFFER", b"source offer", 0o644),
+                (bad, b"not-elf", 0o644),
+            ],
+        );
+        assert!(
+            super::install(
+                Package {
+                    adapter,
+                    file: &bad_qemu,
+                    version: VERSION,
+                    previous: Some(&installed),
+                    paths: &paths,
+                    archive_sha256: crate::http::sha256_file(&bad_qemu).unwrap(),
+                    lease: None,
+                },
+                &mut |_| Ok(()),
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+
     let qemu_ok = temp.path().join("qemu-ok.tar.gz");
     archive(
         &qemu_ok,
@@ -1142,6 +1182,7 @@ fn boxcraft_linux_tarball_installs_runtime_payloads_strips_exec_bits_and_enforce
             ("boxcraft-nightly.png", b"png", 0o644),
             ("qemu/bin/qemu-system-x86_64", &elf, 0o755),
             ("qemu/lib/libslirp.so.0", &elf, 0o644),
+            ("qemu/lib/qemu/audio-pa.so", &elf, 0o644),
             ("qemu/share/doc/boxcraft-qemu/SOURCE-OFFER", b"source offer", 0o644),
         ],
     );

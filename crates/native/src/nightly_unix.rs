@@ -202,9 +202,25 @@ fn boxcraft_mac_helper(adapter: Adapter) -> Option<PathBuf> {
         .flatten()
 }
 
+fn is_qemu_executable_rel(rel: &str) -> bool {
+    rel == "qemu/bin/qemu-img" || rel.strip_prefix("qemu/bin/qemu-system-").is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+fn is_qemu_library_rel(os: Os, rel: &str) -> bool {
+    match os {
+        Os::MacOs => rel.strip_prefix("qemu/lib/").is_some_and(|name| !name.contains('/') && name.ends_with(".dylib")),
+        Os::Linux => rel.strip_prefix("qemu/lib/").is_some_and(|rest| {
+            let file = rest.strip_prefix("qemu/").unwrap_or(rest);
+            !file.contains('/') && (file.ends_with(".so") || file.contains(".so."))
+        }),
+        _ => false,
+    }
+}
+
 /// BoxCraft's reviewed runtime payload directories (`osinfo-db`, `virtio-win`, and optional
-/// bundled `qemu`), relative to the payload root (archive root on Linux, `Contents/Resources/`
-/// inside the `.app` bundle on macOS). No other app admits arbitrary subdirectories.
+/// bundled `qemu` with only `qemu/bin/{qemu-img,qemu-system-*}`, platform-expected `qemu/lib/`
+/// shared libraries, and `qemu/share/**`), relative to the payload root (archive root on Linux,
+/// `Contents/Resources/` inside the `.app` bundle on macOS). No other app admits subdirectories.
 fn boxcraft_payload_relative(adapter: Adapter, path: &Path) -> Option<&str> {
     if adapter.app() != "boxcraft" {
         return None;
@@ -218,41 +234,33 @@ fn boxcraft_payload_relative(adapter: Adapter, path: &Path) -> Option<&str> {
         }
         _ => return None,
     };
-    let admitted = matches!(relative, "osinfo-db" | "virtio-win" | "qemu")
+    let admitted = matches!(relative, "osinfo-db" | "virtio-win" | "qemu" | "qemu/bin" | "qemu/lib" | "qemu/share")
+        || (adapter.os() == Os::Linux && relative == "qemu/lib/qemu")
         || relative.starts_with("osinfo-db/")
         || relative.starts_with("virtio-win/")
-        || relative.starts_with("qemu/");
+        || relative.starts_with("qemu/share/")
+        || is_qemu_executable_rel(relative)
+        || is_qemu_library_rel(adapter.os(), relative);
     admitted.then_some(relative)
 }
 
 /// Bundled QEMU executables BoxCraft may ship under `qemu/bin/`.
 fn boxcraft_qemu_executable(adapter: Adapter, path: &Path) -> bool {
-    let Some(rel) = boxcraft_payload_relative(adapter, path) else { return false };
-    rel == "qemu/bin/qemu-img" || rel.strip_prefix("qemu/bin/qemu-system-").is_some_and(|name| !name.is_empty() && !name.contains('/'))
+    boxcraft_payload_relative(adapter, path).is_some_and(is_qemu_executable_rel)
 }
 
 /// Bundled QEMU shared libraries BoxCraft may ship under `qemu/lib/`.
 fn boxcraft_qemu_library(adapter: Adapter, path: &Path) -> bool {
-    let Some(rel) = boxcraft_payload_relative(adapter, path) else { return false };
-    match adapter.os() {
-        Os::MacOs => rel.strip_prefix("qemu/lib/").is_some_and(|name| !name.contains('/') && name.ends_with(".dylib")),
-        Os::Linux => rel.strip_prefix("qemu/lib/").is_some_and(|rest| {
-            let file = rest.strip_prefix("qemu/").unwrap_or(rest);
-            !file.contains('/') && (file.ends_with(".so") || file.contains(".so."))
-        }),
-        _ => false,
-    }
+    boxcraft_payload_relative(adapter, path).is_some_and(|rel| is_qemu_library_rel(adapter.os(), rel))
 }
 
-/// Non-executable BoxCraft runtime data files (`osinfo-db/**`, `virtio-win/**`, and QEMU
-/// firmware/docs). Upstream `virtio-win` ISO files carry mode 0o755; stripping `+x` on extract
-/// keeps guest Windows binaries non-executable on the Unix host while preserving macOS code
-/// signing and Gatekeeper verification.
+/// Non-executable BoxCraft runtime data files (`osinfo-db/**`, `virtio-win/**`, and `qemu/share/**`).
+/// Upstream `virtio-win` ISO files carry mode 0o755; stripping `+x` on extract keeps guest Windows
+/// binaries non-executable on the Unix host while preserving macOS code signing and Gatekeeper.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn boxcraft_data_payload(adapter: Adapter, path: &Path) -> bool {
-    boxcraft_payload_relative(adapter, path).is_some_and(|rel| rel.contains('/'))
-        && !boxcraft_qemu_executable(adapter, path)
-        && !boxcraft_qemu_library(adapter, path)
+    boxcraft_payload_relative(adapter, path)
+        .is_some_and(|rel| rel.starts_with("osinfo-db/") || rel.starts_with("virtio-win/") || rel.starts_with("qemu/share/"))
 }
 
 // No arbitrary executable/resource tree is admitted. If the real signed package needs a
