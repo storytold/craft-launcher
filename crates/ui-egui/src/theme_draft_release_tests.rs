@@ -106,3 +106,29 @@ fn every_pick_is_still_drawn_after_a_new_base() {
         }
     }
 }
+
+/// Exact colors and a picked page keep out of each other's way: the pick does not switch Exact off,
+/// Exact and a new Base do not write over the pick, and a page picked in Base's own colour is a pick.
+#[test]
+fn a_picked_page_and_exact_colours_go_together() {
+    let page = Swatch::Part(Part::Background);
+    for theme in starts() {
+        let exact = is_exact(&theme);
+        for mode in modes(&theme) {
+            for pick in [PICK, seed_color(&theme, Seed::Neutral, mode)] {
+                let case = format!("{} {mode:?} {pick:?}, exact {exact}", theme.name);
+                let picked = ok(set_part_in(&theme, mode, Part::Background, pick));
+                assert_eq!(is_exact(&picked), exact, "{case}");
+                let toggled = ok(set_exact(&picked, !exact));
+                assert_eq!(is_exact(&toggled), !exact, "{case}");
+                let back = ok(set_exact(&toggled, exact));
+                let based = ok(Swatch::Seed(Seed::Neutral).set(&back, mode, BASE, exact));
+                assert_eq!(is_exact(&based), exact, "{case}");
+                for draft in [picked, toggled, back, based] {
+                    assert_eq!(page.color(&draft, mode), Some(pick), "{case}");
+                    assert!(is_picked(&draft, mode, Part::Background), "{case}: no longer a pick");
+                }
+            }
+        }
+    }
+}

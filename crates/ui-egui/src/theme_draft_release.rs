@@ -3,7 +3,8 @@
 //!
 //! Invariants:
 //! - A released colour is the one the theme has without the pick: the built-in theme's own while the
-//!   draft still has that theme's Base ([`origin`]), else what the suite derives from Base.
+//!   draft still has that theme's Base ([`origin`]), else what the suite derives from Base. With Exact
+//!   colors on, the page is Base itself.
 //! - Other picks stay, and so does the theme's other mode.
 //! - A card pick holds colours in place (`hold_beside_cards`). They go with it, and a colour released
 //!   beside a card pick is held as Base gives it, not left open to follow the cards.
@@ -42,6 +43,10 @@ pub(crate) fn release_part_in(theme: &ThemeDef, mode: Mode, part: Part) -> Resul
     clear_pins_in(&mut out, &[mode], |token| tokens.contains(&token));
     if let Some(origin) = &origin {
         restore_pins(&mut out, origin, mode, &tokens);
+    }
+    if part == Part::Background && is_exact(theme) {
+        clear_pins_in(&mut out, &[mode], |token| token == ColorToken::SurfaceBackground);
+        out.pins.get_mut(mode).colors.insert(ColorToken::SurfaceBackground, seed_color(theme, Seed::Neutral, mode));
     }
     out.validate()?;
     Ok(out)

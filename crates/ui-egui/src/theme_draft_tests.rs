@@ -288,7 +288,7 @@ fn a_new_base_keeps_the_picked_parts() {
                 // held beside a card pick is not in the unpicked theme's file, but drawn the same.
                 let mut rest = edited.clone();
                 clear_pins(&mut rest, |token| part.tokens().contains(&token));
-                let unpicked = set_base(&theme, base, exact).unwrap_or_else(|error| panic!("{error}"));
+                let mut unpicked = set_base(&theme, base, exact).unwrap_or_else(|error| panic!("{error}"));
                 if part == Part::Cards {
                     for mode in modes(&theme) {
                         // The suite lifts a hover a touch where an exact text colour needs it, so near is the same.
@@ -299,6 +299,8 @@ fn a_new_base_keeps_the_picked_parts() {
                     }
                     continue;
                 }
+                // Exact colors has the page pinned without a pick too.
+                clear_pins(&mut unpicked, |token| part.tokens().contains(&token));
                 assert!(rest == unpicked, "{}: {part:?} left another part behind", theme.name);
             }
             assert!(modes(&plain).all(|mode| picked_color(&plain, mode, part).is_none()), "{part:?} follows Base");

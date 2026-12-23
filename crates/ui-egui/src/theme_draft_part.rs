@@ -9,6 +9,9 @@ use craft_theme::ColorToken;
 /// A colour the editor pins as picked, beside the seeds: it has no seed of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    /// The page behind the cards (`surface.background`). Exact colors pins the same colour to Base;
+    /// a pick goes before that.
+    Background,
     /// The header bar (`surface.chrome`).
     Header,
     /// Buttons, the header's among them (`surface.control`).
@@ -23,10 +26,11 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Self; 5] = [Self::Header, Self::Buttons, Self::Cards, Self::Text, Self::Muted];
+    pub const ALL: [Self; 6] = [Self::Background, Self::Header, Self::Buttons, Self::Cards, Self::Text, Self::Muted];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Background => crate::i18n::t("Background"),
             Self::Header => crate::i18n::t("Header"),
             Self::Buttons => crate::i18n::t("Buttons"),
             Self::Cards => crate::i18n::t("Cards"),
@@ -38,6 +42,7 @@ impl Part {
     /// The token this colour is read from, and those pinned with it.
     pub(super) fn tokens(self) -> &'static [ColorToken] {
         match self {
+            Self::Background => &[ColorToken::SurfaceBackground],
             Self::Header => &[ColorToken::SurfaceChrome],
             Self::Buttons => &[ColorToken::SurfaceControl],
             Self::Cards => &[ColorToken::SurfacePanel],

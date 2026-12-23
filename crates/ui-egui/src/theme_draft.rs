@@ -10,8 +10,8 @@
 //! - A theme that is not the user's own (a built-in, the launcher's own) is never changed: the first
 //!   edit makes a copy with a new `user.` id ([`copy_named`]).
 //! - A colour is set in one mode (`set_seed_in`, `set_part_in`); the other mode keeps its own.
-//! - The header, the buttons, the cards and the text have no seed: the editor pins their colours
-//!   as picked ([`Part`]), and a pick can be let go again (`theme_draft_release.rs`).
+//! - The page, the header, the buttons, the cards and the text have no seed: the editor pins their
+//!   colours as picked ([`Part`]), and a pick can be let go again (`theme_draft_release.rs`).
 //! - A picked card colour changes the cards and no more. The suite derives the page, the header, the
 //!   buttons, the lines and the states from the card colour where a theme leaves them open, so the
 //!   editor pins those as they were drawn ([`hold_beside_cards`]).
@@ -46,9 +46,10 @@ pub enum Swatch {
 /// The editor's colours: the two seeds that shape the whole theme, the parts, then the four status
 /// colours.
 #[cfg(test)]
-pub const SWATCHES: [Swatch; 11] = [
+pub const SWATCHES: [Swatch; 12] = [
     Swatch::Seed(Seed::Accent),
     Swatch::Seed(Seed::Neutral),
+    Swatch::Part(Part::Background),
     Swatch::Part(Part::Header),
     Swatch::Part(Part::Buttons),
     Swatch::Part(Part::Cards),
@@ -120,14 +121,14 @@ pub fn set_part_in(theme: &ThemeDef, mode: Mode, part: Part, color: Rgba) -> Res
     Ok(out)
 }
 
-/// Pins `part` as [`set_part_in`] does. A pick in the very colour a built-in theme pins the part to
-/// leaves the theme's layer as it was, so there the launcher's own layer has the pick too, which
-/// tells it from the built-in's pin ([`picked_color`]).
+/// Pins `part` as [`set_part_in`] does. A pick in the very colour the theme has there without one
+/// ([`is_own_pin`]) leaves the theme's layer as it was, so there the launcher's own layer has the pick
+/// too, which tells it from the theme's pin ([`picked_color`]).
 fn pin_part(theme: &mut ThemeDef, mode: Mode, part: Part, color: Rgba) {
     clear_pins_in(theme, &[mode], |own| part.tokens().contains(&own));
     let pins = || part.tokens().iter().map(|&token| (token, color));
     theme.pins.get_mut(mode).colors.extend(pins());
-    if let Some(app) = launcher().filter(|_| is_built_in_pin(theme, mode, part)) {
+    if let Some(app) = launcher().filter(|_| is_own_pin(theme, mode, part)) {
         theme.apps.entry(app).or_default().pins.get_mut(mode).colors.extend(pins());
     }
 }
@@ -267,20 +268,25 @@ fn clear_pins_in(theme: &mut ThemeDef, modes: &[Mode], drop: impl Fn(ColorToken)
 }
 
 /// The colour `part` was picked in for `mode`, or `None` when nobody picked it there: it is pinned to
-/// one colour, and not as a built-in theme pins it ([`is_built_in_pin`]) unless it is marked as a
+/// one colour, and not as the theme has it without a pick ([`is_own_pin`]) unless it is marked as a
 /// pick ([`pin_part`]).
 fn picked_color(theme: &ThemeDef, mode: Mode, part: Part) -> Option<Rgba> {
     let pinned = |layer: &ModePins, color| part.tokens().iter().all(|token| layer.get(mode).colors.get(token) == Some(&color));
     let color = *theme.pins.get(mode).colors.get(part.tokens().first()?)?;
     let marked = || launcher().and_then(|app| theme.apps.get(&app)).is_some_and(|own| pinned(&own.pins, color));
-    (pinned(&theme.pins, color) && (!is_built_in_pin(theme, mode, part) || marked())).then_some(color)
+    (pinned(&theme.pins, color) && (!is_own_pin(theme, mode, part) || marked())).then_some(color)
 }
 
-/// Whether only Base changes `token`: no swatch of its own does. Exact colors pins the page to Base
-/// itself, so the page says nothing about Base.
+/// Whether `theme` can have the pin of `part` in `mode` without a pick: from a built-in theme, or for
+/// the page from Exact colors, which pins it to Base ([`set_exact`]).
+fn is_own_pin(theme: &ThemeDef, mode: Mode, part: Part) -> bool {
+    let of_exact = || theme.pins.get(mode).colors.get(&ColorToken::SurfaceBackground) == Some(&seed_color(theme, Seed::Neutral, mode));
+    (part == Part::Background && of_exact()) || is_built_in_pin(theme, mode, part)
+}
+
+/// Whether only Base changes `token`: no swatch of its own does.
 fn is_of_base(token: ColorToken) -> bool {
     derived_prefixes(Seed::Neutral).iter().any(|prefix| token.path().starts_with(prefix))
-        && Some(token) != exact_token(Seed::Neutral)
         && !Part::ALL.iter().any(|part| part.tokens().contains(&token))
 }
 
@@ -384,17 +390,17 @@ fn exact_token(seed: Seed) -> Option<ColorToken> {
 }
 
 /// Whether `theme` shows its colours exactly as picked ([`set_exact`]): each seed's own token is
-/// pinned to the seed in each mode the theme has.
+/// pinned to the seed in each mode the theme has. A picked page stands in for Base's.
 pub fn is_exact(theme: &ThemeDef) -> bool {
-    SEEDS.into_iter().all(|seed| {
-        exact_token(seed)
-            .is_some_and(|token| modes(theme).all(|mode| theme.pins.get(mode).colors.get(&token) == Some(&seed_color(theme, seed, mode))))
-    })
+    let page_picked = |seed, mode| seed == Seed::Neutral && picked_color(theme, mode, Part::Background).is_some();
+    let shown = |seed, mode, token| theme.pins.get(mode).colors.get(&token) == Some(&seed_color(theme, seed, mode)) || page_picked(seed, mode);
+    SEEDS.into_iter().all(|seed| exact_token(seed).is_some_and(|token| modes(theme).all(|mode| shown(seed, mode, token))))
 }
 
 /// `theme` with its colours exactly as picked (`exact`), or tuned from the seeds as the suite
 /// derives them. Each seed's own token is cleared from every layer (an app's or high contrast's pin
-/// would hide it); exact then pins it to the seed in each mode the theme has, in its own layer.
+/// would hide it); exact then pins it to the seed in each mode the theme has, in its own layer. A
+/// picked page stays picked, on and off.
 pub fn set_exact(theme: &ThemeDef, exact: bool) -> Result<ThemeDef, FormatErrors> {
     let tokens: Vec<(Seed, ColorToken)> = SEEDS.into_iter().filter_map(|seed| exact_token(seed).map(|token| (seed, token))).collect();
     let mut out = theme.clone();
@@ -406,7 +412,13 @@ pub fn set_exact(theme: &ThemeDef, exact: bool) -> Result<ThemeDef, FormatErrors
                 out.pins.get_mut(mode).colors.insert(token, color);
             }
         }
-    } else {
+    }
+    for mode in modes(theme) {
+        if let Some(pick) = picked_color(theme, mode, Part::Background) {
+            pin_part(&mut out, mode, Part::Background, pick);
+        }
+    }
+    if !exact {
         // The page was cleared with the exact colours, and would now follow a picked card colour.
         for mode in modes(theme).filter(|&mode| picked_color(theme, mode, Part::Cards).is_some()) {
             let mut unpicked = out.clone();
