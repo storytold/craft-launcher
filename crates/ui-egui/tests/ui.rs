@@ -10532,6 +10532,40 @@ fn a_picked_colour_says_so_and_can_follow_the_overall_look_again() {
     assert!(says_picked(&h, "Header"), "the light mode keeps its pick");
 }
 
+/// Once every part has a colour of its own, Base is locked in the mode shown only: it opens no picker
+/// and says why under the pointer. It is open again as soon as one part follows it.
+#[test]
+fn base_is_locked_once_every_part_is_picked() {
+    let mut h = theme_builder();
+    let locked = |h: &Harness<'_, Option<LauncherUi>>| {
+        let base = colour_swatch(h, "Base");
+        let said = base.accesskit_node().label().unwrap().ends_with(", locked");
+        assert_eq!(base.accesskit_node().is_disabled(), said);
+        said
+    };
+    let parts = ["Background", "Header", "Buttons", "Tabs and fields", "Selected", "Menus", "Cards", "Borders", "Headings", "Body"];
+    for name in parts {
+        assert!(!locked(&h), "{name} still follows Base");
+        type_colour(&mut h, name, "#c03060");
+    }
+    assert!(locked(&h));
+    colour_swatch(&h, "Base").scroll_to_me();
+    h.run_steps(4);
+    let at = colour_swatch(&h, "Base").rect().center();
+    h.hover_at(at);
+    h.run_steps(60);
+    assert!(h.query_by_label_contains("so Base changes nothing").is_some(), "the padlock says why");
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run_steps(4);
+    assert!(h.query_by_label("Pick a color from the window").is_none(), "a locked colour has no picker");
+    flip_switch(&mut h, "Light");
+    assert!(!locked(&h), "picked in the dark mode only");
+    flip_switch(&mut h, "Dark");
+    follow_overall_look(&mut h, "Menus");
+    assert!(!locked(&h));
+}
+
 /// The page says which picked colours are not drawn as picked, and which way they went: text that
 /// would not read, and a page too far from the cards for text to read on both. It says nothing of
 /// colours drawn as picked.

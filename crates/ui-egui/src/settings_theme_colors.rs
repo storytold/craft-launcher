@@ -8,6 +8,8 @@
 //!   (`LauncherUi::customize_mode`). The Mode setting is not touched, and is back on leaving.
 //! - A colour that follows the overall look until it is picked (`Standing::Picked`) shows a mark on
 //!   its swatch once it is, and its picker lets the pick go.
+//! - Base has a padlock and no picker once every part has a pick (`Standing::Locked`), and says why
+//!   under the pointer and with the keyboard on it. It opens again when a pick is let go.
 //! - A pick changes the mode shown and no other ([`Swatch::set`], `ThemeLayout::with_update_fill`).
 //! - The Update colour is here with the others, though it is kept in the theme's layout and not in
 //!   its file (`update_look`): where a colour is stored is not the person's concern. The row that
@@ -31,6 +33,8 @@ const WELL_LARGE: f32 = 44.0;
 /// The side of the mark on a picked colour's swatch, and its distance from the swatch's edges.
 const MARK: f32 = 9.0;
 const MARK_INSET: f32 = 3.0;
+/// The side of the plate under the padlock.
+const LOCK_PLATE: f32 = 22.0;
 /// The room between a swatch and its name, and the least height of the two: the whole of it is the
 /// button.
 const NAME_GAP: f32 = 8.0;
@@ -59,6 +63,7 @@ impl GridColor {
     fn standing(self, shown: &ThemeDef, layout: ThemeLayout, t: &Tokens) -> Standing {
         let of_pick = |picked| if picked { Standing::Picked } else { Standing::Follows };
         match self {
+            Self::Theme(Swatch::Seed(Seed::Neutral)) if crate::theme_draft::base_is_covered(shown, mode_of(t)) => Standing::Locked,
             Self::Theme(Swatch::Seed(_)) => Standing::Seed,
             Self::Theme(Swatch::Part(part)) => of_pick(crate::theme_draft::is_picked(shown, mode_of(t), part)),
             Self::Update => of_pick(layout.update_fill_is_picked(t.dark)),
@@ -71,6 +76,8 @@ impl GridColor {
 enum Standing {
     /// It has its own colour always, and nothing to follow.
     Seed,
+    /// Base, while every part it gives a colour to has a pick: it shows nowhere, so it is locked.
+    Locked,
     /// Nobody picked it: it follows the overall look.
     Follows,
     Picked,
@@ -80,7 +87,7 @@ impl Standing {
     /// Whether there is a pick to let go. `None` for a colour that has nothing to follow.
     fn picked(self) -> Option<bool> {
         match self {
-            Self::Seed => None,
+            Self::Seed | Self::Locked => None,
             Self::Follows => Some(false),
             Self::Picked => Some(true),
         }
@@ -128,12 +135,20 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, standing: Standing, width
     let rect = egui::Rect::from_min_size(egui::pos2(cell.left(), cell.center().y - well / 2.0), vec2(well, well));
     let response = ui.interact(cell, egui::Id::unique("theme-editor-seed").with(name), egui::Sense::click());
     let mut spoken = format!("{name} {}", current.to_hex());
-    if standing == Standing::Picked {
-        spoken = crate::i18n::fmt(tl!("{color}, picked"), &[("color", &spoken)]);
+    match standing {
+        Standing::Picked => spoken = crate::i18n::fmt(tl!("{color}, picked"), &[("color", &spoken)]),
+        Standing::Locked => spoken = crate::i18n::fmt(tl!("{color}, locked"), &[("color", &spoken)]),
+        Standing::Seed | Standing::Follows => {}
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &spoken));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, standing != Standing::Locked, &spoken));
     let edge = if response.hovered() { t.line_strong } else { t.line };
     ui.painter().rect(rect, 0.0, color32(current), egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    if standing == Standing::Locked {
+        // On a plate of the card's colour, so it stands out from any swatch.
+        let plate = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(LOCK_PLATE));
+        ui.painter().rect_filled(plate, 0.0, t.surface);
+        widgets::paint_glyph(ui.painter(), plate, widgets::Glyph::Lock, crate::theme_map::readable_ink(t));
+    }
     if standing == Standing::Picked {
         // The text colour in a rim of the card's: one of the two stands out from any swatch.
         let corner = egui::pos2(rect.right() - MARK_INSET - MARK, rect.top() + MARK_INSET);
@@ -145,6 +160,16 @@ fn colour_well(ui: &mut Ui, name: &str, current: Rgba, standing: Standing, width
     let galley = name_galley(ui, name, egui::TextWrapMode::Truncate, cell.right() - text_left, t);
     ui.painter().galley(egui::pos2(text_left, cell.center().y - galley.size().y / 2.0), galley, t.ink);
     widgets::paint_focus(ui, &response, t);
+    if standing == Standing::Locked {
+        let why = tl!("Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.");
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(why));
+        if response.has_focus() {
+            response.show_tooltip_text(why);
+        } else {
+            response.on_hover_text(why);
+        }
+        return None;
+    }
     let popup = egui::Popup::default_response_id(&response);
     let mut edit = crate::color_picker::Edit::default();
     egui::Popup::from_toggle_button_response(&response)
