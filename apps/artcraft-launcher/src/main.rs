@@ -868,6 +868,7 @@ fn claim_notification_identity() -> &'static Result<(), String> {
 type DefaultFolderAnswer = ((artcraft_launcher_core::PackageKind, Option<artcraft_launcher_core::Arch>), Option<String>);
 
 struct DesktopHost {
+    software: bool,
     tray: bool,
     quit: bool,
     /// Default-folder answers by question: the fields redraw often while a dialog is open,
@@ -970,6 +971,10 @@ impl Host for DesktopHost {
         motion::reduced()
     }
 
+    fn software_rendering(&self) -> bool {
+        self.software
+    }
+
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_native::process::discord_url()
     }
@@ -1065,6 +1070,7 @@ impl Launcher {
             ui: LauncherUi::new(&windowless, backend, Settings::default()),
             tray: None,
             host: DesktopHost {
+                software: false,
                 tray: false,
                 quit: false,
                 default_folders: Vec::new(),
@@ -1122,6 +1128,14 @@ impl Launcher {
         if !self.started {
             self.start(cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)), waker);
         }
+        self.host.software = cc.wgpu_render_state.as_ref().is_some_and(|state| {
+            let info = state.adapter.get_info();
+            let software = info.device_type == eframe::wgpu::DeviceType::Cpu;
+            if software {
+                log::info!("software renderer {} ({:?}): reducing animations and timed redraws", info.name, info.backend);
+            }
+            software
+        });
         self.ui.attach(&cc.egui_ctx);
         Ok(())
     }

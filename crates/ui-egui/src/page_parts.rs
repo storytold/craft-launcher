@@ -42,7 +42,7 @@ pub(crate) fn empty(ui: &mut Ui, text: &str) {
 pub(crate) fn loading(ui: &mut Ui) {
     ui.add_space(STAND_IN_TOP);
     ui.vertical_centered(|ui| {
-        ui.spinner();
+        crate::widgets::busy_spinner(ui, None, None);
     });
 }
 

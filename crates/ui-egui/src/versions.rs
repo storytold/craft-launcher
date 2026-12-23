@@ -317,7 +317,7 @@ impl LauncherUi {
             }
             match &list {
                 None => {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                     ui.label(tl!("Checking…"));
                 }
                 Some(Err(why)) => {

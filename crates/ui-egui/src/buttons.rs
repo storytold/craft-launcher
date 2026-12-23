@@ -67,7 +67,7 @@ pub(crate) fn square(ui: &mut Ui, mark: Mark<'_>, tone: Tone, busy: bool) -> Res
     }
     let middle = Rect::from_center_size(rect.center(), vec2(MARK, MARK));
     if busy {
-        egui::Spinner::new().size(MARK).color(ink).paint_at(ui, middle);
+        crate::widgets::paint_busy_spinner(ui, middle, ink);
     } else {
         match mark {
             Mark::Named(name) => {
