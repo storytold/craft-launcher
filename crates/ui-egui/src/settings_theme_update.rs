@@ -27,6 +27,7 @@ impl LauncherUi {
             // Outlined holds no colour, so Outlined and then Solid is also the way back from a
             // picked colour to the theme's own.
             layout.update_look = if solid { UpdateLook::Solid(None) } else { UpdateLook::Outlined };
+            layout.update_light = None;
             self.draft_theme_layout(layout);
         }
     }

@@ -10276,15 +10276,45 @@ fn a_theme_made_from_classic_keeps_its_solid_update_buttons() {
 }
 
 /// The Update colour is one of the theme's colours: it is there while the buttons are outlined, and
-/// a colour picked for them makes them solid.
+/// a colour picked for them makes them solid. The light mode's buttons are solid too then, in the
+/// theme's own colour and not in the one picked for the dark mode.
 #[test]
 fn a_picked_update_colour_makes_the_buttons_solid() {
     use artcraft_launcher_ui_egui::update_look::UpdateLook;
     let mut h = theme_builder();
-    let look = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_layout_shown().update_look;
-    assert_eq!(look(&h), UpdateLook::Outlined);
+    let look = |h: &Harness<'_, Option<LauncherUi>>, dark| h.state().as_ref().unwrap().theme_layout_shown().update_look_in(dark);
+    assert_eq!(look(&h, true), UpdateLook::Outlined);
     type_colour(&mut h, "Update", "#ff0000");
-    assert_eq!(look(&h), UpdateLook::Solid(Some([255, 0, 0])));
+    assert_eq!((look(&h, true), look(&h, false)), (UpdateLook::Solid(Some([255, 0, 0])), UpdateLook::Solid(None)));
+    flip_switch(&mut h, "Light");
+    type_colour(&mut h, "Update", "#00ff00");
+    assert_eq!((look(&h, true), look(&h, false)), (UpdateLook::Solid(Some([255, 0, 0])), UpdateLook::Solid(Some([0, 255, 0]))));
+}
+
+/// Customize edits the light mode without leaving the page: Light shows the window light, a pick
+/// there leaves the dark mode as it was, and the Mode setting is not changed. Leaving the page
+/// shows the person's own mode again.
+#[test]
+fn customize_edits_either_mode_and_gives_the_mode_back() {
+    let mut h = theme_builder();
+    let tokens = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+    let (before, mode) = (tokens(&h), h.state().as_ref().unwrap().settings.theme);
+    assert!(before.dark);
+    flip_switch(&mut h, "Light");
+    let light = tokens(&h);
+    assert!(!light.dark, "the window shows the mode being edited");
+    assert!(!h.state().as_ref().unwrap().theme_has_unsaved_changes(), "looking at a mode is no change");
+    type_colour(&mut h, "Header", "#c03060");
+    let picked = tokens(&h);
+    assert_eq!((picked.top_bar, picked.surface), (egui::Color32::from_rgb(0xc0, 0x30, 0x60), light.surface));
+    flip_switch(&mut h, "Dark");
+    assert_eq!(tokens(&h).top_bar, before.top_bar, "the dark header is as it was");
+    flip_switch(&mut h, "Light");
+    assert_eq!(tokens(&h).top_bar, picked.top_bar);
+    open_settings_page(&mut h, "Appearance", "Display");
+    h.run_steps(4);
+    assert!(tokens(&h).dark, "the person's own mode is back");
+    assert_eq!(h.state().as_ref().unwrap().settings.theme, mode);
 }
 
 /// The edge of each solid Update button stands out from what is really painted under it, on a card

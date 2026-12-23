@@ -271,6 +271,16 @@ impl LauncherUi {
         }
     }
 
+    /// Whether Settings is open on Customize.
+    pub(crate) fn on_customize(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Settings)) && self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize
+    }
+
+    /// The mode the window is drawn in: the one Customize edits while it is open, else the setting.
+    pub(crate) fn mode_shown(&self) -> crate::theme::ThemeChoice {
+        self.customize_mode.unwrap_or(self.settings.theme)
+    }
+
     /// Whether leaving Appearance in this frame is to be asked about: Settings is on Appearance
     /// with changes not saved, and no question is open. During a save, track navigation
     /// so a later choice supersedes the destination that was waiting for the save.
