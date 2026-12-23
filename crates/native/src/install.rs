@@ -131,6 +131,24 @@ pub fn keeps_old_copy(kind: PackageKind, existing: Option<&Installed>, previous:
     }
 }
 
+/// The record of a found AppImage that another copy of the launcher installed, for a launcher with
+/// no record of its own (`record`): each launcher copy, such as the Flatpak build and a host build,
+/// keeps its own. Only with the evidence [`linux::adopt`] asks for is the copy updated as the
+/// launcher's own, replaced and its menu entry moved; any other found copy is left as it is.
+#[cfg(target_os = "linux")]
+pub fn adopted_appimage(app: &CraftApp, existing: Option<&Installed>, record: Option<&Record>) -> Option<Record> {
+    if record.is_some() {
+        return None;
+    }
+    linux::adopt(app, existing)
+}
+
+/// No other platform finds a copy another launcher installed without its record.
+#[cfg(not(target_os = "linux"))]
+pub fn adopted_appimage(_app: &CraftApp, _existing: Option<&Installed>, _record: Option<&Record>) -> Option<Record> {
+    None
+}
+
 /// Whether `downgrade` has a way back for this kind of install.
 fn downgrade_is_safe(downgrade: Option<Downgrade<'_>>, kind: PackageKind, existing: Option<&Installed>, previous: Option<&Record>) -> bool {
     match downgrade {
@@ -1219,6 +1237,14 @@ pub fn uninstall(
     }
 }
 
+/// Whether the AppImage at `path` is the launcher's to remove. AppImages found elsewhere (Gear
+/// Lever's ~/AppImages, ~/.local/bin) are the user's own: only the launcher's folder or a copy the
+/// launcher recorded installing is.
+#[cfg(target_os = "linux")]
+pub(crate) fn owns_appimage(path: &Path, record: Option<&Record>) -> bool {
+    path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir)) || record.is_some_and(|r| r.path == path)
+}
+
 /// Deletes an AppImage, the menu entry and icon the launcher wrote for it, and the menu entry
 /// the app may have written for itself on first run.
 #[cfg(target_os = "linux")]
@@ -1226,11 +1252,7 @@ fn remove_appimage(app: &CraftApp, path: &Path, record: Option<&Record>) -> Resu
     if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("AppImage")) || !path.is_file() {
         return Err(format!("{} isn't an AppImage, so it was left alone", path.display()));
     }
-    // AppImages found elsewhere (Gear Lever's ~/AppImages, ~/.local/bin) are the user's own:
-    // remove only the launcher's folder or a copy the launcher recorded installing.
-    let ours =
-        path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir)) || record.is_some_and(|r| r.path == path);
-    if !ours {
+    if !owns_appimage(path, record) {
         return Err(format!("{} wasn't installed by the launcher. Remove it the way it was added.", path.display()));
     }
     std::fs::remove_file(path).map_err(|e| format!("couldn't remove {} ({e})", path.display()))?;
@@ -1912,8 +1934,7 @@ pub(crate) mod linux {
 
     /// What PackageKit does about this install.
     pub(crate) enum PkconPlan {
-        /// The distro put a package of this app there: upgrade that, never download the
-        /// release's own package over it.
+        /// The distro offers the installed package.
         Upgrade(String),
         /// The distro carries the app: install its package.
         Install(String),
@@ -1921,25 +1942,21 @@ pub(crate) mod linux {
         Download,
     }
 
-    /// What PackageKit does about this install, with `resolved` what `pkcon resolve` finds for
-    /// the app (see [`resolve`]) and `pkcon` whether it's installed at all.
-    pub(crate) fn pkcon_plan(pkcon: bool, existing: Option<&Installed>, resolved: Option<String>, app: &CraftApp) -> PkconPlan {
-        if !pkcon {
+    /// Choose from the raw `pkcon resolve` output, keeping package state for updates.
+    pub(crate) fn pkcon_plan(pkcon: bool, existing: Option<&Installed>, output: Option<String>, app: &CraftApp) -> PkconPlan {
+        let Some(out) = output.filter(|_| pkcon) else {
             return PkconPlan::Download;
-        }
+        };
         match existing {
-            // Reported by the dpkg or rpm databases: the distro owns the copy, and so does its
-            // update. A package the launcher installed from a file lands here too, since the
-            // package manager records it like any other (and the launcher keeps no record of
-            // it). A launcher record can't outlive this, whichever way the package got there.
+            // A local file install also appears in resolve, even without a repository.
             Some(inst) if matches!(inst.source, InstallSource::Deb | InstallSource::Rpm) => {
-                catalog_package(app, inst).map(PkconPlan::Upgrade).unwrap_or(PkconPlan::Download)
+                catalog_package(app, inst).filter(|name| available(&out, name)).map(PkconPlan::Upgrade).unwrap_or(PkconPlan::Download)
             }
             // Anything else already installed (an AppImage, a Flatpak) is updated in place by
             // the flow below: a distro package next to it would be a second copy, and detection
             // keeps reporting the old one first.
             Some(_) => PkconPlan::Download,
-            None => resolved.filter(|name| pkcon_names(app).contains(name)).map(PkconPlan::Install).unwrap_or(PkconPlan::Download),
+            None => resolved_name(&out, &pkcon_names(app)).map(|name| PkconPlan::Install(name.into())).unwrap_or(PkconPlan::Download),
         }
     }
 
@@ -1953,7 +1970,7 @@ pub(crate) mod linux {
         if existing.is_some_and(|inst| !matches!(inst.source, InstallSource::Deb | InstallSource::Rpm)) {
             return false;
         }
-        resolve(app).is_some_and(|name| !matches!(pkcon_plan(true, existing, Some(name), app), PkconPlan::Download))
+        !matches!(pkcon_plan(true, existing, resolve(app), app), PkconPlan::Download)
     }
 
     /// Installs or upgrades `app` through PackageKit. `Ok(false)`: no PackageKit here, or it
@@ -1982,9 +1999,6 @@ pub(crate) mod linux {
         if cancelled(stop)() {
             return Err(CANCELLED.into());
         }
-        if system && resolved.is_none() {
-            return Ok(false);
-        }
         let (command, name) = match pkcon_plan(true, existing, resolved, app) {
             PkconPlan::Upgrade(name) => (vec!["-y", "update"], name),
             PkconPlan::Install(name) => (vec!["-y", "install"], name),
@@ -1998,26 +2012,25 @@ pub(crate) mod linux {
         Ok(true)
     }
 
-    /// Asks PackageKit which package of `app` the distro carries. Nothing when it carries none,
-    /// and nothing when the daemon can't be reached, which the download flow copes with.
+    /// Keep the state column in English so updates can distinguish repository rows.
     fn resolve(app: &CraftApp) -> Option<String> {
         let names = pkcon_names(app);
         if names.is_empty() {
             return None;
         }
         let pkcon = system_tool("pkcon")?;
-        let args: Vec<&str> = std::iter::once("resolve").chain(names.iter().map(String::as_str)).collect();
+        let mut cmd = process::command(&pkcon);
+        cmd.env("LC_ALL", "C").arg("resolve").args(&names);
         // A miss and a dead daemon look the same to the caller (both fall back to the
         // download); the reason only goes to the log so an operator can tell a distro
         // without the app from a PackageKit that never answered.
-        let out = match process::run(pkcon.to_str()?, &args, Duration::from_secs(30)) {
-            Ok(out) => out,
+        match process::run_command(cmd, pkcon.to_str()?, Duration::from_secs(30)) {
+            Ok(out) => Some(out),
             Err(e) => {
                 log::debug!("{}: pkcon resolve missed ({e})", app.name);
-                return None;
+                None
             }
-        };
-        resolved_name(&out, &names).map(str::to_string)
+        }
     }
 
     /// The names a distro package of `app` may carry. The Debian and RPM families use the same
@@ -2031,8 +2044,15 @@ pub(crate) mod linux {
         pkcon_names(app).into_iter().find(|name| name == package)
     }
 
-    /// The first of `names` `pkcon resolve` printed a package for. Its lines carry a state word
-    /// (which is translated), then the package as `name-version.arch`, then where it's from;
+    fn available(out: &str, name: &str) -> bool {
+        out.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next().is_some_and(|state| state.eq_ignore_ascii_case("available")) && words.next().is_some_and(|word| is_package_name(word, name))
+        })
+    }
+
+    /// The first of `names` `pkcon resolve` printed a package for. Its lines carry a state word,
+    /// then the package as `name-version.arch`, then where it's from;
     /// only the first two columns can name a package, so a summary mentioning one of the names
     /// never passes for it.
     pub(crate) fn resolved_name<'a>(out: &str, names: &'a [String]) -> Option<&'a str> {
@@ -2166,6 +2186,16 @@ pub(crate) mod linux {
             InstallSource::Pacman => remove(&["pacman", "-R", "--noconfirm"], package),
             InstallSource::Flatpak => {
                 let id = installed.package.clone().unwrap_or_else(|| app.bundle_id());
+                // A named installation is neither --user nor --system: remove it from there.
+                if let Some(name) = installed.installation.as_deref().filter(|name| !matches!(*name, "user" | "system")) {
+                    let scope = crate::packages::flatpak_scope(Some(name));
+                    let named = process::flatpak_command().args(["uninstall", &scope, "-y", "--noninteractive", &id]).status();
+                    return if named.is_ok_and(|s| s.success()) {
+                        Ok(())
+                    } else {
+                        Err(format!("couldn't uninstall {id} from the {name} installation"))
+                    };
+                }
                 let user = process::flatpak_command().args(["uninstall", "--user", "-y", "--noninteractive", &id]).status();
                 if user.is_ok_and(|s| s.success()) {
                     return Ok(());
@@ -2475,6 +2505,68 @@ pub(crate) mod linux {
 
     fn icon_path(data: &Path, app: &CraftApp) -> PathBuf {
         data.join("icons/hicolor/128x128/apps").join(format!("{}.png", app.bundle_id()))
+    }
+
+    /// [`super::adopted_appimage`] for the found copy `existing`, in the launcher's AppImage folder
+    /// and the host's menu.
+    pub fn adopt(app: &CraftApp, existing: Option<&Installed>) -> Option<Record> {
+        let found = existing.filter(|installed| installed.source == InstallSource::AppImage)?;
+        adopt_in(&host_data_dir()?, &crate::detect::linux::appimage_dir()?, app, Path::new(&found.location))
+    }
+
+    /// The record of `found` when the launcher can show it wrote it: a regular file (not a link)
+    /// directly in `folder`, named as one of `app`'s release AppImages, which the app's menu entry
+    /// in `data` runs, and that entry carries the launcher's marker. The entry is listed in the
+    /// record. Without all of that, `None`.
+    pub(crate) fn adopt_in(data: &Path, folder: &Path, app: &CraftApp, found: &Path) -> Option<Record> {
+        if found.parent() != Some(folder) || !std::fs::symlink_metadata(found).is_ok_and(|m| m.file_type().is_file()) {
+            return None;
+        }
+        let stems: Vec<&str> = app.stems().collect();
+        let version = crate::detect::appimage_version(found.file_name()?.to_str()?, &stems)??;
+        let desktop = desktop_path(data, app);
+        let _entry = crate::desktop_entry::writing();
+        if !std::fs::symlink_metadata(&desktop).is_ok_and(|m| m.file_type().is_file()) {
+            return None;
+        }
+        let text = std::fs::read_to_string(&desktop).ok()?;
+        let runs = PathBuf::from(crate::desktop_entry::exec_program(&text)?);
+        // The entry names this very file, though maybe through a linked folder such as Fedora
+        // Atomic's `/home -> /var/home`; a link to the file itself is not it.
+        let names_found = runs.file_name() == found.file_name()
+            && match (runs.parent(), found.parent()) {
+                (Some(a), Some(b)) => a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b),
+                _ => false,
+            };
+        (crate::desktop_entry::is_ours(&text) && runs.is_absolute() && names_found)
+            .then(|| super::record(&version, PackageKind::AppImage, found.to_path_buf(), vec![desktop], false))
+    }
+
+    /// After an update that installed `new` beside the found AppImage `existing` the launcher had
+    /// no record of: that older copy, when it is still there, and whether the app's menu entry
+    /// still opens it, so the result can say so instead of reading as a plain success.
+    /// `None` for the menu when its entry can't be read, so what it opens isn't known.
+    pub fn left_behind(app: &CraftApp, existing: Option<&Installed>, new: &Path) -> Option<(PathBuf, Option<bool>)> {
+        let old = PathBuf::from(&existing.filter(|installed| installed.source == InstallSource::AppImage)?.location);
+        if same_program_path(&old, new) || std::fs::symlink_metadata(&old).is_err() {
+            return None;
+        }
+        let menu = entry_runs(app, &old).ok();
+        Some((old, menu))
+    }
+
+    /// After an update of the adopted copy `old` (see [`adopt`]) to `new`, what didn't go as it
+    /// should, so the result can say so: `old` when it couldn't be removed, and whether the
+    /// menu entry opens `new` (`None` when it can't be read). `None` when both went right.
+    pub fn adopted_outcome(app: &CraftApp, old: &Path, new: &Path) -> Option<(Option<PathBuf>, Option<bool>)> {
+        adopted_outcome_in(&host_data_dir()?, app, old, new)
+    }
+
+    /// [`adopted_outcome`] with the menu in the data folder `data`.
+    pub(crate) fn adopted_outcome_in(data: &Path, app: &CraftApp, old: &Path, new: &Path) -> Option<(Option<PathBuf>, Option<bool>)> {
+        let kept = (!same_program_path(old, new) && std::fs::symlink_metadata(old).is_ok()).then(|| old.to_path_buf());
+        let menu = entry_runs_in(data, app, new).ok();
+        (kept.is_some() || menu != Some(true)).then_some((kept, menu))
     }
 
     /// Adds `appimage` to the desktop's menu. Best effort: a failure here never fails the
@@ -5090,6 +5182,91 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_found_appimage_whose_marked_menu_entry_runs_it_is_updated_as_the_launchers_own() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let folder = root.path().join("Applications");
+        std::fs::create_dir_all(&folder).unwrap();
+        let old = folder.join("wordcraft-0.2.0-linux-x86_64.AppImage");
+        std::fs::write(&old, b"old").unwrap();
+        // Another copy of the launcher installed it, and its record isn't this launcher's.
+        linux::integrate_into(&data, app, &old, &[], None);
+
+        let adopted = linux::adopt_in(&data, &folder, app, &old).expect("the launcher's own entry runs it");
+        let download = root.path().join("download.AppImage");
+        std::fs::write(&download, b"new").unwrap();
+        let (new, replaced) =
+            linux::install_appimage(&download, "wordcraft-0.3.0-linux-x86_64.AppImage", Some(&folder), Some(&adopted), false).unwrap();
+        linux::integrate_into(&data, app, &new, &replaced, Some(&adopted));
+
+        assert!(new.is_file());
+        assert!(!old.exists(), "the replaced copy goes once the new one is in place");
+        assert!(matches!(linux::entry_runs_in(&data, app, &new), Ok(true)), "the menu opens the new copy");
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), None, "nothing to report");
+
+        // What didn't go through is told, not taken for success: a menu entry that still opens the
+        // removed copy, an old copy that is still there, an entry that can't be read.
+        linux::integrate_into(&data, app, &old, &[], None);
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), Some((None, Some(false))));
+        std::fs::write(&old, b"old").unwrap();
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), Some((Some(old.clone()), Some(false))));
+        std::fs::write(data.join("applications/ai.storyteller.wordcraft.desktop"), b"\xff\xfe").unwrap();
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), Some((Some(old.clone()), None)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_found_appimage_the_launcher_cannot_show_it_wrote_is_not_its_own() {
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("share");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        let folder = root.path().join("Applications");
+        let elsewhere = root.path().join("AppImages");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let entry = |runs: &Path, marked: bool| {
+            let marker = if marked { crate::desktop_entry::MARKER } else { "" };
+            std::fs::write(&desktop, format!("[Desktop Entry]\nExec=\"{}\" %F\n{marker}\n", runs.display())).unwrap();
+        };
+        let found = folder.join("wordcraft-0.2.0-linux-x86_64.AppImage");
+        std::fs::write(&found, b"old").unwrap();
+
+        // The entry the app's own AppImage writes for itself carries no marker.
+        entry(&found, false);
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_none());
+        // A marked entry that runs another file.
+        entry(&folder.join("wordcraft-0.1.0-linux-x86_64.AppImage"), true);
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_none());
+        entry(&found, true);
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_some(), "the launcher's own copy");
+        // Outside the launcher's AppImage folder.
+        let away = elsewhere.join("wordcraft-0.2.0-linux-x86_64.AppImage");
+        std::fs::write(&away, b"old").unwrap();
+        entry(&away, true);
+        assert!(linux::adopt_in(&data, &folder, app, &away).is_none());
+        // A link, even to a file the entry would run.
+        let link = folder.join("wordcraft-0.2.1-linux-x86_64.AppImage");
+        std::os::unix::fs::symlink(&away, &link).unwrap();
+        entry(&link, true);
+        assert!(linux::adopt_in(&data, &folder, app, &link).is_none());
+        // A name the launcher never gives a release AppImage.
+        let renamed = folder.join("wordcraft.AppImage");
+        std::fs::write(&renamed, b"old").unwrap();
+        entry(&renamed, true);
+        assert!(linux::adopt_in(&data, &folder, app, &renamed).is_none());
+        // A menu entry that is a link is not read.
+        entry(&found, true);
+        let real = root.path().join("real.desktop");
+        std::fs::rename(&desktop, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &desktop).unwrap();
+        assert!(linux::adopt_in(&data, &folder, app, &found).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_menu_entry_that_cannot_be_read_is_told_from_one_that_runs_something_else() {
         let app = CraftApp::by_id("wordcraft").unwrap();
         let root = tempfile::tempdir().unwrap();
@@ -5614,7 +5791,8 @@ mod tests {
                 assert_eq!(removal_package(app, &nightly, Some(adapter)).as_deref(), Some("photocraft-nightly"));
                 assert_eq!(removal_package(app, &nightly, None), None);
                 assert_eq!(removal_package(CraftApp::by_id("filmcraft").unwrap(), &nightly, Some(adapter)), None);
-                assert!(matches!(pkcon_plan(true, Some(&nightly), Some("photocraft".into()), app), PkconPlan::Download));
+                assert!(matches!(pkcon_plan(true, Some(&nightly), Some("Available photocraft-2.amd64".into()), app), PkconPlan::Download));
+                assert!(matches!(pkcon_plan(true, Some(&nightly), Some("Available photocraft-nightly-2.amd64".into()), app), PkconPlan::Download));
                 for other in ["photocraft", "other-nightly", "--help"] {
                     assert_eq!(removal_package(app, &installed(source, Some(other)), Some(adapter)), None);
                 }
@@ -5656,6 +5834,27 @@ mod tests {
         }
 
         #[test]
+        fn updates_need_an_available_row_for_the_installed_package() {
+            let app = CraftApp::by_id("photocraft").unwrap();
+            // Synthetic rows in the console format documented in PackageKit/PackageKit#734.
+            for source in [InstallSource::Deb, InstallSource::Rpm] {
+                let copy = installed(source, Some("photocraft"));
+                let plan = |out: &str| pkcon_plan(true, Some(&copy), Some(out.into()), app);
+                for miss in [
+                    "Installed   \tphotocraft-1.0-1.amd64 (auto:local)",
+                    "installed photocraft-1.x86_64 (installed:updates)",
+                    "i photocraft 1.x86_64 [local]",
+                    "Available ai.storyteller.photocraft-2.noarch (repo)",
+                    "Available photocraft-data-2.noarch (repo) photocraft",
+                ] {
+                    assert!(matches!(plan(miss), PkconPlan::Download), "{miss}");
+                }
+                let mixed = "Installed photocraft-1.amd64 (local)\nAvailable   \tphotocraft-2.amd64 (repo)";
+                assert!(matches!(plan(mixed), PkconPlan::Upgrade(name) if name == "photocraft"));
+            }
+        }
+
+        #[test]
         fn packagekit_takes_the_distros_package_and_otherwise_steps_aside() {
             let app = CraftApp::by_id("photocraft").unwrap();
             let plan = |pkcon, installed: Option<&Installed>, resolved: Option<String>| match pkcon_plan(pkcon, installed, resolved, app) {
@@ -5665,18 +5864,17 @@ mod tests {
             };
             // Without PackageKit nothing changes, distro package or not.
             let deb = installed(InstallSource::Deb, Some("photocraft"));
-            assert_eq!(plan(false, Some(&deb), Some("photocraft".into())), "download");
-            // The distro's own copy is upgraded, never replaced by the release's own package:
-            // whatever put it there, and whether or not PackageKit lists a newer version.
+            assert_eq!(plan(false, Some(&deb), Some("Available photocraft-2.amd64".into())), "download");
+            // A package installed from a file may have no repository candidate.
             let rpm = installed(InstallSource::Rpm, Some("photocraft"));
             let unnamed = installed(InstallSource::Deb, None);
-            assert_eq!(plan(true, Some(&deb), None), "upgrade photocraft");
-            assert_eq!(plan(true, Some(&rpm), None), "upgrade photocraft");
-            assert_eq!(plan(true, Some(&unnamed), Some("photocraft".into())), "upgrade photocraft");
+            assert_eq!(plan(true, Some(&deb), None), "download");
+            assert_eq!(plan(true, Some(&rpm), None), "download");
+            assert_eq!(plan(true, Some(&unnamed), Some("available photocraft-2.amd64 (repo)".into())), "upgrade photocraft");
             // Nothing installed and the distro carries the app: its package, not the download.
             assert_eq!(plan(true, None, Some("photocraft".into())), "install photocraft");
             let unrelated = installed(InstallSource::Rpm, Some("otherpkg"));
-            assert_eq!(plan(true, Some(&unrelated), Some("photocraft".into())), "download");
+            assert_eq!(plan(true, Some(&unrelated), Some("Available otherpkg-2.amd64\nAvailable photocraft-2.amd64".into())), "download");
             assert_eq!(plan(true, None, Some("otherpkg".into())), "download");
             // A distro carrying the app neither installed nor available: the old flow.
             assert_eq!(plan(true, None, None), "download");

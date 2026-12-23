@@ -153,6 +153,8 @@ fn main() -> ExitCode {
     }
     // A moved or reinstalled launcher would otherwise leave the login entry pointing at the old path.
     login::refresh();
+    #[cfg(target_os = "linux")]
+    adopt_older_flatpak_fonts();
     if let Some(error) =
         artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths))
     {
@@ -364,6 +366,53 @@ impl StartupBackends {
 /// How many times a window start that failed because the Wayland connection was not ready
 /// yet is retried, by relaunching the launcher.
 const WAYLAND_CONNECT_RETRIES: u8 = 3;
+
+/// The Flatpak launcher before 0.21.1 kept its fonts in a store of its own, which the shared
+/// store, mounted at the same path, now hides. Once, in the background, the families listed there
+/// are installed again into the shared store; the older folder is only read, through the host.
+#[cfg(target_os = "linux")]
+fn adopt_older_flatpak_fonts() {
+    use artcraft_launcher_native::process;
+    if !process::in_sandbox() {
+        return;
+    }
+    let (Ok(paths), Some(data)) = (artcraft_launcher_native::paths::Paths::new(), std::env::var_os("XDG_DATA_HOME")) else { return };
+    let done = paths.data.join("older-fonts-adopted");
+    if done.exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        // One of the older store's files, read on the host: empty when it has no such file, an
+        // error when the host couldn't be asked.
+        let read = |name: &str| {
+            let path = std::path::Path::new(&data).join("craft-fonts").join(name);
+            let path = path.to_str().ok_or("the older font store's path isn't text")?.to_owned();
+            let args = ["--host", "sh", "-c", "cat -- \"$1\" 2>/dev/null || ! test -e \"$1\"", "sh", &path];
+            process::run("flatpak-spawn", &args, std::time::Duration::from_secs(10))
+        };
+        let (text, settings) = match (read("manifest.json"), read("settings.json")) {
+            (Ok(text), Ok(settings)) => (text, settings),
+            (Err(e), _) | (_, Err(e)) => return log::warn!("couldn't read the older font store: {e}"),
+        };
+        let settings = Some(settings.as_str()).filter(|text| !text.trim().is_empty());
+        // Settings alone still carry over: a missing manifest is an empty one.
+        let manifest = if text.trim().is_empty() { "{}" } else { text.as_str() };
+        let finished = (text.trim().is_empty() && settings.is_none())
+            || match artcraft_launcher_ui_egui::adopt_families(manifest, settings) {
+                Ok(adopted) => {
+                    log::info!("fonts from the older store: installed {:?}, no longer available {:?}", adopted.installed, adopted.unavailable);
+                    !adopted.retry
+                }
+                Err(e) => {
+                    log::warn!("couldn't install the older store's fonts again: {e}");
+                    false
+                }
+            };
+        if finished && let Err(e) = std::fs::write(&done, b"") {
+            log::warn!("couldn't record that the older fonts were installed again: {e}");
+        }
+    });
+}
 
 /// How long a relaunched Wayland retry waits before claiming the instance port, so the
 /// process that relaunched it has exited and freed the port.
@@ -819,6 +868,7 @@ fn claim_notification_identity() -> &'static Result<(), String> {
 type DefaultFolderAnswer = ((artcraft_launcher_core::PackageKind, Option<artcraft_launcher_core::Arch>), Option<String>);
 
 struct DesktopHost {
+    software: bool,
     tray: bool,
     quit: bool,
     /// Default-folder answers by question: the fields redraw often while a dialog is open,
@@ -921,6 +971,10 @@ impl Host for DesktopHost {
         motion::reduced()
     }
 
+    fn software_rendering(&self) -> bool {
+        self.software
+    }
+
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_native::process::discord_url()
     }
@@ -1016,6 +1070,7 @@ impl Launcher {
             ui: LauncherUi::new(&windowless, backend, Settings::default()),
             tray: None,
             host: DesktopHost {
+                software: false,
                 tray: false,
                 quit: false,
                 default_folders: Vec::new(),
@@ -1073,6 +1128,14 @@ impl Launcher {
         if !self.started {
             self.start(cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)), waker);
         }
+        self.host.software = cc.wgpu_render_state.as_ref().is_some_and(|state| {
+            let info = state.adapter.get_info();
+            let software = info.device_type == eframe::wgpu::DeviceType::Cpu;
+            if software {
+                log::info!("software renderer {} ({:?}): reducing animations and timed redraws", info.name, info.backend);
+            }
+            software
+        });
         self.ui.attach(&cc.egui_ctx);
         Ok(())
     }

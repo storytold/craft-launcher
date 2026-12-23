@@ -125,19 +125,110 @@ fn corners_and_edges_reach_a_launcher_with_its_own_shape() {
     }
 }
 
-/// Header, Buttons and Cards draw exactly as picked in both modes, over the launcher block's own
-/// pins.
+/// The header, the buttons, the cards and the text take the picked colour in both modes, over the
+/// launcher block's own pins.
 #[test]
-fn header_buttons_and_cards_draw_as_picked() {
+fn parts_take_the_picked_colour() {
     let pick = Rgba([0x7a, 0x1f, 0x5c, 0xff]);
     for theme in [own(), suite_default_for_the_launcher()] {
-        for part in [Part::Header, Part::Buttons, Part::Cards] {
+        for part in Part::ALL {
             let swatch = Swatch::Part(part);
             let edited = swatch.set(&theme, pick, false).unwrap_or_else(|error| panic!("{part:?}: {error}"));
             for mode in [Mode::Light, Mode::Dark] {
                 assert_eq!(swatch.color(&edited, mode), Some(pick), "{part:?} {mode:?}");
                 assert_ne!(swatch.color(&theme, mode), Some(pick), "{part:?} {mode:?} was already the pick");
             }
+        }
+    }
+}
+
+/// A pick in the colour a one-mode built-in gives that part is still a pick: once Base was changed,
+/// also under that built-in's own Base, and before any change of Base.
+#[test]
+fn a_pick_in_a_built_ins_own_colour_outlasts_its_base() {
+    let elsewhere = Rgba([0x1d, 0x3b, 0x2a, 0xff]);
+    let set = |theme: &ThemeDef, base| set_seed(theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{error}"));
+    for theme in builtins().iter().filter(|theme| theme.variants != Variants::Both) {
+        let Some(mode) = modes(theme).next() else { panic!("{}: no mode", theme.name) };
+        let Some(card) = Swatch::Part(Part::Cards).color(theme, mode) else { panic!("{}: no card colour", theme.name) };
+        let picked = set_part(&set(theme, elsewhere), Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        let edited = set(&set(&picked, seed_color(theme, Seed::Neutral, mode)), elsewhere);
+        assert_eq!(Swatch::Part(Part::Cards).color(&edited, mode), Some(card), "{}", theme.name);
+        // Another colour and back again, before Base was ever changed, and with a new Accent between.
+        let away = set_part(theme, Part::Cards, elsewhere).unwrap_or_else(|error| panic!("{error}"));
+        let back = set_part(&away, Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        // The launcher's block that marks the pick goes with it, so none is left empty in the file.
+        let direct = set_part(&set(theme, elsewhere), Part::Cards, card).unwrap_or_else(|error| panic!("{error}"));
+        assert!(set(&back, elsewhere) == direct, "{}: the two ways to one theme differ", theme.name);
+        let accented = set_seed(&back, Seed::Accent, elsewhere).unwrap_or_else(|error| panic!("{error}"));
+        for draft in [back, accented] {
+            assert_eq!(Swatch::Part(Part::Cards).color(&set(&draft, elsewhere), mode), Some(card), "{}: picked again", theme.name);
+        }
+    }
+}
+
+/// A picked text colour stays when Accent changes, in a theme whose header shows the accent too:
+/// there the suite frees the text on it to fit the new accent.
+#[test]
+fn a_new_accent_keeps_the_picked_parts() {
+    let (pick, accent) = (Rgba([0x7a, 0x1f, 0x5c, 0xff]), Rgba([0xc0, 0x50, 0x10, 0xff]));
+    let [chrome, soft] = ["surface.chrome", "accent.soft"].map(|path| ColorToken::from_path(path).unwrap_or_else(|| panic!("no {path}")));
+    for theme in builtins() {
+        let mut theme = theme.clone();
+        for mode in modes(&theme) {
+            let pins = theme.pins.get_mut(mode);
+            pins.colors.remove(&chrome);
+            pins.refs.insert(chrome, soft);
+        }
+        for part in [Part::Text, Part::Muted] {
+            let picked = set_part(&theme, part, pick).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+            let edited = set_seed(&picked, Seed::Accent, accent).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+            for mode in modes(&theme) {
+                assert_eq!(edited.pins.get(mode).colors.get(&part.tokens()[0]), Some(&pick), "{}: {part:?} {mode:?}", theme.name);
+                assert_eq!(seed_color(&edited, Seed::Accent, mode), accent, "{}", theme.name);
+            }
+        }
+    }
+}
+
+/// Exact colors goes on and off in every built-in theme, those with one mode among them, and draws
+/// Base as picked while it is on.
+#[test]
+fn exact_colours_work_in_a_theme_of_one_mode() {
+    let base = Rgba([0x1d, 0x3b, 0x2a, 0xff]);
+    assert!(builtins().iter().any(|theme| theme.variants != Variants::Both), "no built-in has one mode");
+    for theme in builtins() {
+        let seeded = set_seed(theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        let exact = set_exact(&seeded, true).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert!(is_exact(&exact), "{}", theme.name);
+        assert_eq!(drawn(&exact, Mode::Dark, family_token(Seed::Neutral)), base, "{}", theme.name);
+        let off = set_exact(&exact, false).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert!(!is_exact(&off), "{}", theme.name);
+    }
+}
+
+/// A picked part keeps its colour when Base changes, and the parts nobody picked follow the new
+/// Base. A theme's own pins, a built-in's among them, are not picks.
+#[test]
+fn a_new_base_keeps_the_picked_parts() {
+    let (pick, base) = (Rgba([0x7a, 0x1f, 0x5c, 0xff]), Rgba([0x1d, 0x3b, 0x2a, 0xff]));
+    for theme in builtins().iter().cloned().chain([own(), suite_default_for_the_launcher()]) {
+        let plain = set_seed(&theme, Seed::Neutral, base).unwrap_or_else(|error| panic!("{error}"));
+        for part in Part::ALL {
+            assert!(picked_color(&theme, part).is_none(), "{}: {part:?} is the theme's own", theme.name);
+            let picked = set_part(&theme, part, pick).unwrap_or_else(|error| panic!("{part:?}: {error}"));
+            for exact in [false, true] {
+                let edited = Swatch::Seed(Seed::Neutral).set(&picked, base, exact).unwrap_or_else(|error| panic!("{part:?}: {error}"));
+                for mode in [Mode::Light, Mode::Dark] {
+                    assert_eq!(Swatch::Part(part).color(&edited, mode), Some(pick), "{}: {part:?} {mode:?}", theme.name);
+                }
+                // But for the pick, every layer is as it is with the new Base and no pick.
+                let mut rest = edited.clone();
+                clear_pins(&mut rest, |token| part.tokens().contains(&token));
+                let unpicked = Swatch::Seed(Seed::Neutral).set(&theme, base, exact).unwrap_or_else(|error| panic!("{error}"));
+                assert!(rest == unpicked, "{}: {part:?} left another part behind", theme.name);
+            }
+            assert!(picked_color(&plain, part).is_none(), "{part:?} follows Base");
         }
     }
 }
