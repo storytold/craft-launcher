@@ -1,6 +1,6 @@
 //! Settings > Appearance > Customize, the row for the buttons that install an update: outlined or
 //! solid ([`crate::update_look`]). The fill of a solid one is with the other colours
-//! (`settings_theme_editor`).
+//! (`settings_theme_colors`).
 //!
 //! Invariants: like the cards and the logo it is part of the theme's layout, so it changes the
 //! builder's draft only (`theme_builder`) and leaves the theme's file as it is.

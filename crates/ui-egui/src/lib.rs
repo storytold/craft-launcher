@@ -79,6 +79,7 @@ mod settings_nav;
 mod settings_shell;
 mod settings_storage;
 mod settings_theme_builder;
+mod settings_theme_colors;
 mod settings_theme_editor;
 mod settings_theme_library;
 mod settings_theme_preview;
