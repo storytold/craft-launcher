@@ -1863,6 +1863,16 @@ pub(crate) mod linux {
             InstallSource::Pacman => remove(&["pacman", "-R", "--noconfirm"], package),
             InstallSource::Flatpak => {
                 let id = installed.package.clone().unwrap_or_else(|| app.bundle_id());
+                // A named installation is neither --user nor --system: remove it from there.
+                if let Some(name) = installed.installation.as_deref().filter(|name| !matches!(*name, "user" | "system")) {
+                    let scope = crate::packages::flatpak_scope(Some(name));
+                    let named = process::flatpak_command().args(["uninstall", &scope, "-y", "--noninteractive", &id]).status();
+                    return if named.is_ok_and(|s| s.success()) {
+                        Ok(())
+                    } else {
+                        Err(format!("couldn't uninstall {id} from the {name} installation"))
+                    };
+                }
                 let user = process::flatpak_command().args(["uninstall", "--user", "-y", "--noninteractive", &id]).status();
                 if user.is_ok_and(|s| s.success()) {
                     return Ok(());

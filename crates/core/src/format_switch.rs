@@ -30,11 +30,21 @@ pub struct FormatSwitch {
 pub fn switchable_from(installed: &Installed) -> Option<PackageKind> {
     let appimage_path = installed.location.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("AppImage"));
     match installed.source {
-        InstallSource::AppImage => Some(PackageKind::AppImage),
+        // Found, not recorded: only one in the launcher's own folder (`~/Applications`) is the
+        // launcher's to remove. One in `~/AppImages` or `~/.local/bin` is the person's own.
+        InstallSource::AppImage if in_applications(&installed.location) => Some(PackageKind::AppImage),
         InstallSource::Launcher if appimage_path => Some(PackageKind::AppImage),
         InstallSource::Flatpak if !installed.externally_managed => Some(PackageKind::Flatpak),
         _ => None,
     }
+}
+
+/// Whether `location` is a file directly in a folder named `Applications`: the launcher's own
+/// AppImage folder, `~/Applications`, as the backend's ownership check has it.
+fn in_applications(location: &str) -> bool {
+    let mut parts = location.rsplit('/');
+    parts.next();
+    parts.next() == Some("Applications")
 }
 
 /// The switch to offer for `installed`, when there is one: on Linux, the copy is in a format
@@ -123,6 +133,11 @@ mod tests {
             format_switch(app, &copy(InstallSource::Launcher, "/data/apps/app/bin/app", "1.0.0"), &both, LINUX, &[PackageKind::Flatpak]),
             None
         );
+        // An AppImage found elsewhere is the person's own, unless the launcher recorded it there.
+        let theirs = copy(InstallSource::AppImage, "/home/u/AppImages/app.AppImage", "1.0.0");
+        assert_eq!(format_switch(app, &theirs, &both, LINUX, &[PackageKind::Flatpak]), None);
+        let recorded = copy(InstallSource::Launcher, "/data/my-apps/app-1.0.0-linux-x86_64.AppImage", "1.0.0");
+        assert!(format_switch(app, &recorded, &both, LINUX, &[PackageKind::Flatpak]).is_some(), "a recorded copy in a chosen folder");
         // A release older than the copy would be a downgrade.
         let newer = copy(InstallSource::AppImage, "/home/u/Applications/app.AppImage", "1.1.0");
         assert_eq!(format_switch(app, &newer, &both, LINUX, &[PackageKind::Flatpak]), None);

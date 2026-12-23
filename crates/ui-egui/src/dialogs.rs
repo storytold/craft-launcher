@@ -326,7 +326,11 @@ impl LauncherUi {
                     _ => tl!("Switch to AppImage"),
                 };
                 if widgets::button(ui, confirm, Kind::Primary, 160.0).clicked() {
-                    self.act_command(Command::SwitchFormat { app: id.to_string(), to });
+                    // Kept like a version picked by name, so Resume after a pause goes on with the
+                    // switch rather than updating the old format.
+                    let command = Command::SwitchFormat { app: id.to_string(), to };
+                    self.chosen_installs.insert(id.to_string(), command.clone());
+                    self.act_command(command);
                     close = true;
                 }
                 if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {

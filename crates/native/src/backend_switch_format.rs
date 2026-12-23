@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use artcraft_launcher_core::format_switch::format_switch;
 use artcraft_launcher_core::platform::pick_asset;
-use artcraft_launcher_core::protocol::{BackendOptions, Event, JobPhase, VersionTrack};
+use artcraft_launcher_core::protocol::{BackendOptions, Event, InstallLocations, JobPhase, VersionTrack};
 use artcraft_launcher_core::{CraftApp, InstallSource, Installed, Os, PackageKind, Platform};
 
 use super::{Shared, commit_record, release_matches_track, update_manifest};
@@ -66,7 +66,8 @@ pub(super) fn run(
     let stems: Vec<&str> = app.stems().collect();
     let (asset, _) = pick_asset(&release, &stems, platform, &[to]).ok_or_else(|| unchanged("its latest release has no package for this system"))?;
     let asset = asset.clone();
-    if let Some(path) = install::occupied(app, &asset, to, None, None, &options.install_locations, paths)? {
+    let locations = switch_locations(to, &options.install_locations);
+    if let Some(path) = install::occupied(app, &asset, to, None, None, &locations, paths)? {
         return Err(unchanged(&format!("{} is already there and the launcher didn't put it there", path.display())));
     }
     let http = http.ok_or_else(|| unchanged("secure connections aren't available on this system"))?;
@@ -101,7 +102,7 @@ pub(super) fn run(
             paths,
             stop,
             phase: &mut phase,
-            install_locations: &options.install_locations,
+            install_locations: &locations,
             replace: false,
             approved_path: None,
             downgrade: None,
@@ -133,6 +134,15 @@ pub(super) fn run(
     // Where the settings are now is said once: it stays until the person has read it.
     shared.emit(Event::Acknowledge { app: app.id.to_string(), message: text.clone() });
     Ok(text)
+}
+
+/// The install folders a switch to `to` uses: the chosen ones for an AppImage, which goes in a
+/// folder, and none for a Flatpak, which Flatpak places itself (a custom folder would refuse it).
+fn switch_locations(to: PackageKind, chosen: &InstallLocations) -> InstallLocations {
+    match to {
+        PackageKind::AppImage => chosen.clone(),
+        _ => InstallLocations::default(),
+    }
 }
 
 /// Whether the old copy is the launcher's to remove, asked before anything is downloaded: an
@@ -172,8 +182,28 @@ impl Steps for Switch<'_, '_> {
         // A fresh install of the new format: the old copy is not handed over, so nothing of it
         // is replaced or retired here. Its download is checked against the release's checksum.
         let installed = install::install_at(self.app, self.release, self.asset, self.to, None, None, &mut self.job, None)?;
-        if let Some(record) = &installed {
-            commit_record(self.app, self.shared, self.paths, record)?;
+        if let Some(record) = &installed
+            && let Err(error) = commit_record(self.app, self.shared, self.paths, record)
+        {
+            // Without its record the new AppImage would be nobody's: a retry would take it for
+            // the person's own file. It goes again, with the menu entry it was given.
+            let new_copy = Installed {
+                version: None,
+                source: InstallSource::Launcher,
+                location: record.path.display().to_string(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            };
+            let removed = install::uninstall(self.app, &new_copy, Some(record), self.paths, self.job.stop, &mut *self.job.phase);
+            return Err(match removed {
+                Ok(()) => format!("the launcher couldn't save its record of the new AppImage ({error}), so it was removed again"),
+                Err(left) => format!(
+                    "the launcher couldn't save its record of the new AppImage ({error}), and removing it failed too ({left}). Delete {} by hand",
+                    record.path.display()
+                ),
+            });
         }
         self.new_record = installed;
         Ok(())
@@ -193,5 +223,30 @@ impl Steps for Switch<'_, '_> {
     fn remove_old(&mut self) -> Result<(), String> {
         (self.job.phase)(JobPhase::Removing);
         install::uninstall(self.app, self.existing, self.record, self.paths, self.job.stop, &mut *self.job.phase)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A custom install folder is for files the launcher places itself. Flatpak places its own,
+    /// and the shared install code refuses a folder for it, so with one set every switch to a
+    /// Flatpak failed. An AppImage still goes in the chosen folder.
+    #[test]
+    fn a_custom_install_folder_does_not_stop_a_switch_to_a_flatpak() {
+        let app = &artcraft_launcher_core::SUITE[0];
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let folder = dir.path().join("apps").display().to_string();
+        let chosen = InstallLocations { root: Some(folder.clone()), ..Default::default() };
+        let asset =
+            artcraft_launcher_core::Asset { name: format!("{}-1.0.0-linux-x86_64.flatpak", app.id), size: 1, url: String::new(), sha256: None };
+        assert!(install::occupied(app, &asset, PackageKind::Flatpak, None, None, &chosen, &paths).is_err(), "the folder alone refuses a Flatpak");
+        assert_eq!(
+            install::occupied(app, &asset, PackageKind::Flatpak, None, None, &switch_locations(PackageKind::Flatpak, &chosen), &paths),
+            Ok(None)
+        );
+        assert_eq!(switch_locations(PackageKind::AppImage, &chosen).folder(app.id), Some(folder.as_str()));
     }
 }

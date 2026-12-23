@@ -154,6 +154,10 @@ struct Shared {
     #[cfg(test)]
     nightly_catalog_fixture: Mutex<Option<Feed>>,
     download_sizes: Mutex<HashMap<String, DownloadSize>>,
+    /// The format a paused [`Command::SwitchFormat`] was downloading, per app: the kept download
+    /// is that format's package, so it is what is reported, resumed and thrown away. Cleared when
+    /// the next job for the app ends, or when the download is thrown away.
+    paused_switches: Mutex<HashMap<String, PackageKind>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
     /// Process lifetime is shared; per-channel installed state and job views are not.
@@ -581,6 +585,7 @@ impl NativeBackend {
                 crate::nightly_lookup::State::default()
             }),
             download_sizes: Mutex::new(HashMap::new()),
+            paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             lifecycle,
@@ -1479,6 +1484,15 @@ impl NativeBackend {
                     }
                     (result, _) => result,
                 };
+                // A paused switch keeps the new format's download: the plan follows it until the
+                // next job for the app ends. Opening the app changes no download.
+                if !launching {
+                    let mut paused = shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner);
+                    match (&work, &result) {
+                        (Work::Switch(to), Err(e)) if is_paused(e) => paused.insert(app.id.to_string(), *to),
+                        _ => paused.remove(app.id),
+                    };
+                }
                 // The manifest may change the package plan even when detection finds the same copy.
                 shared.invalidate_download_size(app.id);
                 // Counted before the job's own report: a detection that read the app earlier in
@@ -3077,7 +3091,15 @@ fn planned_download(
     let release = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
     let record = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).apps.get(app.id).cloned();
-    let (asset, kind) = planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?;
+    let switching = shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).copied();
+    let (asset, kind) = match switching {
+        // The paused switch's own package, not an update in the installed format.
+        Some(to) => {
+            let stems: Vec<&str> = app.stems().collect();
+            pick_asset(&release, &stems, platform?, &[to]).map(|(asset, kind)| (asset.clone(), kind))?
+        }
+        None => planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?,
+    };
     artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| (install::download_path(paths, &asset), kind, asset.size))
 }
 
@@ -4069,6 +4091,7 @@ impl Backend for NativeBackend {
                         {
                             http::discard(&dest, size);
                         }
+                        self.shared.paused_switches.lock().unwrap_or_else(PoisonError::into_inner).remove(&app);
                         drop(cache);
                         self.shared.emit(Event::Paused { app: app.clone(), download: None });
                         self.shared.emit(Event::ReadyToInstall { app, ready: false });
@@ -4791,6 +4814,7 @@ mod tests {
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(crate::nightly_lookup::State::default()),
             download_sizes: Mutex::new(HashMap::new()),
+            paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
             lifecycle: Arc::new(ProcessLifecycle::default()),
@@ -5648,6 +5672,37 @@ prerelease = true
         // The job ends having changed no record, as a Windows Installer move does.
         drop(JobGuard { shared: backend.shared.clone(), app_id: APP.to_string(), completion: None });
         assert!(overtaken(&backend.shared, APP, during, read.as_ref()), "what was read inside the job must not follow the job's report");
+    }
+
+    /// A switch to a Flatpak that paused keeps the Flatpak's download, so that file is what is
+    /// reported (Resume and discard stay on the card), not an update in the installed format;
+    /// throwing it away ends that.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_paused_switch_plans_the_new_formats_download_until_it_is_thrown_away() {
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let location = dir.path().join("Applications").join(format!("{APP}-0.5.0-linux-x86_64.AppImage"));
+        let appimage = Installed {
+            version: version::parse("0.5.0"),
+            source: artcraft_launcher_core::InstallSource::AppImage,
+            location: location.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        backend.shared.installed.lock().unwrap().insert(APP.into(), appimage);
+        let app = CraftApp::by_id(APP).unwrap();
+        let plan = |backend: &NativeBackend| {
+            planned_download(app, &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).map(|(_, kind, _)| kind)
+        };
+        assert_eq!(plan(&backend), Some(PackageKind::AppImage), "an update keeps the AppImage");
+        backend.shared.paused_switches.lock().unwrap().insert(APP.into(), PackageKind::Flatpak);
+        assert_eq!(plan(&backend), Some(PackageKind::Flatpak));
+        backend.send(Command::Cancel { app: APP.into() });
+        assert_eq!(plan(&backend), Some(PackageKind::AppImage), "the thrown-away switch no longer steers the plan");
     }
 
     /// A PhotoCraft release with one file per platform and format, so whichever this machine
