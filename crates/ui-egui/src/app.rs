@@ -362,6 +362,9 @@ pub struct LauncherUi {
     /// The details pictures the backend has sent (or been asked for), by app and picture key.
     pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
     started: bool,
+    /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
+    /// is shown again once the person leaves the page.
+    pub(crate) customize_mode: Option<theme::ThemeChoice>,
     /// The Mode and the suite look's revision last applied.
     applied_theme: Option<(theme::ThemeChoice, u64)>,
     /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
@@ -544,6 +547,7 @@ impl LauncherUi {
             detail_tab: Default::default(),
             pictures: std::collections::HashMap::new(),
             started: false,
+            customize_mode: None,
             applied_theme: None,
             suite,
             theme_build: crate::theme_builder::ThemeBuild::default(),
@@ -1069,6 +1073,7 @@ impl LauncherUi {
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
                 self.backend.send(Command::Detect);
+                self.nightly.sync_catalog(self.platform, &self.settings);
                 true
             }
             Event::Latest { app, latest, from } => {
@@ -1459,7 +1464,10 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        let look = (self.settings.theme, self.suite.revision());
+        if !self.on_customize() {
+            self.customize_mode = None;
+        }
+        let look = (self.mode_shown(), self.suite.revision());
         if self.applied_theme != Some(look) {
             theme::apply_look(&ctx, look.0, self.suite.look());
             #[cfg(not(target_arch = "wasm32"))]
@@ -1473,7 +1481,7 @@ impl LauncherUi {
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
         crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
-        crate::update_look::set(ui.ctx(), shown.update_look);
+        crate::update_look::set(ui.ctx(), shown.update_look_in(Tokens::get(ui.ctx()).dark));
         motion::set_software(&ctx, host.software_rendering());
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
@@ -1566,6 +1574,8 @@ impl LauncherUi {
                             // A job's message is drawn over Settings; Escape leaves both.
                             && self.to_acknowledge.is_empty()
                             && !egui::Popup::is_any_open(&ctx)
+                            // Escape leaves the eyedropper first.
+                            && !crate::color_dropper::active(&ctx)
                             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
                     {
                         self.dialog = None;
@@ -2132,6 +2142,9 @@ mod tests {
 
     fn repaint_delay_while_checking(host: &mut dyn Host) -> (Duration, f32) {
         let (mut launcher, _, ctx) = launcher();
+        // App icon decodes can request an immediate repaint on any pass. Keep that background
+        // work out of this context so the viewport delay reflects the UI's redraw pacing.
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
         launcher.checking = true;
         let mut delay = Duration::MAX;
         for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
@@ -2151,7 +2164,7 @@ mod tests {
     fn software_drawing_redraws_less_often_and_without_animations() {
         let (gpu_delay, gpu_animation) = repaint_delay_while_checking(&mut NoHost);
         let (software_delay, software_animation) = repaint_delay_while_checking(&mut SoftwareHost);
-        assert!(software_delay > gpu_delay, "software {software_delay:?}, GPU {gpu_delay:?}");
+        assert!(gpu_delay < software_delay && software_delay < Duration::MAX, "software {software_delay:?}, GPU {gpu_delay:?}");
         assert!(gpu_animation > 0.0);
         assert_eq!(software_animation, 0.0);
     }
@@ -2306,6 +2319,177 @@ mod tests {
         );
         assert!(ui.entry(id).unwrap().detected);
         assert_eq!(sent.borrow().as_slice(), &[Command::Detect]);
+    }
+
+    #[test]
+    fn catalog_event_syncs_nightly_entries_and_requests_refresh_after_in_flight_check() {
+        struct NightlySpy {
+            sent: Rc<RefCell<Vec<Command>>>,
+            events: Rc<RefCell<Vec<Event>>>,
+            clock: Rc<RefCell<i64>>,
+        }
+        impl Backend for NightlySpy {
+            fn send(&mut self, command: Command) {
+                self.sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                std::mem::take(&mut *self.events.borrow_mut())
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn now(&self) -> i64 {
+                *self.clock.borrow()
+            }
+        }
+        struct HostSpy {
+            stable_sent: Rc<RefCell<Vec<Command>>>,
+            nightly_sent: Rc<RefCell<Vec<Command>>>,
+            nightly_events: Rc<RefCell<Vec<Event>>>,
+            nightly_clock: Rc<RefCell<i64>>,
+        }
+        impl Backend for HostSpy {
+            fn send(&mut self, command: Command) {
+                self.stable_sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+                Some(Box::new(NightlySpy { sent: self.nightly_sent.clone(), events: self.nightly_events.clone(), clock: self.nightly_clock.clone() }))
+            }
+            fn now(&self) -> i64 {
+                *self.nightly_clock.borrow()
+            }
+        }
+
+        let stable_sent = Rc::new(RefCell::new(Vec::new()));
+        let nightly_sent = Rc::new(RefCell::new(Vec::new()));
+        let nightly_events = Rc::new(RefCell::new(Vec::new()));
+        let nightly_clock = Rc::new(RefCell::new(1_000_000));
+        let ctx = egui::Context::default();
+        let mut ui = LauncherUi::new(
+            &ctx,
+            Box::new(HostSpy {
+                stable_sent,
+                nightly_sent: nightly_sent.clone(),
+                nightly_events: nightly_events.clone(),
+                nightly_clock: nightly_clock.clone(),
+            }),
+            Settings { nightly_enabled: true, ..Settings::default() },
+        );
+        let expected: Vec<&str> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|a| a.has_separate_nightly_channel() && a.runs_on(artcraft_launcher_core::Os::Linux))
+            .map(|a| a.id)
+            .collect();
+        let kept_id = ui.nightly.entries[0].app.id;
+        ui.nightly.entries[0].detected = true;
+
+        // First: catalog updates while a Nightly sweep is already in-flight.
+        nightly_events.borrow_mut().push(Event::CheckStarted);
+        let _ = ui.nightly.logic(&ui.settings);
+        nightly_sent.borrow_mut().clear();
+
+        ui.nightly.entries.pop();
+        ui.nightly.entries.reverse();
+        assert!(ui.handle(Event::CatalogUpdated));
+        assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
+        assert!(ui.nightly.entries.iter().find(|e| e.app.id == kept_id).unwrap().detected);
+        assert!(nightly_sent.borrow().contains(&Command::Detect));
+        assert!(
+            !nightly_sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })),
+            "must wait until the in-flight Nightly sweep completes before asking again: {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Once the in-flight sweep ends, Nightly immediately triggers a follow-up check/replay.
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().push(Event::CheckFinished {
+            at: 1_000_000,
+            source: artcraft_launcher_core::protocol::Source::Feed,
+            rate_limited_until: None,
+        });
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected follow-up Nightly check after CheckFinished: {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Second: catalog updates while Nightly appears idle -> Detect and CheckForUpdates fire at once.
+        nightly_sent.borrow_mut().clear();
+        let added_id = ui.nightly.entries.pop().unwrap().app.id;
+        assert!(ui.handle(Event::CatalogUpdated));
+        assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
+        assert!(nightly_sent.borrow().contains(&Command::Detect));
+        assert!(nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }));
+
+        // Third: a replayed cached Latest(Found) without a check status must NOT cancel the
+        // bounded follow-up after an earlier pre-catalog sweep ends; and if that sweep ends with a
+        // catalog-budget hold, the hold deadline is preserved across the catalog follow-up so the
+        // scheduled post-hold sweep still runs once the deadline passes.
+        let hold_until = 1_000_300;
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().extend([
+            Event::Latest {
+                app: added_id.into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                    tag: "v0.1.0-nightly.1".into(),
+                    name: "v0.1.0-nightly.1".into(),
+                    version: artcraft_launcher_core::version::parse("0.1.0-nightly.1"),
+                    notes: String::new(),
+                    published_at: None,
+                    prerelease: true,
+                    assets: Vec::new(),
+                    html_url: String::new(),
+                }),
+                from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+            },
+            Event::NightlyStatus {
+                app: kept_id.into(),
+                status: artcraft_launcher_core::protocol::NightlyStatus { attempted_at: Some(1_000_000), ..Default::default() },
+            },
+            Event::CheckStarted,
+            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: Some(hold_until) },
+        ]);
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected one follow-up Nightly check even after cached Latest replay: {:?}",
+            nightly_sent.borrow()
+        );
+        // Native honored the hold without emitting CheckStarted/CheckFinished; advancing past the
+        // hold deadline must still trigger the scheduled post-hold sweep, and a subsequent
+        // CheckFinished must not loop.
+        nightly_sent.borrow_mut().clear();
+        *nightly_clock.borrow_mut() = hold_until;
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected preserved hold deadline to fire once elapsed: {:?}",
+            nightly_sent.borrow()
+        );
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::CheckFinished { at: hold_until, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
+        ]);
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            !nightly_sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })),
+            "follow-up check must be bounded to one retry: {:?}",
+            nightly_sent.borrow()
+        );
     }
 
     /// The last screen order sent to the backend for its download queue.

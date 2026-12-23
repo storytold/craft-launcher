@@ -171,6 +171,8 @@ struct Shared {
     detecting: AtomicBool,
     /// The install folders changed during a detection pass: it runs once more with the new ones.
     detect_again: AtomicBool,
+    /// A Nightly detection request arrived while a pass was already running.
+    detect_pending: AtomicBool,
     last_check: Mutex<Option<i64>>,
     /// When a forced check last asked GitHub (Unix seconds), for [`FORCED_REUSE`].
     last_forced: Mutex<Option<i64>>,
@@ -212,10 +214,24 @@ enum BusyFlag {
 struct BusyGuard {
     shared: Arc<Shared>,
     flag: BusyFlag,
+    disarmed: bool,
+}
+
+impl BusyGuard {
+    fn new(shared: Arc<Shared>, flag: BusyFlag) -> Self {
+        Self { shared, flag, disarmed: false }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
 }
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
         let flag = match self.flag {
             BusyFlag::Checking => &self.shared.checking,
             BusyFlag::Detecting => &self.shared.detecting,
@@ -597,6 +613,7 @@ impl NativeBackend {
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
             detect_again: AtomicBool::new(false),
+            detect_pending: AtomicBool::new(false),
             launcher_release: Mutex::new(None),
             self_install: OnceLock::new(),
             self_updating: OnceLock::new(),
@@ -634,95 +651,108 @@ impl NativeBackend {
     /// Shows the saved answers from the last run straight away, before any network request: the
     /// release feed's where they're still fresh, GitHub's otherwise.
     fn detect_nightly_records(&self) {
+        self.shared.detect_pending.store(true, Ordering::SeqCst);
         if self.shared.detecting.swap(true, Ordering::SeqCst) {
             return;
         }
         let shared = self.shared.clone();
-        let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Detecting };
+        let mut busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
-            let _busy = busy;
-            let initial = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            // Every app with a separate channel recovers its own interrupted transaction; a
-            // failure is reported against that app, and an unreadable manifest stays a read error
-            // rather than an empty one.
-            let adapters: Vec<_> = platform
-                .map(|platform| {
-                    artcraft_launcher_core::hosted_catalog::apps()
+            loop {
+                shared.detect_pending.store(false, Ordering::SeqCst);
+                let initial = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                // Every app with a separate channel recovers its own interrupted transaction; a
+                // failure is reported against that app, and an unreadable manifest stays a read error
+                // rather than an empty one.
+                let adapters: Vec<_> = platform
+                    .map(|platform| {
+                        artcraft_launcher_core::hosted_catalog::apps()
+                            .iter()
+                            .chain(std::iter::once(&LAUNCHER))
+                            .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
+                            .filter_map(|app| crate::nightly_profile::for_app(app, platform).ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let refreshed = if adapters.is_empty() {
+                    Some(Manifest::default())
+                } else {
+                    let mut refreshed = None;
+                    let mut failed = false;
+                    for adapter in adapters {
+                        match crate::nightly_transaction::refresh(&paths, adapter) {
+                            Ok(manifest) => {
+                                #[cfg(target_os = "linux")]
+                                let manifest = match crate::nightly::reconcile_pending_package_op(&paths, adapter) {
+                                    Ok(Some(updated)) => updated,
+                                    Ok(None) => manifest,
+                                    Err(error) => {
+                                        failed = true;
+                                        shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                                        manifest
+                                    }
+                                };
+                                refreshed = Some(manifest);
+                            }
+                            Err(error) => {
+                                failed = true;
+                                shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                            }
+                        }
+                    }
+                    // A manifest read from any app is the shared record; only when none succeeded does
+                    // the stored manifest's own read decide between "no copy" and "unreadable".
+                    if failed && refreshed.is_none() { crate::nightly_transaction::stored_manifest(&paths).ok() } else { refreshed }
+                };
+                // An unreadable manifest is not evidence that no copy is owned: keep the last known
+                // record and publish nothing until a successful read can say what exists.
+                if let Some(refreshed) = refreshed {
+                    {
+                        let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+                        let mut current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
+                        if *current == initial {
+                            *current = refreshed;
+                        }
+                    }
+                    let valid = crate::nightly_profile::validate_paths(&paths).is_ok();
+                    if valid && let Err(error) = crate::nightly_profile::clean_downloads(&paths) {
+                        log::warn!("Nightly download-cache housekeeping was left unchanged: {error}");
+                    }
+                    for app in artcraft_launcher_core::hosted_catalog::apps()
                         .iter()
                         .chain(std::iter::once(&LAUNCHER))
-                        .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
-                        .filter_map(|app| crate::nightly_profile::for_app(app, platform).ok())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            let refreshed = if adapters.is_empty() {
-                Some(Manifest::default())
-            } else {
-                let mut refreshed = None;
-                let mut failed = false;
-                for adapter in adapters {
-                    match crate::nightly_transaction::refresh(&paths, adapter) {
-                        Ok(manifest) => {
-                            #[cfg(target_os = "linux")]
-                            let manifest = match crate::nightly::reconcile_pending_package_op(&paths, adapter) {
-                                Ok(Some(updated)) => updated,
-                                Ok(None) => manifest,
-                                Err(error) => {
-                                    failed = true;
-                                    shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
-                                    manifest
-                                }
-                            };
-                            refreshed = Some(manifest);
+                        .filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os)))
+                    {
+                        let snapshot = nightly_detection_snapshot(&shared, app);
+                        let found = nightly_detection_result(app, &snapshot, &paths, platform);
+                        #[cfg(test)]
+                        if app.id == "photocraft" {
+                            let hook = shared.nightly_detection_observer.lock().unwrap_or_else(PoisonError::into_inner).take();
+                            if let Some(hook) = hook {
+                                hook(found.as_ref().ok().and_then(Option::as_ref).is_none());
+                            }
                         }
-                        Err(error) => {
-                            failed = true;
-                            shared.emit(Event::Notice { app: adapter.app().into(), result: Err(error) });
+                        if !publish_nightly_detection_result(app, &snapshot, found, &shared, platform) {
+                            // At most one re-evaluation. Continued churn keeps the worker’s newer result,
+                            // rather than publishing an obsolete None or spinning while mutations run.
+                            let snapshot = nightly_detection_snapshot(&shared, app);
+                            let found = nightly_detection_result(app, &snapshot, &paths, platform);
+                            publish_nightly_detection_result(app, &snapshot, found, &shared, platform);
                         }
+                        report_partial(app, &shared, &paths, platform);
                     }
                 }
-                // A manifest read from any app is the shared record; only when none succeeded does
-                // the stored manifest's own read decide between "no copy" and "unreadable".
-                if failed && refreshed.is_none() { crate::nightly_transaction::stored_manifest(&paths).ok() } else { refreshed }
-            };
-            // An unreadable manifest is not evidence that no copy is owned: keep the last known
-            // record and publish nothing until a successful read can say what exists.
-            let Some(refreshed) = refreshed else { return };
-            {
-                let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-                let mut current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
-                if *current == initial {
-                    *current = refreshed;
+                if shared.detect_pending.load(Ordering::SeqCst) {
+                    continue;
                 }
-            }
-            let valid = crate::nightly_profile::validate_paths(&paths).is_ok();
-            if valid && let Err(error) = crate::nightly_profile::clean_downloads(&paths) {
-                log::warn!("Nightly download-cache housekeeping was left unchanged: {error}");
-            }
-            for app in artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .chain(std::iter::once(&LAUNCHER))
-                .filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os)))
-            {
-                let snapshot = nightly_detection_snapshot(&shared, app);
-                let found = nightly_detection_result(app, &snapshot, &paths, platform);
-                #[cfg(test)]
-                if app.id == "photocraft" {
-                    let hook = shared.nightly_detection_observer.lock().unwrap_or_else(PoisonError::into_inner).take();
-                    if let Some(hook) = hook {
-                        hook(found.as_ref().ok().and_then(Option::as_ref).is_none());
-                    }
+                shared.detecting.store(false, Ordering::SeqCst);
+                if shared.detect_pending.load(Ordering::SeqCst) && !shared.detecting.swap(true, Ordering::SeqCst) {
+                    continue;
                 }
-                if !publish_nightly_detection_result(app, &snapshot, found, &shared, platform) {
-                    // At most one re-evaluation. Continued churn keeps the worker’s newer result,
-                    // rather than publishing an obsolete None or spinning while mutations run.
-                    let snapshot = nightly_detection_snapshot(&shared, app);
-                    let found = nightly_detection_result(app, &snapshot, &paths, platform);
-                    publish_nightly_detection_result(app, &snapshot, found, &shared, platform);
-                }
-                report_partial(app, &shared, &paths, platform);
+                busy.disarm();
+                break;
             }
         });
     }
@@ -822,7 +852,7 @@ impl NativeBackend {
             return;
         }
         let shared = self.shared.clone();
-        let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Detecting };
+        let busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
@@ -867,7 +897,7 @@ impl NativeBackend {
                 if !shared.detect_again.load(Ordering::SeqCst) || shared.detecting.swap(true, Ordering::SeqCst) {
                     break;
                 }
-                busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Detecting };
+                busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
             }
         });
     }
@@ -882,6 +912,65 @@ impl NativeBackend {
             .filter(|app| app.has_separate_nightly_channel() && app.runs_on(platform.os))
             .copied()
             .collect()
+    }
+
+    /// Re-emits known Nightly offers for apps not already queued in the current sweep (for example
+    /// after the UI adds a newly cataloged official app whose earlier `Latest` event arrived before
+    /// `Event::CatalogUpdated`, or after a restart whose startup cache replay ran before the
+    /// hosted catalog activated). Populates missing entries from the signed disk cache without
+    /// replacing fresher in-memory listings or authoritative absences.
+    fn replay_nightly_offers(&self, skip_keys: &[String]) {
+        let Some(platform) = self.platform else { return };
+        let apps: Vec<_> =
+            self.nightly_apps().into_iter().filter(|app| !skip_keys.iter().any(|key| key == &crate::nightly_lookup::key(app, platform))).collect();
+        if apps.is_empty() {
+            return;
+        }
+        let missing = {
+            let latest = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            apps.iter().any(|app| !latest.contains_key(app.id))
+        };
+        let feed = missing.then(|| load_signed_nightly_feed(&self.paths)).flatten();
+        let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+        let options = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+        if !options.nightly_enabled {
+            return;
+        }
+        let state = self.shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = crate::now();
+        let system = self.shared.last_system_kinds();
+        for app in apps {
+            let existing = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
+            let release = match existing {
+                Some(release) => Some(release),
+                None => {
+                    let key = crate::nightly_lookup::key(&app, platform);
+                    let record = state.record(&key);
+                    if record.no_compatible_build() {
+                        None
+                    } else {
+                        feed.as_ref().and_then(|feed| crate::nightly_lookup::catalog_listing(feed, &app, record.tag.as_deref())).map(|listing| {
+                            self.shared.nightly_listings.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.into(), listing.clone());
+                            self.shared.store_latest(app.id, &listing.release);
+                            listing.release
+                        })
+                    }
+                }
+            };
+            let Some(release) = release else { continue };
+            let installable = nightly_installable(
+                &app,
+                &self.shared,
+                Some(platform),
+                &options,
+                &system,
+                options.nightly_enabled && nightly_offer_ready(&app, &self.shared, platform, &state, now),
+            );
+            self.shared.emit_all([
+                Event::Installable { app: app.id.into(), installable },
+                Event::Latest { app: app.id.into(), latest: LatestRelease::Found(release), from: Origin::ArtCraftApi },
+            ]);
+        }
     }
 
     fn replay_nightly_status(&self, clock: impl FnOnce() -> i64) {
@@ -985,6 +1074,7 @@ impl NativeBackend {
                 drop(state);
                 drop(options);
                 drop(reporting);
+                self.replay_nightly_offers(&[]);
                 self.replay_nightly_status(crate::now);
                 return;
             }
@@ -1013,6 +1103,7 @@ impl NativeBackend {
             (chosen, state.generation)
         };
         self.shared.checking.store(true, Ordering::SeqCst);
+        self.replay_nightly_offers(&chosen);
         self.replay_nightly_status(crate::now);
         let shared = self.shared.clone();
         let paths = self.paths.clone();
@@ -1168,7 +1259,7 @@ impl NativeBackend {
         let force = self.shared.forced_now(force, now);
         self.shared.reusing_forced.store(pressed && !force, Ordering::SeqCst);
         let shared = self.shared.clone();
-        let busy = BusyGuard { shared: shared.clone(), flag: BusyFlag::Checking };
+        let busy = BusyGuard::new(shared.clone(), BusyFlag::Checking);
         let paths = self.paths.clone();
         let platform = self.platform;
         let options = self.options();
@@ -4916,6 +5007,7 @@ mod tests {
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
             detect_again: AtomicBool::new(false),
+            detect_pending: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
