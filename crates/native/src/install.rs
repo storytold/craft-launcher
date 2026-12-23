@@ -1185,6 +1185,14 @@ pub fn uninstall(
     }
 }
 
+/// Whether the AppImage at `path` is the launcher's to remove. AppImages found elsewhere (Gear
+/// Lever's ~/AppImages, ~/.local/bin) are the user's own: only the launcher's folder or a copy the
+/// launcher recorded installing is.
+#[cfg(target_os = "linux")]
+pub(crate) fn owns_appimage(path: &Path, record: Option<&Record>) -> bool {
+    path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir)) || record.is_some_and(|r| r.path == path)
+}
+
 /// Deletes an AppImage, the menu entry and icon the launcher wrote for it, and the menu entry
 /// the app may have written for itself on first run.
 #[cfg(target_os = "linux")]
@@ -1192,11 +1200,7 @@ fn remove_appimage(app: &CraftApp, path: &Path, record: Option<&Record>) -> Resu
     if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("AppImage")) || !path.is_file() {
         return Err(format!("{} isn't an AppImage, so it was left alone", path.display()));
     }
-    // AppImages found elsewhere (Gear Lever's ~/AppImages, ~/.local/bin) are the user's own:
-    // remove only the launcher's folder or a copy the launcher recorded installing.
-    let ours =
-        path.parent().is_some_and(|dir| crate::detect::linux::appimage_dir().is_some_and(|own| own == dir)) || record.is_some_and(|r| r.path == path);
-    if !ours {
+    if !owns_appimage(path, record) {
         return Err(format!("{} wasn't installed by the launcher. Remove it the way it was added.", path.display()));
     }
     std::fs::remove_file(path).map_err(|e| format!("couldn't remove {} ({e})", path.display()))?;
@@ -1877,6 +1881,16 @@ pub(crate) mod linux {
             InstallSource::Pacman => remove(&["pacman", "-R", "--noconfirm"], package),
             InstallSource::Flatpak => {
                 let id = installed.package.clone().unwrap_or_else(|| app.bundle_id());
+                // A named installation is neither --user nor --system: remove it from there.
+                if let Some(name) = installed.installation.as_deref().filter(|name| !matches!(*name, "user" | "system")) {
+                    let scope = crate::packages::flatpak_scope(Some(name));
+                    let named = process::flatpak_command().args(["uninstall", &scope, "-y", "--noninteractive", &id]).status();
+                    return if named.is_ok_and(|s| s.success()) {
+                        Ok(())
+                    } else {
+                        Err(format!("couldn't uninstall {id} from the {name} installation"))
+                    };
+                }
                 let user = process::flatpak_command().args(["uninstall", "--user", "-y", "--noninteractive", &id]).status();
                 if user.is_ok_and(|s| s.success()) {
                     return Ok(());

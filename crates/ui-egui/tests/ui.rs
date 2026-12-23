@@ -976,6 +976,52 @@ fn a_linux_version_row_sizes_only_a_certain_package() {
     }
 }
 
+/// An AppImage install is offered the preferred Flatpak once the latest release has one (#2147).
+/// Switching asks first, says where the settings are afterwards, then sends one `SwitchFormat`.
+#[test]
+fn an_appimage_is_offered_a_switch_to_the_preferred_flatpak() {
+    use artcraft_launcher_core::PackageKind;
+    let linux = Platform { os: Os::Linux, arch: Arch::X64 };
+    let appimage = || {
+        let installed = Installed {
+            version: version::parse("0.4.1"),
+            source: InstallSource::AppImage,
+            location: "/home/u/Applications/photocraft-0.4.1-linux-x86_64.AppImage".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        Event::Detected { app: "photocraft".into(), installed: Some(installed) }
+    };
+    let open_menu = |latest: Release| {
+        let machine = Machine { platform: linux, preferred: vec![PackageKind::Flatpak], more: vec![appimage()], ..Machine::default() };
+        let (mut h, sent, _) = versions_harness(machine, Some(latest), vec![]);
+        h.get_by_label("More actions for PhotoCraft").scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(3);
+        (h, sent)
+    };
+    let switched = |sent: &Rc<RefCell<Vec<Command>>>| {
+        sent.borrow().iter().filter(|c| matches!(c, Command::SwitchFormat { app, to: PackageKind::Flatpak } if app == "photocraft")).count()
+    };
+
+    // The release has no Flatpak: there is nothing to switch to.
+    let (h, _) = open_menu(release_with("photocraft", "0.5.0", &[("linux-x86_64.AppImage", 150)]));
+    assert!(h.query_by_label("Switch to Flatpak…").is_none());
+
+    let (mut h, sent) = open_menu(release_with("photocraft", "0.5.0", &[("linux-x86_64.AppImage", 150), ("linux-x86_64.flatpak", 120)]));
+    h.get_by_label("Switch to Flatpak…").click();
+    h.run_steps(4);
+    assert_eq!(switched(&sent), 0, "the menu item only asks");
+    h.get_by_label_contains("~/.var/app/ai.storyteller.photocraft");
+    h.get_by_label("Switch to Flatpak").click();
+    h.run_steps(4);
+    assert_eq!(switched(&sent), 1);
+    assert!(h.query_by_label("Switch to Flatpak").is_none(), "the question closes");
+}
+
 /// FreeBSD installs only the tarball, so its size is certain.
 #[test]
 fn a_freebsd_version_row_sizes_the_tarball() {
