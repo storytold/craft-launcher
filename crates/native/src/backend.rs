@@ -1480,7 +1480,10 @@ impl NativeBackend {
                 let found = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                     manifest.apps.get(app.id).and_then(|record| crate::nightly::owned_installation(app, record, &paths, platform?).ok())
                 } else {
-                    shared.host.detect(app, &manifest, &shared.host.snapshot(&options.install_locations))
+                    // The folders as they are now: they may have changed while the job ran, and a
+                    // copy the job installed is found by its record.
+                    let locations = shared.options.lock().unwrap_or_else(PoisonError::into_inner).install_locations.clone();
+                    shared.host.detect(app, &manifest, &shared.host.snapshot(&locations))
                 };
                 // One installer call can cover several apps, and fail after some of them went in.
                 let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
