@@ -110,6 +110,15 @@ fn step(ctx: &Context, dropper: &mut Dropper, frame: u64, from: Pos2, t: &Tokens
     }
     let picture = dropper.picture.lock().clone();
     let Some(picture) = picture else {
+        // Keep an invisible layer over the window while waiting for the screenshot so clicks
+        // intended for sampling cannot activate Settings controls underneath.
+        let area = dropper.area;
+        let layer = egui::Area::new(state_id().with("layer")).order(egui::Order::Foreground).fixed_pos(area.min).constrain(false);
+        let cancelled =
+            layer.show(ctx, |ui| ui.allocate_rect(area, Sense::click()).on_hover_cursor(egui::CursorIcon::Crosshair).secondary_clicked()).inner;
+        if cancelled {
+            return Some(End::Cancelled);
+        }
         // The frame of the click still shows the popup; the picture is of the one after it.
         if !dropper.asked && frame > dropper.seen {
             dropper.asked = true;
@@ -137,11 +146,12 @@ fn pick(ctx: &Context, dropper: &mut Dropper, picture: &ColorImage, from: Pos2, 
         .show(ctx, |ui| {
             let response = ui.allocate_rect(area, Sense::click()).on_hover_cursor(egui::CursorIcon::Crosshair);
             let first = dropper.at.is_none();
-            if first {
-                response.request_focus();
-            }
             let arrows = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-            ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+            if first {
+                ui.memory_mut(|m| m.request_focus_with_filter(response.id, arrows));
+            } else {
+                ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+            }
 
             let pointer = ctx.pointer_latest_pos().filter(|_| first || ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_click()));
             let pixel = area.width() / picture.width().max(1) as f32;
@@ -178,12 +188,16 @@ fn color_of(picture: &ColorImage, x: i32, y: i32) -> Option<Color32> {
     picture.pixels.get(y * picture.width() + x).copied()
 }
 
-/// The loupe's place: right of and under the pointer, or on its other side where the window ends.
+/// The loupe's place: right of and under the pointer, or on its other side where the window ends,
+/// clamped inside `area` in short or narrow windows.
 fn loupe_rect(at: Pos2, area: Rect) -> Rect {
     let side = LOUPE_PIXELS as f32 * LOUPE_ZOOM;
     let size = vec2(side, side + LOUPE_LINE);
-    let place = |at: f32, size: f32, end: f32| if at + LOUPE_GAP + size <= end { at + LOUPE_GAP } else { at - LOUPE_GAP - size };
-    Rect::from_min_size(pos2(place(at.x, size.x, area.right()), place(at.y, size.y, area.bottom())), size)
+    let place = |at: f32, size: f32, start: f32, end: f32| {
+        let min = if at + LOUPE_GAP + size <= end { at + LOUPE_GAP } else { at - LOUPE_GAP - size };
+        min.clamp(start, (end - size).max(start))
+    };
+    Rect::from_min_size(pos2(place(at.x, size.x, area.left(), area.right()), place(at.y, size.y, area.top(), area.bottom())), size)
 }
 
 fn paint_loupe(ui: &egui::Ui, picture: &ColorImage, [x, y]: [i32; 2], rect: Rect, hex: &str, t: &Tokens) {
@@ -224,13 +238,47 @@ mod tests {
         assert_eq!(color_of(&picture, 300, 0), None, "past the edge is not the next row");
     }
 
-    /// The loupe is inside the window and off the pointer in every corner.
+    /// The loupe is inside the window and off the pointer in every corner, and in short windows too.
     #[test]
     fn the_loupe_stays_in_the_window_and_off_the_pointer() {
-        let area = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-        for at in [area.left_top(), area.right_top(), area.left_bottom(), area.right_bottom(), area.center()] {
-            let loupe = loupe_rect(at, area);
-            assert!(area.contains_rect(loupe) && !loupe.contains(at), "{at:?}: {loupe:?}");
+        for size in [vec2(800.0, 600.0), vec2(800.0, 294.0)] {
+            let area = Rect::from_min_size(Pos2::ZERO, size);
+            for at in [area.left_top(), area.right_top(), area.left_bottom(), area.right_bottom(), area.center()] {
+                let loupe = loupe_rect(at, area);
+                assert!(area.contains_rect(loupe) && !loupe.contains(at), "{size:?} {at:?}: {loupe:?}");
+            }
         }
+    }
+
+    /// While waiting for the screenshot, clicks are absorbed so controls underneath cannot fire.
+    #[test]
+    fn pending_screenshot_blocks_clicks_underneath() {
+        use egui_kittest::kittest::Queryable as _;
+        let owner = egui::Id::unique("test-dropper-owner");
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(400.0, 300.0)).build_ui_state(
+            |ui, clicks: &mut usize| {
+                let t = Tokens::get(ui.ctx());
+                if ui.button("Behind").clicked() {
+                    *clicks += 1;
+                }
+                show(ui.ctx(), owner, pos2(10.0, 10.0), &t);
+            },
+            0_usize,
+        );
+        harness.run();
+        let behind = harness.get_by_label("Behind").rect().center();
+        start(&harness.ctx, owner);
+        // Simulate a pending capture that has already been requested but has not returned yet.
+        harness.ctx.data_mut(|d| {
+            if let Some(mut dropper) = d.get_temp::<Dropper>(state_id()) {
+                dropper.asked = true;
+                d.insert_temp(state_id(), dropper);
+            }
+        });
+        harness.run();
+        harness.drag_at(behind);
+        harness.drop_at(behind);
+        harness.run();
+        assert_eq!(*harness.state(), 0, "the button behind the pending dropper must not be clicked");
     }
 }

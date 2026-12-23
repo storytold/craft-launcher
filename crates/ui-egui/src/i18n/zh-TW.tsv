@@ -1108,3 +1108,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Darkened so text stays readable: {colors}.	Darkened so text stays readable: {colors}.
 	Name your theme	Name your theme
 	Theme name	Theme name
+	Red	Red
+	Green	Green
+	Blue	Blue
+	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%

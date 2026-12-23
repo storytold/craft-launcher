@@ -79,8 +79,10 @@ pub(crate) fn color_picker(ui: &mut Ui, id: egui::Id, current: Rgba, picked: Opt
         let Rgba([mut r, mut g, mut b, _]) = current;
         let field = vec2((ui.available_width() - 2.0 * GAP) / 3.0, crate::bar::h(ui));
         let mut changed = false;
-        for (prefix, value) in [("R ", &mut r), ("G ", &mut g), ("B ", &mut b)] {
-            changed |= ui.add_sized(field, egui::DragValue::new(value).speed(0.5).prefix(prefix)).changed();
+        for (prefix, name, value) in [("R ", tl!("Red"), &mut r), ("G ", tl!("Green"), &mut g), ("B ", tl!("Blue"), &mut b)] {
+            let response = ui.add_sized(field, egui::DragValue::new(value).speed(0.5).prefix(prefix));
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(name));
+            changed |= response.changed();
         }
         if changed {
             hsv = markers(Rgba([r, g, b, 255]), None);
@@ -93,17 +95,24 @@ pub(crate) fn color_picker(ui: &mut Ui, id: egui::Id, current: Rgba, picked: Opt
 
     let before = hsv;
     let area = gradient(ui, vec2(WIDTH, SQUARE_H), STEPS, |x, y| HsvaGamma { s: x, v: 1.0 - y, ..hsv }.into(), t);
-    let spoken = f64::from(hsv.s);
-    area.widget_info(|| egui::WidgetInfo::slider(true, spoken, tl!("Saturation and brightness")));
-    let moved = moved(ui, &area, pos2(hsv.s, 1.0 - hsv.v), true);
+    let moved = moved(ui, &area, pos2(hsv.s, 1.0 - hsv.v), true, 100.0);
     (hsv.s, hsv.v) = (moved.x, 1.0 - moved.y);
+    let sat = f64::from((hsv.s * 100.0).round());
+    let bright = f64::from((hsv.v * 100.0).round());
+    area.widget_info(|| egui::WidgetInfo::slider(true, sat, tl!("Saturation and brightness")));
+    let value_text = crate::i18n::fmt(
+        tl!("Saturation {saturation}%, brightness {brightness}%"),
+        &[("saturation", &format!("{sat:.0}")), ("brightness", &format!("{bright:.0}"))],
+    );
+    slider_actions(ui, area.id, sat, 0.0..=100.0, f64::from(KEY_STEP) * 100.0, Some(&value_text));
     let at = area.rect.lerp_inside(vec2(moved.x, moved.y));
     marker(ui, Rect::from_center_size(at, vec2(MARKER, MARKER)), hsv.into());
 
     let bar = gradient(ui, vec2(WIDTH, HUE_H), 1, |x, _| HsvaGamma { h: x, s: 1.0, v: 1.0, a: 1.0 }.into(), t);
-    let spoken = f64::from(hsv.h * 360.0);
-    bar.widget_info(|| egui::WidgetInfo::slider(true, spoken, tl!("Hue")));
-    hsv.h = self::moved(ui, &bar, pos2(hsv.h, 0.0), false).x;
+    hsv.h = self::moved(ui, &bar, pos2(hsv.h, 0.0), false, 360.0).x;
+    let hue = f64::from((hsv.h * 360.0).round());
+    bar.widget_info(|| egui::WidgetInfo::slider(true, hue, tl!("Hue")));
+    slider_actions(ui, bar.id, hue, 0.0..=360.0, f64::from(KEY_STEP) * 360.0, None);
     let at = bar.rect.lerp_inside(vec2(hsv.h, 0.5));
     marker(ui, Rect::from_center_size(at, vec2(HUE_MARKER, HUE_H)), HsvaGamma { h: hsv.h, s: 1.0, v: 1.0, a: 1.0 }.into());
 
@@ -156,11 +165,17 @@ fn parse_hex(text: &str) -> Option<Rgba> {
 /// The exact value, in the rest of the buttons' line. A valid `#rrggbb` applies as it is typed;
 /// anything else waits, and leaving the field shows the colour in force again.
 fn hex_field(ui: &mut Ui, id: egui::Id, current: Rgba) -> Option<Rgba> {
-    // The text typed so far, kept between frames while the field has the keyboard.
+    // The text typed so far, kept between frames only while the field has the keyboard.
     let typed = id.with("typed");
-    let mut text = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or_else(|| current.to_hex());
+    let hex_id = id.with("hex");
+    let mut text = if ui.memory(|m| m.has_focus(hex_id)) {
+        ui.data(|d| d.get_temp::<String>(typed)).unwrap_or_else(|| current.to_hex())
+    } else {
+        ui.data_mut(|d| d.remove::<String>(typed));
+        current.to_hex()
+    };
     let size = vec2(ui.available_width(), crate::bar::h(ui));
-    let field = egui::TextEdit::singleline(&mut text).id(id.with("hex")).char_limit(7).font(egui::TextStyle::Monospace);
+    let field = egui::TextEdit::singleline(&mut text).id(hex_id).char_limit(7).font(egui::TextStyle::Monospace);
     let response = ui.add_sized(size, field.align(egui::Align2::LEFT_CENTER));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(tl!("Hex value")));
     let picked = response.changed().then(|| parse_hex(&text)).flatten();
@@ -194,18 +209,58 @@ fn gradient(ui: &mut Ui, size: egui::Vec2, rows: usize, color_at: impl Fn(f32, f
     response
 }
 
+/// Advertises numeric bounds, optional text value, and slider actions to assistive technology.
+fn slider_actions(ui: &Ui, id: egui::Id, value: f64, bounds: std::ops::RangeInclusive<f64>, step: f64, value_text: Option<&str>) {
+    ui.ctx().accesskit_node_builder(id, |node| {
+        use egui::accesskit::Action;
+        node.set_min_numeric_value(*bounds.start());
+        node.set_max_numeric_value(*bounds.end());
+        node.set_numeric_value_step(step);
+        if let Some(text) = value_text {
+            node.set_value(text);
+        }
+        node.add_action(Action::SetValue);
+        if value < *bounds.end() {
+            node.add_action(Action::Increment);
+        }
+        if value > *bounds.start() {
+            node.add_action(Action::Decrement);
+        }
+    });
+}
+
 /// Where `response`'s marker is now (0 to 1 across and down): under the pointer while it is held,
-/// or moved by the arrow keys. `vertical`: whether it moves up and down at all.
-fn moved(ui: &Ui, response: &Response, from: Pos2, vertical: bool) -> Pos2 {
+/// adjusted by assistive technology, or moved by the arrow keys. `vertical`: whether it moves up
+/// and down at all. `scale`: the AccessKit numeric range (`100.0` or `360.0`).
+fn moved(ui: &Ui, response: &Response, from: Pos2, vertical: bool, scale: f64) -> Pos2 {
+    let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: vertical, ..Default::default() };
     if let Some(pointer) = response.interact_pointer_pos() {
-        response.request_focus();
+        ui.memory_mut(|m| m.request_focus_with_filter(response.id, filter));
         let at = (pointer - response.rect.min) / response.rect.size();
         return pos2(at.x.clamp(0.0, 1.0), if vertical { at.y.clamp(0.0, 1.0) } else { from.y });
+    }
+    let at_action = ui.input(|i| {
+        use egui::accesskit::{Action, ActionData};
+        let set = i
+            .accesskit_action_requests(response.id, Action::SetValue)
+            .filter_map(|request| match request.data {
+                Some(ActionData::NumericValue(value)) if value.is_finite() => Some((value / scale) as f32),
+                _ => None,
+            })
+            .last();
+        let steps = i.num_accesskit_action_requests(response.id, Action::Increment) as f32
+            - i.num_accesskit_action_requests(response.id, Action::Decrement) as f32;
+        (set, steps)
+    });
+    if let Some(x) = at_action.0 {
+        return pos2(x.clamp(0.0, 1.0), from.y);
+    }
+    if at_action.1 != 0.0 {
+        return pos2((from.x + at_action.1 * KEY_STEP).clamp(0.0, 1.0), from.y);
     }
     if !response.has_focus() {
         return from;
     }
-    let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: vertical, ..Default::default() };
     ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
     let by = arrows(ui.ctx()) * if ui.input(|i| i.modifiers.shift) { KEY_LEAP } else { KEY_STEP };
     pos2((from.x + by.x).clamp(0.0, 1.0), if vertical { (from.y + by.y).clamp(0.0, 1.0) } else { from.y })
@@ -239,5 +294,87 @@ mod tests {
             assert_eq!(markers(color, Some((color, hsv))).h, blue.h);
             assert_ne!(markers(Rgba([200, 40, 40, 255]), Some((color, hsv))).h, blue.h, "another colour has its own hue");
         }
+    }
+
+    /// Clicking the square keeps arrow keys moving its marker on the very next pass, exposes both
+    /// saturation and brightness, and handles assistive-technology slider actions.
+    #[test]
+    fn picker_sliders_keep_arrows_and_expose_accessible_state() {
+        use egui::accesskit::{Action, Role};
+        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+        let id = egui::Id::unique("test-picker-a11y");
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(320.0, 460.0)).build_ui_state(
+            |ui, color: &mut Rgba| {
+                egui_extras::install_image_loaders(ui.ctx());
+                let t = Tokens::get(ui.ctx());
+                if let Some(next) = color_picker(ui, id, *color, None, &t).color {
+                    *color = next;
+                }
+            },
+            Rgba([60, 120, 180, 255]),
+        );
+        harness.run();
+        for label in ["Red", "Green", "Blue"] {
+            assert!(harness.query_by_label(label).is_some(), "missing accessible label {label}");
+        }
+        let square_center = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness").rect().center();
+        harness.drag_at(square_center);
+        harness.drop_at(square_center);
+        harness.run();
+        let before_val = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness").value();
+        let before_color = *harness.state();
+        // Immediately after a pointer press, Up moves brightness rather than moving focus away.
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowUp);
+        harness.run();
+        let after = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness");
+        assert!(after.is_focused(), "arrow key should not move focus off the square");
+        assert_ne!(*harness.state(), before_color, "Up should change brightness");
+        assert_ne!(after.value(), before_val, "accessible state should reflect brightness");
+
+        // Assistive-technology actions move both sliders directly.
+        let before_sat = after.accesskit_node().numeric_value();
+        after.increment_accesskit();
+        harness.run();
+        let after_sat = harness.get_by_role_and_label(Role::Slider, "Saturation and brightness").accesskit_node().numeric_value();
+        assert!(after_sat > before_sat, "Increment should raise saturation: {before_sat:?} -> {after_sat:?}");
+
+        let hue = harness.get_by_role_and_label(Role::Slider, "Hue");
+        assert!(hue.accesskit_node().data().supports_action(Action::SetValue));
+        hue.set_value_accesskit(120.0);
+        harness.run();
+        assert_eq!(harness.get_by_role_and_label(Role::Slider, "Hue").accesskit_node().numeric_value(), Some(120.0));
+    }
+
+    /// Reopening the picker after leaving partial text in the hex field shows the live colour on the
+    /// very first frame, not the stale partial text.
+    #[test]
+    fn hex_field_drops_stale_typed_text_when_unfocused() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable as _;
+        let id = egui::Id::unique("test-picker-hex");
+        let start = Rgba([51, 102, 153, 255]);
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(320.0, 460.0)).build_ui_state(
+            |ui, (open, color): &mut (bool, Rgba)| {
+                egui_extras::install_image_loaders(ui.ctx());
+                let t = Tokens::get(ui.ctx());
+                if *open && let Some(next) = color_picker(ui, id, *color, None, &t).color {
+                    *color = next;
+                }
+            },
+            (true, start),
+        );
+        harness.run();
+        harness.get_by_role_and_label(Role::TextInput, "Hex value").click();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.get_by_role_and_label(Role::TextInput, "Hex value").type_text("#abc");
+        harness.run();
+        assert_eq!(harness.get_by_role_and_label(Role::TextInput, "Hex value").value().as_deref(), Some("#abc"));
+        // Close while the field still has focus, then reopen without focusing it.
+        harness.state_mut().0 = false;
+        harness.run();
+        harness.state_mut().0 = true;
+        harness.run_steps(1);
+        assert_eq!(harness.get_by_role_and_label(Role::TextInput, "Hex value").value().as_deref(), Some("#336699"));
     }
 }
