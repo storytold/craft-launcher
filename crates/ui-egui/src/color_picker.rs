@@ -368,7 +368,13 @@ mod tests {
         hue.focus();
         harness.run_steps(1);
         assert!(harness.get_by_role_and_label(Role::Slider, "Hue").is_focused());
-        harness.key_press(egui::Key::ArrowRight);
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
         harness.run_steps(1);
         let hue = harness.get_by_role_and_label(Role::Slider, "Hue");
         assert!(hue.is_focused(), "focus gained without a pointer must keep the first arrow key");
