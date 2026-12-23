@@ -20,10 +20,9 @@ use crate::manifest::Manifest;
 pub struct Snapshot {
     #[allow(dead_code)]
     packages: Vec<crate::packages::Package>,
-    /// The folders the person chose for installs (the shared one and each app's own); AppImages
-    /// moved or installed there are found too.
+    /// The install folders chosen in the settings; AppImages moved or installed there are found too.
     #[allow(dead_code)]
-    custom_dirs: Vec<PathBuf>,
+    chosen: InstallLocations,
 }
 
 impl Snapshot {
@@ -35,7 +34,7 @@ impl Snapshot {
     pub fn take() -> Self {
         #[cfg(target_os = "linux")]
         {
-            Self { packages: linux::packages(), custom_dirs: Vec::new() }
+            Self { packages: linux::packages(), chosen: InstallLocations::default() }
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -45,19 +44,25 @@ impl Snapshot {
 
     /// Also look in the install folders chosen in the settings.
     pub fn with_install_locations(mut self, locations: &InstallLocations) -> Self {
-        for folder in locations.root.iter().chain(locations.per_app.values()) {
-            let path = if folder == "~" {
-                dirs::home_dir()
-            } else if let Some(relative) = folder.strip_prefix("~/") {
-                dirs::home_dir().map(|home| home.join(relative))
-            } else {
-                Some(PathBuf::from(folder))
-            };
-            if let Some(path) = path.filter(|p| !self.custom_dirs.contains(p)) {
-                self.custom_dirs.push(path);
-            }
-        }
+        self.chosen = locations.clone();
         self
+    }
+
+    /// The chosen folders `app` can be in: its own, then the shared one. Another app's folder is not one of them.
+    #[cfg(target_os = "linux")]
+    fn chosen_dirs(&self, app: &CraftApp) -> Vec<PathBuf> {
+        let folders = self.chosen.per_app.get(app.id).into_iter().chain(&self.chosen.root);
+        folders
+            .filter_map(|folder| {
+                if folder == "~" {
+                    dirs::home_dir()
+                } else if let Some(relative) = folder.strip_prefix("~/") {
+                    dirs::home_dir().map(|home| home.join(relative))
+                } else {
+                    Some(PathBuf::from(folder))
+                }
+            })
+            .collect()
     }
 }
 
@@ -699,7 +704,7 @@ pub mod linux {
     /// (deb, rpm, pacman or Flatpak), a package the launcher knows no name for but which owns the
     /// app's binary ([`owned_install`]), else a binary found on disk.
     pub fn detect(app: &CraftApp, snapshot: &Snapshot) -> Option<Installed> {
-        if let Some((path, version)) = appimages(app, &snapshot.custom_dirs).into_iter().next() {
+        if let Some((path, version)) = appimages(app, &snapshot.chosen_dirs(app)).into_iter().next() {
             return Some(appimage_install(app, path, version, |bin, app| {
                 let (program, args) = appimage_probe_command(bin, crate::process::in_sandbox())?;
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -1276,6 +1281,10 @@ mod tests {
         assert_eq!(found.location, file.display().to_string());
         let own = InstallLocations { per_app: [("photocraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
         assert_eq!(detect(app, &manifest, &Snapshot::default().with_install_locations(&own)).unwrap().location, file.display().to_string());
+        // Another app's own folder is not searched for this one.
+        let other = InstallLocations { per_app: [("pdfcraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
+        let found = detect(app, &manifest, &Snapshot::default().with_install_locations(&other));
+        assert!(found.is_none_or(|found| found.location != file.display().to_string()));
     }
 
     const LEARNING_MACHINES: &str = "Learning Machines LLC";
