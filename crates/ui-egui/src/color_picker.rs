@@ -239,6 +239,11 @@ fn moved(ui: &Ui, response: &Response, from: Pos2, vertical: bool, scale: f64) -
         let at = (pointer - response.rect.min) / response.rect.size();
         return pos2(at.x.clamp(0.0, 1.0), if vertical { at.y.clamp(0.0, 1.0) } else { from.y });
     }
+    // Keyboard and assistive-technology focus can arrive without a pointer press.
+    // Register the filter in the pass focus is gained, before an action can return.
+    if response.has_focus() {
+        ui.memory_mut(|m| m.request_focus_with_filter(response.id, filter));
+    }
     let at_action = ui.input(|i| {
         use egui::accesskit::{Action, ActionData, TreeId};
         let mut at = None;
@@ -265,7 +270,6 @@ fn moved(ui: &Ui, response: &Response, from: Pos2, vertical: bool, scale: f64) -
     if !response.has_focus() {
         return from;
     }
-    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
     let by = arrows(ui.ctx()) * if ui.input(|i| i.modifiers.shift) { KEY_LEAP } else { KEY_STEP };
     pos2((from.x + by.x).clamp(0.0, 1.0), if vertical { (from.y + by.y).clamp(0.0, 1.0) } else { from.y })
 }
@@ -357,7 +361,18 @@ mod tests {
         harness.run_steps(1);
         assert_eq!(harness.get_by_role_and_label(Role::Slider, "Saturation and brightness").accesskit_node().numeric_value(), Some(51.0));
 
+        // AccessKit can focus a slider without clicking it. Do not warm up a
+        // second pass before the first arrow key, which must move the marker.
         let hue = harness.get_by_role_and_label(Role::Slider, "Hue");
+        let hue_before = hue.accesskit_node().numeric_value();
+        hue.focus();
+        harness.run_steps(1);
+        assert!(harness.get_by_role_and_label(Role::Slider, "Hue").is_focused());
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run_steps(1);
+        let hue = harness.get_by_role_and_label(Role::Slider, "Hue");
+        assert!(hue.is_focused(), "focus gained without a pointer must keep the first arrow key");
+        assert!(hue.accesskit_node().numeric_value() > hue_before);
         assert!(hue.accesskit_node().data().supports_action(Action::SetValue));
         hue.set_value_accesskit(120.0);
         harness.run();
