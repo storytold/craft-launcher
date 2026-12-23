@@ -9886,7 +9886,7 @@ fn a_theme_is_exported_to_a_file_and_added_from_one_as_installed() {
     // row of actions is with it.
     click_button(&mut h, "Modern · Theme");
     flip_switch(&mut h, "Compact cards");
-    click_button(&mut h, "Save as new");
+    save_as_new(&mut h);
     let tile = copy_tile(&mut h);
     let name = tile.strip_suffix(" · Theme").expect("a tile's name").to_owned();
     let at = top(&h, &tile);
@@ -9949,6 +9949,18 @@ fn click_button(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
     h.get_by_role_and_label(Role::Button, label).scroll_to_me();
     h.run_steps(4);
     h.get_by_role_and_label(Role::Button, label).click();
+    h.run_steps(8);
+}
+
+/// Save as new in the save bar, under the name it suggests.
+fn save_as_new(h: &mut Harness<'_, Option<LauncherUi>>) {
+    click_button(h, "Save as new");
+    confirm_theme_name(h);
+}
+
+/// Save in the pop-up that asks for the new theme's name.
+fn confirm_theme_name(h: &mut Harness<'_, Option<LauncherUi>>) {
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Save · Name your theme").click();
     h.run_steps(8);
 }
 
@@ -10031,7 +10043,7 @@ fn an_in_memory_theme_library_says_its_themes_are_not_kept() {
 
     flip_switch(&mut h, "Compact cards");
     assert!(h.query_by_label(not_kept).is_some(), "the save bar says it beside the draft");
-    click_button(&mut h, "Save as new");
+    save_as_new(&mut h);
     assert!(h.query_by_label(not_kept).is_some(), "and beside the save's outcome");
     assert!(h.query_by_label("Saved to your themes and shown in the launcher.").is_some());
     assert!(h.query_by_label_contains("ThemeCraft").is_none(), "no other app has the theme");
@@ -10219,7 +10231,7 @@ fn a_built_in_theme_is_never_saved_over() {
     click_button(&mut h, "Modern · Theme");
     let built_in = saved(&h);
     flip_switch(&mut h, "Compact cards");
-    click_button(&mut h, "Save as new");
+    save_as_new(&mut h);
 
     let ui = h.state().as_ref().unwrap();
     assert_eq!(ui.settings.theme_source, ThemeSource::Mine, "the new theme is shown");
@@ -10266,7 +10278,11 @@ fn a_theme_made_from_classic_keeps_its_solid_update_buttons() {
     for (choice, save) in [("Outlined", "Save as new"), ("Solid", "Save")] {
         flip_switch(&mut h, choice);
         assert_eq!(solid(&h), choice == "Solid");
-        click_button(&mut h, save);
+        if save == "Save" {
+            click_button(&mut h, save)
+        } else {
+            save_as_new(&mut h)
+        }
         h.run_steps(8);
         let ui = h.state().as_ref().unwrap();
         assert_eq!(ui.settings.theme_source, ThemeSource::Mine);
@@ -10352,7 +10368,7 @@ fn a_solid_update_buttons_edge_stands_out_from_what_is_painted_under_it() {
         type_colour(&mut h, name, "#696969");
     }
     flip_switch(&mut h, "Color on hover");
-    click_button(&mut h, "Save as new");
+    save_as_new(&mut h);
     h.get_by_label("Done").click();
     h.run_steps(8);
     let grey = egui::Color32::from_gray(0x69);
@@ -10422,6 +10438,8 @@ fn choosing_another_theme_with_unsaved_changes_asks_first() {
     flip_switch(&mut h, "Compact cards");
     click_button(&mut h, "Modern · Theme");
     h.get_by_role_and_label(Role::Button, "Save as new · Classic").click();
+    h.run_steps(4);
+    confirm_theme_name(&mut h);
     h.run_steps(8);
     assert!(!asking(&h) && !unsaved(&h));
     assert_eq!(source(&h), ThemeSource::ArtCraft, "the theme chosen is shown after the save");
@@ -10643,7 +10661,7 @@ fn surfaces_picked_far_apart_stay_as_picked_and_their_text_reads() {
         h.run_steps(4);
         check(&h, page);
     }
-    click_button(&mut h, "Save as new");
+    save_as_new(&mut h);
     h.get_by_label("Done").click();
     h.run_steps(8);
     for view in [ViewMode::Grid, ViewMode::Table] {
@@ -10654,4 +10672,48 @@ fn surfaces_picked_far_apart_stay_as_picked_and_their_text_reads() {
     h.get_by_label("PhotoCraft details").click();
     h.run_steps(12);
     check(&h, "details page");
+}
+
+/// Save as new asks for a name first: the field has the keyboard with the suggested name selected, so
+/// typing replaces it, and Enter saves under it. Escape saves nothing and keeps the changes, and from
+/// the question about unsaved changes it goes back to that question. No name, no Save.
+#[test]
+fn save_as_new_asks_for_the_themes_name() {
+    use egui::accesskit::Role;
+    let mut h = theme_builder();
+    let open = |h: &Harness<'_, Option<LauncherUi>>| h.query_by_label("Name your theme").is_some();
+    let unsaved = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_has_unsaved_changes();
+    type_colour(&mut h, "Accent", "#2a9d4b");
+    click_button(&mut h, "Save as new");
+    assert!(open(&h) && unsaved(&h), "nothing is saved before a name is given");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!open(&h) && unsaved(&h) && h.query_by_label("Done").is_some(), "Escape keeps the changes and Settings open");
+
+    click_button(&mut h, "Classic · Theme");
+    h.get_all_by_role(Role::Button)
+        .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with("Save as new · ")))
+        .unwrap()
+        .click();
+    h.run_steps(4);
+    assert!(open(&h) && h.query_by_label("Save your theme changes?").is_none(), "one pop-up at a time");
+    h.get_by_role_and_label(Role::Button, "Cancel · Name your theme").click();
+    h.run_steps(4);
+    assert!(!open(&h) && h.query_by_label("Save your theme changes?").is_some(), "back to the question");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+
+    click_button(&mut h, "Save as new");
+    let field = h.get_by_role_and_label(Role::TextInput, "Theme name");
+    assert!(field.accesskit_node().is_focused());
+    h.key_press(egui::Key::Backspace);
+    h.run_steps(4);
+    assert!(h.get_by_role_and_label(Role::Button, "Save · Name your theme").accesskit_node().is_disabled(), "no name");
+    h.get_by_role_and_label(Role::TextInput, "Theme name").type_text("Moss");
+    h.run_steps(4);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(8);
+    assert!(!open(&h) && !unsaved(&h));
+    appearance_page(&mut h, "Themes");
+    assert!(h.query_by_label("Moss · Theme").is_some(), "the theme has the name typed");
 }

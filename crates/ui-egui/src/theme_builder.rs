@@ -76,6 +76,10 @@ pub(crate) struct ThemeBuild {
     layout: Option<ThemeLayout>,
     /// What was asked for while there were unsaved changes: the page asks what to do with them.
     pub(crate) asking: Option<Next>,
+    /// The name being asked for, after Save as new (`settings_theme_name`).
+    pub(crate) naming: Option<crate::settings_theme_name::Naming>,
+    /// The name given for the theme being saved as new. Without one it gets a name of its own.
+    pub(crate) new_name: Option<String>,
     /// What to do once the save in flight has finished (Save or Save as new in the ask).
     then: Option<Next>,
     /// A failure returned after the question closed. Show it when reopening the question.
@@ -233,16 +237,25 @@ impl LauncherUi {
         Ok(())
     }
 
+    /// The name Save as new suggests: the one typed for the draft, else that of a copy.
+    pub(crate) fn new_theme_name(&self, shown: &ThemeDef) -> String {
+        let draft = self.suite.draft();
+        let base = draft.unwrap_or(shown);
+        let in_library = self.suite.in_library(&base.id);
+        let named = if in_library { self.suite.theme(&base.id).is_some_and(|saved| saved.name != base.name) } else { draft.is_some() };
+        let name = if named { base.name.clone() } else { crate::i18n::fmt(tl!("{name} copy"), &[("name", &base.name)]) };
+        self.suite.free_name(&name)
+    }
+
     fn save_theme_as_new(&mut self, shown: &ThemeDef) -> Result<(), String> {
         let before = self.suite.draft().cloned();
         let base = before.clone().unwrap_or_else(|| shown.clone());
         let in_library = self.suite.in_library(&base.id);
         // A draft of a built-in theme is a copy with an id of its own already (`edit_theme`).
-        let theme = if in_library || before.is_none() {
-            // A name typed for the draft is the new theme's. Else it is named as a copy.
-            let renamed = in_library && self.suite.theme(&base.id).is_some_and(|saved| saved.name != base.name);
-            let name = if renamed { base.name.clone() } else { crate::i18n::fmt(tl!("{name} copy"), &[("name", &base.name)]) };
-            crate::theme_draft::copy_named(&base, &self.suite.free_name(&name)).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
+        let given = self.theme_build.new_name.take().filter(|name| *name != base.name || in_library || before.is_none());
+        let theme = if in_library || before.is_none() || given.is_some() {
+            let name = given.map_or_else(|| self.new_theme_name(shown), |name| self.suite.free_name(&name));
+            crate::theme_draft::copy_named(&base, &name).ok_or_else(|| tl!("The copy could not be given an id.").to_owned())?
         } else {
             base
         };

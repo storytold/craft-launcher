@@ -108,7 +108,13 @@ impl LauncherUi {
                 self.discard_theme_changes();
                 Ok(())
             }
-            Some(Act::Save { as_new }) => shown.map_or(Ok(()), |shown| self.save_theme(shown, as_new)),
+            Some(Act::Save { as_new: true }) => {
+                if let Some(shown) = shown {
+                    self.ask_theme_name(ui, shown);
+                }
+                Ok(())
+            }
+            Some(Act::Save { as_new: false }) => shown.map_or(Ok(()), |shown| self.save_theme(shown, false)),
         };
         note_error(ui, done);
     }
@@ -180,7 +186,11 @@ impl LauncherUi {
     /// or stay.
     pub(crate) fn theme_ask(&mut self, ui: &mut Ui) {
         let opened = egui::Id::unique("theme-ask-opened");
-        let Some(next) = self.theme_build.asking.clone() else {
+        if let Some(done) = self.theme_name_ask(ui) {
+            note_error(ui, done);
+        }
+        // The name is asked for in this question's place, and Cancel there comes back to it.
+        let Some(next) = self.theme_build.asking.clone().filter(|_| self.theme_build.naming.is_none()) else {
             ui.data_mut(|d| d.remove::<bool>(opened));
             return;
         };
@@ -248,7 +258,9 @@ impl LauncherUi {
             answer = Some(Answer::Cancel);
         }
         ui.data_mut(|d| d.insert_temp(opened, answer.is_none()));
-        if let Some(answer) = answer {
+        if let (Some(Answer::SaveAsNew), Some(shown)) = (answer, shown) {
+            self.ask_theme_name(ui, shown);
+        } else if let Some(answer) = answer {
             let done = self.answer_theme_ask(answer, shown);
             note_error(ui, done);
         }
