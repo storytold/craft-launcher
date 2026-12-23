@@ -1566,6 +1566,8 @@ impl LauncherUi {
                             // A job's message is drawn over Settings; Escape leaves both.
                             && self.to_acknowledge.is_empty()
                             && !egui::Popup::is_any_open(&ctx)
+                            // Escape leaves the eyedropper first.
+                            && !crate::color_dropper::active(&ctx)
                             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
                     {
                         self.dialog = None;
