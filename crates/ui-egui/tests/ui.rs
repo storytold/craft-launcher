@@ -10468,3 +10468,18 @@ fn the_names_of_the_colours_are_not_cut() {
         }
     }
 }
+
+/// Cards colours the cards alone, also over a new Base: the page, the header, the buttons, the wells
+/// and the lines stay as the window drew them.
+#[test]
+fn a_new_card_colour_does_not_change_the_page() {
+    let mut h = theme_builder();
+    let tokens = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx);
+    type_colour(&mut h, "Base", "#00ffc8");
+    let before = tokens(&h);
+    type_colour(&mut h, "Cards", "#0050ff");
+    let after = tokens(&h);
+    assert_eq!(after.surface, egui::Color32::from_rgb(0x00, 0x50, 0xff));
+    let beside = |t: &artcraft_launcher_ui_egui::theme::Tokens| [t.bg, t.top_bar, t.control, t.sunken, t.popover, t.line, t.hover, t.selected];
+    assert_eq!(beside(&after), beside(&before));
+}
