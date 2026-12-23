@@ -1,7 +1,6 @@
 //! Settings > Appearance > Theme, "Colors and shape": the ThemeCraft lite editor over the theme
-//! the launcher shows. It edits the accent and base colours, the header, button, card and text colours,
-//! the four status colours, whether the colours show exactly as picked, the corners and how round
-//! they are, and the edge. Each change shows in the whole window at once, corners and edge included
+//! the launcher shows. It edits the theme's colours (`settings_theme_colors`), whether they show
+//! exactly as picked, the corners and how round they are, and the edge. Each change shows in the whole window at once, corners and edge included
 //! ([`crate::theme_shape`]), as part of the builder's one draft (`theme_builder`). The save bar
 //! saves it as a theme in the suite library, where ThemeCraft opens it for everything else
 //! ([`crate::theme_draft`], `settings_theme_save`). It shows no contrast scores: ThemeCraft has
@@ -25,7 +24,6 @@ use crate::widgets::{self, Cell};
 
 /// The room the roundness value takes beside its slider ("24 pt").
 const ROUND_VALUE_W: f32 = 48.0;
-
 /// Where the editor and the save bar keep the last refusal between frames.
 pub(crate) fn error_id() -> egui::Id {
     egui::Id::unique("theme-editor-error")

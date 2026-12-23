@@ -993,7 +993,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	The theme was not renamed: {error}	The theme was not renamed: {error}
 	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.
 	Headings	Headings
 	Body	Body
 	How round	How round
@@ -1085,3 +1084,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Saturation and brightness	Saturation and brightness
 	The window's colors could not be read.	The window's colors could not be read.
 	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. Click or press Enter to pick it, Escape to cancel.
+	Parts	Parts
+	Messages	Messages
+	Hex value	Hex value
+	Overall look	Overall look
+	Two colors shape the whole theme.	Two colors shape the whole theme.
+	Fine-tune	Fine-tune
+	Change one part at a time. Your picks stay when the overall look changes.	Change one part at a time. Your picks stay when the overall look changes.

@@ -9189,28 +9189,31 @@ fn a_colour_typed_in_the_theme_editor_shows_until_discarded() {
     let waiting = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::Button, "Customize").accesskit_node().description();
     assert_eq!(waiting(&h), None);
     assert!(h.query_by_label("No changes").is_none() && h.query_by_label("Unsaved changes").is_none());
-    h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::TextInput, "Accent").click();
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("#2a9d4b");
-    h.run_steps(4);
+    type_colour(&mut h, "Accent", "#2a9d4b");
     assert_ne!(accent(&h), before, "the typed accent shows at once");
     h.get_by_label("Unsaved changes");
     assert_eq!(save_bar_buttons(&h), ["Discard", "Save as new"], "a built-in theme is never saved over");
     assert!(!off(&h, "Save as new") && !off(&h, "Discard"), "an edit can be saved as a new theme, or dropped");
     // The bar is in the column beside the page, under the preview, so it does not scroll away.
     let (discard, preview) = (h.get_by_role_and_label(Role::Button, "Discard").rect(), h.get_by_label("Live preview").rect());
-    let field = h.get_by_role_and_label(Role::TextInput, "Accent").rect();
+    let field = colour_swatch(&h, "Accent").rect();
     assert_eq!(waiting(&h).as_deref(), Some("Unsaved changes"), "the menu does not say that changes wait on Customize");
     assert!(discard.left() > field.right() && discard.top() > preview.bottom(), "the save bar is not under the Live preview: {discard:?}");
     assert_eq!(h.state().as_ref().unwrap().settings.theme_source, source, "a draft changes no setting");
-    // The first edit adds the Name row above the colours; the field keeps the keyboard.
+    // The first edit adds the Name row above the colours; the field in the picker keeps the keyboard.
     let first = accent(&h);
-    h.key_press(egui::Key::Backspace);
-    h.key_press(egui::Key::Backspace);
-    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("ff");
+    colour_swatch(&h, "Accent").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Hex value").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::End);
+    for typed in ["ff", "00"] {
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.get_by_role_and_label(Role::TextInput, "Hex value").type_text(typed);
+        h.run_steps(4);
+    }
+    colour_swatch(&h, "Accent").click();
     h.run_steps(4);
     assert_ne!(accent(&h), first, "a second colour typed in the same field shows too");
     // A name of two words: the space typed before the second word stays.
@@ -9949,7 +9952,32 @@ fn click_button(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
     h.run_steps(8);
 }
 
-/// Flips the switch `label` of the Customize page, scrolled into view first.
+/// The swatch of the colour `name` on the Customize page: its name is followed by the hex value.
+fn colour_swatch<'h>(h: &'h Harness<'_, Option<LauncherUi>>, name: &str) -> egui_kittest::Node<'h> {
+    let start = format!("{name} #");
+    let found = h
+        .query_all_by_role(egui::accesskit::Role::ColorWell)
+        .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&start)));
+    found.unwrap_or_else(|| panic!("no swatch for {name}"))
+}
+
+/// Opens the picker of the colour `name`, types `hex` over its value and closes the picker.
+fn type_colour(h: &mut Harness<'_, Option<LauncherUi>>, name: &str, hex: &str) {
+    use egui::accesskit::Role;
+    colour_swatch(h, name).scroll_to_me();
+    h.run_steps(4);
+    colour_swatch(h, name).click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::TextInput, "Hex value").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Hex value").type_text(hex);
+    h.run_steps(4);
+    colour_swatch(h, name).click();
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "{name}: the picker closed");
+}
+
 fn flip_switch(h: &mut Harness<'_, Option<LauncherUi>>, label: &str) {
     appearance_page(h, "Customize");
     h.get_by_label(label).scroll_to_me();
@@ -10062,17 +10090,10 @@ fn restore_defaults_puts_the_theme_back_to_its_own() {
 /// the switch for the mode it is hard to read in. Off, the text is tuned to read and nothing is said.
 #[test]
 fn exact_colours_say_which_picked_text_is_hard_to_read() {
-    use egui::accesskit::Role;
     let mut h = theme_builder();
     let ink = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).ink;
     let pick = egui::Color32::from_rgb(0x22, 0x22, 0x22);
-    h.get_by_role_and_label(Role::TextInput, "Headings").scroll_to_me();
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::TextInput, "Headings").click();
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.get_by_role_and_label(Role::TextInput, "Headings").type_text("#222222");
-    h.run_steps(4);
+    type_colour(&mut h, "Headings", "#222222");
     let (dark, light) = ("Hard to read in dark mode, kept as picked: Headings.", "Hard to read in light mode, kept as picked: Headings.");
     assert!(ink(&h) != pick && h.query_by_label(dark).is_none());
     flip_switch(&mut h, "Exact colors");
@@ -10088,7 +10109,6 @@ fn exact_colours_say_which_picked_text_is_hard_to_read() {
 #[test]
 fn one_draft_covers_the_colours_the_cards_and_the_logo() {
     use artcraft_launcher_ui_egui::brand::LogoStyle;
-    use egui::accesskit::Role;
     let mut h = theme_builder();
     let accent = |h: &Harness<'_, Option<LauncherUi>>| artcraft_launcher_ui_egui::theme::Tokens::get(&h.ctx).accent;
     let (before, settings) = (accent(&h), h.state().as_ref().unwrap().settings.clone());
@@ -10096,13 +10116,7 @@ fn one_draft_covers_the_colours_the_cards_and_the_logo() {
 
     flip_switch(&mut h, "Compact cards");
     click_button(&mut h, "A mark");
-    h.get_by_role_and_label(Role::TextInput, "Accent").scroll_to_me();
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::TextInput, "Accent").click();
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.get_by_role_and_label(Role::TextInput, "Accent").type_text("#2a9d4b");
-    h.run_steps(4);
+    type_colour(&mut h, "Accent", "#2a9d4b");
 
     let ui = h.state().as_ref().unwrap();
     let drafted = ui.theme_layout_shown();
@@ -10262,31 +10276,15 @@ fn a_theme_made_from_classic_keeps_its_solid_update_buttons() {
 }
 
 /// The Update colour is one of the theme's colours: it is there while the buttons are outlined, and
-/// a colour picked for them makes them solid. Every hex field shows its whole value.
+/// a colour picked for them makes them solid.
 #[test]
 fn a_picked_update_colour_makes_the_buttons_solid() {
     use artcraft_launcher_ui_egui::update_look::UpdateLook;
-    use egui::accesskit::Role;
     let mut h = theme_builder();
     let look = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().theme_layout_shown().update_look;
     assert_eq!(look(&h), UpdateLook::Outlined);
-    h.get_by_role_and_label(Role::TextInput, "Update").scroll_to_me();
-    h.run_steps(4);
-    h.get_by_role_and_label(Role::TextInput, "Update").click();
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.get_by_role_and_label(Role::TextInput, "Update").type_text("#ff0000");
-    h.run_steps(4);
+    type_colour(&mut h, "Update", "#ff0000");
     assert_eq!(look(&h), UpdateLook::Solid(Some([255, 0, 0])));
-    // The widths where a line holds three, two and one colour.
-    for width in [1500.0, 1280.0, 760.0] {
-        h.set_size(egui::vec2(width, 1100.0));
-        h.run_steps(4);
-        let font = egui::TextStyle::Monospace.resolve(&h.ctx.global_style());
-        let value = h.ctx.fonts_mut(|fonts| fonts.layout_no_wrap("#ff0000".to_owned(), font, egui::Color32::WHITE).size().x);
-        let field = h.get_by_role_and_label(Role::TextInput, "Update").rect().width();
-        assert!(field >= value + 16.0, "{width}: a {field} field cuts a {value} value");
-    }
 }
 
 /// The edge of each solid Update button stands out from what is really painted under it, on a card
@@ -10318,13 +10316,7 @@ fn a_solid_update_buttons_edge_stands_out_from_what_is_painted_under_it() {
     };
     let mut h = theme_builder();
     for name in ["Cards", "Update"] {
-        h.get_by_role_and_label(Role::TextInput, name).scroll_to_me();
-        h.run_steps(4);
-        h.get_by_role_and_label(Role::TextInput, name).click();
-        h.run_steps(2);
-        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.get_by_role_and_label(Role::TextInput, name).type_text("#696969");
-        h.run_steps(4);
+        type_colour(&mut h, name, "#696969");
     }
     flip_switch(&mut h, "Color on hover");
     click_button(&mut h, "Save as new");
@@ -10405,4 +10397,44 @@ fn choosing_another_theme_with_unsaved_changes_asks_first() {
     assert_eq!(ui.settings.theme_layouts.get(&id), Some(&ThemeLayout { card_minimal: true, ..classic }), "the new theme has the changes");
     assert!(!ui.settings.theme_layouts.contains_key("legacy"), "the built-in theme has no saved layout");
     copy_tile(&mut h);
+}
+
+/// Customize reads from the whole to the parts at any width: Accent, then Base, then the colours
+/// to fine-tune under them.
+#[test]
+fn the_overall_look_comes_before_the_colours_to_fine_tune() {
+    let mut h = theme_builder();
+    for width in [1280.0, 760.0, 480.0] {
+        h.set_size(egui::vec2(width, 900.0));
+        h.run_steps(8);
+        let [accent, base, header] = ["Accent", "Base", "Header"].map(|name| colour_swatch(&h, name).rect());
+        assert!(accent.right() <= base.left() && accent.top() == base.top(), "{width}: {accent:?} {base:?}");
+        assert!(header.top() >= base.bottom(), "{width}: {header:?} {base:?}");
+    }
+}
+
+/// The names under Fine-tune are whole at every width of the window.
+#[test]
+fn the_names_of_the_colours_are_not_cut() {
+    fn texts<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Galley>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+            egui::Shape::Text(text) => out.push(&text.galley),
+            _ => {}
+        }
+    }
+    let mut h = theme_builder();
+    for width in [1280.0, 1000.0, 760.0, 480.0] {
+        h.set_size(egui::vec2(width, 1400.0));
+        h.run_steps(8);
+        colour_swatch(&h, "Header").scroll_to_me();
+        h.run_steps(4);
+        let mut shown = Vec::new();
+        h.output().shapes.iter().for_each(|clipped| texts(&clipped.shape, &mut shown));
+        for name in ["Headings", "Warning"] {
+            let mut of_name = shown.iter().filter(|galley| galley.text() == name).peekable();
+            assert!(of_name.peek().is_some(), "{width}: {name} is not drawn");
+            assert!(of_name.all(|galley| !galley.elided), "{width}: {name} is cut");
+        }
+    }
 }

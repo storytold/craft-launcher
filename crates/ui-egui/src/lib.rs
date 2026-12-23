@@ -31,6 +31,7 @@ mod catalog_layout;
 mod catalog_sort;
 #[cfg(not(target_arch = "wasm32"))]
 mod cjk_font;
+mod color_columns;
 mod color_dropper;
 mod color_picker;
 pub mod density;
