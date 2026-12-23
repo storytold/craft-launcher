@@ -368,6 +368,10 @@ mod tests {
         hue.focus();
         harness.run_steps(1);
         assert!(harness.get_by_role_and_label(Role::Slider, "Hue").is_focused());
+        assert!(
+            harness.ctx.memory(|m| m.focus_lock_filter().is_some_and(|filter| filter.horizontal_arrows)),
+            "the first arrow must be treated as a slider action, not a focus-navigation request"
+        );
         harness.input_mut().events.push(egui::Event::Key {
             key: egui::Key::ArrowRight,
             physical_key: None,
