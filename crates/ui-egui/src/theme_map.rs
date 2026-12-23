@@ -31,6 +31,19 @@ impl Kept {
     pub const NONE: Self = Self { text: false, muted: false };
 }
 
+/// The bar of a slider or of a switch that is off. The suite has no token for it, and the launcher
+/// takes the edge colour: it is no edge, though, so a pick of Borders does not change it, and one of
+/// Tabs and fields, the controls at rest, does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestTrack {
+    /// Neither was picked: as the theme has it.
+    Theme,
+    /// Borders was picked: the edge colour without the pick.
+    Edge(Rgba),
+    /// Tabs and fields was picked: its colour.
+    Well,
+}
+
 /// A suite colour as the launcher paints it: opaque, over `on`.
 fn paint(c: Rgba, on: Rgba) -> Color32 {
     let [r, g, b, _] = craft_theme::over(c, on).0;
@@ -103,10 +116,11 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
         border_top_bar_edge: divider,
         border_nav: line,
         border_popover: line_strong,
-        table_row_hover: hover,
-        menu_item_hover: hover,
-        surface_button_hover: hover,
+        table_row_hover: lit(hover, surface),
+        menu_item_hover: lit(hover, popover),
+        surface_button_hover: lit(hover, surface),
         toggle_track_off: line_strong,
+        slider_track: line_strong,
         card_hover_border: outline,
         transfer_active: accent_ink,
         transfer_paused: faint,
@@ -155,6 +169,47 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
     fit(t, kept, tuned.is_some_and(|own| own.faint == t.faint))
 }
 
+/// The most contrast between a surface and the theme's hover fill for the two to belong together.
+const HOVER_NEAR: f64 = 1.6;
+
+/// `hover`, the fill of what is under the pointer, for something that is `rest` otherwise: where the
+/// two are far apart, a step from `rest` toward black or white, whichever is further from it.
+pub(crate) fn lit(hover: Color32, rest: Color32) -> Color32 {
+    let contrast = |a: Color32, b: Color32| contrast_ratio(rgba(a), rgba(b));
+    if contrast(hover, rest) <= HOVER_NEAR {
+        return hover;
+    }
+    let far = if contrast(rest, Color32::WHITE) >= contrast(rest, Color32::BLACK) { Color32::WHITE } else { Color32::BLACK };
+    rest.lerp_to_gamma(far, 0.12)
+}
+
+/// The least contrast of a slider's bar with the card it is on, to be drawn in the picked colour.
+const TRACK_MIN: f64 = 1.3;
+
+/// `t` with the bars of sliders and of switches that are off as the person's picks have them.
+pub(crate) fn with_rest_track(mut t: Tokens, track: RestTrack) -> Tokens {
+    match track {
+        RestTrack::Theme => {}
+        RestTrack::Edge(color) => {
+            let edge = paint(color, rgba(t.surface));
+            t.slider_track = edge;
+            t.toggle_track_off = reach(edge, &[if t.dark { t.toggle_knob } else { t.muted }], 3.0);
+        }
+        RestTrack::Well => {
+            t.toggle_track_off = t.sunken;
+            t.toggle_edged = true;
+            // A bar has no edge of its own, so one the card's colour would be gone.
+            t.slider_track = if contrast_ratio(rgba(t.sunken), rgba(t.surface)) >= TRACK_MIN { t.sunken } else { t.line_strong };
+        }
+    }
+    t
+}
+
+/// `mark`, moved until it stands out from `on` as a control's part has to (3:1).
+pub(crate) fn mark_on(mark: Color32, on: Color32) -> Color32 {
+    reach(mark, &[on], 3.0)
+}
+
 /// `fg`, moved along its lightness only as far as it needs to reach `min` on each of `on`.
 fn reach(fg: Color32, on: &[Color32], min: f64) -> Color32 {
     let mut fg = rgba(fg);
@@ -186,10 +241,12 @@ fn all_surfaces(t: &Tokens) -> Vec<Color32> {
     text_backgrounds(&mut t).into_iter().map(|on| *on).chain([panel]).collect()
 }
 
-/// [`all_surfaces`] but for those a person picks beside the page, the buttons and the header. Text
-/// on these is fitted where it is drawn ([`Tokens::ink_on`]).
+/// [`all_surfaces`] but for those a person picks beside the page: the buttons, the header, the wells,
+/// the chosen cell and the menus, with the rows lit on them. Text on these is fitted where it is drawn ([`Tokens::ink_on`], `text_surface`).
 fn surfaces_not_picked(t: &Tokens) -> Vec<Color32> {
-    all_surfaces(&Tokens { control: t.surface, table_action: t.surface, top_bar: t.surface, ..*t })
+    let on = t.surface;
+    let menus = Tokens { popover: on, action_menu: on, menu_item_hover: on, table_row_hover: on, surface_button_hover: on, ..*t };
+    all_surfaces(&Tokens { control: on, table_action: on, top_bar: on, sunken: on, selected: on, segment_selected: on, ..menus })
 }
 
 /// Whether text in `fg` reads wherever text is drawn.

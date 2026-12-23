@@ -1,6 +1,6 @@
 //! Releasing a picked colour gives the theme as it was without the pick, whatever else is picked.
 
-use craft_theme::{Appearance, ColorTokens, Contrast, Rgba, Variants, builtins};
+use craft_theme::{ColorTokens, Contrast, Rgba, Variants, builtins};
 
 use super::super::{Swatch, modes, set_exact, set_seed, set_seed_in};
 use super::*;

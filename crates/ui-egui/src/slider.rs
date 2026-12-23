@@ -1,6 +1,6 @@
 //! The house slider: egui's own slider for dragging, the arrow keys and the accessibility tree,
 //! with the launcher's face painted over it (a 2 px track, the accent up to the value, an upright
-//! thumb). Fonts' preview size and the Theme page's roundness and spacing use it.
+//! thumb in the colour of a switch's knob). Fonts' preview size and the Theme page's roundness and spacing use it.
 //!
 //! Invariants: colours and the thumb's corners come only from [`Tokens`]; the native slider keeps
 //! its keyboard steps, value and name for assistive technology, and only its paint is replaced.
@@ -69,11 +69,11 @@ pub(crate) fn slider<N: Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusi
     let x = egui::lerp(left..=right, ratio.clamp(0.0, 1.0));
     let painter = ui.painter();
     let track = egui::Rect::from_min_max(egui::pos2(left, y - 1.0), egui::pos2(right, y + 1.0));
-    painter.rect_filled(track, 0.0, t.line_strong);
+    painter.rect_filled(track, 0.0, t.slider_track);
     painter.rect_filled(track.with_max_x(x), 0.0, t.accent);
     let thumb = egui::Rect::from_center_size(egui::pos2(x, y), 2.0 * egui::vec2(thumb_x, thumb_y));
     let corner = crate::theme_shape::corner(t.shape.sm, thumb);
-    painter.rect_filled(thumb, corner, if t.dark { t.ink } else { t.surface });
+    painter.rect_filled(thumb, corner, t.toggle_knob);
     if !t.dark {
         // A light thumb would vanish on a light page without its edge.
         painter.rect_stroke(thumb, corner, egui::Stroke::new(1.0, t.muted), egui::StrokeKind::Inside);

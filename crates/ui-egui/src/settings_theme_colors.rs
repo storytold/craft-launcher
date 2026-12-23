@@ -198,7 +198,11 @@ fn drawn(part: Part, t: &Tokens) -> Color32 {
         Part::Background => t.bg,
         Part::Header => t.top_bar,
         Part::Buttons => t.control,
+        Part::Fields => t.sunken,
+        Part::Selected => t.segment_selected,
+        Part::Menus => t.popover,
         Part::Cards => t.surface,
+        Part::Borders => t.line,
         Part::Text => t.ink_on(t.surface),
         Part::Muted => t.muted_on(t.surface),
     }

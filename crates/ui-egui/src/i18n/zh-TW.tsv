@@ -938,6 +938,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Colors	Colors
 	Header	Header
 	Buttons	Buttons
+	Tabs and fields	Tabs and fields
+	Selected	Selected
+	Menus	Menus
 	Corners	Corners
 	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
 	Edges	Edges
@@ -1084,6 +1087,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	Saturation and brightness	Saturation and brightness
 	The window's colors could not be read.	The window's colors could not be read.
 	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. Click or press Enter to pick it, Escape to cancel.
+	Borders	Borders
 	Parts	Parts
 	Messages	Messages
 	Hex value	Hex value

@@ -86,6 +86,7 @@ pub(crate) const fn tokens(dark: bool) -> Tokens {
         surface_button_hover: sunken,
         toggle_track_on: accent,
         toggle_track_off: if dark { line_strong } else { sunken },
+        slider_track: line_strong,
         toggle_knob: hex(if dark { 0xf2_f1ee } else { 0xff_ffff }),
         card_hover_border: line_strong,
         transfer_active: accent_ink,
@@ -98,5 +99,6 @@ pub(crate) const fn tokens(dark: bool) -> Tokens {
         bad: hex(bad_rgb),
         kept: crate::theme_map::Kept::NONE,
         apart: false,
+        toggle_edged: false,
     }
 }

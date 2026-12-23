@@ -112,6 +112,7 @@ pub(crate) fn dropdown<'a>(
             .width(width)
             .truncate()
             .show_ui(ui, |ui| {
+                crate::widgets::menu_rows(ui);
                 // As wide as the longest row where that fits, so only a longer one wraps.
                 ui.set_width(list.max(ui.available_width()));
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
