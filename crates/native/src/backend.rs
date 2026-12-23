@@ -2447,25 +2447,56 @@ fn run_install(
     // A found AppImage the launcher can't show it wrote stays where it was: say so, and where.
     #[cfg(target_os = "linux")]
     if kind == PackageKind::AppImage
-        && adopted.is_none()
         && let Some(new) = &new_path
-        && let Some((old, menu)) = install::linux::left_behind(app, found_copy, new)
     {
-        log::warn!("{}: left the older copy {} in place; the launcher has no record of installing it", app.name, old.display());
-        return Ok(left_behind_text(&done, &old, menu));
+        match &adopted {
+            // The launcher's own copy: say what of its replacement didn't go through.
+            Some(adopted) => {
+                if let Some((kept, menu)) = install::linux::adopted_outcome(app, &adopted.path, new) {
+                    log::warn!("{}: after the update, older copy kept: {kept:?}, menu entry opens the new copy: {menu:?}", app.name);
+                    return Ok(adopted_outcome_text(&done, kept.as_deref(), menu));
+                }
+            }
+            None => {
+                if let Some((old, menu)) = install::linux::left_behind(app, found_copy, new) {
+                    log::warn!("{}: left the older copy {} in place; the launcher has no record of installing it", app.name, old.display());
+                    return Ok(left_behind_text(&done, &old, menu));
+                }
+            }
+        }
     }
     Ok(done)
 }
 
-/// The result of an update that left the older AppImage `old` in place (see
-/// [`install::linux::left_behind`]); `menu` when the app's menu entry still opens it.
+/// The result of an update of an AppImage the launcher took as its own whose replacement didn't
+/// fully go through (see [`install::linux::adopted_outcome`]): `kept` is the older copy that
+/// couldn't be removed; `menu` whether the menu entry opens the new copy, `None` when unknown.
 #[cfg(target_os = "linux")]
-fn left_behind_text(done: &str, old: &std::path::Path, menu: bool) -> String {
+fn adopted_outcome_text(done: &str, kept: Option<&std::path::Path>, menu: Option<bool>) -> String {
+    let mut text = format!("{done}.");
+    if let Some(old) = kept {
+        text.push_str(&format!(" The older copy {} couldn't be removed.", old.display()));
+    }
+    match menu {
+        Some(true) => {}
+        Some(false) => text.push_str(" The menu entry couldn't be updated to open the new version."),
+        None => text.push_str(" The menu entry couldn't be read to check that it opens the new version."),
+    }
+    text
+}
+
+/// The result of an update that left the older AppImage `old` in place (see
+/// [`install::linux::left_behind`]); `menu` whether the app's menu entry still opens it,
+/// `None` when its entry can't be read.
+#[cfg(target_os = "linux")]
+fn left_behind_text(done: &str, old: &std::path::Path, menu: Option<bool>) -> String {
     let old = old.display();
-    if menu {
-        format!("{done}. {old} wasn't installed by this launcher, so it was left in place, and the menu still opens it.")
-    } else {
-        format!("{done}. {old} wasn't installed by this launcher, so it was left in place.")
+    match menu {
+        Some(true) => format!("{done}. {old} wasn't installed by this launcher, so it was left in place, and the menu still opens it."),
+        Some(false) => format!("{done}. {old} wasn't installed by this launcher, so it was left in place."),
+        None => format!(
+            "{done}. {old} wasn't installed by this launcher, so it was left in place; its menu entry couldn't be read to check whether it still opens it."
+        ),
     }
 }
 

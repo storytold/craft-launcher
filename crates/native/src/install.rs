@@ -2226,14 +2226,28 @@ pub(crate) mod linux {
     /// After an update that installed `new` beside the found AppImage `existing` the launcher had
     /// no record of: that older copy, when it is still there, and whether the app's menu entry
     /// still opens it, so the result can say so instead of reading as a plain success.
-    pub fn left_behind(app: &CraftApp, existing: Option<&Installed>, new: &Path) -> Option<(PathBuf, bool)> {
+    /// `None` for the menu when its entry can't be read, so what it opens isn't known.
+    pub fn left_behind(app: &CraftApp, existing: Option<&Installed>, new: &Path) -> Option<(PathBuf, Option<bool>)> {
         let old = PathBuf::from(&existing.filter(|installed| installed.source == InstallSource::AppImage)?.location);
         if same_program_path(&old, new) || std::fs::symlink_metadata(&old).is_err() {
             return None;
         }
-        // An entry that can't be read may still open it: say so rather than less.
-        let menu = entry_runs(app, &old).unwrap_or(true);
+        let menu = entry_runs(app, &old).ok();
         Some((old, menu))
+    }
+
+    /// After an update of the adopted copy `old` (see [`adopt`]) to `new`, what didn't go as it
+    /// should, so the result can say so: `old` when it couldn't be removed, and whether the
+    /// menu entry opens `new` (`None` when it can't be read). `None` when both went right.
+    pub fn adopted_outcome(app: &CraftApp, old: &Path, new: &Path) -> Option<(Option<PathBuf>, Option<bool>)> {
+        adopted_outcome_in(&host_data_dir()?, app, old, new)
+    }
+
+    /// [`adopted_outcome`] with the menu in the data folder `data`.
+    pub(crate) fn adopted_outcome_in(data: &Path, app: &CraftApp, old: &Path, new: &Path) -> Option<(Option<PathBuf>, Option<bool>)> {
+        let kept = (!same_program_path(old, new) && std::fs::symlink_metadata(old).is_ok()).then(|| old.to_path_buf());
+        let menu = entry_runs_in(data, app, new).ok();
+        (kept.is_some() || menu != Some(true)).then_some((kept, menu))
     }
 
     /// Adds `appimage` to the desktop's menu. Best effort: a failure here never fails the
@@ -4870,6 +4884,16 @@ mod tests {
         assert!(new.is_file());
         assert!(!old.exists(), "the replaced copy goes once the new one is in place");
         assert!(matches!(linux::entry_runs_in(&data, app, &new), Ok(true)), "the menu opens the new copy");
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), None, "nothing to report");
+
+        // What didn't go through is told, not taken for success: a menu entry that still opens the
+        // removed copy, an old copy that is still there, an entry that can't be read.
+        linux::integrate_into(&data, app, &old, &[], None);
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), Some((None, Some(false))));
+        std::fs::write(&old, b"old").unwrap();
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), Some((Some(old.clone()), Some(false))));
+        std::fs::write(data.join("applications/ai.storyteller.wordcraft.desktop"), b"\xff\xfe").unwrap();
+        assert_eq!(linux::adopted_outcome_in(&data, app, &old, &new), Some((Some(old.clone()), None)));
     }
 
     #[cfg(target_os = "linux")]
