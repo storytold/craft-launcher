@@ -1,11 +1,10 @@
 # Signed hosted catalog
 
-The launcher bundles `crates/core/catalog.toml`, containing the website's
-`launcher-catalog.toml` data from storytold/artcraft-services#205 with the latest
-compiled display order. The signed website fixture is kept separately under
-`crates/core/tests/fixtures/` with byte-preserving Git attributes for Windows. The core build script
-generates the existing static app/details types from it, keeping first launch
-and offline operation independent of the website.
+The launcher bundles the website's signed `launcher-catalog.toml`. The core build script
+(`crates/core/build.rs`) fetches it and its signature at build time, or reads them from
+`ARTCRAFT_CATALOG_DIR`, verifies them and generates the static app/details types from
+them. First launch and offline operation therefore don't depend on the website. No copy is
+checked in; see [releasing.md](releasing.md#signed-catalog-at-build-and-runtime).
 
 On the first release check of each process, desktop and web fetch:
 
@@ -17,7 +16,7 @@ TOML bytes, with optional surrounding whitespace. Verification uses the SPKI
 PEM public key in `crates/core/assets/launcher-catalog-public-key.pem` before
 parsing. The corresponding private key belongs only in the website's Cloudflare
 build secret `LAUNCHER_CATALOG_SIGNING_KEY`. It is never read or bundled by the
-launcher. The checked-in signature fixture is public test data, not a secret.
+launcher.
 
 Desktop stores the TOML and signature together in an atomic
 `launcher-catalog.json` beside the release-feed cache. Web uses the browser's
@@ -61,7 +60,7 @@ manifest-authorized next key, signed expiry or rollback counter in this schema.
 The signature authenticates content, not freshness. The existing package checksum
 and macOS/Windows publisher checks continue to apply to installations.
 
-Validation includes a real signed website-format fixture, wrong-key/tampering
+Validation includes the real signed catalog the build bundled, wrong-key/tampering
 rejection, malformed rows, install-identity restrictions, new official app policy,
 icon hashes/dimensions, and reverified cache fallback. The private signing key is
 not required to run any test.
