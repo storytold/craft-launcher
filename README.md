@@ -187,6 +187,8 @@ RISC-V (riscv64): `artcraft-launcher-<ver>-linux-riscv64.{deb,rpm,tar.gz}`, buil
 
 The tray icon uses the StatusNotifierItem standard: KDE, Xfce, Cinnamon and most other desktops show it; on GNOME install the AppIndicator extension.
 
+The launcher draws its own title bar. `ARTCRAFT_LAUNCHER_TITLEBAR=system`, or `CRAFT_TITLEBAR=system` for every Craft app at once, leaves it to the desktop. The launcher's own variable wins; `app` keeps the launcher's bar.
+
 **FreeBSD** (15.1+, x86_64 and aarch64)
 
 Prebuilt FreeBSD archives require FreeBSD 15.1 or later. They are built against
