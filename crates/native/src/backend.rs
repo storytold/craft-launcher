@@ -3450,12 +3450,19 @@ fn release_query(feed: Option<&Feed>, app: &CraftApp) -> ReleaseQuery {
     ReleaseQuery::for_app(app, feed_repo(feed, app))
 }
 
-/// How old, in seconds, a saved version list may be when the user looks at it. Opening Choose
-/// version is the user's own look: a list saved more than `CHOOSER_FRESH` ago is asked for again,
-/// as before the list moved to disk. So is one saved before `newest`, when the newest release found
-/// was published, because it can't have that release.
-fn version_list_age(newest: Option<i64>, now: i64) -> i64 {
-    newest.map_or(i64::MAX, |published| now.saturating_sub(published).max(0)).min(crate::source::CHOOSER_FRESH)
+/// The version list when the user looks at it. Opening Choose version is the user's own look: a list
+/// saved more than `CHOOSER_FRESH` ago is asked for again, as before the list moved to disk. So is
+/// one without `newest`, the newest release found, unless it was saved after that was published. The
+/// release pages don't say when that was. If GitHub doesn't answer, the saved list still stands in.
+fn version_list(source: &dyn ReleaseSource, query: &ReleaseQuery, newest: Option<&Release>) -> Result<Vec<Release>, String> {
+    let list = source.versions_within(query, crate::source::CHOOSER_FRESH)?;
+    match newest {
+        Some(newest) if !list.iter().any(|listed| listed.tag == newest.tag) => {
+            let since = newest.published_at.map_or(0, |published| crate::now().saturating_sub(published).max(0));
+            source.versions_within(query, since.min(crate::source::CHOOSER_FRESH)).or(Ok(list))
+        }
+        _ => Ok(list),
+    }
 }
 
 /// What came of asking the feed during one check.
@@ -3978,11 +3985,11 @@ impl Backend for NativeBackend {
                 let source = self.source.clone();
                 let shared = self.shared.clone();
                 let query = release_query(load_feed(&self.paths).as_ref(), def);
-                let newest = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(&app).and_then(|r| r.published_at);
+                let newest = self.shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(&app).cloned();
                 std::thread::spawn(move || {
                     let result = source
                         .ok_or("secure connections aren't available on this system".to_string())
-                        .and_then(|s| s.versions_within(&query, version_list_age(newest, crate::now())));
+                        .and_then(|s| version_list(&*s, &query, newest.as_ref()));
                     shared.emit(Event::Versions { app, result });
                 });
             }
@@ -5351,18 +5358,28 @@ prerelease = true
         assert_eq!(*ages.0.lock().unwrap(), vec![Some(crate::source::CHOOSER_FRESH)]);
     }
 
-    /// A saved version list from before the newest release was published is asked for again, however
-    /// recent it is: it can't have that release or its notes. One saved since then stands.
+    /// A recent list saved without the newest release found is asked for again, so that release and its
+    /// notes can be shown. One saved since that was published stands, and so does any when GitHub
+    /// doesn't answer.
     #[test]
-    fn a_saved_version_list_older_than_the_newest_release_is_asked_for_again() {
-        /// Saved 0.5.0 alone five minutes ago. GitHub's list has 0.6.0 too.
-        struct Saved;
+    fn a_saved_version_list_without_the_newest_release_is_asked_for_again() {
+        fn tagged(version: &str) -> Release {
+            Release { tag: format!("v{version}"), ..release(version) }
+        }
+        /// Saved 0.5.0 alone five minutes ago. GitHub's list has 0.6.0 too, if it answers.
+        struct Saved {
+            answers: bool,
+        }
         impl ReleaseSource for Saved {
             fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
                 Answer { latest: LatestRelease::None, source: Source::GitHubApi }
             }
             fn versions_within(&self, _query: &ReleaseQuery, max_age: i64) -> Result<Vec<Release>, String> {
-                Ok(if (0..max_age).contains(&300) { vec![release("0.5.0")] } else { vec![release("0.6.0"), release("0.5.0")] })
+                match (0..max_age).contains(&300) {
+                    true => Ok(vec![tagged("0.5.0")]),
+                    false if self.answers => Ok(vec![tagged("0.6.0"), tagged("0.5.0")]),
+                    false => Err("GitHub's request limit was reached. Try again later.".into()),
+                }
             }
             fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
                 None
@@ -5375,11 +5392,20 @@ prerelease = true
         let Some(platform) = native_platform() else {
             return;
         };
-        let dir = tempfile::tempdir().unwrap();
-        let mut backend = backend(dir.path(), platform, Some(Arc::new(Saved)));
-        for (published_ago, listed) in [(60, 2), (3600, 1)] {
-            let newest = Release { published_at: Some(crate::now() - published_ago), ..release("0.6.0") };
-            backend.shared.store_latest("wordcraft", &newest);
+        for (newest, published_ago, answers, listed) in [
+            ("0.6.0", Some(60), true, 2),
+            ("0.6.0", Some(3600), true, 1),
+            // The clock may be behind GitHub's.
+            ("0.6.0", Some(-100), true, 2),
+            // Found on the release pages, which give no date.
+            ("0.6.0", None, true, 2),
+            ("0.5.0", None, true, 1),
+            ("0.6.0", None, false, 1),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = backend(dir.path(), platform, Some(Arc::new(Saved { answers })));
+            let found = Release { published_at: published_ago.map(|ago| crate::now() - ago), ..tagged(newest) };
+            backend.shared.store_latest("wordcraft", &found);
             backend.send(Command::ListVersions { app: "wordcraft".into() });
             let started = Instant::now();
             let list = loop {
@@ -5390,10 +5416,8 @@ prerelease = true
                 assert!(started.elapsed() < Duration::from_secs(20), "no version list");
                 std::thread::sleep(Duration::from_millis(10));
             };
-            assert_eq!(list.len(), listed, "0.6.0 was published {published_ago} s ago");
+            assert_eq!(list.len(), listed, "{newest} published {published_ago:?} s ago, GitHub answers: {answers}");
         }
-        assert_eq!(version_list_age(None, 1_000_000), crate::source::CHOOSER_FRESH, "a release without a date changes nothing");
-        assert_eq!(version_list_age(Some(1_000_100), 1_000_000), 0, "the clock may be behind GitHub's");
     }
 
     /// A reused forced check still asks as the user, so the budget doesn't hold it back as a
