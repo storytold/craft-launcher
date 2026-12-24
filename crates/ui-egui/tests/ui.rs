@@ -6284,6 +6284,38 @@ fn notes_that_were_not_fetched_say_why_and_are_asked_for_again() {
 }
 
 #[test]
+/// A version list that is already in when a check finds a newer release, or that had failed, is
+/// asked for again where it is shown: on the details page and in the Choose version dialog (#1729).
+fn a_version_list_older_than_a_release_found_later_is_asked_for_again() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let newer = || Event::Latest { app: "photocraft".into(), latest: LatestRelease::Found(photocraft_with_notes("")), from: Origin::GitHub };
+    for first in [Ok(vec![signed_photocraft("0.4.0")]), Err("no connection".to_string())] {
+        let old = || Event::Versions { app: "photocraft".into(), result: first.clone() };
+        let answer = || vec![photocraft_with_notes("* Sharper masks")];
+        let (mut h, sent, queue) = details_version_list(Some(signed_photocraft("0.4.0")), answer());
+        queue.borrow_mut().push(old());
+        h.run_steps(3);
+        sent.borrow_mut().clear();
+        queue.borrow_mut().push(newer());
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("Sharper masks").is_some(), "the details page has the notes after {first:?}");
+        let asked = sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")).count();
+        assert_eq!(asked, 1, "one new request after {first:?}");
+
+        let (mut h, _, queue) = version_menu(signed_photocraft("0.4.0"), answer());
+        queue.borrow_mut().push(old());
+        h.run_steps(3);
+        assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Button, "v0.5.0 (latest release)").next().is_none(), "{first:?}");
+        queue.borrow_mut().push(newer());
+        h.run_steps(6);
+        assert!(
+            h.query_all_by_role_and_label(egui::accesskit::Role::Button, "v0.5.0 (latest release)").next().is_some(),
+            "the open dialog lists the newer release after {first:?}"
+        );
+    }
+}
+
+#[test]
 /// "No notes were published" is said only of a release GitHub lists without notes; one that is
 /// not in the list yet may have some.
 fn a_release_missing_from_the_version_list_is_not_called_one_without_notes() {

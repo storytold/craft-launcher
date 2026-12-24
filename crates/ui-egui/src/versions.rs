@@ -81,6 +81,7 @@ impl LauncherUi {
         let Some(app) = CraftApp::by_id(id) else {
             return true;
         };
+        self.request_versions(id);
         let t = Tokens::get(ui.ctx());
         ui.set_width(480.0f32.min((ui.ctx().content_rect().width() - 80.0).max(240.0)));
         ui.heading(format!("{} · {}", app.name, tl!("Choose version")));

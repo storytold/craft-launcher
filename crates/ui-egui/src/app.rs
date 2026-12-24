@@ -941,14 +941,15 @@ impl LauncherUi {
     /// Opens an app's release notes. A version list that failed, or that is older than the release,
     /// is asked for again when the notes have to come from it.
     pub(crate) fn open_notes(&mut self, id: &str) {
-        let missing = self.entry(id).and_then(AppEntry::release).is_some_and(|release| {
-            release.notes.trim().is_empty()
-                && !matches!(self.version_lists.get(id), Some(Ok(list)) if list.iter().any(|listed| listed.tag == release.tag))
-        });
-        if missing {
+        if self.entry(id).and_then(AppEntry::release).is_some_and(|release| release.notes.trim().is_empty() && !self.lists_release(id, release)) {
             self.version_lists.remove(id);
         }
         self.dialog = Some(Dialog::Notes(id.to_string()));
+    }
+
+    /// Whether the version list of `id` has `release`. One that failed, or that is older, doesn't.
+    fn lists_release(&self, id: &str, release: &Release) -> bool {
+        matches!(self.version_lists.get(id), Some(Ok(list)) if list.iter().any(|listed| listed.tag == release.tag))
     }
 
     /// The notes of `release`, or `None` after saying in `ui` why there are none to show yet. The
@@ -1231,6 +1232,12 @@ impl LauncherUi {
 
     // A failed check keeps the release we already know about (and where it came from).
     fn on_latest(&mut self, app: String, latest: LatestRelease, from: artcraft_launcher_core::protocol::Origin) {
+        // What shows the version list asks for it again when it failed or is older than this release.
+        if let LatestRelease::Found(release) = &latest
+            && !self.lists_release(&app, release)
+        {
+            self.version_lists.remove(&app);
+        }
         if let Some(e) = self.entry_mut(&app)
             && !(matches!(latest, LatestRelease::Failed(_)) && matches!(e.latest, Some(LatestRelease::Found(_))))
         {
