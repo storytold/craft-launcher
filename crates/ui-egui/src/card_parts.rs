@@ -82,10 +82,43 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
 /// "Current Version · 0.4.0" on an installed card, "Available Version · 0.6.0" on one not yet
 /// installed: the same line at the same place, so a card reads the same either way (Jeremy,
 /// 05/12). One piece of text, so the dot has the same space on each side: as two labels the dot
-/// sat against the label, with the gap between widgets on its other side.
-pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) -> egui::Response {
+/// sat against the label, with the gap between widgets on its other side. `room` is the width
+/// it may take beside the publisher line; a longer version (a nightly string) elides inside it
+/// instead of drawing over that line (#2227).
+pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32, room: f32) -> egui::Response {
     let prefix = format!("{label} · ");
-    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted, FontId::proportional(12.0)))
+    let text = format!("{prefix}{version}");
+    let job = two_tone(&text, prefix.len()..prefix.len() + version.len(), ink, muted, FontId::proportional(12.0));
+    elided_label(ui, job, &text, None, room)
+}
+
+/// A one-line label eliding inside `room`. When the text elides, the full text shows on hover
+/// and the label is a Tab stop that shows it on focus, as the Nightly page's build line does;
+/// `tip` is shown with it, and on its own when nothing elides. Screen readers get the full text
+/// either way, from the label itself. The job is laid out here and handed to the label as a
+/// galley, because a label given the job would replace its truncation width with the width
+/// available to it, which is wider than `room` where a lock sits beside the text.
+pub(crate) fn elided_label(ui: &mut Ui, mut job: egui::text::LayoutJob, text: &str, tip: Option<String>, room: f32) -> egui::Response {
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room.min(ui.available_width()).max(0.0));
+    let galley = ui.painter().layout_job(job);
+    let elided = galley.elided;
+    let sense = if elided { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() };
+    let resp = ui.add(egui::Label::new(galley).sense(sense));
+    let hover = match (elided, tip) {
+        (true, Some(tip)) => Some(format!("{text}\n{tip}")),
+        (true, None) => Some(text.to_string()),
+        (false, tip) => tip,
+    };
+    match hover {
+        Some(hover) => {
+            if resp.has_focus() {
+                crate::widgets::paint_focus_ring(ui, resp.rect, &crate::theme::Tokens::get(ui.ctx()));
+                resp.show_tooltip_text(&hover);
+            }
+            resp.on_hover_text(hover)
+        }
+        None => resp,
+    }
 }
 
 /// `text` in the small muted type of a card's meta line, with `highlight` (a byte range of it) in
