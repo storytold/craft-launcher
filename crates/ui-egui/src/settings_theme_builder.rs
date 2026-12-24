@@ -45,7 +45,7 @@ pub(crate) fn choice_tile(
     let picture = rect.with_max_y(rect.bottom() - scaled(ui, TILE_NAME_H));
     let (fill, ink) = match (on, resp.hovered()) {
         (true, _) => (t.segment_selected, t.ink_strong),
-        (false, true) => (t.hover, t.ink_strong),
+        (false, true) => (t.hover_on(t.sunken), t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, 0.0, fill);

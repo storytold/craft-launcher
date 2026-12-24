@@ -201,7 +201,11 @@ pub(crate) fn picker<R>(
 ) -> egui::Response {
     ui.scope(|ui| {
         crate::bar::dropdown_style(ui);
-        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
+        let list = |ui: &mut Ui| {
+            crate::widgets::menu_rows(ui);
+            choices(ui)
+        };
+        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, list).response.labelled_by(label)
     })
     .inner
 }

@@ -285,12 +285,13 @@ impl SuiteTheme {
     /// `name`, or `name 2`, `name 3` and so on when a library theme has the name or its id, so a
     /// new copy neither replaces nor is taken for an earlier one.
     pub fn free_name(&self, name: &str) -> String {
+        let snapshot = self.client.snapshot();
         let taken = |name: &str| {
             let id = crate::theme_draft::user_id(name);
-            self.client.snapshot().index.iter().any(|entry| entry.name == name || Some(&entry.id) == id.as_ref())
+            snapshot.index.iter().any(|entry| entry.name == name || Some(&entry.id) == id.as_ref())
         };
-        // One more try than there are themes always finds a free name.
-        let numbered = (2..=self.client.snapshot().index.len() + 2).map(|n| format!("{name} {n}"));
+        // Each entry may block one candidate by name and another by id.
+        let numbered = (2..=snapshot.index.len().saturating_mul(2).saturating_add(2)).map(|n| format!("{name} {n}"));
         std::iter::once(name.to_owned()).chain(numbered).find(|name| !taken(name)).unwrap_or_else(|| name.to_owned())
     }
 
