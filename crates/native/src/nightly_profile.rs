@@ -52,6 +52,12 @@ impl Adapter {
         Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::Linux, arch: Arch::X64 } };
     pub(crate) const PhotoCraftMacV1: Self =
         Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::MacOs, arch: Arch::Arm64 } };
+    #[cfg(target_os = "linux")]
+    pub(crate) const BoxCraftLinuxV1: Self =
+        Self { app: "boxcraft", name: "BoxCraft", repository: "storytold/boxcraft", platform: Platform { os: Os::Linux, arch: Arch::X64 } };
+    #[cfg(unix)]
+    pub(crate) const BoxCraftMacV1: Self =
+        Self { app: "boxcraft", name: "BoxCraft", repository: "storytold/boxcraft", platform: Platform { os: Os::MacOs, arch: Arch::Arm64 } };
 }
 
 /// Map a Linux nightly descriptor format string to its [`PackageKind`].
@@ -575,9 +581,10 @@ impl Adapter {
         }
         for entry in entries {
             let text = entry.to_str().ok_or("The nightly ZIP has a non-textual filename.")?;
-            let notice = ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "COPYRIGHT"]
-                .contains(&text)
-                || (text.starts_with("OFL-") && text.ends_with(".txt") && text.len() > "OFL-.txt".len());
+            let notice =
+                ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "COPYRIGHT", "SECURITY.md"]
+                    .contains(&text)
+                    || (text.starts_with("OFL-") && text.ends_with(".txt") && text.len() > "OFL-.txt".len());
             let cli = entry == &self.cli() && files.contains(entry);
             if entry.components().count() != 1 || (entry != &executable && !cli && !notice) {
                 return Err("The nightly ZIP may contain only its GUI, matching CLI, and notice files at the root.".into());
@@ -842,7 +849,7 @@ mod tests {
     fn nightly_zip_accepts_the_optional_matching_cli_as_a_root_file() {
         let adapter = Adapter::PhotoCraftWindowsV1;
         let gui = PathBuf::from("photocraft.exe");
-        let good = vec![gui.clone(), "LICENSE-MIT".into(), "OFL-Noto.txt".into()];
+        let good = vec![gui.clone(), "LICENSE-MIT".into(), "SECURITY.md".into(), "OFL-Noto.txt".into()];
         assert!(adapter.validate_layout(&good, &good).is_ok());
         let mut with_cli = good.clone();
         with_cli.push("photocraft-cli.exe".into());
