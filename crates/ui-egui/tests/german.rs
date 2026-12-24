@@ -44,8 +44,16 @@ impl Backend for Fake {
     }
 }
 
-struct NoHost;
-impl Host for NoHost {}
+struct FakeHost;
+impl Host for FakeHost {
+    fn has_tray(&self) -> bool {
+        true
+    }
+
+    fn login_item(&self) -> Option<bool> {
+        Some(false)
+    }
+}
 
 fn release(id: &str, v: &str, at: i64) -> Release {
     let name = format!("{id}-{v}-macos-universal.dmg");
@@ -142,8 +150,8 @@ fn harness_language(
                     *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), s));
                 }
                 if let Some(l) = state.as_mut() {
-                    l.logic(&ui.ctx().clone(), &mut NoHost);
-                    l.ui(ui, &mut NoHost);
+                    l.logic(&ui.ctx().clone(), &mut FakeHost);
+                    l.ui(ui, &mut FakeHost);
                 }
             },
             None,
@@ -169,6 +177,7 @@ fn german_switches_persists_and_keeps_install_actions() {
     h.get_by_label("Deutsch").click();
     h.run_steps(3);
     h.get_by_value("Deutsch");
+    general_settings_show_german(&h);
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
     h.run_steps(3);
     h.get_by_label("Nach Updates suchen");
@@ -235,6 +244,23 @@ fn german_switches_persists_and_keeps_install_actions() {
         the_live_previews_parts_hold_in_a_narrow_window_at_the_largest_text_size(language, width);
     }
     classic_cards_show_every_part_at_the_largest_text_size();
+}
+
+fn general_settings_show_german(h: &Harness<'_, Option<LauncherUi>>) {
+    use egui::accesskit::Role;
+
+    let login = if cfg!(windows) { "Mit Windows starten" } else { "Bei der Anmeldung starten" };
+    for (title, help) in [
+        ("Nicht installierte Apps gruppieren", "Zeigt nicht installierte Apps in einem eigenen Abschnitt am Ende der App-Liste."),
+        ("Im Infobereich weiterlaufen", "Nach dem Schließen des Fensters kannst du den Launcher über das Symbol im Infobereich öffnen oder beenden."),
+        (login, "Öffnet ArtCraft Launcher, wenn du dich anmeldest."),
+        ("Community-Apps ausblenden", "Zeigt nur Apps des Craft-Teams."),
+    ] {
+        let switch = h.get_by_role_and_label(Role::Switch, title);
+        assert_eq!(switch.accesskit_node().description().as_deref(), Some(help));
+    }
+    h.get_by_label("Der Launcher verwendet deine Systemsprache, sofern du keine andere auswählst.");
+    h.get_by_role_and_label(Role::Button, "Discord öffnen");
 }
 
 /// Under 1024 px the joined choice has narrower cells. There, at the largest Text size and with the

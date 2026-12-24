@@ -730,16 +730,16 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Location	Location
 	Copy path	Copy path
 	Launch options	Launch options
-	Keep running in the tray	Keep running in the tray
-	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
+	Keep running in the tray	Im Infobereich weiterlaufen
+	When you close the window. Open or quit it from the tray icon.	Nach dem Schließen des Fensters kannst du den Launcher über das Symbol im Infobereich öffnen oder beenden.
 	Open on the current desktop	Open on the current desktop
 	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
-	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
-	Start with Windows	Start with Windows
-	Start at login	Start at login
-	Only show apps made by the Craft team.	Only show apps made by the Craft team.
-	Open Discord	Open Discord
-	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
+	Opens ArtCraft Launcher when you sign in.	Öffnet ArtCraft Launcher, wenn du dich anmeldest.
+	Start with Windows	Mit Windows starten
+	Start at login	Bei der Anmeldung starten
+	Only show apps made by the Craft team.	Zeigt nur Apps des Craft-Teams.
+	Open Discord	Discord öffnen
+	The launcher follows your system language unless you pick one.	Der Launcher verwendet deine Systemsprache, sofern du keine andere auswählst.
 	Automatic	Automatic
 	Runtime & folders	Runtime & folders
 	Tray status	Tray status
@@ -770,8 +770,8 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio für Vinyl, Schablonen u
 	Up to date · checked {ago}	Up to date · checked {ago}
 	Full release notes	Full release notes
 	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Group apps not installed	Group apps not installed
-	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
+	Group apps not installed	Nicht installierte Apps gruppieren
+	Lists apps you have not installed in their own section at the bottom of Apps.	Zeigt nicht installierte Apps in einem eigenen Abschnitt am Ende der App-Liste.
 	Layout	Layout
 	App icons	App icons
 	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
