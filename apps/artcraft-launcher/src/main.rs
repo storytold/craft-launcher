@@ -1575,6 +1575,19 @@ impl<'a> Shell<'a> {
             });
         });
     }
+
+    /// Hides the window on the final uncancelled closing frame on platforms where GPU surface
+    /// teardown runs while the native window is still queued for destruction (storytold/craft-launcher#1180).
+    fn hide_before_close(&mut self, ctx: &egui::Context, windows: bool) {
+        if !windows || !self.visible || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let close_canceled = ctx.viewport(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        if should_hide_before_close(windows, true, close_canceled, self.visible) {
+            self.visible = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
 }
 
 impl eframe::App for Shell<'_> {
@@ -1629,6 +1642,7 @@ impl eframe::App for Shell<'_> {
             }
         }
         artcraft_launcher_ui_egui::framework::close_path(ctx);
+        self.hide_before_close(ctx, cfg!(windows));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -1654,6 +1668,17 @@ impl eframe::App for Shell<'_> {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         (if visuals.dark_mode { Tokens::DARK.bg } else { Tokens::LIGHT.bg }).to_normalized_gamma_f32()
     }
+}
+
+/// Returns whether the window should be hidden before eframe tears down the GPU surface.
+///
+/// On Windows, `winit::window::Window::drop` destroys the HWND asynchronously via a posted
+/// message, while `egui_wgpu::winit::Painter::drop` synchronously releases the swapchain and
+/// DirectComposition visual right after. Hiding the visible HWND on the final uncancelled closing
+/// frame keeps DWM from compositing the unpainted white GDI redirection surface during teardown
+/// (storytold/craft-launcher#1180).
+fn should_hide_before_close(windows: bool, close_requested: bool, close_canceled: bool, visible: bool) -> bool {
+    windows && close_requested && !close_canceled && visible
 }
 
 #[cfg(target_os = "macos")]
@@ -2071,6 +2096,63 @@ mod tests {
         assert!(launcher.tick_in_tray().is_empty());
         assert_eq!(launcher.run_again.try_iter().min(), None, "still no periodic wakeup after time passes");
         assert_eq!(seen.detects.load(Ordering::Relaxed), 0, "no periodic installed-app rescan while in the tray");
+    }
+
+    #[test]
+    fn windows_hides_a_visible_window_on_an_uncancelled_close() {
+        let close_input = || {
+            let mut input = no_window();
+            if let Some(viewport) = input.viewports.get_mut(&egui::ViewportId::ROOT) {
+                viewport.events.push(egui::ViewportEvent::Close);
+            }
+            input
+        };
+        let run_hide = |shell: &mut Shell<'_>, ctx: &egui::Context, input: egui::RawInput, windows: bool, cancel: bool| {
+            let output = ctx.run_logic(&input, |ctx| {
+                if cancel {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+                shell.hide_before_close(ctx, windows);
+            });
+            output.viewport_commands.get(&egui::ViewportId::ROOT).is_some_and(|cmds| cmds.contains(&egui::ViewportCommand::Visible(false)))
+        };
+
+        // Direct close (X button / Alt+F4) on Windows hides the visible window before teardown.
+        let (mut launcher, _show, _) = launcher();
+        let ctx = launcher.windowless.clone();
+        let mut shell = Shell {
+            launcher: &mut launcher,
+            window_hides: true,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
+        assert!(run_hide(&mut shell, &ctx, close_input(), true, false));
+        assert!(!shell.visible);
+        // Once hidden (or when quitting from the tray while already hidden), no second hide is sent.
+        assert!(!run_hide(&mut shell, &ctx, close_input(), true, false));
+
+        // Explicit Quit ("Quit ArtCraft Launcher") also hides on the closing frame, not before.
+        shell.visible = true;
+        shell.quit(&ctx);
+        assert!(!run_hide(&mut shell, &ctx, no_window(), true, false));
+        assert!(shell.visible);
+        assert!(run_hide(&mut shell, &ctx, close_input(), true, false));
+        assert!(!shell.visible);
+
+        // Cancelled close (close-to-tray or modal holding close) leaves the window untouched.
+        shell.visible = true;
+        assert!(!run_hide(&mut shell, &ctx, close_input(), true, true));
+        assert!(shell.visible);
+
+        // Non-Windows platforms do not send the extra hide command.
+        assert!(!run_hide(&mut shell, &ctx, close_input(), false, false));
+        assert!(shell.visible);
     }
 
     #[test]
