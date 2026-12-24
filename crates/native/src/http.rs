@@ -785,18 +785,19 @@ impl Http {
         if appends && have > limit {
             return Err(AttemptError::Fatal(format!("the download exceeds the permitted size of {limit} bytes")));
         }
-        // Open the part file at the right place: a 200 restarts it, a 206 continues it.
-        let mut file = match (status, start) {
-            (206, s) if s == have => std::fs::OpenOptions::new().append(true).open(part),
-            _ => std::fs::File::create(part),
-        }
-        .map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
         let mut done = if status == 206 && start == have { have } else { 0 };
         // We check the length and checksum ourselves; the reader's limit is only a backstop
         // against an endless body. (ureq errors once the limit is *reached*, so leave headroom.)
         let remaining = limit.saturating_sub(done);
         let body = resp.into_body().into_with_config().limit(remaining.saturating_add(1 << 20)).reader();
         let mut reader = BodyReader::new(body, stop).map_err(|e| retry(format!("couldn't start a thread: {e}"), false))?;
+        // Open the part file at the right place: a 200 restarts it, a 206 continues it.
+        // Only now that the body is being read, as restarting it drops what it has.
+        let mut file = match (status, start) {
+            (206, s) if s == have => std::fs::OpenOptions::new().append(true).open(part),
+            _ => std::fs::File::create(part),
+        }
+        .map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
         let mut buf = vec![0u8; 256 * 1024];
         // A server that ignores `Range` sends what was there again, which is no progress.
         let at_start = have;
