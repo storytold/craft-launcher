@@ -603,7 +603,11 @@ impl LauncherUi {
         // Keyboard focus that moves past the field and its results (Tab from the last row) hides the
         // results until focus returns to the field, so they stop handling Enter and the arrow keys.
         let layer_id = field_id.with("results-layer");
-        let focus_left = {
+        let tab_exit_id = field_id.with("results-tab-exit");
+        if field.has_focus() || field.clicked() || !self.search_open {
+            ui.data_mut(|d| d.remove::<bool>(tab_exit_id));
+        }
+        let focus_left = ui.data(|d| d.get_temp::<bool>(tab_exit_id).unwrap_or(false)) || {
             let rows = ui.data(|d| d.get_temp::<Vec<egui::Id>>(rows_id).unwrap_or_default());
             let popup = ui.data(|d| d.get_temp::<egui::LayerId>(layer_id));
             // A scope cell is in the popup too: focus on anything drawn in the popup's layer stays.
@@ -1013,7 +1017,16 @@ impl LauncherUi {
             self.extensions.retry();
             ui.ctx().request_repaint();
         }
+        // Let egui process Tab on the last row before hiding it. There may be no
+        // focused widget yet while focus moves to the next control.
+        let tab_exit = row_ids.last().is_some_and(|&id| ui.memory(|m| m.had_focus_last_frame(id)))
+            && ui.input(|i| {
+                i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. } if !modifiers.any()))
+            });
         ui.data_mut(|d| {
+            if tab_exit {
+                d.insert_temp(tab_exit_id, true);
+            }
             // A new scope is a new query: the results start at the top again.
             d.insert_temp(shown_id, self.search_open && scope_pressed.is_none());
             d.insert_temp(rows_id, row_ids);

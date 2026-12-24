@@ -4433,6 +4433,15 @@ fn maximized_the_close_button_reaches_the_screens_corner() {
     assert!(asked.iter().any(|c| matches!(c, egui::ViewportCommand::BeginResize(_))), "{asked:?}");
 }
 
+#[test]
+fn moving_along_a_resize_edge_into_a_corner_updates_the_cursor() {
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::Custom);
+    h.run_steps(4);
+    let edge = egui::pos2(40.0, 2.0);
+    let corner = egui::pos2(10.0, 2.0);
+    assert!(h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(edge), corner));
+}
+
 /// A quick drag on an edge only resizes: egui sees it as one spot, so nothing nearby may click (#571).
 #[test]
 fn a_press_on_the_window_edge_only_resizes() {
@@ -5770,6 +5779,19 @@ fn with_animations_on_the_wheel_glides() {
     h.run_steps(60);
     let moved = start - grid_top(&h);
     assert!((moved - notch).abs() < 0.5, "moved {moved} of {notch}");
+}
+
+#[test]
+fn pointer_motion_within_a_card_skips_redraws_until_the_target_changes() {
+    let mut h = short_window(Rc::new(Cell::new(false)));
+    let label = h.get_by_label("Image editing").rect().center();
+    h.hover_at(label);
+    h.run();
+
+    let needs_pass = |to| h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(label), to);
+    assert!(!needs_pass(label + egui::vec2(2.0, 0.0)));
+    assert!(needs_pass(h.get_by_label("More actions for PhotoCraft").rect().center()));
+    assert!(needs_pass(h.get_by_label("Vector illustration").rect().center()));
 }
 
 /// Moves the pointer from one card to the next. Returns how many frames are drawn before the
@@ -7474,6 +7496,13 @@ fn search_results_close_when_tab_leaves_the_last_result() {
     // The bundled fonts have no "↵" for the active row's Open badge; the app draws tofu for it.
     h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.run_steps(4);
+    // Keep the last hit stable even if the system font scan would finish during navigation.
+    h.state_mut().as_mut().expect("launcher").preview_font_library(
+        serde_json::from_value(serde_json::json!([
+            {"family":"Craft Serif","category":"Serif","stylesCount":1,"variable":false,"source":"Local","script":"Latin"}
+        ]))
+        .expect("font fixture"),
+    );
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
     h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search apps").type_text("craft");
@@ -7486,9 +7515,14 @@ fn search_results_close_when_tab_leaves_the_last_result() {
         h.run_steps(3);
     }
     assert!(search_results(&h).is_some(), "the results must be open on the last row");
+    let last = h.get_by_role_and_label(egui::accesskit::Role::Button, "Craft Serif");
+    assert!(last.accesskit_node().is_focused(), "Tab must start on the final result");
     h.key_press(egui::Key::Tab);
     h.run_steps(4);
     assert!(search_results(&h).is_none(), "Tab past the last result must close the results");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(4);
+    assert!(search_results(&h).is_some(), "returning to the field must reopen the results");
 }
 
 /// In the shortest window the global search keeps every result group below the field and the
