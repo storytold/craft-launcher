@@ -116,7 +116,7 @@ impl LauncherUi {
                     match &notice {
                         Some(Notice::Checking) => {
                             ui.horizontal(|ui| {
-                                ui.spinner();
+                                crate::widgets::busy_spinner(ui, None, None);
                                 ui.label(tl!("Checking…"));
                             });
                         }
@@ -212,7 +212,7 @@ fn menu_row(ui: &mut Ui, row: &Row, install_was_focused: bool, t: &Tokens) -> (b
     // The chosen row is marked by its fill and by its selected state, not by colour alone.
     let fill = match (row.selected, over) {
         (true, _) => t.pressed,
-        (false, true) => t.hover,
+        (false, true) => t.menu_item_hover,
         (false, false) => egui::Color32::TRANSPARENT,
     };
     ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);

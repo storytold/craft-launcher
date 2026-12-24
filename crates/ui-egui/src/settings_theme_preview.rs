@@ -1,11 +1,15 @@
 //! Settings > Appearance: the Live preview beside Theme, Layout and App icons, a parts sheet:
 //! the header with its logo, a sample app card on the cards colour, then one of each part
-//! the theme editor changes (buttons, a field, a switch, a menu and the four status colours), all
+//! the theme editor changes (the text colours, buttons, a field, a switch, a menu and the four status colours), all
 //! in the colours, corners and edge the window shows, the editor's draft included.
+//!
+//! Update all, a joined choice and a progress bar are there too. The column is narrow and a window
+//! can be short, so parts share a line where they fit, and a colour or control added to the editor
+//! needs a part here that shows it.
 //!
 //! Invariants: the parts are the launcher's own widgets and boxes, so they draw as the pages do.
 //! The sample card's buttons lead to the app's real card; the other parts act only on the preview
-//! itself (the switch, the field) or not at all (the sample buttons, the menu picture), and say so.
+//! itself (the switch, the field, the joined choice) or not at all (the sample buttons, the menu picture), and say so.
 //! It draws real values only (the installed version, the chosen sizes) and invents no state.
 //! The sample card follows the theme's card options (`card_style`): it is a small copy of a card
 //! of Apps as it is now, from the same geometry (its shape, up to [`SAMPLE_TALLEST`], its icon
@@ -19,20 +23,43 @@ use egui::{RichText, Ui, vec2};
 use crate::app::LauncherUi;
 use crate::settings_dialog::{context_card, scaled};
 use crate::theme::Tokens;
+use crate::toggle;
 use crate::widgets::{self, Kind};
 
 /// The tallest the sample card gets, as a share of its width, so the parts under it stay in reach.
 const SAMPLE_TALLEST: f32 = 1.6;
 
 /// The preview's own state: its switch and its field. Kept between frames, never saved.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Sample {
     on: bool,
     text: String,
+    /// The chosen cell of the joined choice.
+    installed: bool,
+}
+
+impl Default for Sample {
+    /// The switch starts on: its track is one of the places the accent shows.
+    fn default() -> Self {
+        Self { on: true, text: String::new(), installed: false }
+    }
 }
 
 fn sample_id() -> egui::Id {
     egui::Id::unique("appearance-preview-sample")
+}
+
+/// A button that shows its style and does nothing. It says so to everyone: in its tooltip, which
+/// keyboard focus opens too, and in its description for assistive technology.
+fn sample_button(ui: &mut Ui, label: &str, kind: Kind) {
+    let tip = tl!("A sample of this button style. It does nothing.");
+    let button = widgets::button(ui, label, kind, 0.0);
+    ui.ctx().accesskit_node_builder(button.id, |node| node.set_description(tip));
+    if button.has_focus() {
+        button.show_tooltip_text(tip);
+    } else {
+        button.on_hover_text(tip);
+    }
 }
 
 /// The header as the window draws it: the logo, as chosen, on the header's own colour.
@@ -46,9 +73,20 @@ fn header(ui: &mut Ui, logo: crate::brand::LogoStyle, t: &Tokens) {
     });
 }
 
+/// A line in the text colours: headings, body, and the accent as links have it. One label, so a screen
+/// reader reads it once.
+fn text_sample(ui: &mut Ui, t: &Tokens) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (i, (text, color)) in [(tl!("Headings"), t.ink), (tl!("Body"), t.muted), (tl!("Accent"), t.accent_ink)].into_iter().enumerate() {
+        job.append(text, if i == 0 { 0.0 } else { 16.0 }, egui::TextFormat::simple(font.clone(), color));
+    }
+    ui.label(job);
+}
+
 /// A menu as a popup draws it, its second row under the pointer. A picture: it takes no input.
 fn menu_picture(ui: &mut Ui, t: &Tokens) {
-    let rows = [tl!("Open"), tl!("Update"), tl!("Uninstall")];
+    let rows = [tl!("Open"), tl!("Uninstall")];
     let frame = egui::Frame::new()
         .fill(t.popover)
         .stroke(egui::Stroke::new(1.0, t.border_popover))
@@ -108,7 +146,7 @@ impl LauncherUi {
     fn preview_caption(&self, ui: &mut Ui, t: &Tokens) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(RichText::new(self.settings.theme.label()).size(scaled(ui, 12.0)).color(t.accent_ink));
+            ui.label(RichText::new(self.mode_shown().label()).size(scaled(ui, 12.0)).color(t.accent_ink));
             let rest = format!(
                 " · {} · {}% · {}",
                 if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
@@ -147,12 +185,14 @@ impl LauncherUi {
         let lit = ui.data(|d| d.get_temp::<egui::Rect>(place)).map_or(0.0, |rect| crate::card_parts::hover(ui, rect, "preview-card"));
         let mut open = false;
         let mut under = None;
-        let card = crate::boxes::surface(t).inner_margin(MARGIN).show(ui, |ui| {
+        let classic = style.look == crate::card_style::CardLook::Classic;
+        // A Classic card's parts are in its own type, here too.
+        let part = crate::card_type::mark(egui::UiBuilder::new(), classic);
+        let sample = |ui: &mut Ui| {
             ui.set_width(ui.available_width());
             let top = ui.cursor().top();
             // The hover colour goes here, over the surface and under the content.
             under = Some(ui.painter().add(egui::Shape::Noop));
-            let classic = style.look == crate::card_style::CardLook::Classic;
             if classic {
                 // A Classic card's strip (`card_classic`): the version, and the link's place. Only
                 // drawn here: the real link is on the app's card.
@@ -195,7 +235,7 @@ impl LauncherUi {
             if !style.minimal {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    crate::card_parts::description(ui, app, t.ink, rows);
+                    crate::card_parts::description(ui, app, if classic { t.muted } else { t.ink }, rows);
                 });
             }
             // The buttons sit at the bottom of the card's shape, as a card's action row does.
@@ -207,7 +247,8 @@ impl LauncherUi {
                 open |= widgets::button(ui, tl!("Open"), Kind::Secondary, width).on_hover_text(tip).clicked();
                 open |= widgets::button(ui, tl!("Update"), Kind::TableUpdate, width).on_hover_text(tip).clicked();
             });
-        });
+        };
+        let card = ui.scope_builder(part, |ui| crate::boxes::surface(t).inner_margin(MARGIN).show(ui, sample)).inner;
         let rect = card.response.rect;
         ui.data_mut(|d| d.insert_temp(place, rect));
         if let Some(under) = under {
@@ -224,18 +265,39 @@ impl LauncherUi {
 
     /// One of each part the editor changes, on the page's own colour.
     fn preview_parts(&self, ui: &mut Ui, t: &Tokens) {
+        text_sample(ui, t);
         let mut sample = ui.data(|d| d.get_temp::<Sample>(sample_id())).unwrap_or_default();
+        let gap = crate::density::block_gap(ui);
         ui.horizontal_wrapped(|ui| {
-            let tip = tl!("A sample of this button style. It does nothing.");
             for (label, kind) in [(tl!("Primary"), Kind::Primary), (tl!("Secondary"), Kind::Secondary), (tl!("Danger"), Kind::Danger)] {
-                widgets::button(ui, label, kind, 0.0).on_hover_text(tip);
+                sample_button(ui, label, kind);
             }
         });
-        ui.add_space(crate::density::block_gap(ui));
-        let field = ui.label(RichText::new(tl!("Field")).size(scaled(ui, 12.0)).color(t.muted));
-        ui.add(egui::TextEdit::singleline(&mut sample.text).hint_text(tl!("Search apps")).desired_width(f32::INFINITY)).labelled_by(field.id);
-        crate::settings_general::switch_row(ui, &mut sample.on, tl!("Switch"), "");
-        ui.add_space(crate::density::block_gap(ui));
+        ui.horizontal_wrapped(|ui| {
+            sample_button(ui, tl!("Update all"), Kind::ToolbarUpdate);
+            let labels = [tl!("All"), tl!("Installed")];
+            let cells =
+                [false, true].map(|value| (value, widgets::Cell { label: labels[usize::from(value)], tip: labels[usize::from(value)], count: None }));
+            // One block, so where it does not fit beside the button the whole choice wraps.
+            let size = vec2(widgets::cells_width(ui, &labels), crate::density::control_h(ui));
+            ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                widgets::cells(ui, &mut sample.installed, &cells);
+            });
+        });
+        ui.add_space(gap);
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - toggle::TRACK.x - 2.0 * ui.spacing().item_spacing.x).max(0.0);
+            let field = ui.add(egui::TextEdit::singleline(&mut sample.text).hint_text(tl!("Search apps")).desired_width(width));
+            ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(tl!("Field")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (track, mut switch) = ui.allocate_exact_size(toggle::TRACK, egui::Sense::click());
+                toggle::answer(ui, &mut switch, &mut sample.on, tl!("Switch"));
+                toggle::paint_track(ui, &switch, track, sample.on, t);
+                switch.on_hover_cursor(egui::CursorIcon::PointingHand);
+            });
+        });
+        widgets::progress(ui, Some(0.6), tl!("Downloading"), t.accent, ui.available_width());
+        ui.add_space(gap);
         menu_picture(ui, t);
         ui.add_space(crate::density::block_gap(ui));
         let mode = if t.dark { Mode::Dark } else { Mode::Light };
@@ -243,7 +305,7 @@ impl LauncherUi {
             self.suite.draft().cloned().or_else(|| self.suite.look().themes[usize::from(ui.ctx().theme() == egui::Theme::Dark)].as_deref().cloned());
         let info = shown.and_then(|theme| crate::theme_draft::drawn_color(&theme, mode, "status.info.text")).map(|c| {
             let [r, g, b, _] = c.0;
-            egui::Color32::from_rgb(r, g, b)
+            crate::theme_map::readable(egui::Color32::from_rgb(r, g, b), t.sunken)
         });
         ui.horizontal_wrapped(|ui| {
             for (label, color) in [(tl!("Success"), Some(t.good)), (tl!("Warning"), Some(t.warn)), (tl!("Error"), Some(t.bad)), (tl!("Info"), info)] {

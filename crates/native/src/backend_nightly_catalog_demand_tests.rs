@@ -889,7 +889,6 @@ fn review_integration_refused_install_click_is_typed_and_starts_no_download() {
     assert!(requests.lock().unwrap().is_empty());
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // Used only by tests that stage a Nightly install.
 fn app_events<'a>(events: &'a [Event]) -> impl DoubleEndedIterator<Item = &'a Event> + 'a {
     events.iter().filter(|event| match event {
         Event::Installable { app: id, .. } | Event::Latest { app: id, .. } | Event::NightlyStatus { app: id, .. } => id == app().id,
@@ -1091,7 +1090,6 @@ fn review_followup_expired_uninstalled_offer_is_revalidated_before_its_cadence()
     assert!(backend.shared.nightly_state.lock().unwrap().record(&key).attempted_at.is_some_and(|at| at > checked));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // Used only by tests that stage a Nightly install.
 fn last_for_app(events: &[Event]) -> (Option<bool>, Option<artcraft_launcher_core::protocol::NightlyStatus>) {
     let installable = app_events(events).rev().find_map(|event| match event {
         Event::Installable { installable, .. } => Some(*installable),
@@ -1288,4 +1286,106 @@ fn review_followup_other_verification_failures_and_storage_failure_stay_blocked(
             assert!(status.unwrap().stale, "{case}");
         }
     }
+}
+
+#[test]
+fn check_nightly_replays_cached_offer_when_nothing_is_due() {
+    // Part 1: fresh offer replay when nothing is due (uses `test_catalog` so `reconciled_at` is
+    // always fresh regardless of `BUILD_CATALOG_TOML` age in cached builds).
+    {
+        let (_temp, mut backend, _requests) = setup();
+        let (feed, _, _) = test_catalog(40);
+        *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(feed);
+        backend.http = Some(Http::new().unwrap());
+        backend.check(false);
+        let initial = backend.poll();
+        assert!(
+            initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+            "cold sweep should publish a fresh listing: {initial:?}"
+        );
+
+        // Second check while schedule is fresh must not start a new sweep, yet must replay the
+        // installable offer so a newly synced UI roster receives Latest(Found) and Installable(true).
+        backend.check(false);
+        let replayed = backend.poll();
+        assert!(!replayed.iter().any(|event| matches!(event, Event::CheckStarted)), "fresh schedule must not start another sweep: {replayed:?}");
+        assert!(
+            replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+            "expected cached Nightly offer replay when nothing is due: {replayed:?}"
+        );
+        let (installable, status) = last_for_app(&replayed);
+        assert_eq!(installable, Some(true), "{replayed:?}");
+        assert!(status.is_some_and(|s| !s.stale && s.current_verified_at(crate::now()).is_some()), "{replayed:?}");
+    }
+
+    // Part 2: signed disk-cache recovery when in-memory `latest` and `nightly_listings` are empty
+    // (e.g. after a restart whose startup `replay_cache` ran before `hosted_catalog` activated the app).
+    let (_temp, mut backend, requests) = setup();
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), move |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("background transport asked GitHub: {url}"),
+    }));
+    backend.check(false);
+    let initial = backend.poll();
+    assert!(
+        initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+        "cold sweep should publish a signed catalog listing: {initial:?}"
+    );
+    requests.lock().unwrap().clear();
+
+    backend.shared.latest.lock().unwrap().remove(app().id);
+    backend.shared.nightly_listings.lock().unwrap().remove(app().id);
+    backend.check(false);
+    assert!(requests.lock().unwrap().is_empty(), "fresh schedule must not hit the network again");
+    let replayed = backend.poll();
+    assert!(!replayed.iter().any(|event| matches!(event, Event::CheckStarted)), "fresh schedule must not start another sweep: {replayed:?}");
+    assert!(
+        replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+        "expected signed disk cache replay when nothing is due: {replayed:?}"
+    );
+    assert!(backend.shared.latest.lock().unwrap().contains_key(app().id));
+    assert!(backend.shared.nightly_listings.lock().unwrap().contains_key(app().id));
+    let (installable, status) = last_for_app(&replayed);
+    assert!(installable.is_some(), "{replayed:?}");
+    assert!(status.is_some_and(|s| s.attempted_at.is_some()), "{replayed:?}");
+}
+
+#[test]
+fn detect_nightly_records_reruns_when_requested_during_in_flight_pass() {
+    let (_temp, mut backend, _requests) = setup();
+    // First: a request while `detecting` is already set records `detect_pending` instead of being dropped.
+    backend.shared.detecting.store(true, Ordering::SeqCst);
+    backend.detect_nightly_records();
+    assert!(backend.shared.detect_pending.load(Ordering::SeqCst));
+    backend.shared.detecting.store(false, Ordering::SeqCst);
+    backend.shared.detect_pending.store(false, Ordering::SeqCst);
+
+    // Second: a Detect arriving mid-pass (e.g. from Event::CatalogUpdated) queues one follow-up pass.
+    let passes = Arc::new(AtomicUsize::new(0));
+    let passes_hook = passes.clone();
+    let shared_hook = backend.shared.clone();
+    *backend.shared.nightly_detection_observer.lock().unwrap() = Some(Box::new(move |_| {
+        if passes_hook.fetch_add(1, Ordering::SeqCst) == 0 {
+            shared_hook.detect_pending.store(true, Ordering::SeqCst);
+        }
+    }));
+    backend.detect_nightly_records();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut detected_count = 0usize;
+    while std::time::Instant::now() < deadline {
+        for event in backend.poll() {
+            if matches!(event, Event::Detected { app: id, .. } if id == app().id) {
+                detected_count += 1;
+            }
+        }
+        if detected_count >= 2 && !backend.shared.detecting.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(passes.load(Ordering::SeqCst), 1, "observer fired on the first pass");
+    assert!(detected_count >= 2, "expected a second detection pass for queued Detect, got {detected_count}");
+    assert!(!backend.shared.detecting.load(Ordering::SeqCst));
+    assert!(!backend.shared.detect_pending.load(Ordering::SeqCst));
 }

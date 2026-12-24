@@ -394,7 +394,7 @@ fn extract_rejected(file: &Path, destination: &Path) -> Result<Inventory, String
     let lease = crate::nightly_transaction::Lease::acquire(&paths, Adapter::PhotoCraftLinuxV1).expect("Nightly lease setup");
     let mut preparation = lease.prepare().expect("Nightly preparation setup");
     preparation.directories(Path::new("unpacked")).expect("Nightly staging setup");
-    let result = extract_tar(file, &mut preparation);
+    let result = extract_tar(Adapter::PhotoCraftLinuxV1, file, &mut preparation);
     preparation.abort("archive fixture cleanup".into());
     result
 }
@@ -926,4 +926,294 @@ fn nightly_appimage_install_update_validate_approve_and_remove_transact_cleanly(
     drop(lease);
     remove_with_checkpoints(adapter, &rec_v2, &paths, &mut |_| Ok(())).unwrap();
     assert!(!rec_v2.path.exists());
+}
+
+#[test]
+fn boxcraft_macos_layout_admits_vz_helper_security_doc_and_runtime_payloads_and_keeps_other_apps_strict() {
+    let boxcraft = Adapter::BoxCraftMacV1;
+    let base: Vec<PathBuf> = [
+        "BoxCraft Nightly.app",
+        "BoxCraft Nightly.app/Contents",
+        "BoxCraft Nightly.app/Contents/Info.plist",
+        "BoxCraft Nightly.app/Contents/PkgInfo",
+        "BoxCraft Nightly.app/Contents/CodeResources",
+        "BoxCraft Nightly.app/Contents/_CodeSignature",
+        "BoxCraft Nightly.app/Contents/_CodeSignature/CodeResources",
+        "BoxCraft Nightly.app/Contents/MacOS",
+        "BoxCraft Nightly.app/Contents/MacOS/BoxCraft",
+        "BoxCraft Nightly.app/Contents/MacOS/boxcraft-vz",
+        "BoxCraft Nightly.app/Contents/Resources",
+        "BoxCraft Nightly.app/Contents/Resources/boxcraft-nightly.icns",
+        "BoxCraft Nightly.app/Contents/Resources/docs",
+        "BoxCraft Nightly.app/Contents/Resources/docs/README.md",
+        "BoxCraft Nightly.app/Contents/Resources/docs/SECURITY.md",
+        "BoxCraft Nightly.app/Contents/Resources/osinfo-db",
+        "BoxCraft Nightly.app/Contents/Resources/osinfo-db/LICENSE",
+        "BoxCraft Nightly.app/Contents/Resources/osinfo-db/osinfo-db-20260812.tar.xz",
+        "BoxCraft Nightly.app/Contents/Resources/virtio-win",
+        "BoxCraft Nightly.app/Contents/Resources/virtio-win/Balloon/w11/amd64/blnsvr.exe",
+        "BoxCraft Nightly.app/Contents/Resources/virtio-win/vioscsi/w11/amd64/vioscsi.sys",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
+    assert_eq!(layout(boxcraft, &base, &base), Ok(()));
+    assert!(boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/virtio-win/Balloon/w11/amd64/blnsvr.exe")));
+    assert!(!boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/MacOS/boxcraft-vz")));
+    assert!(!boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/docs/SECURITY.md")));
+
+    // Bundled QEMU requires SOURCE-OFFER, and admits qemu binaries and dylibs.
+    let mut with_qemu_no_offer = base.clone();
+    with_qemu_no_offer.push("BoxCraft Nightly.app/Contents/Resources/qemu/bin/qemu-system-aarch64".into());
+    assert!(layout(boxcraft, &with_qemu_no_offer, &with_qemu_no_offer).is_err());
+
+    let mut with_qemu = with_qemu_no_offer;
+    with_qemu.push("BoxCraft Nightly.app/Contents/Resources/qemu/lib/libglib-2.0.0.dylib".into());
+    with_qemu.push("BoxCraft Nightly.app/Contents/Resources/qemu/share/doc/boxcraft-qemu/SOURCE-OFFER".into());
+    assert_eq!(layout(boxcraft, &with_qemu, &with_qemu), Ok(()));
+    assert!(!boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/qemu/bin/qemu-system-aarch64")));
+    assert!(!boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/qemu/lib/libglib-2.0.0.dylib")));
+    assert!(boxcraft_data_payload(boxcraft, Path::new("BoxCraft Nightly.app/Contents/Resources/qemu/share/doc/boxcraft-qemu/SOURCE-OFFER")));
+
+    // Arbitrary directories and nested/unexpected files under qemu/bin or qemu/lib stay refused.
+    for bad in [
+        "BoxCraft Nightly.app/Contents/Resources/other/file.bin",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/lib/sub/libfoo.dylib",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/lib/not-a-dylib.bin",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/bin/other-tool",
+        "BoxCraft Nightly.app/Contents/Resources/qemu/extra.bin",
+    ] {
+        let mut unexpected = with_qemu.clone();
+        unexpected.push(bad.into());
+        assert!(layout(boxcraft, &unexpected, &unexpected).is_err(), "{bad}");
+    }
+
+    // verify_content requires boxcraft-vz to stay executable and data files to stay non-executable.
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for rel in [
+        "BoxCraft Nightly.app/Contents/MacOS/BoxCraft",
+        "BoxCraft Nightly.app/Contents/MacOS/boxcraft-vz",
+        "BoxCraft Nightly.app/Contents/Resources/virtio-win/vioscsi.sys",
+    ] {
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(&full, b"stub").unwrap();
+    }
+    let files: Vec<PathBuf> = [
+        "BoxCraft Nightly.app/Contents/MacOS/BoxCraft",
+        "BoxCraft Nightly.app/Contents/MacOS/boxcraft-vz",
+        "BoxCraft Nightly.app/Contents/Resources/virtio-win/vioscsi.sys",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
+    std::fs::set_permissions(root.join(&files[0]), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(root.join(&files[1]), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(root.join(&files[2]), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(verify_content(boxcraft, root, &files), Ok(()));
+    std::fs::set_permissions(root.join(&files[1]), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(verify_content(boxcraft, root, &files).is_err());
+    std::fs::set_permissions(root.join(&files[1]), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(root.join(&files[2]), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(verify_content(boxcraft, root, &files).is_err());
+
+    // Other apps still refuse boxcraft-vz and BoxCraft's resource directories.
+    let cad = adapter("cadcraft", Os::MacOs, Arch::Arm64);
+    let cad_base: Vec<PathBuf> = [
+        "CADCraft Nightly.app/Contents/Info.plist",
+        "CADCraft Nightly.app/Contents/MacOS/CADCraft",
+        "CADCraft Nightly.app/Contents/Resources/cadcraft-nightly.icns",
+        "CADCraft Nightly.app/Contents/Resources/docs/SECURITY.md",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
+    assert_eq!(layout(cad, &cad_base, &cad_base), Ok(()));
+    for forbidden in [
+        "CADCraft Nightly.app/Contents/MacOS/boxcraft-vz",
+        "CADCraft Nightly.app/Contents/Resources/osinfo-db/LICENSE",
+        "CADCraft Nightly.app/Contents/Resources/virtio-win/vioscsi.sys",
+        "CADCraft Nightly.app/Contents/Resources/qemu/share/doc/boxcraft-qemu/SOURCE-OFFER",
+    ] {
+        let mut with_extra = cad_base.clone();
+        with_extra.push(forbidden.into());
+        assert!(layout(cad, &with_extra, &with_extra).is_err(), "{forbidden}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn boxcraft_linux_tarball_installs_runtime_payloads_strips_exec_bits_and_enforces_source_offer() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = paths(temp.path());
+    let adapter = Adapter::BoxCraftLinuxV1;
+    let file = temp.path().join("boxcraft-nightly.tar.gz");
+    let wrapper = b"#!/bin/sh\nexec \"$(dirname \"$0\")/boxcraft-bin\" \"$@\"\n";
+    let elf = program();
+
+    // Upstream virtio-win ISO files arrive with mode 0o755; extraction strips +x on data payloads.
+    archive(
+        &file,
+        &[
+            ("boxcraft", wrapper, 0o755),
+            ("boxcraft-bin", &elf, 0o755),
+            ("boxcraft-nightly.png", b"png", 0o644),
+            ("SECURITY.md", b"security policy", 0o644),
+            ("osinfo-db/osinfo-db-20260812.tar.xz", b"osinfo", 0o644),
+            ("virtio-win/Balloon/w11/amd64/blnsvr.exe", b"guest exe", 0o755),
+            ("virtio-win/vioscsi/w11/amd64/vioscsi.inf", b"guest inf", 0o755),
+        ],
+    );
+    let installed = super::install(
+        Package {
+            adapter,
+            file: &file,
+            version: VERSION,
+            previous: None,
+            paths: &paths,
+            archive_sha256: crate::http::sha256_file(&file).unwrap(),
+            lease: None,
+        },
+        &mut |record| {
+            let mut manifest = crate::nightly_transaction::stored_manifest(&paths)?;
+            manifest.apps.insert("boxcraft".into(), record.clone());
+            manifest.save(&paths.manifest())
+        },
+    )
+    .unwrap();
+
+    let app_root = paths.apps().join("boxcraft");
+    let blnsvr = app_root.join("virtio-win/Balloon/w11/amd64/blnsvr.exe");
+    let inf = app_root.join("virtio-win/vioscsi/w11/amd64/vioscsi.inf");
+    assert_eq!(std::fs::metadata(&blnsvr).unwrap().permissions().mode() & 0o111, 0);
+    assert_eq!(std::fs::metadata(&inf).unwrap().permissions().mode() & 0o111, 0);
+    assert!(app_root.join("osinfo-db/osinfo-db-20260812.tar.xz").is_file());
+    assert!(validate_record(adapter, &paths, &installed).is_ok());
+    assert!(approve(adapter, &paths, &installed).is_ok());
+
+    // An executable root notice is still refused.
+    let bad_notice = temp.path().join("bad-notice.tar.gz");
+    archive(
+        &bad_notice,
+        &[("boxcraft", wrapper, 0o755), ("boxcraft-bin", &elf, 0o755), ("boxcraft-nightly.png", b"png", 0o644), ("SECURITY.md", b"bad", 0o755)],
+    );
+    assert!(
+        super::install(
+            Package {
+                adapter,
+                file: &bad_notice,
+                version: VERSION,
+                previous: Some(&installed),
+                paths: &paths,
+                archive_sha256: crate::http::sha256_file(&bad_notice).unwrap(),
+                lease: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .is_err()
+    );
+
+    // Bundled QEMU without SOURCE-OFFER is refused; with SOURCE-OFFER it installs and approves.
+    let qemu_no_offer = temp.path().join("qemu-no-offer.tar.gz");
+    archive(
+        &qemu_no_offer,
+        &[
+            ("boxcraft", wrapper, 0o755),
+            ("boxcraft-bin", &elf, 0o755),
+            ("boxcraft-nightly.png", b"png", 0o644),
+            ("qemu/bin/qemu-system-x86_64", &elf, 0o755),
+        ],
+    );
+    assert!(
+        super::install(
+            Package {
+                adapter,
+                file: &qemu_no_offer,
+                version: VERSION,
+                previous: Some(&installed),
+                paths: &paths,
+                archive_sha256: crate::http::sha256_file(&qemu_no_offer).unwrap(),
+                lease: None,
+            },
+            &mut |_| Ok(()),
+        )
+        .is_err()
+    );
+
+    // Nested/unclassified libraries under qemu/lib/plugins or unexpected binaries under qemu/bin
+    // are refused instead of falling through as data.
+    for bad in ["qemu/lib/plugins/libfoo.so", "qemu/bin/other-tool", "qemu/unexpected.bin"] {
+        let bad_qemu = temp.path().join("bad-qemu.tar.gz");
+        archive(
+            &bad_qemu,
+            &[
+                ("boxcraft", wrapper, 0o755),
+                ("boxcraft-bin", &elf, 0o755),
+                ("boxcraft-nightly.png", b"png", 0o644),
+                ("qemu/share/doc/boxcraft-qemu/SOURCE-OFFER", b"source offer", 0o644),
+                (bad, b"not-elf", 0o644),
+            ],
+        );
+        assert!(
+            super::install(
+                Package {
+                    adapter,
+                    file: &bad_qemu,
+                    version: VERSION,
+                    previous: Some(&installed),
+                    paths: &paths,
+                    archive_sha256: crate::http::sha256_file(&bad_qemu).unwrap(),
+                    lease: None,
+                },
+                &mut |_| Ok(()),
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+
+    let qemu_ok = temp.path().join("qemu-ok.tar.gz");
+    archive(
+        &qemu_ok,
+        &[
+            ("boxcraft", wrapper, 0o755),
+            ("boxcraft-bin", &elf, 0o755),
+            ("boxcraft-nightly.png", b"png", 0o644),
+            ("qemu/bin/qemu-system-x86_64", &elf, 0o755),
+            ("qemu/lib/libslirp.so.0", &elf, 0o644),
+            ("qemu/lib/qemu/audio-pa.so", &elf, 0o644),
+            ("qemu/share/doc/boxcraft-qemu/SOURCE-OFFER", b"source offer", 0o644),
+        ],
+    );
+    let updated = super::install(
+        Package {
+            adapter,
+            file: &qemu_ok,
+            version: VERSION,
+            previous: Some(&installed),
+            paths: &paths,
+            archive_sha256: crate::http::sha256_file(&qemu_ok).unwrap(),
+            lease: None,
+        },
+        &mut |record| {
+            let mut manifest = crate::nightly_transaction::stored_manifest(&paths)?;
+            manifest.apps.insert("boxcraft".into(), record.clone());
+            manifest.save(&paths.manifest())
+        },
+    )
+    .unwrap();
+    assert!(validate_record(adapter, &paths, &updated).is_ok());
+    assert!(approve(adapter, &paths, &updated).is_ok());
+
+    // Transactional removal cleans up nested payload files cleanly.
+    remove(adapter, &updated, &paths).unwrap();
+    assert!(!app_root.join("qemu/bin/qemu-system-x86_64").exists());
+    assert!(!blnsvr.exists());
+
+    // Other Linux apps still refuse BoxCraft payload directories.
+    let cad = cadcraft_linux();
+    let cad_files: Vec<PathBuf> =
+        ["cadcraft", "cadcraft-bin", "cadcraft-nightly.png", "osinfo-db/db.tar.xz"].into_iter().map(PathBuf::from).collect();
+    assert!(layout(cad, &cad_files, &cad_files).is_err());
 }

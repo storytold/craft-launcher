@@ -126,7 +126,7 @@ fn app_id() -> Option<AppId> {
 /// the suite default draws the launcher as it always has.
 // shortcut: the block is added here, not in craft-libs' artcraft.json; drop this once that file
 // carries `apps.artcraft-launcher` (proposed with the type and button keys).
-fn with_launcher_block(mut theme: ThemeDef) -> ThemeDef {
+pub(crate) fn with_launcher_block(mut theme: ThemeDef) -> ThemeDef {
     if let (Some(app), Some(own)) = (app_id(), own_theme(Palette::ArtCraft)) {
         theme.apps.entry(app).or_insert_with(|| AppOverrides {
             pins: own.pins.clone(),
@@ -257,17 +257,32 @@ pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, 
         [Some(Palette::Legacy), Some(Palette::Legacy)] => Palette::Legacy,
         _ => Palette::ArtCraft,
     };
-    let [light, dark] = shown.each_ref().map(|s| {
+    let themes = shown.each_ref().map(|s| lookup(&s.theme).map(Arc::new));
+    let ([light, dark], [light_theme, dark_theme]) = (&shown, &themes);
+    let [light, dark] = [(light, light_theme), (dark, dark_theme)].map(|(s, theme)| {
         // A single-variant theme shows its own variant in the other mode too.
         let is_dark = s.resolved.variant_used == Mode::Dark;
         // The launcher's own themes keep their tuned colours where the suite has no token; high
         // contrast moves pinned colours, so it derives them all.
         let tuned = own_palette(&s.theme).filter(|_| s.appearance.contrast == Contrast::Standard).map(|p| Tokens::of(p, is_dark));
-        crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape))
+        let mut color = s.resolved.tokens.color;
+        let mut kept = crate::theme_map::Kept::default();
+        if let Some((theme, text_theme)) = theme.as_deref().and_then(|theme| Some((theme, crate::theme_draft::text_theme(theme)?))) {
+            let text = craft_theme::resolve(&text_theme, s.appearance, app.as_ref()).tokens.color.text;
+            (color.text.normal, color.text.muted, color.text.faint) = (text.normal, text.muted, text.faint);
+            // High contrast is asked for to read better, so there every text colour is fitted.
+            if s.appearance.contrast == Contrast::Standard {
+                kept = crate::theme_draft::kept_text(theme, s.resolved.variant_used);
+            }
+        }
+        let t = crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept);
+        // Of the variant drawn, which in a theme of one mode is not always the mode asked for.
+        let look = craft_theme::Appearance { mode: s.resolved.variant_used, ..s.appearance };
+        let track = theme.as_deref().map_or(crate::theme_map::RestTrack::Theme, |theme| crate::theme_draft::rest_track(theme, look));
+        crate::theme_map::with_rest_track(t, track)
     });
     // The suite has one contrast for both modes.
     let [contrast, _] = shown.each_ref().map(|s| s.appearance.contrast);
-    let themes = shown.map(|s| lookup(&s.theme).map(Arc::new));
     Look { dark, light, palette: skin, themes, contrast }
 }
 
@@ -536,3 +551,7 @@ pub mod library;
 #[cfg(test)]
 #[path = "theme_suite_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "theme_suite_part_tests.rs"]
+mod part_tests;
