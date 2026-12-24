@@ -326,8 +326,9 @@ fn missing_libraries_message(missing: &[String], freebsd: bool) -> String {
         if unmapped.is_empty() {
             message.push_str(&format!(" Install them as root with: pkg install {}", packages.join(" ")));
         } else {
-            message.push_str(&format!(" Install what has a known package as root with: pkg install {}.", packages.join(" ")));
             message.push_str(&format!(" No known package for {}; install those with your system's package manager.", unmapped.join(", ")));
+            // The command comes last, with nothing after it, so it can be pasted as it is.
+            message.push_str(&format!(" Install the rest as root with: pkg install {}", packages.join(" ")));
         }
     }
     message
@@ -413,9 +414,10 @@ mod observed_startup_tests {
     fn freebsd_message_names_libraries_without_a_known_package() {
         let missing = vec!["libasound.so.2".to_string(), "libdbus-1.so.3".to_string()];
         let message = missing_libraries_message(&missing, true);
-        let (install, rest) = message.split_once("No known package for").unwrap_or((message.as_str(), ""));
-        assert!(install.contains("pkg install") && install.contains("alsa-lib"), "{message}");
-        assert!(rest.contains("libdbus-1.so.3") && !rest.contains("libasound"), "{message}");
+        let (unknown, command) = message.split_once("pkg install ").unwrap_or((message.as_str(), ""));
+        let (_, unknown) = unknown.split_once("No known package for").unwrap_or_default();
+        assert!(unknown.contains("libdbus-1.so.3") && !unknown.contains("libasound"), "{message}");
+        assert_eq!(command.split(' ').collect::<Vec<_>>(), freebsd_packages("libasound.so.2"), "{message}");
     }
 
     #[test]
