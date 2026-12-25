@@ -892,9 +892,11 @@ mod tests {
         assert_eq!(initial.heights.len(), count);
         assert!(initial.heights.iter().all(Option::is_some), "every release height should be measured");
         assert!(h.query_by_label("v0.40.0").is_some(), "top release must render");
-        let panel = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft").rect();
-        assert!(h.get_by_label("v0.1.0").rect().top() > panel.bottom());
-        assert!(h.get_by_label("#1").rect().top() > panel.bottom());
+        // The dialog is an accessibility group without bounds. Its egui area owns the frame.
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let panel = h.ctx.memory(|memory| memory.area_rect(Id::unique("details-drawer"))).expect("details drawer");
+        assert!(dialog.get_by_label("v0.1.0").rect().top() > panel.bottom());
+        assert!(dialog.get_by_label("#1").rect().top() > panel.bottom());
         h.check_accessibility();
 
         // Expanding "Show N more changes" on a visible release keeps its stable ID and updates its
@@ -908,8 +910,7 @@ mod tests {
         assert!(after_expand > before_expand + 20.0, "expanding folded notes must grow the cached height: {before_expand} -> {after_expand}");
 
         // Scrolling down brings the bottom release into view while retaining the first heading in the tree.
-        let panel_center = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft").rect().center();
-        h.hover_at(panel_center);
+        h.hover_at(panel.center());
         for _ in 0..35 {
             h.input_mut().events.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,

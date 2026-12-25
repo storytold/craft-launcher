@@ -538,12 +538,13 @@ mod tests {
                 time: Some(f64::from(frame) * 0.1),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            ctx.run_ui(input, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     show_scaled(ui, sample, 1.0);
                     show_in_details(ui, sample);
                 });
-            });
+            })
+            .drop_without_applying_deltas();
         }
         let first = cached_parsed(&ctx, sample);
         let second = cached_parsed(&ctx, sample);
