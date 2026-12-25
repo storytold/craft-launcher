@@ -1047,7 +1047,6 @@ mod tests {
         assert_ne!(after_scale.key, after_zoom.key, "the font adjustments must invalidate the measured heights");
     }
 
-
     /// Handwritten test JPEG header within the screenshot pixel budget (2×2 SOF0).
     fn valid_jpeg() -> Vec<u8> {
         vec![
