@@ -1,5 +1,6 @@
 //! Browser startup catalog refresh. Storage failures leave the compiled fallback usable.
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use artcraft_launcher_core::hosted_catalog::{
@@ -9,7 +10,16 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 const CACHE_KEY: &str = "artcraft-launcher.signed-catalog.v1";
+/// Cap simultaneous icon downloads to match typical per-origin browser connection limits without
+/// saturating startup bandwidth.
+const MAX_CONCURRENT_ICON_FETCHES: usize = 6;
 static CHECKED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy)]
+enum IconKind {
+    App,
+    Nightly,
+}
 
 pub async fn refresh_once() {
     if CHECKED.swap(true, Ordering::SeqCst) {
@@ -49,48 +59,53 @@ pub async fn refresh_once() {
         if catalog.rejected_entries > 0 {
             log::warn!("ignored {} invalid catalog entries", catalog.rejected_entries);
         }
-        let mut icons = HashMap::new();
-        let mut network_available = true;
-        for (id, url, digest) in catalog.icons() {
-            if artcraft_launcher_core::catalog::app_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
-                continue;
-            }
-            if !network_available {
-                break;
-            }
-            // The browser's HTTP cache keeps content-addressed icons; hashes are checked every time.
-            match fetch_bytes(url, MAX_ICON_BYTES).await {
-                Ok(bytes) if valid_icon(&bytes, digest) => {
-                    icons.insert(id.to_string(), bytes);
-                }
-                Ok(_) => {}
-                Err(_) => network_available = false, // An offline browser must not wait one timeout for every icon.
-            }
-        }
-        let mut nightly_icons = HashMap::new();
-        for (id, url, digest) in catalog.nightly_icons() {
-            if artcraft_launcher_core::catalog::nightly_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
-                continue;
-            }
-            if !network_available {
-                break;
-            }
-            match fetch_bytes(url, MAX_ICON_BYTES).await {
-                Ok(bytes) if valid_icon(&bytes, digest) => {
-                    nightly_icons.insert(id.to_string(), bytes);
-                }
-                Ok(_) => {}
-                Err(_) => network_available = false,
-            }
-        }
+        let (icons, nightly_icons) = fetch_missing_icons(&catalog).await;
         catalog.activate_with_nightly_icons(icons, nightly_icons);
     }
 }
 
+async fn fetch_missing_icons(catalog: &VerifiedCatalog) -> (HashMap<String, Vec<u8>>, HashMap<String, Vec<u8>>) {
+    let mut icons = HashMap::new();
+    let mut nightly_icons = HashMap::new();
+    let mut needed = catalog
+        .icons()
+        .filter(|&(id, _, digest)| artcraft_launcher_core::catalog::app_icon_png(id).is_none_or(|b| !valid_icon(b, digest)))
+        .map(|(id, url, digest)| (IconKind::App, id, url, digest))
+        .chain(
+            catalog
+                .nightly_icons()
+                .filter(|&(id, _, digest)| artcraft_launcher_core::catalog::nightly_icon_png(id).is_none_or(|b| !valid_icon(b, digest)))
+                .map(|(id, url, digest)| (IconKind::Nightly, id, url, digest)),
+        );
+    // The browser's HTTP cache keeps content-addressed icons; hashes are checked every time.
+    // An offline browser stops starting new fetches after the first error instead of waiting
+    // one timeout for every icon.
+    crate::concurrent::for_each_bounded(
+        &mut needed,
+        MAX_CONCURRENT_ICON_FETCHES,
+        |(kind, id, url, digest)| async move { (kind, id, digest, fetch_bytes(url, MAX_ICON_BYTES).await) },
+        |(kind, id, digest, result)| match result {
+            Ok(bytes) if valid_icon(&bytes, digest) => {
+                match kind {
+                    IconKind::App => {
+                        icons.insert(id.to_string(), bytes);
+                    }
+                    IconKind::Nightly => {
+                        nightly_icons.insert(id.to_string(), bytes);
+                    }
+                }
+                ControlFlow::Continue(())
+            }
+            Ok(_) => ControlFlow::Continue(()),
+            Err(_) => ControlFlow::Break(()),
+        },
+    )
+    .await;
+    (icons, nightly_icons)
+}
+
 async fn fetch_pair() -> Result<(Vec<u8>, Vec<u8>), String> {
-    let catalog = fetch_bytes(CATALOG_URL, MAX_CATALOG_BYTES).await?;
-    let signature = fetch_bytes(SIGNATURE_URL, MAX_SIGNATURE_BYTES).await?;
-    Ok((catalog, signature))
+    crate::concurrent::try_join2(fetch_bytes(CATALOG_URL, MAX_CATALOG_BYTES), fetch_bytes(SIGNATURE_URL, MAX_SIGNATURE_BYTES)).await
 }
 
 /// Stream and cap the actual body, even if content-length is missing or dishonest.
