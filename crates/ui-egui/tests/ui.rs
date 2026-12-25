@@ -8271,10 +8271,46 @@ fn font_filter_dropdown_picks_a_source_inside_the_filters_popover() {
     h.get_by_value("All sources").click();
     h.run_steps(3);
     h.get_by_label("Done");
+    let search = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source");
+    assert!(search.accesskit_node().is_focused());
+    assert!(has_frame(&h.output().shapes, search.rect(), tokens.focus), "dropdown search uses the panel's focused input frame");
+    assert!(search.rect().bottom() < h.get_by_label("All sources").rect().top(), "the field and the first option have a gap");
+    search.type_text("mOt");
+    h.run_steps(3);
+    assert!(h.query_by_label("Local").is_none());
+    h.get_by_value("All sources");
     h.get_by_label("Remote").click();
     h.run_steps(3);
     let filtered_source = h.get_by_value("Remote").rect();
     assert!(has_frame(&h.output().shapes, filtered_source, tokens.accent), "an applied filter keeps its fill and gains an accent outline");
+    h.get_by_value("Remote").click();
+    h.run_steps(3);
+    h.get_by_label("Local");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source").type_text("o");
+    h.run_steps(3);
+    for (key, expected) in [(egui::Key::ArrowDown, "Local"), (egui::Key::ArrowDown, "Remote"), (egui::Key::ArrowUp, "Local")] {
+        h.key_press(key);
+        h.run_steps(3);
+        assert!(h.get_by_label(expected).accesskit_node().is_focused(), "{expected} should have keyboard focus");
+    }
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source").accesskit_node().is_focused());
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source").type_text("missing");
+    h.run_steps(3);
+    h.get_by_label("Results: 0");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.get_by_value("Remote").accesskit_node().is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Source").type_text("o");
+    h.run_steps(3);
+    for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
+        h.key_press(key);
+        h.run_steps(3);
+    }
+    assert!(h.get_by_value("Remote").accesskit_node().is_focused());
     h.get_by_label("Done").click();
     h.run_steps(3);
     assert!(h.query_by_label("Favorites · Example Local").is_none());
