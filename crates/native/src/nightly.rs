@@ -74,7 +74,9 @@ pub(crate) fn select_kind(
                 _ => None,
             })
         })?;
-        if installed_kind == PackageKind::ArchPkg && !system.can_pacman {
+        if installed_kind == PackageKind::ArchPkg && !system.can_pacman
+            || matches!(installed_kind, PackageKind::Deb | PackageKind::Rpm) && !system.available.contains(&installed_kind)
+        {
             return None;
         }
         return available.contains(&installed_kind).then_some(installed_kind);
@@ -651,7 +653,7 @@ pub(crate) fn remove(
                         return Err(format!("{} is running. Quit it, then try again.", app.name));
                     }
                     let installed = installed_from_linux_system(adapter, record)?;
-                    crate::install::linux::remove_package(app, &installed, stop, &mut |_| {})
+                    crate::install::linux::remove_package(app, &installed, Some(adapter), stop, &mut |_| {})
                 }
             },
             commit,
@@ -724,6 +726,13 @@ mod tests {
             needs_root: true,
         };
         assert_eq!(verified.select(&[PackageKind::Flatpak], None, Some(&deb_record), &all_system).map(|a| a.kind), Some(PackageKind::Deb));
+        let portable = SystemKinds { available: vec![PackageKind::AppImage], can_pacman: false };
+        for kind in [PackageKind::Deb, PackageKind::Rpm] {
+            let offered = [kind, PackageKind::AppImage];
+            assert_eq!(select_kind(&offered, Os::Linux, &[kind], None, None, &portable), Some(PackageKind::AppImage));
+            let record = Record { kind, ..deb_record.clone() };
+            assert_eq!(select_kind(&offered, Os::Linux, &[], None, Some(&record), &portable), None);
+        }
         // Existing Installed without a Record falls back to InstallSource mapping.
         for (source, expected) in [
             (InstallSource::Flatpak, Some(PackageKind::Flatpak)),

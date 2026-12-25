@@ -6,8 +6,8 @@
 //! - Windows: the release MSI (Windows Installer), for the current user into
 //!   `%LOCALAPPDATA%\Programs\ArtCraft\<App>` by default. An update keeps the installed copy's folder
 //!   and scope (per-machine copies stay in `C:\Program Files\ArtCraft\<App>`).
-//! - Linux: the distro's own package (`.deb` through apt on the Debian family, `.rpm` through
-//!   dnf/zypper/rpm on the Fedora, Red Hat and SUSE families, read from `os-release`) with the
+//! - Linux: PackageKit (`pkcon`) when the distro carries the app, otherwise `.deb` through apt on
+//!   the Debian family, `.rpm` through dnf/zypper/rpm on the Fedora, Red Hat and SUSE families with the
 //!   system's polkit password prompt; otherwise a Flatpak, otherwise an AppImage in
 //!   `~/Applications` (the AppImage convention), with a menu entry and icon in
 //!   `~/.local/share` so it shows up like any other app. A Flatpak or AppImage launcher prefers
@@ -191,12 +191,25 @@ pub fn install_at(
     job: &mut Job<'_>,
     commit: RecordCommit<'_>,
 ) -> Result<Option<Record>, String> {
+    install_stable(app, (release, asset, kind), (existing, previous), job, commit, Some(&mut false))
+}
+
+/// An exact release choice cannot be satisfied by the distro's version.
+pub(crate) fn install_stable(
+    app: &CraftApp,
+    (release, asset, kind): (&Release, &Asset, PackageKind),
+    (existing, previous): (Option<&Installed>, Option<&Record>),
+    job: &mut Job<'_>,
+    commit: RecordCommit<'_>,
+    distro: Option<&mut bool>,
+) -> Result<Option<Record>, String> {
     install_at_with_profile(
         InstallRequest { app, release, asset, kind, existing, previous, signature: None, still_selected: None },
         job,
         commit,
         None,
         None,
+        distro,
     )
 }
 
@@ -222,7 +235,7 @@ pub(crate) fn install_nightly_at(
         signature: artifact.signature.as_ref(),
         still_selected: Some(still_selected),
     };
-    install_at_with_profile(request, job, commit, Some(profile), Some(lease))
+    install_at_with_profile(request, job, commit, Some(profile), Some(lease), None)
 }
 
 struct InstallRequest<'a> {
@@ -243,7 +256,10 @@ fn install_at_with_profile(
     commit: RecordCommit<'_>,
     profile: Option<crate::nightly_profile::Adapter>,
     #[allow(unused_variables)] lease: Option<&crate::nightly_transaction::Lease>,
+    distro: Option<&mut bool>,
 ) -> Result<Option<Record>, String> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = distro;
     let InstallRequest { app, release, asset, kind, existing, previous, signature, still_selected } = request;
     if let Some(profile) = profile {
         // A typed caller cannot accidentally inherit stable destinations, package batches or
@@ -305,6 +321,18 @@ fn install_at_with_profile(
         return Err(format!("Going back to an older version of {} isn't available for this kind of install yet.", app.name));
     }
     log::info!("{}: starting {} to {} ({})", app.name, if existing.is_some() { "update" } else { "install" }, release.version_label(), kind.label());
+    #[cfg(target_os = "linux")]
+    if matches!(kind, PackageKind::Deb | PackageKind::Rpm) {
+        if let Some(distro) = distro
+            && linux::install_via_pkcon(app, existing, job, &mut batch).map_err(|e| if e == CANCELLED { INSTALL_CANCELLED.to_string() } else { e })?
+        {
+            *distro = true;
+            return Ok(None);
+        }
+        if pkexec().is_none() {
+            return Err("installing system-wide needs polkit (pkexec), which isn't installed".into());
+        }
+    }
     #[cfg(windows)]
     let msi_scope = if kind == PackageKind::Msi {
         let updated = crate::msi_context::update_scope(
@@ -843,9 +871,30 @@ pub struct SystemKinds {
 impl SystemKinds {
     /// Asks this system now.
     pub fn now() -> Self {
-        let available = available_kinds();
+        Self::from_available(available_kinds())
+    }
+
+    // Only download routes are independent of the app and version track.
+    pub(crate) fn for_download() -> Self {
+        #[cfg(target_os = "linux")]
+        return Self::from_available(linux::available_kinds_with(|| false));
+        #[cfg(not(target_os = "linux"))]
+        Self::now()
+    }
+
+    fn from_available(available: Vec<PackageKind>) -> Self {
         let can_pacman = available.contains(&PackageKind::ArchPkg) || can_pacman();
         Self { available, can_pacman }
+    }
+
+    pub(crate) fn for_install(app: &CraftApp, existing: Option<&Installed>, packagekit: bool) -> Self {
+        #[cfg(target_os = "linux")]
+        return Self::from_available(linux::available_kinds_with(|| packagekit && linux::can_resolve(app, existing)));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (app, existing, packagekit);
+            Self::now()
+        }
     }
 }
 
@@ -1164,7 +1213,7 @@ pub fn uninstall(
         InstallSource::MacApp | InstallSource::Launcher => macos::move_to_trash(&path),
         #[cfg(target_os = "linux")]
         InstallSource::Deb | InstallSource::Rpm | InstallSource::Pacman | InstallSource::Flatpak => {
-            linux::remove_package(app, installed, stop, phase)
+            linux::remove_package(app, installed, None, stop, phase)
         }
         #[cfg(target_os = "freebsd")]
         InstallSource::FreeBsdPkg => freebsd::remove_package(app),
@@ -1517,6 +1566,7 @@ fn cancelled(stop: &Stop) -> impl Fn() -> bool + '_ {
 pub(crate) mod linux {
     use std::ffi::{OsStr, OsString};
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
 
     use artcraft_launcher_core::distro;
     use artcraft_launcher_core::protocol::CANCELLED;
@@ -1542,6 +1592,13 @@ pub(crate) mod linux {
     }
 
     const SYSTEM: Root<'static> = Root { queue: &INSTALLER, run: &run_as_root };
+
+    /// PackageKit authenticates its transactions through polkit itself, so there is no
+    /// `pkexec` to prepend and nothing here but the queue that keeps one installer call at a
+    /// time.
+    const PKCON: Root<'static> = Root { queue: &INSTALLER, run: &run_pkcon };
+    // Like CANCELLED, this queue result must reach every batched caller verbatim.
+    const PKCON_UNAVAILABLE: &str = "PackageKit is unavailable";
 
     /// Runs `command target` as root. Jobs waiting for the same command go into one call
     /// (`apt-get install a.deb b.deb`), so the password is asked for once; a job with a `batch`
@@ -1650,7 +1707,7 @@ pub(crate) mod linux {
     /// pinned on one of them, and trying each again by itself would ask for the password each time.
     pub fn shared_outcome(result: Result<(), String>, count: usize) -> Result<(), String> {
         match result {
-            Err(e) if count > 1 && e != CANCELLED => Err(format!("{e} while handling {count} {SHARED_CALL}")),
+            Err(e) if count > 1 && e != CANCELLED && e != PKCON_UNAVAILABLE => Err(format!("{e} while handling {count} {SHARED_CALL}")),
             other => other,
         }
     }
@@ -1693,22 +1750,33 @@ pub(crate) mod linux {
     ///   read from `os-release` rather than from whichever tools are on `PATH`), then Flatpak if
     ///   available, then AppImage.
     pub fn available_kinds() -> Vec<PackageKind> {
+        available_kinds_with(|| true)
+    }
+
+    pub(super) fn available_kinds_with(packagekit: impl FnOnce() -> bool) -> Vec<PackageKind> {
         let flatpak = process::is_flatpak_available();
         let is_flatpak = process::in_sandbox();
         let is_appimage = std::env::var_os("APPIMAGE").is_some();
+        // The downloaded fallback still needs pkexec.
         let root = pkexec().is_some();
         let os = ["/etc/os-release", "/usr/lib/os-release"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let native = distro::native_package(&distro::parse_os_release(&os));
         // An ostree system can't take .deb or .rpm installs, whatever os-release says.
-        let root = root && !immutable_ostree();
-        let can_deb = root && native == Some(PackageKind::Deb) && system_tool("apt-get").is_some() && system_tool("dpkg").is_some();
-        let can_rpm = root && native == Some(PackageKind::Rpm) && system_tool("rpm").is_some();
+        let mutable = !immutable_ostree();
+        let root = root && mutable;
+        let system = matches!(native, Some(PackageKind::Deb | PackageKind::Rpm)) && can_install_system(mutable, root, pkcon_available(), packagekit);
+        let can_deb = system && native == Some(PackageKind::Deb) && system_tool("apt-get").is_some() && system_tool("dpkg").is_some();
+        let can_rpm = system && native == Some(PackageKind::Rpm) && system_tool("rpm").is_some();
         let can_arch = root
             && native == Some(PackageKind::ArchPkg)
             && system_tool("pacman").is_some()
             && crate::detect::linux::has_pacman_db()
             && !super::pacman_requires_local_sig();
         order_available_kinds(is_flatpak, is_appimage, flatpak, can_deb, can_rpm, can_arch)
+    }
+
+    pub(super) fn can_install_system(mutable: bool, root: bool, pkcon: bool, packagekit: impl FnOnce() -> bool) -> bool {
+        mutable && (root || (pkcon && packagekit()))
     }
 
     pub(crate) fn order_available_kinds(
@@ -1863,20 +1931,359 @@ pub(crate) mod linux {
         }
     }
 
-    pub fn remove_package(app: &CraftApp, installed: &Installed, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
+    /// What PackageKit does about this install.
+    pub(crate) enum PkconPlan {
+        /// The distro offers the installed package.
+        Upgrade(String),
+        /// The distro carries the app: install its package.
+        Install(String),
+        /// PackageKit has nothing to do with this app: download the release's file instead.
+        Download,
+    }
+
+    /// Choose from the raw `pkcon resolve` output, keeping package state for updates.
+    pub(crate) fn pkcon_plan(pkcon: bool, existing: Option<&Installed>, output: Option<String>, app: &CraftApp) -> PkconPlan {
+        let Some(out) = output.filter(|_| pkcon) else {
+            return PkconPlan::Download;
+        };
+        match existing {
+            // A local file install also appears in resolve, even without a repository.
+            Some(inst) if matches!(inst.source, InstallSource::Deb | InstallSource::Rpm) => {
+                catalog_package(app, inst).filter(|name| available(&out, name)).map(PkconPlan::Upgrade).unwrap_or(PkconPlan::Download)
+            }
+            // Anything else already installed (an AppImage, a Flatpak) is updated in place by
+            // the flow below: a distro package next to it would be a second copy, and detection
+            // keeps reporting the old one first.
+            Some(_) => PkconPlan::Download,
+            None => resolved_name(&out, &pkcon_names(app)).map(|name| PkconPlan::Install(name.into())).unwrap_or(PkconPlan::Download),
+        }
+    }
+
+    /// Whether PackageKit's console client is there. It talks to the daemon over D-Bus, which
+    /// does the polkit authentication of whatever it's asked.
+    fn pkcon_available() -> bool {
+        system_tool("pkcon").is_some()
+    }
+
+    pub(super) fn can_resolve(app: &CraftApp, existing: Option<&Installed>) -> bool {
+        if existing.is_some_and(|inst| !matches!(inst.source, InstallSource::Deb | InstallSource::Rpm)) {
+            return false;
+        }
+        !matches!(pkcon_plan(true, existing, resolve(app), app), PkconPlan::Download)
+    }
+
+    /// Installs or upgrades `app` through PackageKit. `Ok(false)`: no PackageKit here, or it
+    /// neither carries the app nor holds a package of it, so the caller downloads the release's
+    /// own file and installs that instead.
+    pub(super) fn install_via_pkcon(
+        app: &CraftApp,
+        existing: Option<&Installed>,
+        job: &mut super::Job<'_>,
+        batch: &mut super::BatchPlace,
+    ) -> Result<bool, String> {
+        let stop = job.stop;
+        if !pkcon_available() {
+            return Ok(false);
+        }
+        if cancelled(stop)() {
+            return Err(CANCELLED.into());
+        }
+        // A copy the package managers report (Deb/Rpm) still needs the lookup: when the
+        // distro carries no package for the app — a file install on a repo-less distro, or a
+        // dropped package — `pkcon update` can only no-op, so the download flow below has to
+        // deliver the release instead of a false success. Other installed copies update in
+        // place below and never need PackageKit: resolving for them only burns D-Bus latency.
+        let system = matches!(existing, Some(inst) if matches!(inst.source, InstallSource::Deb | InstallSource::Rpm));
+        let resolved = if existing.is_none() || system { resolve(app) } else { None };
+        if cancelled(stop)() {
+            return Err(CANCELLED.into());
+        }
+        let (command, name) = match pkcon_plan(true, existing, resolved, app) {
+            PkconPlan::Upgrade(name) => (vec!["-y", "update"], name),
+            PkconPlan::Install(name) => (vec!["-y", "install"], name),
+            PkconPlan::Download => return Ok(false),
+        };
+        log::info!("{}: PackageKit {} {}", app.name, command.join(" "), name);
+        // Other batch members may need the download slot before the shared prompt.
+        drop(job.place.take());
+        (job.phase)(JobPhase::Installing);
+        let result = as_root(&PKCON, &command, OsStr::new(&name), batch.take(), stop, job.phase, JobPhase::Installing);
+        pkcon_installed(result, || pkexec().is_some(), cancelled(stop))
+    }
+
+    pub(super) fn pkcon_installed(
+        result: Result<(), String>,
+        download: impl FnOnce() -> bool,
+        cancelled: impl FnOnce() -> bool,
+    ) -> Result<bool, String> {
+        match result {
+            Err(e) if e == PKCON_UNAVAILABLE && cancelled() => Err(CANCELLED.into()),
+            Err(e) if e == PKCON_UNAVAILABLE && download() => Ok(false),
+            other => other.map(|()| true),
+        }
+    }
+
+    /// Keep the state column in English so updates can distinguish repository rows.
+    fn resolve(app: &CraftApp) -> Option<String> {
+        let names = pkcon_names(app);
+        if names.is_empty() {
+            return None;
+        }
+        let pkcon = system_tool("pkcon")?;
+        let mut cmd = process::command(&pkcon);
+        cmd.env("LC_ALL", "C").arg("resolve").args(&names);
+        // A miss and a dead daemon look the same to the caller (both fall back to the
+        // download); the reason only goes to the log so an operator can tell a distro
+        // without the app from a PackageKit that never answered.
+        match process::run_command(cmd, pkcon.to_str()?, Duration::from_secs(30)) {
+            Ok(out) => Some(out),
+            Err(e) => {
+                log::debug!("{}: pkcon resolve missed ({e})", app.name);
+                None
+            }
+        }
+    }
+
+    /// The names a distro package of `app` may carry. The Debian and RPM families use the same
+    /// set, and PackageKit resolves either.
+    fn pkcon_names(app: &CraftApp) -> Vec<String> {
+        CraftApp::by_id(app.id).map(|app| crate::packages::candidate_names(app, InstallSource::Deb)).unwrap_or_default()
+    }
+
+    fn catalog_package(app: &CraftApp, installed: &Installed) -> Option<String> {
+        let package = installed.package.as_deref().unwrap_or(app.id);
+        pkcon_names(app).into_iter().find(|name| name == package)
+    }
+
+    fn available(out: &str, name: &str) -> bool {
+        out.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next().is_some_and(|state| state.eq_ignore_ascii_case("available")) && words.next().is_some_and(|word| is_package_name(word, name))
+        })
+    }
+
+    /// The first of `names` `pkcon resolve` printed a package for. Its lines carry a state word,
+    /// then the package as `name-version.arch`, then where it's from;
+    /// only the first two columns can name a package, so a summary mentioning one of the names
+    /// never passes for it.
+    pub(crate) fn resolved_name<'a>(out: &str, names: &'a [String]) -> Option<&'a str> {
+        names.iter().find(|name| out.lines().any(|line| line.split_whitespace().take(2).any(|word| is_package_name(word, name)))).map(String::as_str)
+    }
+
+    /// Whether `word` is a package printed as `name-version.arch` (or bare, for a client that
+    /// puts the version in its own column). A `-suffix` only counts when a version follows it:
+    /// `photocraft-data-1.0` is a sibling package, not this app, and matching it would install
+    /// the wrong thing (or fail loudly) instead of falling back to the download.
+    fn is_package_name(word: &str, name: &str) -> bool {
+        !name.is_empty()
+            && word.strip_prefix(name).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with('.')
+                    || rest.strip_prefix('-').is_some_and(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            })
+    }
+
+    /// Runs `pkcon` with the arguments of one installer call, which `as_root` may have shared
+    /// with other apps so the password is asked for once. PackageKit authenticates the
+    /// transaction itself, so nothing wraps this in `pkexec`.
+    fn run_pkcon(args: &[&OsStr]) -> Result<(), String> {
+        pkcon_queue_result(try_pkcon(args))
+    }
+
+    pub(super) fn pkcon_queue_result(result: Result<bool, String>) -> Result<(), String> {
+        if result? { Ok(()) } else { Err(PKCON_UNAVAILABLE.into()) }
+    }
+
+    /// Only `Ok(false)` permits a native removal. Once spawned, even a wait error is ambiguous.
+    fn try_pkcon(args: &[&OsStr]) -> Result<bool, String> {
+        use std::process::Stdio;
+
+        let Some(pkcon) = system_tool("pkcon") else { return Ok(false) };
+        let child = process::command(pkcon).env("LC_ALL", "C").args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        finish_pkcon(args, child)
+    }
+
+    pub(super) fn finish_pkcon(args: &[&OsStr], child: std::io::Result<std::process::Child>) -> Result<bool, String> {
+        let child = match child {
+            Ok(child) => child,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(format!("couldn't start PackageKit ({e})")),
+        };
+        let output = child.wait_with_output().map_err(|e| format!("couldn't wait for PackageKit ({e})"))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        pkcon_completed(args, output.status.code(), &text)
+    }
+
+    // pkcon(1): setup can also fail on proxy settings. Require the entire startup diagnostic.
+    fn daemon_unavailable(out: &str) -> bool {
+        let Some(reason) = out.trim().strip_prefix("Failed to contact PackageKit: ") else { return false };
+        if matches!(reason, "Could not connect: No such file or directory" | "Could not connect: Connection refused") {
+            return true;
+        }
+        let activation = reason.strip_prefix("Error calling StartServiceByName for org.freedesktop.PackageKit: ");
+        let reason = activation.unwrap_or(reason);
+        let unit = reason.strip_prefix("GDBus.Error:org.freedesktop.systemd1.UnitMasked: ").unwrap_or(reason);
+        if matches!(unit, "Unit packagekit.service is masked" | "Unit packagekit.service is masked.") {
+            return true;
+        }
+        if activation == Some("GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed: Cannot launch daemon, file not found or permissions invalid")
+        {
+            return true;
+        }
+        let reason = reason.strip_prefix("GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: ").unwrap_or(reason);
+        reason == "The name org.freedesktop.PackageKit was not provided by any .service files"
+    }
+
+    pub(super) fn pkcon_completed(args: &[&OsStr], code: Option<i32>, out: &str) -> Result<bool, String> {
+        if matches!(code, Some(1 | 6)) && daemon_unavailable(out) {
+            return Ok(false);
+        }
+        pkcon_outcome(code, out)?;
+        let [_, action, targets @ ..] = args else { return Err("Missing PackageKit command".into()) };
+        if code == Some(5) && *action == "remove" {
+            return Err("PackageKit did not remove the package".into());
+        }
+        // pkcon_outcome validated the entire frame. An empty update has no per-package rows.
+        if code == Some(5) && *action == "update" && out.trim_end().ends_with(NO_UPDATES) {
+            return Ok(true);
+        }
+        // A shared exit status cannot vouch for a target absent from the result rows.
+        if targets.len() > 1 {
+            let results = out.lines().skip_while(|line| line.trim() != "Results:").skip(1);
+            for target in targets {
+                let name = target.to_string_lossy();
+                let found = results.clone().any(|line| {
+                    let mut fields = line.split_whitespace();
+                    let Some(state) = fields.next() else { return false };
+                    let done = match action.to_str() {
+                        Some("remove") => state.eq_ignore_ascii_case("removed"),
+                        Some("update") => state.eq_ignore_ascii_case("updated") || state.eq_ignore_ascii_case("installed"),
+                        _ => state.eq_ignore_ascii_case("installed"),
+                    };
+                    let Some(word) = fields.next() else { return false };
+                    done && word.strip_prefix(name.as_ref()).is_some_and(|suffix| {
+                        suffix.is_empty() || suffix.strip_prefix('-').is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                    })
+                });
+                if !found {
+                    return Err(format!("PackageKit did not confirm {name}"));
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Exit 5 also covers unavailable repositories. Accept only explicit C-locale no-ops.
+    pub(crate) fn pkcon_outcome(code: Option<i32>, out: &str) -> Result<(), String> {
+        // A dismissed password prompt is a cancellation, like pkexec's 126 and 127.
+        if out.contains("not-authorized") {
+            return Err(CANCELLED.into());
+        }
+        // Resolving can skip a target and still exit zero for the remaining packages.
+        if let Some(line) = out
+            .lines()
+            .find(|line| line.contains("Package not found:") || line.contains("The transaction failed:") || line.contains("Command failed:"))
+            && code == Some(0)
+        {
+            return Err(format!("PackageKit: {}", pkcon_reason(line)));
+        }
+        match code {
+            Some(0) => Ok(()),
+            Some(5) if pkcon_noop(out) => Ok(()),
+            Some(c) => {
+                let reason = pkcon_reason(out);
+                if reason.is_empty() {
+                    Err(format!("PackageKit stopped with error {c}"))
+                } else {
+                    Err(format!("PackageKit stopped with error {c}: {reason}"))
+                }
+            }
+            None => Err("the system installer was interrupted".into()),
+        }
+    }
+
+    const NO_UPDATES: &str = "There are no packages to update.";
+
+    fn pkcon_noop(out: &str) -> bool {
+        let mut lines = out.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+        while let Some(status) = lines.peek().and_then(|line| line.strip_prefix("Status:")) {
+            if !matches!(
+                status.trim(),
+                "Waiting"
+                    | "Waiting in queue"
+                    | "Waiting for authentication"
+                    | "Waiting for package manager lock"
+                    | "Starting"
+                    | "Setup"
+                    | "Running"
+                    | "Loading cache"
+                    | "Querying"
+                    | "Getting updates"
+                    | "Resolving dependencies"
+                    | "Testing changes"
+                    | "Downloading packages"
+                    | "Installing packages"
+                    | "Updating packages"
+                    | "Finished"
+            ) {
+                return false;
+            }
+            lines.next();
+        }
+        lines.next_if_eq(&"Results:");
+        matches!(lines.next(), Some(NO_UPDATES | "The package is already installed.")) && lines.next().is_none()
+    }
+
+    /// `pkcon`'s last line, which is where its failures put the reason. A long one would take
+    /// the message over.
+    fn pkcon_reason(out: &str) -> String {
+        out.lines().map(str::trim).rev().find(|line| !line.is_empty()).unwrap_or_default().chars().take(120).collect()
+    }
+
+    pub(super) fn removal_package(app: &CraftApp, installed: &Installed, nightly: Option<crate::nightly_profile::Adapter>) -> Option<String> {
+        let Some(adapter) = nightly else {
+            return catalog_package(app, installed);
+        };
+        let kind = match installed.source {
+            InstallSource::Deb => PackageKind::Deb,
+            InstallSource::Rpm => PackageKind::Rpm,
+            _ => return None,
+        };
+        let package = adapter.linux_system_package(kind);
+        (adapter.app() == app.id && installed.package.as_ref() == Some(&package)).then_some(package)
+    }
+
+    pub(crate) fn remove_package(
+        app: &CraftApp,
+        installed: &Installed,
+        nightly: Option<crate::nightly_profile::Adapter>,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        if matches!(installed.source, InstallSource::Deb | InstallSource::Rpm) {
+            let package = removal_package(app, installed, nightly).ok_or("The installed package does not match the app catalog.")?;
+            // Batch by native command so a fallback never mixes Debian and RPM targets.
+            let command: &[&str] = match installed.source {
+                InstallSource::Deb if system_tool("apt-get").is_some() => &["apt-get", "-o", APT_WAITS, "remove", "-y"],
+                InstallSource::Deb => &["dpkg", "-r"],
+                _ if system_tool("dnf").is_some() => &["dnf", "remove", "-y"],
+                _ => &["rpm", "-e"],
+            };
+            let run = |args: &[&OsStr]| {
+                let mut pkcon = vec![OsStr::new("-y"), OsStr::new("remove")];
+                pkcon.extend_from_slice(&args[command.len()..]);
+                if try_pkcon(&pkcon)? { Ok(()) } else { run_as_root(args) }
+            };
+            let root = Root { queue: &INSTALLER, run: &run };
+            return as_root(&root, command, OsStr::new(&package), None, stop, phase, JobPhase::Removing);
+        }
         let mut remove = |command: &[&str], package: &str| as_root(&SYSTEM, command, OsStr::new(package), None, stop, phase, JobPhase::Removing);
         let package = installed.package.as_deref().unwrap_or(app.id);
         match installed.source {
-            // The package detected (photocraft, or ai.storyteller.photocraft).
-            InstallSource::Deb if system_tool("apt-get").is_some() => remove(&["apt-get", "-o", APT_WAITS, "remove", "-y"], package),
-            InstallSource::Deb => remove(&["dpkg", "-r"], package),
-            InstallSource::Rpm => {
-                if system_tool("dnf").is_some() {
-                    remove(&["dnf", "remove", "-y"], package)
-                } else {
-                    remove(&["rpm", "-e"], package)
-                }
-            }
             // The package detected (photocraft, photocraft-bin or photocraft-git).
             InstallSource::Pacman => remove(&["pacman", "-R", "--noconfirm"], package),
             InstallSource::Flatpak => {
@@ -5446,6 +5853,311 @@ mod tests {
         assert_eq!(kinds, [PackageKind::TarGz, PackageKind::AppImage]);
         for (appimage, flatpak) in [(true, true), (false, false), (false, true)] {
             assert!(!order_available_kinds(false, appimage, flatpak, true, true, false).contains(&PackageKind::TarGz));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    mod pkcon {
+        use std::ffi::OsStr;
+
+        use artcraft_launcher_core::InstallSource;
+
+        use super::linux::{PkconPlan, can_install_system, pkcon_completed, pkcon_outcome, pkcon_plan, removal_package, resolved_name};
+        use super::*;
+
+        fn installed(source: InstallSource, package: Option<&str>) -> Installed {
+            Installed {
+                version: None,
+                source,
+                location: String::new(),
+                package: package.map(str::to_string),
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }
+        }
+
+        #[test]
+        fn without_pkexec_only_a_usable_packagekit_plan_offers_system_packages() {
+            assert!(can_install_system(true, false, true, || true));
+            assert!(!can_install_system(true, false, true, || false));
+            assert!(!can_install_system(true, false, false, || true));
+            assert!(!can_install_system(false, true, true, || true));
+            assert!(can_install_system(true, true, true, || panic!("a download is possible without probing PackageKit")));
+        }
+
+        #[test]
+        fn nightly_removal_requires_the_matching_adapter_and_never_enables_a_stable_upgrade() {
+            let app = CraftApp::by_id("photocraft").unwrap();
+            let adapter = crate::nightly_profile::Adapter::PhotoCraftLinuxV1;
+            for source in [InstallSource::Deb, InstallSource::Rpm] {
+                let nightly = installed(source, Some("photocraft-nightly"));
+                assert_eq!(removal_package(app, &nightly, Some(adapter)).as_deref(), Some("photocraft-nightly"));
+                assert_eq!(removal_package(app, &nightly, None), None);
+                assert_eq!(removal_package(CraftApp::by_id("filmcraft").unwrap(), &nightly, Some(adapter)), None);
+                assert!(matches!(pkcon_plan(true, Some(&nightly), Some("Available photocraft-2.amd64".into()), app), PkconPlan::Download));
+                assert!(matches!(pkcon_plan(true, Some(&nightly), Some("Available photocraft-nightly-2.amd64".into()), app), PkconPlan::Download));
+                for other in ["photocraft", "other-nightly", "--help"] {
+                    assert_eq!(removal_package(app, &installed(source, Some(other)), Some(adapter)), None);
+                }
+            }
+        }
+
+        #[test]
+        fn resolve_reads_the_package_name_out_of_pkcons_output() {
+            let photo = CraftApp::by_id("photocraft").unwrap();
+            let names = crate::packages::candidate_names(photo, InstallSource::Deb);
+            for hit in [
+                // pkcon 1.2 with its output piped: state word, then name-version.arch, then origin.
+                "Results:\ninstalled    photocraft-0.6.0-1.x86_64 (fedora)\n",
+                // On a terminal it keeps name-version.arch in its own column, the summary after it.
+                "Results:\ninstalled\tphotocraft-0.6.0-1.x86_64 (fedora)\tPhotoCraft\n",
+                // Newer clients: a state symbol, then the name, then the version.
+                "Results:\ni photocraft 0.6.0-1.x86_64 [fedora]\n",
+            ] {
+                assert_eq!(resolved_name(hit, &names), Some("photocraft"), "{hit}");
+            }
+            // The bundle id is a candidate of its own, and a translated state word is never one.
+            let bundle = "Results:\navailable   ai.storyteller.photocraft-0.6.0-1.noarch (updates)\n";
+            assert_eq!(resolved_name(bundle, &names), Some("ai.storyteller.photocraft"));
+            // A miss: the header, and nothing that names a package.
+            for miss in ["", "Results:\n", "Querying\nFinished\n"] {
+                assert_eq!(resolved_name(miss, &names), None, "{miss}");
+            }
+            // A sibling package shares the stem but is not the app: only a version may
+            // follow the dash.
+            assert_eq!(resolved_name("Results:\navailable   photocraft-data-1.0.x86_64 (repo)\n", &names), None);
+            assert_eq!(resolved_name("Results:\navailable   otherpkg-1.0 (repo) Pdf tools, once photocraft\n", &["photocraft".to_string()]), None);
+            // A summary that names another candidate of the same app is not a package line.
+            let pdf = vec!["pdfcraft".to_string(), "ai.storyteller.pdfcraft".to_string()];
+            let summary = "Results:\navailable   ai.storyteller.pdfcraft 0.3.0-1 (updates) Pdf tools, once printcraft\n";
+            assert_eq!(resolved_name(summary, &pdf), Some("ai.storyteller.pdfcraft"));
+            // Both candidates there: the first one, so the install names a single package.
+            let both = "Results:\navailable   ai.storyteller.photocraft-1 (updates)\ninstalled   photocraft-0.6.0 (fedora)\n";
+            assert_eq!(resolved_name(both, &names), Some("photocraft"));
+        }
+
+        #[test]
+        fn updates_need_an_available_row_for_the_installed_package() {
+            let app = CraftApp::by_id("photocraft").unwrap();
+            // Synthetic rows in the console format documented in PackageKit/PackageKit#734.
+            for source in [InstallSource::Deb, InstallSource::Rpm] {
+                let copy = installed(source, Some("photocraft"));
+                let plan = |out: &str| pkcon_plan(true, Some(&copy), Some(out.into()), app);
+                for miss in [
+                    "Installed   \tphotocraft-1.0-1.amd64 (auto:local)",
+                    "installed photocraft-1.x86_64 (installed:updates)",
+                    "i photocraft 1.x86_64 [local]",
+                    "Available ai.storyteller.photocraft-2.noarch (repo)",
+                    "Available photocraft-data-2.noarch (repo) photocraft",
+                ] {
+                    assert!(matches!(plan(miss), PkconPlan::Download), "{miss}");
+                }
+                let mixed = "Installed photocraft-1.amd64 (local)\nAvailable   \tphotocraft-2.amd64 (repo)";
+                assert!(matches!(plan(mixed), PkconPlan::Upgrade(name) if name == "photocraft"));
+            }
+        }
+
+        #[test]
+        fn packagekit_takes_the_distros_package_and_otherwise_steps_aside() {
+            let app = CraftApp::by_id("photocraft").unwrap();
+            let plan = |pkcon, installed: Option<&Installed>, resolved: Option<String>| match pkcon_plan(pkcon, installed, resolved, app) {
+                PkconPlan::Upgrade(name) => format!("upgrade {name}"),
+                PkconPlan::Install(name) => format!("install {name}"),
+                PkconPlan::Download => "download".to_string(),
+            };
+            // Without PackageKit nothing changes, distro package or not.
+            let deb = installed(InstallSource::Deb, Some("photocraft"));
+            assert_eq!(plan(false, Some(&deb), Some("Available photocraft-2.amd64".into())), "download");
+            // A package installed from a file may have no repository candidate.
+            let rpm = installed(InstallSource::Rpm, Some("photocraft"));
+            let unnamed = installed(InstallSource::Deb, None);
+            assert_eq!(plan(true, Some(&deb), None), "download");
+            assert_eq!(plan(true, Some(&rpm), None), "download");
+            assert_eq!(plan(true, Some(&unnamed), Some("available photocraft-2.amd64 (repo)".into())), "upgrade photocraft");
+            // Nothing installed and the distro carries the app: its package, not the download.
+            assert_eq!(plan(true, None, Some("photocraft".into())), "install photocraft");
+            let unrelated = installed(InstallSource::Rpm, Some("otherpkg"));
+            assert_eq!(plan(true, Some(&unrelated), Some("Available otherpkg-2.amd64\nAvailable photocraft-2.amd64".into())), "download");
+            assert_eq!(plan(true, None, Some("otherpkg".into())), "download");
+            // A distro carrying the app neither installed nor available: the old flow.
+            assert_eq!(plan(true, None, None), "download");
+            // An AppImage or Flatpak is updated in place, never doubled by a distro
+            // package beside it (detection keeps reporting the old copy first).
+            let appimage = installed(InstallSource::AppImage, None);
+            assert_eq!(plan(true, Some(&appimage), Some("photocraft".into())), "download");
+            let flatpak = installed(InstallSource::Flatpak, None);
+            assert_eq!(plan(true, Some(&flatpak), Some("photocraft".into())), "download");
+        }
+
+        #[test]
+        fn a_shared_result_must_account_for_each_target() {
+            // Synthetic rows in the console format shown in QubesOS/qubes-issues#10954.
+            for (action, state) in [("install", "Installed"), ("update", "Updated"), ("remove", "Removed")] {
+                let args = ["-y", action, "photocraft", "filmcraft"].map(OsStr::new);
+                let partial = format!("Package:\tfilmcraft-1.amd64\nResults:\n{state} photocraft-1.amd64 (repo)\n");
+                for extra in
+                    ["", "Available filmcraft-1.amd64", "Installed filmcraft-data-1.amd64 (repo) filmcraft", "Installed filmcraft.tools-1.amd64"]
+                {
+                    assert!(pkcon_completed(&args, Some(0), &format!("{partial}{extra}")).is_err());
+                }
+                let full = format!("{partial}{state} filmcraft-1.amd64 (repo)\n");
+                assert_eq!(pkcon_completed(&args, Some(0), &full), Ok(true));
+                assert!(pkcon_completed(&args, Some(0), &format!("Package not found: filmcraft\n{full}")).is_err());
+            }
+        }
+
+        #[test]
+        fn only_a_clean_update_noop_can_omit_batch_results() {
+            let args = ["-y", "update", "photocraft", "filmcraft"].map(OsStr::new);
+            let noop = "Status: Finished\nResults:\nThere are no packages to update.\n";
+            assert_eq!(pkcon_completed(&args, Some(5), noop), Ok(true));
+            assert!(pkcon_completed(&args, Some(0), noop).is_err());
+            assert!(pkcon_completed(&args, Some(5), "The package is already installed.").is_err());
+            for action in ["install", "remove"] {
+                let other = ["-y", action, "photocraft", "filmcraft"].map(OsStr::new);
+                assert!(pkcon_completed(&other, Some(5), noop).is_err());
+            }
+            for extra in ["Package not found: filmcraft", "The transaction failed: repo-not-available", "Command failed: offline", "not-authorized"] {
+                assert!(pkcon_completed(&args, Some(5), &format!("{extra}\n{noop}")).is_err());
+                assert!(pkcon_completed(&args, Some(5), &format!("{noop}{extra}")).is_err());
+            }
+        }
+
+        #[test]
+        fn only_a_failed_startup_can_retry_an_install_or_update_as_a_download() {
+            let masked = "Failed to contact PackageKit: Unit packagekit.service is masked.";
+            for action in ["install", "update"] {
+                let args = ["-y", action, "photocraft", "filmcraft"].map(OsStr::new);
+                let result = |code, text: &str, pkexec, stopped| {
+                    let queued = linux::pkcon_queue_result(pkcon_completed(&args, code, text));
+                    linux::pkcon_installed(linux::shared_outcome(queued, 2), || pkexec, || stopped)
+                };
+                assert_eq!(result(Some(6), masked, true, false), Ok(false));
+                assert!(result(Some(6), masked, false, false).is_err());
+                assert_eq!(result(Some(6), masked, true, true), Err(CANCELLED.into()));
+                assert_eq!(result(Some(1), "not-authorized", true, false), Err(CANCELLED.into()));
+                assert!(result(Some(6), &format!("Status: Installing\n{masked}"), true, false).is_err());
+                assert!(result(Some(0), "Results:\nInstalled photocraft-2.amd64", true, false).is_err());
+                assert!(result(None, masked, true, false).is_err());
+            }
+        }
+
+        #[test]
+        fn daemon_activation_must_have_definitively_failed_before_removal() {
+            let args = ["-y", "remove", "photocraft"].map(OsStr::new);
+            // PackageKit activation diagnostics: gTile/gTile#283, RainCat1998/Bli-PiKVM#10 and meefik/linuxdeploy#247.
+            let startup = "Failed to contact PackageKit: Error calling StartServiceByName for org.freedesktop.PackageKit: ";
+            for reason in [
+                "Unit packagekit.service is masked",
+                "Unit packagekit.service is masked.",
+                "GDBus.Error:org.freedesktop.systemd1.UnitMasked: Unit packagekit.service is masked.",
+                "GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed: Cannot launch daemon, file not found or permissions invalid",
+            ] {
+                let out = format!("{startup}{reason}");
+                assert_eq!(pkcon_completed(&args, Some(6), &out), Ok(false));
+                assert!(pkcon_completed(&args, Some(7), &out).is_err());
+                assert!(pkcon_completed(&args, Some(6), &out.replace("org.freedesktop.PackageKit", "org.example.Other")).is_err());
+                for extra in ["Status: Running", "The transaction failed: no-network", "not-authorized"] {
+                    assert!(pkcon_completed(&args, Some(6), &format!("{extra}\n{out}")).is_err());
+                    assert!(pkcon_completed(&args, Some(6), &format!("{out}\n{extra}")).is_err());
+                }
+            }
+            for reason in ["Unit other.service is masked.", "Failed to activate service 'org.freedesktop.PackageKit': timed out", "Access denied"] {
+                assert!(pkcon_completed(&args, Some(6), &format!("{startup}{reason}")).is_err());
+            }
+        }
+
+        #[test]
+        fn only_an_isolated_startup_failure_allows_native_removal() {
+            let args = ["-y", "remove", "photocraft"].map(OsStr::new);
+            let spawn_error = |kind: std::io::ErrorKind| linux::finish_pkcon(&args, Err(kind.into()));
+            assert_eq!(spawn_error(std::io::ErrorKind::NotFound), Ok(false));
+            assert!(spawn_error(std::io::ErrorKind::PermissionDenied).is_err());
+            // Contact diagnostic reported in blue-systems/plamo-initial-dev_DEPRECATED#160.
+            let unavailable = "Failed to contact PackageKit: Could not connect: No such file or directory";
+            let finish = |code, text: &str| pkcon_completed(&args, code, text);
+            assert_eq!(finish(Some(6), unavailable), Ok(false));
+            let missing = "Failed to contact PackageKit: Error calling StartServiceByName for org.freedesktop.PackageKit: \
+                           GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.PackageKit was not provided by any .service files";
+            assert_eq!(finish(Some(6), missing), Ok(false));
+            assert!(finish(Some(6), &missing.replace("PackageKit was", "OtherService was")).is_err());
+            assert_eq!(finish(Some(0), "Results:\nRemoved photocraft-1.amd64\n"), Ok(true));
+            for code in [None, Some(5), Some(7), Some(126), Some(127)] {
+                assert!(finish(code, unavailable).is_err());
+            }
+            for failure in [
+                "Failed to contact PackageKit: Access denied",
+                "Could not connect: No such file or directory",
+                "Failed to set proxy",
+                "The transaction failed: no-network",
+                "Status: Waiting for authentication",
+                "Results:",
+            ] {
+                assert!(finish(Some(6), failure).is_err());
+                assert!(finish(Some(6), &format!("{failure}\n{unavailable}")).is_err());
+                assert!(finish(Some(6), &format!("{unavailable}\n{failure}")).is_err());
+            }
+            assert_eq!(finish(Some(6), &format!("{unavailable}\nnot-authorized")), Err("cancelled".into()));
+            assert!(finish(Some(5), "The package is already installed.").is_err());
+            let app = CraftApp::by_id("photocraft").unwrap();
+            for source in [InstallSource::Deb, InstallSource::Rpm] {
+                for name in ["--help", "otherpkg", "photocraft-nightly"] {
+                    assert_eq!(removal_package(app, &installed(source, Some(name)), None), None);
+                }
+            }
+        }
+
+        #[test]
+        fn a_missing_target_fails_the_whole_pkcon_call_even_on_exit_zero() {
+            // Synthetic piped output based on PackageKit/PackageKit#663.
+            let success = "Status: Finished\nResults:\nInstalled photocraft-1.amd64 (repo)\n";
+            for output in [format!("Package not found: filmcraft\n{success}"), format!("{success}Package not found: filmcraft\n")] {
+                let result = linux::shared_outcome(pkcon_outcome(Some(0), &output), 2);
+                let error = result.unwrap_err();
+                assert!(error.contains("filmcraft") && failed_in_shared_call(&error));
+            }
+        }
+
+        #[test]
+        fn pkcon_exit_five_requires_one_unambiguous_result() {
+            let framed = "Status:   Waiting in queue\nStatus:   Running\nStatus:   Finished\nResults:\nThere are no packages to update.\n";
+            assert_eq!(pkcon_outcome(Some(5), framed), Ok(()));
+            assert_eq!(pkcon_outcome(Some(5), "Results:\nThe package is already installed.\n"), Ok(()));
+            for ambiguous in [
+                format!("Status: Error\n{framed}"),
+                format!("The transaction failed: repo-not-available\n{framed}"),
+                format!("{framed}The transaction failed: no-network\n"),
+                format!("{framed}The package is already installed.\n"),
+                "Results:\nResults:\nThere are no packages to update.".into(),
+            ] {
+                assert!(pkcon_outcome(Some(5), &ambiguous).is_err(), "{ambiguous}");
+            }
+        }
+
+        #[test]
+        fn pkcons_exit_status_and_output_say_what_happened() {
+            assert_eq!(pkcon_outcome(Some(0), "Results:\ninstalled   photocraft-1 (fedora)\n"), Ok(()));
+            assert_eq!(pkcon_outcome(Some(5), "There are no packages to update.\n"), Ok(()));
+            assert_eq!(pkcon_outcome(Some(5), "The package is already installed.\n"), Ok(()));
+            for failure in ["", "The transaction failed: repo-not-available, offline", "repo-not-available\nThere are no packages to update."] {
+                assert!(pkcon_outcome(Some(5), failure).is_err(), "{failure}");
+            }
+            // A dismissed password prompt is a cancellation, like pkexec's 126 and 127.
+            let dismissed = "The transaction failed: not-authorized, Authorization failed: install packages\n";
+            assert_eq!(pkcon_outcome(Some(7), dismissed), Err("cancelled".into()));
+            // A failed transaction says so, with pkcon's reason in its own words.
+            let failed = "Results:\nThe transaction failed: no-network, Cannot resolve host\n";
+            assert_eq!(
+                pkcon_outcome(Some(7), failed),
+                Err("PackageKit stopped with error 7: The transaction failed: no-network, Cannot resolve host".into())
+            );
+            // Killed before it finished.
+            assert_eq!(pkcon_outcome(None, ""), Err("the system installer was interrupted".into()));
+            // Only the last line is the reason, and it never takes the message over.
+            let long = format!("{}\n{}\n", "x".repeat(200), "y".repeat(200));
+            let err = pkcon_outcome(Some(7), &long).unwrap_err();
+            assert_eq!(err.matches('y').count(), 120, "{err}");
         }
     }
 

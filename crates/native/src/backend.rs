@@ -410,7 +410,7 @@ impl Shared {
         {
             return kinds.clone();
         }
-        let kinds = install::SystemKinds::now();
+        let kinds = install::SystemKinds::for_download();
         *self.system.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), kinds.clone()));
         kinds
     }
@@ -427,9 +427,28 @@ impl Shared {
             .map_or_else(|| install::SystemKinds { available: Vec::new(), can_pacman: false }, |(_, kinds)| kinds.clone())
     }
 
-    /// Whether some copy of `app` is installed (as last detected).
-    fn has_copy(&self, app: &CraftApp) -> bool {
-        self.installed.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id)
+    fn update_candidate(&self, app: &CraftApp, system: &mut Option<install::SystemKinds>) -> Option<(Installed, PackageKind)> {
+        let existing = self.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
+        self.candidate_for(app, &existing, system)
+    }
+
+    /// Warm the download cache and check any app-specific route before taking `reporting`.
+    fn candidate_for(&self, app: &CraftApp, existing: &Installed, system: &mut Option<install::SystemKinds>) -> Option<(Installed, PackageKind)> {
+        if self.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+            return None;
+        }
+        let system = system.get_or_insert_with(|| self.system_kinds());
+        let kind = match existing.source {
+            artcraft_launcher_core::InstallSource::Deb => PackageKind::Deb,
+            artcraft_launcher_core::InstallSource::Rpm => PackageKind::Rpm,
+            _ => return None,
+        };
+        if system.available.contains(&kind) {
+            return None;
+        }
+        let track = self.options.lock().unwrap_or_else(PoisonError::into_inner).versions.get(app.id).cloned().unwrap_or(VersionTrack::Stable);
+        (allow_packagekit(&track, false) && install::SystemKinds::for_install(app, Some(existing), true).available.contains(&kind))
+            .then(|| (existing.clone(), kind))
     }
 
     fn emit(&self, event: Event) {
@@ -1859,6 +1878,10 @@ struct Chosen {
     fallback: Option<WayBack>,
 }
 
+fn allow_packagekit(track: &VersionTrack, by_name: bool) -> bool {
+    matches!(track, VersionTrack::Stable) && !by_name
+}
+
 /// Whether `release` may be installed on `track`. The app stays part of the call because the
 /// track is its own choice; that a Nightly is never an ordinary release is now shared policy.
 fn release_matches_track(_app: &CraftApp, release: &Release, track: &VersionTrack, prereleases: bool) -> bool {
@@ -1972,7 +1995,7 @@ fn flatpak_unsupported(app: &CraftApp) -> String {
 #[derive(Clone, Copy, Debug)]
 enum Asking<'a> {
     /// An install: it asks this system what it can install now, and explains a refusal in full.
-    Install,
+    Install { by_name: bool },
     /// The installability answer: what this system could install a moment ago
     /// ([`Shared::system_kinds`]), and only whether a refusal would come.
     Answer(&'a install::SystemKinds),
@@ -2348,7 +2371,7 @@ fn install_plan(
     asking: Asking<'_>,
 ) -> Result<InstallPlan, String> {
     let managed = existing.and_then(|e| match asking {
-        Asking::Install => install::managed_elsewhere(app, e, false),
+        Asking::Install { .. } => install::managed_elsewhere(app, e, false),
         // No pacman lookup for the wording of a refusal: only yes or no is wanted.
         Asking::Answer(_) => install::is_managed_elsewhere(app, e).then(String::new),
     });
@@ -2366,8 +2389,12 @@ fn install_plan(
     if !release_matches_track(app, &release, track, options.prereleases) {
         return Err("the selected version isn't available yet. Check for updates before installing.".into());
     }
+    let current;
     let system = match asking {
-        Asking::Install => None,
+        Asking::Install { by_name } => {
+            current = install::SystemKinds::for_install(app, existing, allow_packagekit(track, by_name));
+            Some(&current)
+        }
         Asking::Answer(system) => Some(system),
     };
     let (asset, kind) = planned_asset_on(app, &release, platform, options, (existing, record), system).ok_or_else(|| {
@@ -2482,7 +2509,8 @@ fn run_install(
         _ => (existing, record),
     };
     let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
-    let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), Asking::Install)?;
+    let asking = Asking::Install { by_name: by_name.is_some() };
+    let InstallPlan { release, platform, asset, kind } = install_plan(app, latest, platform, options, (existing, record), asking)?;
     // The person picked a release by name: install that one, or nothing.
     if let Some(chosen) = by_name.filter(|c| c.tag != release.tag) {
         return Err(format!("{} {} isn't the version to install any more, so nothing was changed. Choose the version again.", app.name, chosen.tag));
@@ -2582,7 +2610,9 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
+    let mut distro = false;
+    let report = allow_packagekit(track, by_name.is_some()).then_some(&mut distro);
+    let new_record = match install::install_stable(app, (&release, &asset, kind), (existing, record), &mut job, Some(&mut commit_record), report) {
         Ok(new_record) => new_record,
         Err(e) => {
             if let Some((record, root)) = record.zip(guard) {
@@ -2629,6 +2659,10 @@ fn run_install(
         {
             log::warn!("couldn't save the install record: {e}");
         }
+    }
+    if distro {
+        let verb = if existing.is_some() { "updated" } else { "installed" };
+        return Ok(format!("{} {verb} from your distribution's packages", app.name));
     }
     let done = installed_text(app, existing.is_some(), &release);
     // A found AppImage the launcher can't show it wrote stays where it was: say so, and where.
@@ -3095,17 +3129,17 @@ fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform
 /// [`install_plan`] an install makes, for the copy that is installed. Nothing is said until its
 /// release is known, or while nothing is installed (the UI only uses it for an installed copy).
 fn report_installable_with(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: &mut Option<install::SystemKinds>) {
-    let resolved = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app))
-        .then(|| &*system.get_or_insert_with(|| shared.system_kinds()));
+    if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+        system.get_or_insert_with(|| shared.system_kinds());
+    }
+    let candidate = shared.update_candidate(app, system);
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-    shared.emit_all(installable_event(app, shared, platform, resolved));
+    shared.emit_all(installable_event(app, shared, platform, candidate));
 }
 
 /// [`report_installable_with`]'s answer from the shared state as it is, with the current settings:
-/// whether [`install_plan`] would let an install go ahead. `system` is what this system can
-/// install, asked before `reporting` was taken; when a copy appeared since, the view its detection
-/// asked for is used, so nothing is probed here. The caller holds `reporting`.
-fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<&install::SystemKinds>) -> Option<Event> {
+/// whether [`install_plan`] would let an install go ahead. The caller holds `reporting`.
+fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, candidate: Option<(Installed, PackageKind)>) -> Option<Event> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         // UI eligibility uses signed catalog listings and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
@@ -3113,15 +3147,8 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         let fresh = platform.is_some_and(|platform| {
             nightly_offer_ready(app, shared, platform, &shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner), crate::now())
         });
-        let cached;
-        let system = match system {
-            Some(system) => system,
-            None => {
-                cached = shared.last_system_kinds();
-                &cached
-            }
-        };
-        let installable = nightly_installable(app, shared, platform, &options, system, options.nightly_enabled && fresh);
+        let system = shared.last_system_kinds();
+        let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
         return Some(Event::Installable { app: app.id.into(), installable });
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
@@ -3132,16 +3159,15 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         // Updated with `flatpak update`: nothing is downloaded, so nothing to ask the system.
         Some(update) => update.is_ok(),
         None => {
-            // A copy appeared after the caller looked: what was asked moments ago, not a probe here.
-            let cached;
-            let system = match system {
-                Some(system) => system,
-                None => {
-                    cached = shared.last_system_kinds();
-                    &cached
-                }
-            };
-            install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(system)).is_ok()
+            let mut system = shared.last_system_kinds();
+            // Detection or the selected track may have changed during resolve.
+            if let Some((copy, kind)) = candidate
+                && copy == existing
+                && allow_packagekit(options.versions.get(app.id).unwrap_or(&VersionTrack::Stable), false)
+            {
+                system.available.push(kind);
+            }
+            install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(&system)).is_ok()
         }
     };
     Some(Event::Installable { app: app.id.to_string(), installable })
@@ -3264,7 +3290,7 @@ fn nightly_installable(
 /// Records `app`'s latest release and tells the UI, with whether an install would go ahead with
 /// it, in one batch: the UI never sees the release without its answer.
 fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && shared.has_copy(app)).then(|| shared.system_kinds());
+    let candidate = shared.update_candidate(app, &mut None);
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     if let LatestRelease::Found(r) = &latest {
         shared.store_latest(app.id, r);
@@ -3272,7 +3298,7 @@ fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &
         shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
         shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
     }
-    let installable = installable_event(app, shared, platform, system.as_ref());
+    let installable = installable_event(app, shared, platform, candidate);
     shared.emit_all(installable.into_iter().chain([Event::Latest { app: app.id.to_string(), latest, from }]));
 }
 
@@ -3286,13 +3312,13 @@ fn publish_detected(app: &CraftApp, found: Option<Installed>, shared: &Shared, p
 /// `reporting`, the lock every report of an app takes, so the question and the report are one
 /// step: a job that changes the app after the question reports after this.
 fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, platform: Option<Platform>, stale: impl FnOnce() -> bool) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && found.is_some()).then(|| shared.system_kinds());
+    let candidate = found.as_ref().and_then(|copy| shared.candidate_for(app, copy, &mut None));
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     if stale() {
         return;
     }
     shared.store_detected(app.id, found.as_ref());
-    let installable = installable_event(app, shared, platform, system.as_ref());
+    let installable = installable_event(app, shared, platform, candidate);
     shared.emit_all(installable.into_iter().chain([Event::Detected { app: app.id.to_string(), installed: found }]));
 }
 
@@ -4935,6 +4961,14 @@ mod tests {
     }
 
     #[test]
+    fn only_unrestricted_stable_installs_can_use_the_distro_version() {
+        assert!(allow_packagekit(&VersionTrack::Stable, false));
+        assert!(!allow_packagekit(&VersionTrack::Pinned("v1.0.0".into()), false));
+        assert!(!allow_packagekit(&VersionTrack::Stable, true));
+        assert!(!allow_packagekit(&VersionTrack::Nightly, false));
+    }
+
+    #[test]
     fn a_downgrade_is_only_a_version_chosen_by_name_below_the_installed_one() {
         let installed = Installed {
             version: version::parse("0.14.0"),
@@ -6460,7 +6494,7 @@ prerelease = true
             ..Default::default()
         };
         let platform = Platform { os: Os::Windows, arch: artcraft_launcher_core::Arch::X64 };
-        let result = install_plan(app, Some(release), Some(platform), &options, (None, None), Asking::Install);
+        let result = install_plan(app, Some(release), Some(platform), &options, (None, None), Asking::Install { by_name: false });
         assert!(result.is_err());
     }
 
@@ -6751,6 +6785,36 @@ prerelease = true
     /// the view of the system its detection asked for, however old: nothing is probed while
     /// `reporting` is held.
     #[test]
+    fn packagekit_only_update_needs_a_matching_copy_and_an_unpinned_track() {
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let app = CraftApp::by_id(APP).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let shared = &backend.shared;
+        for (source, kind, suffix) in [(InstallSource::Deb, PackageKind::Deb, ".deb"), (InstallSource::Rpm, PackageKind::Rpm, ".rpm")] {
+            let mut release = stable("0.6.0");
+            release.tag = "v0.6.0".into();
+            release.assets.retain(|asset| asset.name.ends_with(suffix));
+            shared.latest.lock().unwrap().insert(APP.into(), release);
+            let copy = copy_of("0.4.0", source, APP);
+            shared.installed.lock().unwrap().insert(APP.into(), copy.clone());
+            shared.options.lock().unwrap().versions.remove(APP);
+            system_installs(&backend, vec![PackageKind::AppImage]);
+            let answer = |candidate| installable_event(app, shared, Some(platform), candidate);
+            let event = |installable| Some(Event::Installable { app: APP.into(), installable });
+            assert_eq!(answer(None), event(false), "repository miss");
+            assert_eq!(answer(Some((copy.clone(), kind))), event(true));
+            let mut other = copy.clone();
+            other.package = Some("other".into());
+            assert_eq!(answer(Some((other, kind))), event(false));
+            shared.options.lock().unwrap().versions.insert(APP.into(), VersionTrack::Pinned("v0.6.0".into()));
+            assert_eq!(answer(Some((copy, kind))), event(false), "pinned during resolve");
+            system_installs(&backend, vec![kind]);
+            assert_eq!(answer(None), event(true), "pkexec permits the pinned download");
+        }
+    }
+
+    #[test]
     fn an_answer_under_the_reporting_lock_never_probes_the_system() {
         let app = CraftApp::by_id(APP).unwrap();
         let platform = Platform { os: Os::MacOs, arch: Arch::Arm64 };
@@ -6929,7 +6993,8 @@ prerelease = true
         let release = stable("0.6.0");
         assert!(release.assets.iter().any(|a| a.name.ends_with("-freebsd-x86_64.tar.gz")), "the release has a matching tarball");
 
-        let refused = install_plan(app, Some(release.clone()), Some(platform), &options, (Some(&system), None), Asking::Install).err();
+        let refused =
+            install_plan(app, Some(release.clone()), Some(platform), &options, (Some(&system), None), Asking::Install { by_name: false }).err();
         assert_eq!(refused, install::managed_elsewhere(app, &system, false), "an install refuses it as installed outside the launcher");
 
         publish_detected(app, Some(system), &backend.shared, Some(platform));
