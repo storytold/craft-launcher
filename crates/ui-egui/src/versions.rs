@@ -2,13 +2,30 @@
 use artcraft_launcher_core::catalog::{CraftApp, LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::platform::pick_asset;
 use artcraft_launcher_core::protocol::VersionTrack;
-use artcraft_launcher_core::release::{Asset, Release, choose_version, is_nightly};
+use artcraft_launcher_core::release::{Asset, Release, is_nightly};
 use artcraft_launcher_core::{Os, version};
 use egui::{RichText, Ui};
 
 use crate::app::LauncherUi;
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
+
+/// Cached result of [`LauncherUi::listed_latest`], or `Pending` when the closed button summary
+/// did not need it (for example a pinned or nightly track).
+#[derive(Clone, Copy)]
+pub(crate) enum LatestTag<'a> {
+    Pending,
+    Resolved(Option<&'a str>),
+}
+
+impl<'a> LatestTag<'a> {
+    pub(crate) fn resolve(self, f: impl FnOnce() -> Option<&'a str>) -> Option<&'a str> {
+        match self {
+            Self::Pending => f(),
+            Self::Resolved(tag) => tag,
+        }
+    }
+}
 
 impl LauncherUi {
     /// The exact selected version, as distinct from following stable or nightly releases.
@@ -189,16 +206,16 @@ impl LauncherUi {
             VersionTrack::Nightly => release.filter(|r| is_nightly(r)).map(|r| r.tag.clone()),
             VersionTrack::Stable => {
                 let checked = release.filter(|r| !r.prerelease)?;
-                Some(self.listed_latest(entry.app).unwrap_or_else(|| checked.tag.clone()))
+                Some(self.listed_latest(entry.app).map_or_else(|| checked.tag.clone(), str::to_owned))
             }
         }
     }
 
     /// The newest stable release in `app`'s version list that installs here: the row labelled as
     /// the latest release. `None` until the list is in.
-    fn listed_latest(&self, app: &CraftApp) -> Option<String> {
+    pub(crate) fn listed_latest(&self, app: &CraftApp) -> Option<&str> {
         let releases = self.version_lists.get(app.id)?.as_ref().ok()?;
-        choose_version(releases, &VersionTrack::Stable).filter(|r| self.has_version_download(app, r)).map(|r| r.tag)
+        latest_stable(releases).filter(|r| self.has_version_download(app, r)).map(|r| r.tag.as_str())
     }
 
     /// The tag the version dialog's Install goes back to by name: the latest release (or nightly)
@@ -278,112 +295,118 @@ impl LauncherUi {
 
     /// [`Self::version_combo`] at `width`, or the compact details style when `width` is `None`.
     fn version_combo_in(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: Option<f32>, label: egui::Id) -> bool {
-        let t = Tokens::get(ui.ctx());
         let choice = if id == LAUNCHER_ID { self.settings.launcher_version.clone() } else { self.version_track(id) };
-        let list = self.version_lists.get(id).cloned();
-        let mut picked = None;
-        // The newest stable release that installs here is labelled as the latest, and choosing it
-        // follows new releases. Until the list is in, a plain "Latest release" row keeps that choice.
-        let latest = self.listed_latest(app);
-        let latest_label = |tag: &str| crate::fmt(tl!("{version} (latest release)"), &[("version", tag)]);
         let compact = width.is_none();
-        let summary = match &choice {
-            VersionTrack::Stable if compact => latest.as_deref().map_or_else(|| tl!("Latest release").to_string(), bare_version),
-            VersionTrack::Stable => latest.as_deref().map_or_else(|| tl!("Latest release").to_string(), latest_label),
-            VersionTrack::Nightly => tl!("Nightly").to_string(),
-            VersionTrack::Pinned(tag) if compact => bare_version(tag),
-            VersionTrack::Pinned(tag) => tag.clone(),
-        };
-        // The combo already scrolls its entire menu. Keep every ordinary choice
-        // in that one scroll region. Rows touch: with a gap, the selected row's
-        // highlight covers only part of its slot and the spacing looks uneven around it.
-        let mut list = |ui: &mut Ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let option_size = egui::vec2(ui.available_width(), 42.0);
-            if latest.is_none()
-                && ui.add(egui::Button::selectable(choice == VersionTrack::Stable, tl!("Latest release")).min_size(option_size)).clicked()
-            {
-                picked = Some(VersionTrack::Stable);
+        // The newest stable release that installs here is labelled as the latest, and choosing it
+        // follows new releases. Only the Stable summary needs it while the popup is closed; other
+        // tracks resolve it inside the popup only when open.
+        let (summary, latest_tag) = match &choice {
+            VersionTrack::Stable => {
+                let latest = self.listed_latest(app);
+                let text = latest
+                    .map_or_else(|| tl!("Latest release").to_string(), |tag| if compact { bare_version(tag) } else { latest_release_label(tag) });
+                (text, LatestTag::Resolved(latest))
             }
-            if !app.has_separate_nightly_channel() {
-                let nightly = list
-                    .as_ref()
-                    .and_then(|result| result.as_ref().ok())
-                    .is_some_and(|releases| releases.iter().any(|release| is_nightly(release) && self.has_version_download(app, release)));
-                let label = if nightly { tl!("Nightly") } else { tl!("Nightly (none published yet)") };
-                if ui.add_enabled(nightly, egui::Button::selectable(choice == VersionTrack::Nightly, label).min_size(option_size)).clicked() {
-                    picked = Some(VersionTrack::Nightly);
-                }
-            }
-            match &list {
-                None => {
-                    crate::widgets::busy_spinner(ui, None, None);
-                    ui.label(tl!("Checking…"));
-                }
-                Some(Err(why)) => {
-                    ui.label(RichText::new(why).color(t.bad));
-                }
-                Some(Ok(releases)) => {
-                    if releases.is_empty() {
-                        ui.label(tl!("No release published yet"));
-                    }
-                    for r in releases {
-                        if (app.has_separate_nightly_channel() && artcraft_launcher_core::release::separate_channel_nightly(r))
-                            || !self.has_version_download(app, r)
-                        {
-                            continue;
-                        }
-                        let pin = VersionTrack::Pinned(r.tag.clone());
-                        let (selected, text, track) = if latest.as_ref() == Some(&r.tag) {
-                            (choice == VersionTrack::Stable || choice == pin, latest_label(&r.tag), VersionTrack::Stable)
-                        } else {
-                            (choice == pin, r.tag.clone(), pin)
-                        };
-                        if self.version_row(ui, selected, text, app, r, option_size).clicked() {
-                            picked = Some(track);
-                        }
-                    }
-                }
-            }
+            VersionTrack::Nightly => (tl!("Nightly").to_string(), LatestTag::Pending),
+            VersionTrack::Pinned(tag) => (if compact { bare_version(tag) } else { tag.clone() }, LatestTag::Pending),
         };
         if let Some(width) = width {
+            let mut picked = None;
             egui::ComboBox::from_id_salt(("version", id))
                 .selected_text(summary)
                 .width(width)
                 .height(390.0)
                 .show_ui(ui, |ui| {
                     crate::widgets::menu_rows(ui);
-                    list(ui);
+                    let latest = latest_tag.resolve(|| self.listed_latest(app));
+                    picked = self.version_combo_rows(ui, id, app, &choice, latest);
                 })
                 .response
                 .labelled_by(label);
-        } else {
-            // The details card's own list, which opens inside the card (version_menu.rs).
-            if let Some(pick) = self.version_menu(ui, app, &summary, &choice, latest.as_deref(), label) {
-                // Only a look at that version (version_preview.rs). The row's Install asks for it
-                // by name, so the backend installs that release, newer or older, and sending
-                // that install is what keeps the choice.
-                self.preview_version(id, pick.track);
-                if let Some(tag) = pick.install {
-                    self.install_chosen(id, tag, None);
+            if let Some(track) = picked {
+                if id == LAUNCHER_ID {
+                    self.settings.launcher_version = track;
+                } else if track == VersionTrack::Stable {
+                    self.settings.versions.remove(id);
+                } else {
+                    self.settings.versions.insert(id.to_string(), track);
                 }
+                // Refresh the checked release before the new main action can install it.
+                self.configure();
+                self.check_now_from_ui();
                 return true;
             }
+            return false;
         }
-        if let Some(track) = picked {
-            if id == LAUNCHER_ID {
-                self.settings.launcher_version = track;
-            } else if track == VersionTrack::Stable {
-                self.settings.versions.remove(id);
-            } else {
-                self.settings.versions.insert(id.to_string(), track);
+        // The details card's own list, which opens inside the card (version_menu.rs).
+        if let Some(pick) = self.version_menu(ui, app, &summary, &choice, latest_tag, label) {
+            // Only a look at that version (version_preview.rs). The row's Install asks for it
+            // by name, so the backend installs that release, newer or older, and sending
+            // that install is what keeps the choice.
+            self.preview_version(id, pick.track);
+            if let Some(tag) = pick.install {
+                self.install_chosen(id, tag, None);
             }
-            // Refresh the checked release before the new main action can install it.
-            self.configure();
-            self.check_now_from_ui();
             return true;
         }
         false
+    }
+
+    /// Draws the rows of [`Self::version_combo`], borrowing the cached version list without
+    /// cloning. Only called by `ComboBox::show_ui` while its popup is open.
+    fn version_combo_rows(&self, ui: &mut Ui, id: &str, app: &CraftApp, choice: &VersionTrack, latest: Option<&str>) -> Option<VersionTrack> {
+        let mut picked = None;
+        let list = self.version_lists.get(id);
+        // The combo already scrolls its entire menu. Keep every ordinary choice
+        // in that one scroll region. Rows touch: with a gap, the selected row's
+        // highlight covers only part of its slot and the spacing looks uneven around it.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let option_size = egui::vec2(ui.available_width(), 42.0);
+        if latest.is_none()
+            && ui.add(egui::Button::selectable(*choice == VersionTrack::Stable, tl!("Latest release")).min_size(option_size)).clicked()
+        {
+            picked = Some(VersionTrack::Stable);
+        }
+        if !app.has_separate_nightly_channel() {
+            let nightly = list
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(|releases| releases.iter().any(|release| is_nightly(release) && self.has_version_download(app, release)));
+            let label = if nightly { tl!("Nightly") } else { tl!("Nightly (none published yet)") };
+            if ui.add_enabled(nightly, egui::Button::selectable(*choice == VersionTrack::Nightly, label).min_size(option_size)).clicked() {
+                picked = Some(VersionTrack::Nightly);
+            }
+        }
+        match list {
+            None => {
+                crate::widgets::busy_spinner(ui, None, None);
+                ui.label(tl!("Checking…"));
+            }
+            Some(Err(why)) => {
+                ui.label(RichText::new(why).color(Tokens::get(ui.ctx()).bad));
+            }
+            Some(Ok(releases)) => {
+                if releases.is_empty() {
+                    ui.label(tl!("No release published yet"));
+                }
+                for r in releases {
+                    if (app.has_separate_nightly_channel() && artcraft_launcher_core::release::separate_channel_nightly(r))
+                        || !self.has_version_download(app, r)
+                    {
+                        continue;
+                    }
+                    let pin = VersionTrack::Pinned(r.tag.clone());
+                    let (selected, text, track) = if latest == Some(r.tag.as_str()) {
+                        (*choice == VersionTrack::Stable || *choice == pin, latest_release_label(&r.tag), VersionTrack::Stable)
+                    } else {
+                        (*choice == pin, r.tag.clone(), pin)
+                    };
+                    if self.version_row(ui, selected, text, app, r, option_size).clicked() {
+                        picked = Some(track);
+                    }
+                }
+            }
+        }
+        picked
     }
 
     /// Launcher downgrades are manual. Only offer the published release selected above.
@@ -466,8 +489,13 @@ impl LauncherUi {
         let Some(platform) = self.platform else {
             return false;
         };
-        let stems: Vec<&str> = app.stems().collect();
-        pick_asset(r, &stems, platform, platform.download_kinds()).is_some_and(|(asset, _)| asset.sha256.is_some() || r.sums_asset().is_some())
+        let has_checksum = |(asset, _): (&Asset, _)| asset.sha256.is_some() || r.sums_asset().is_some();
+        if app.former_ids.is_empty() {
+            pick_asset(r, &[app.id], platform, platform.download_kinds()).is_some_and(has_checksum)
+        } else {
+            let stems: Vec<&str> = app.stems().collect();
+            pick_asset(r, &stems, platform, platform.download_kinds()).is_some_and(has_checksum)
+        }
     }
 
     /// The newer release an installed copy is behind without it being an update, for a quiet note
@@ -519,13 +547,22 @@ fn bare_version(tag: &str) -> String {
     version::parse(tag).map_or_else(|| tag.to_owned(), |v| v.to_string())
 }
 
+fn latest_release_label(tag: &str) -> String {
+    crate::fmt(tl!("{version} (latest release)"), &[("version", tag)])
+}
+
+/// The newest stable release in `releases`, without cloning the release body and assets.
+fn latest_stable(releases: &[Release]) -> Option<&Release> {
+    releases.iter().filter(|r| !r.prerelease && r.version.as_ref().is_some_and(version::is_stable)).max_by(|a, b| a.version.cmp(&b.version))
+}
+
 /// The newest stable release in `releases`, when `track` keeps an exact version and that release is
 /// newer than `installed`.
 fn behind(track: &VersionTrack, installed: &version::Version, releases: &[Release]) -> Option<String> {
     if !matches!(track, VersionTrack::Pinned(_)) {
         return None;
     }
-    let newest = choose_version(releases, &VersionTrack::Stable)?;
+    let newest = latest_stable(releases)?;
     newest.version.as_ref().is_some_and(|v| version::is_newer(v, installed)).then(|| newest.version_label())
 }
 
@@ -659,5 +696,79 @@ mod tests {
             assert!(harness.query_by_label("v1.0.0-dev.nightly.1").is_none());
             assert!(harness.query_by_label("v0.9.0 (latest release)").is_some());
         }
+    }
+
+    #[test]
+    fn compact_and_wide_pickers_keep_closed_labels_and_resolve_latest_when_opened_from_a_pin() {
+        use egui_kittest::kittest::Queryable;
+        let pin = VersionTrack::Pinned("v0.8.0".into());
+        // Wide picker starting pinned: closed shows the pin, opening resolves the latest release row.
+        let sent = PickerRecorder(Default::default());
+        let recorder = sent.clone();
+        let mut wide = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(700.0, 700.0))
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let mut settings = crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() };
+                        settings.versions.insert("photocraft".into(), pin.clone());
+                        let mut launcher = LauncherUi::new(ui.ctx(), Box::new(recorder.clone()), settings);
+                        let app = CraftApp::by_id("photocraft").unwrap();
+                        launcher
+                            .version_lists
+                            .insert("photocraft".into(), Ok(vec![picker_release(app, "v0.9.0", false), picker_release(app, "v0.8.0", false)]));
+                        launcher
+                    });
+                    let label = ui.label("Version").id;
+                    launcher.version_combo(ui, "photocraft", CraftApp::by_id("photocraft").unwrap(), 500.0, label);
+                },
+                None,
+            );
+        wide.run_steps(3);
+        let closed = wide.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Version");
+        assert_eq!(closed.value().as_deref(), Some("v0.8.0"));
+        assert!(wide.query_by_label("v0.9.0 (latest release)").is_none());
+        closed.click();
+        wide.run_steps(3);
+        wide.get_by_label("v0.9.0 (latest release)").click();
+        wide.run_steps(3);
+        assert_eq!(wide.state().as_ref().unwrap().version_track("photocraft"), VersionTrack::Stable);
+        assert_eq!(wide.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Version").value().as_deref(), Some("v0.9.0 (latest release)"));
+
+        // Compact picker starting pinned: closed renders bare version and ComboBox role, opening resolves latest.
+        let pin = VersionTrack::Pinned("v0.8.0".into());
+        let recorder = PickerRecorder(Default::default());
+        let mut compact = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(700.0, 700.0))
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let mut settings = crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() };
+                        settings.versions.insert("photocraft".into(), pin.clone());
+                        let mut launcher = LauncherUi::new(ui.ctx(), Box::new(recorder.clone()), settings);
+                        let app = CraftApp::by_id("photocraft").unwrap();
+                        launcher
+                            .version_lists
+                            .insert("photocraft".into(), Ok(vec![picker_release(app, "v0.9.0", false), picker_release(app, "v0.8.0", false)]));
+                        launcher
+                    });
+                    let label = ui.label("Choose version").id;
+                    launcher.version_combo_compact(ui, "photocraft", CraftApp::by_id("photocraft").unwrap(), label);
+                },
+                None,
+            );
+        compact.run_steps(3);
+        let closed = compact.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version");
+        assert_eq!(closed.value().as_deref(), Some("0.8.0"));
+        assert!(compact.query_all_by_role(egui::accesskit::Role::ListBox).next().is_none());
+        closed.click();
+        compact.run_steps(3);
+        assert!(compact.query_all_by_role(egui::accesskit::Role::ListBox).next().is_some());
+        compact.get_by_role_and_label(egui::accesskit::Role::Button, "0.9.0 (latest release)").click();
+        compact.run_steps(3);
+        assert_eq!(compact.state().as_ref().unwrap().version_track("photocraft"), VersionTrack::Stable);
+        assert_eq!(compact.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version").value().as_deref(), Some("0.9.0"));
     }
 }
