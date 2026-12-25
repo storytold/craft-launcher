@@ -171,9 +171,14 @@ impl Http {
         let tls = || ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
         // Chosen once: the proxy environment variables, else the OS proxy setting.
         let proxy = crate::proxy::pick();
+        // ureq checks every hop before it connects, so a redirect to plain HTTP is refused, not
+        // read in plain text. The `direct` agents only fetch `is_loopback` links, which are plain
+        // HTTP; this module's tests reach the others on loopback too.
+        let https_only = !cfg!(test);
         let small = ureq::Agent::config_builder()
             .tls_config(tls())
             .proxy(proxy.clone())
+            .https_only(https_only)
             .timeout_global(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
@@ -182,6 +187,7 @@ impl Http {
         let feed = ureq::Agent::config_builder()
             .tls_config(tls())
             .proxy(proxy.clone())
+            .https_only(https_only)
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_global(Some(Duration::from_secs(10)))
             .http_status_as_error(false)
@@ -191,6 +197,7 @@ impl Http {
         let no_redirect = ureq::Agent::config_builder()
             .tls_config(tls())
             .proxy(proxy.clone())
+            .https_only(https_only)
             .timeout_global(Some(Duration::from_secs(20)))
             .http_status_as_error(false)
             .max_redirects(0)
@@ -201,6 +208,7 @@ impl Http {
         let download = ureq::Agent::config_builder()
             .tls_config(tls())
             .proxy(proxy.clone())
+            .https_only(https_only)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
             // ureq has no idle timeout: cap each attempt instead, and resume where it stopped.
@@ -338,7 +346,7 @@ impl Http {
         {
             req = req.header("Authorization", &format!("Bearer {token}"));
         }
-        let mut resp = req.call().map_err(|e| format!("{UNREACHABLE} GitHub ({e})"))?;
+        let mut resp = req.call().map_err(|e| call_failed("GitHub", &e))?;
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
         let status = resp.status().as_u16();
         let count = |name: &str| header(name).and_then(|v| v.trim().parse::<i64>().ok());
@@ -369,8 +377,7 @@ impl Http {
         let failed = |why: String| FeedError { why, throttled: false, retry_after: None };
         self.intercept_test_request(url).map_err(failed)?;
         let agent = if is_loopback(url) { &self.direct } else { &self.feed };
-        let mut resp =
-            agent.get(url).header("Accept", "application/json").call().map_err(|e| failed(format!("{UNREACHABLE} {} ({e})", host(url))))?;
+        let mut resp = agent.get(url).header("Accept", "application/json").call().map_err(|e| failed(call_failed(host(url), &e)))?;
         // Seconds only; an HTTP date falls back to our own backoff.
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|r| r.trim().parse::<i64>().ok());
         match resp.status().as_u16() {
@@ -383,7 +390,7 @@ impl Http {
     pub fn get_text(&self, url: &str) -> Result<Option<String>, String> {
         let agent = if is_loopback(url) { &self.direct } else { &self.small };
         let (physical, agent) = self.request(url, agent)?;
-        let mut resp = agent.get(physical.as_ref()).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+        let mut resp = agent.get(physical.as_ref()).call().map_err(|e| call_failed(host(url), &e))?;
         match resp.status().as_u16() {
             200 => read_text_capped(&mut resp, MAX_SMALL).map(Some).map_err(|e| format!("unreadable answer ({e})")),
             404 => Ok(None),
@@ -609,7 +616,7 @@ impl Http {
     /// "timed out" (408) and "too many requests" (429). Anything else is the network's or the
     /// server's failure.
     fn get_bytes_scoped(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, (FeedError, bool)> {
-        let mut resp = agent.get(url).call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
+        let mut resp = agent.get(url).call().map_err(|e| (FeedError::failed(call_failed(host(url), &e)), false))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
@@ -637,7 +644,7 @@ impl Http {
     /// Where `url` redirects to, without following it.
     pub fn redirect_target(&self, url: &str) -> Result<Option<String>, String> {
         self.intercept_test_request(url)?;
-        let resp = self.no_redirect.head(url).call().map_err(|e| format!("{UNREACHABLE} {} ({e})", host(url)))?;
+        let resp = self.no_redirect.head(url).call().map_err(|e| call_failed(host(url), &e))?;
         match resp.status().as_u16() {
             300..=399 => Ok(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string)),
             404 => Ok(None),
@@ -749,6 +756,10 @@ impl Http {
         }
         let mut resp = match req.call() {
             Ok(r) => r,
+            // Asking again would lead to the same place.
+            Err(ureq::Error::RequireHttpsOnly(to)) => {
+                return Err(AttemptError::Fatal(format!("the download led to plain HTTP at {}, so it wasn't fetched", host(&to))));
+            }
             Err(e) => return Err(retry(format!("couldn't connect: {e}"), false)),
         };
         let status = resp.status().as_u16();
@@ -1079,7 +1090,10 @@ fn nightly_retry_after(value: &str, now: i64) -> Option<i64> {
 
 /// The host of `url` for error messages, or all of it when it has no scheme.
 fn host(url: &str) -> &str {
-    url.split_once("://").and_then(|(_, rest)| rest.split('/').next()).unwrap_or(url)
+    let Some((_, rest)) = url.split_once("://") else { return url };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    // Without a name or password in front of it.
+    authority.rsplit('@').next().unwrap_or(authority)
 }
 
 /// How every error in this module starts when the request didn't complete at all: no name
@@ -1087,6 +1101,16 @@ fn host(url: &str) -> &str {
 /// Kept next to the errors it describes so the two can't drift apart. (`Http::attempt`'s
 /// "couldn't connect" is deliberately outside it: that one never leaves the download loop.)
 pub(crate) const UNREACHABLE: &str = "couldn't reach";
+
+/// The error of a failed request to `from`. A host that leads to plain HTTP did answer, so its error
+/// doesn't start with [`UNREACHABLE`]. It names only the host there: ureq's own message holds the
+/// whole link, and a redirect's can carry a signed query.
+fn call_failed(from: &str, e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::RequireHttpsOnly(to) => format!("{from} led to plain HTTP at {}, so it wasn't read", host(to)),
+        e => format!("{UNREACHABLE} {from} ({e})"),
+    }
+}
 
 /// Whether one of this module's GETs ended without the host completing an answer, as opposed to
 /// answering with something unwelcome (an HTTP status, a body that couldn't be read). A caller
@@ -1627,6 +1651,8 @@ pub(crate) mod tests {
     fn host_is_what_follows_the_scheme() {
         assert_eq!(host("https://api.github.com/repos/storytold/wordcraft"), "api.github.com");
         assert_eq!(host("http://127.0.0.1:8080"), "127.0.0.1:8080");
+        assert_eq!(host("http://example.com?signature=1"), "example.com");
+        assert_eq!(host("https://name@example.com/feed.json"), "example.com");
         assert_eq!(host("not a url"), "not a url");
     }
 
