@@ -1108,10 +1108,11 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
         let out = run_command(cmd, "tasklist", Duration::from_secs(5)).ok()?;
         Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
-        let pattern = pgrep_pattern(path.to_str()?);
+        let p = path.to_str()?;
+        let pattern = pgrep_pattern(p);
         // pgrep exits 0 when something matches. It never matches itself, and the pattern
         // doesn't match the command line that carries it (flatpak-spawn's).
-        if in_sandbox() {
+        let matched = if in_sandbox() {
             let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
             if sure {
                 // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
@@ -1122,8 +1123,50 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
             }
         } else {
             pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
-        }
+        };
+        Some(matched? && app_is_running(p, &pattern))
     }
+}
+
+/// Whether a process pgrep matched for `pattern` is the app itself. pgrep can't tell the app from
+/// its headless `--cli` process, so read the matches' arguments. When they can't be read the
+/// answer stays "running".
+fn app_is_running(path: &str, pattern: &str) -> bool {
+    let Some(pids) = capture_host("pgrep", &["-f", "--", pattern]) else { return true };
+    // `-ww` keeps long command lines whole, whatever `COLUMNS` the launcher inherited.
+    let Some(listing) = capture_host("ps", &["-A", "-ww", "-o", "pid=", "-o", "command="]) else { return true };
+    match app_command_line(path, &pids, &listing) {
+        Some(line) => {
+            log::info!("{path} is running: {line}");
+            true
+        }
+        None => false,
+    }
+}
+
+/// Runs a process tool, on the host when the launcher is in the Flatpak sandbox.
+fn capture_host(program: &str, args: &[&str]) -> Option<String> {
+    if in_sandbox() {
+        let mut host = vec!["--host", program];
+        host.extend_from_slice(args);
+        capture("flatpak-spawn", &host, Duration::from_secs(5))
+    } else {
+        capture(program, args, Duration::from_secs(5))
+    }
+}
+
+/// The command line, in a `ps -A -o pid= -o command=` listing, of the first process in `pids`
+/// (pgrep's output) that is the app itself. The app's binary run with `--cli` is the headless
+/// CLI/MCP server that AI agents keep alive for days, not the app, so it doesn't count. Only
+/// the arguments after `path` are read: `ps` doesn't quote spaces, so a `--cli` inside the path
+/// is not an argument, and a command line that doesn't show `path` counts as the app.
+fn app_command_line<'a>(path: &str, pids: &str, listing: &'a str) -> Option<&'a str> {
+    let pids: Vec<&str> = pids.split_whitespace().collect();
+    listing.lines().filter_map(|line| line.trim_start().split_once(char::is_whitespace)).find_map(|(pid, command)| {
+        let command = command.trim_start();
+        let headless = command.find(path).is_some_and(|at| command[at + path.len()..].split_whitespace().any(|arg| arg == "--cli"));
+        (pids.contains(&pid) && !headless).then_some(command)
+    })
 }
 
 /// What `pgrep`'s exit code says: 0 when a process matched and 1 when none did. Any other code,
@@ -1289,6 +1332,34 @@ mod tests {
             let _spawner = RunningProbe::start(&pgrep_pattern(&path));
             assert!(!is_running(Path::new(&path)), "{path}");
         }
+    }
+
+    /// The headless `--cli mcp` server an AI agent keeps alive inside the bundle isn't the app.
+    #[test]
+    fn a_headless_cli_process_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-cli-{}", std::process::id());
+        let path = format!("{root}/SolidCraft.app/Contents/MacOS/SolidCraft");
+        let _headless = RunningProbe::start(&format!("{path} --cli mcp"));
+        assert!(!is_running(Path::new(&path)), "{path}");
+        let _app = RunningProbe::start(&path);
+        assert!(is_running(Path::new(&path)), "{path}");
+    }
+
+    #[test]
+    fn app_command_line_skips_headless_cli_processes() {
+        let app = "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft";
+        let listing = format!("    1 /sbin/launchd\n  412 {app} --cli mcp\n  413 {app} --cli mcp\n 9001 {app}\n");
+        assert_eq!(app_command_line(app, "412\n413\n9001\n", &listing), Some(app));
+        assert_eq!(app_command_line(app, "412\n413\n", &listing), None);
+    }
+
+    /// `ps` doesn't quote spaces, so a `--cli` folder name in the path isn't an argument.
+    #[test]
+    fn app_command_line_reads_only_the_arguments_after_the_path() {
+        let app = "/Apps --cli Folder/SolidCraft";
+        let listing = format!(" 9001 {app}\n 9002 {app} --cli mcp\n");
+        assert_eq!(app_command_line(app, "9001\n", &listing), Some(app));
+        assert_eq!(app_command_line(app, "9002\n", &listing), None);
     }
 }
 
