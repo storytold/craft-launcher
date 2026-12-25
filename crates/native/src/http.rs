@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 
 use artcraft_launcher_core::protocol::{CANCELLED, PAUSED};
 use std::time::Duration;
@@ -203,7 +204,8 @@ impl Http {
             .proxy(proxy.clone())
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
-            // ureq has no idle timeout: cap each attempt instead, and resume where it stopped.
+            .timeout_per_read(Some(SILENCE))
+            // Cap each attempt too, and resume where it stopped.
             .timeout_recv_body(Some(ATTEMPT_BODY_TIME))
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
@@ -223,6 +225,7 @@ impl Http {
             .tls_config(tls())
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(60)))
+            .timeout_per_read(Some(SILENCE))
             .timeout_recv_body(Some(ATTEMPT_BODY_TIME))
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
@@ -652,7 +655,7 @@ impl Http {
     /// requests) with backoff; a paused download, or one left by an earlier run, continues from
     /// its partial file; a file that fails its checksum is fetched once more from scratch before
     /// giving up. When the connection stays down, the download ends paused (`PAUSED`), never
-    /// losing what it has. `stop` pauses or cancels it between reads.
+    /// losing what it has. `stop` pauses or cancels it at once, also while it waits for the server.
     pub fn download(&self, url: &str, dest: &Path, size: u64, sha256: &str, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
@@ -747,7 +750,9 @@ impl Http {
         if have > 0 {
             req = req.header("Range", &format!("bytes={have}-"));
         }
-        let mut resp = match req.call() {
+        let answered = answer(req, stop);
+        stop.check().map_err(AttemptError::Stopped)?;
+        let resp = match answered {
             Ok(r) => r,
             Err(e) => return Err(retry(format!("couldn't connect: {e}"), false)),
         };
@@ -780,25 +785,29 @@ impl Http {
         if appends && have > limit {
             return Err(AttemptError::Fatal(format!("the download exceeds the permitted size of {limit} bytes")));
         }
+        let mut done = if status == 206 && start == have { have } else { 0 };
+        // We check the length and checksum ourselves; the reader's limit is only a backstop
+        // against an endless body. (ureq errors once the limit is *reached*, so leave headroom.)
+        let remaining = limit.saturating_sub(done);
+        let body = resp.into_body().into_with_config().limit(remaining.saturating_add(1 << 20)).reader();
+        let mut reader = BodyReader::new(body, stop).map_err(|e| retry(format!("couldn't start a thread: {e}"), false))?;
         // Open the part file at the right place: a 200 restarts it, a 206 continues it.
+        // Only now that the body is being read, as restarting it drops what it has.
         let mut file = match (status, start) {
             (206, s) if s == have => std::fs::OpenOptions::new().append(true).open(part),
             _ => std::fs::File::create(part),
         }
         .map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
-        let mut done = if status == 206 && start == have { have } else { 0 };
-        // We check the length and checksum ourselves; the reader's limit is only a backstop
-        // against an endless body. (ureq errors once the limit is *reached*, so leave headroom.)
-        let remaining = limit.saturating_sub(done);
-        let mut reader = resp.body_mut().with_config().limit(remaining.saturating_add(1 << 20)).reader();
         let mut buf = vec![0u8; 256 * 1024];
-        let at_start = done;
+        // A server that ignores `Range` sends what was there again, which is no progress.
+        let at_start = have;
         progress(Transfer::Bytes { done, total });
         loop {
             stop.check().map_err(AttemptError::Stopped)?;
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) => {
+                    stop.check().map_err(AttemptError::Stopped)?;
                     let _ = file.sync_all();
                     return Err(retry(format!("the connection dropped: {e}"), done > at_start));
                 }
@@ -827,8 +836,71 @@ impl Http {
 const MAX_FRUITLESS_ATTEMPTS: u32 = 8;
 /// The longest one request may spend receiving; the next request resumes.
 const ATTEMPT_BODY_TIME: Duration = Duration::from_secs(5 * 60);
+/// How long a download waits for the next bytes before it asks for the rest again. A connection
+/// that the network dropped (another Wi-Fi) just goes silent.
+const SILENCE: Duration = Duration::from_secs(60);
 /// Backstop when the server doesn't say how big the file is.
 const MAX_DOWNLOAD: u64 = 16 << 30;
+
+/// What the server answers to `req`. A thread of its own connects and reads, as neither can be
+/// interrupted (`Agent::shutdown` doesn't end a read that waits on Windows), and the download only
+/// waits for what that thread sends. One that is left behind never touches the file, and ends when
+/// its request does.
+fn answer(req: ureq::RequestBuilder<ureq::typestate::WithoutBody>, stop: &Stop) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let (sender, receiver) = sync_channel(1);
+    std::thread::Builder::new().name("download".into()).spawn(move || {
+        let _ = sender.send(req.call());
+    })?;
+    wait_for(&receiver, stop)?
+}
+
+/// What a thread sends next, or an error as soon as `stop` asks the download to end.
+fn wait_for<T>(thread: &Receiver<T>, stop: &Stop) -> std::io::Result<T> {
+    loop {
+        stop.check().map_err(std::io::Error::other)?;
+        match thread.recv_timeout(Duration::from_millis(100)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            sent => return sent.map_err(std::io::Error::other),
+        }
+    }
+}
+
+/// Reads the body of an answer on a thread of its own, like [`answer`].
+struct BodyReader<'a> {
+    /// An empty one is the end.
+    chunks: Receiver<std::io::Result<Vec<u8>>>,
+    /// What is left of the last one.
+    chunk: std::collections::VecDeque<u8>,
+    stop: &'a Stop,
+}
+
+impl<'a> BodyReader<'a> {
+    fn new(mut body: impl Read + Send + 'static, stop: &'a Stop) -> std::io::Result<Self> {
+        // A few chunks ahead of the disk at most.
+        let (sender, chunks) = sync_channel(4);
+        let read = move || {
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let chunk = body.read(&mut buf).map(|n| buf.get(..n).unwrap_or_default().to_vec());
+                let more = chunk.as_ref().is_ok_and(|chunk| !chunk.is_empty());
+                if sender.send(chunk).is_err() || !more {
+                    return;
+                }
+            }
+        };
+        std::thread::Builder::new().name("download".into()).spawn(read)?;
+        Ok(Self { chunks, chunk: std::collections::VecDeque::new(), stop })
+    }
+}
+
+impl Read for BodyReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.chunk.is_empty() {
+            self.chunk = wait_for(&self.chunks, self.stop)??.into();
+        }
+        self.chunk.read(buf)
+    }
+}
 
 /// What a download reports as it goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1735,6 +1807,8 @@ pub(crate) mod tests {
         Full,
         /// Promise the whole file, send `n` bytes, hang up.
         DropAfter(usize),
+        /// Send `n` bytes of the file, then nothing on a connection that stays open.
+        Silent { n: usize, length_known: bool },
         /// Honour `Range` with a 206.
         Ranged,
         /// The right length, wrong bytes.
@@ -1776,6 +1850,13 @@ pub(crate) mod tests {
                     }
                     Reply::DropAfter(n) => write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
                         .and_then(|()| stream.write_all(&body[..n])),
+                    Reply::Silent { n, length_known } => {
+                        let length = if length_known { format!("Content-Length: {len}\r\n") } else { String::new() };
+                        let sent = write!(stream, "HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n").and_then(|()| stream.write_all(&body[..n]));
+                        // Open until the client closes it, while the next request is answered.
+                        std::thread::spawn(move || stream.read(&mut [0]));
+                        sent
+                    }
                     Reply::Corrupt => write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n")
                         .and_then(|()| stream.write_all(&vec![b'x'; len])),
                     Reply::Missing => write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
@@ -1921,6 +2002,113 @@ pub(crate) mod tests {
             .unwrap_err();
         assert_eq!(err, CANCELLED);
         assert_eq!(partial_bytes(&dest, len), None);
+    }
+
+    /// What `download` returns, unless it waits for the server: a request may take minutes.
+    fn promptly<T: Send + 'static>(download: impl FnOnce() -> T + Send + 'static) -> T {
+        let (ended, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || ended.send(download()));
+        result.recv_timeout(Duration::from_secs(30)).expect("the download still waits for the server")
+    }
+
+    /// Downloads `url`, and calls `ask` once `silent` has returned: from then on the server says
+    /// nothing. Returns how it ended and how much of the file it kept.
+    fn stopped_while_waiting<T: Send + 'static>(
+        url: String,
+        size: u64,
+        silent: impl FnOnce(&Path) -> T + Send + 'static,
+        ask: fn(&Stop),
+    ) -> (Result<(), String>, Option<u64>) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("file.bin");
+        let stop = Arc::new(Stop::default());
+        let (asked, file) = (stop.clone(), dest.clone());
+        let asking = std::thread::spawn(move || {
+            let connection = silent(&file);
+            // For the download to get to its next read.
+            std::thread::sleep(Duration::from_millis(300));
+            ask(&asked);
+            connection
+        });
+        let file = dest.clone();
+        let result = promptly(move || Http::new().unwrap().download(&url, &file, size, "", &stop, &mut |_| {}));
+        drop(asking.join());
+        (result, partial_bytes(&dest, size))
+    }
+
+    /// Another Wi-Fi left the download reading from a connection that never says anything again, and
+    /// Pause and Cancel waited for that read: up to five minutes (#1355).
+    #[test]
+    fn a_connection_gone_silent_does_not_hold_up_pause_or_cancel() {
+        let (body, _) = body();
+        let len = body.len() as u64;
+        let stopped = |size: u64, ask: fn(&Stop)| {
+            let (url, _) = serve(body.clone(), vec![Reply::Silent { n: 300_000, length_known: size > 0 }]);
+            let all_came = move |file: &Path| {
+                let late = std::time::Instant::now() + Duration::from_secs(20);
+                while partial_bytes(file, size) != Some(300_000) && std::time::Instant::now() < late {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+            stopped_while_waiting(url, size, all_came, ask)
+        };
+        assert_eq!(stopped(len, Stop::pause), (Err(PAUSED.into()), Some(300_000)));
+        assert_eq!(stopped(len, Stop::cancel), (Err(CANCELLED.into()), None));
+        // Nothing says that this one isn't the whole file.
+        assert_eq!(stopped(0, Stop::pause), (Err(PAUSED.into()), Some(300_000)));
+    }
+
+    #[test]
+    fn a_server_that_never_answers_does_not_hold_up_cancel() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file.bin", server.local_addr().unwrap());
+        let asked = move |_: &Path| {
+            let (mut connection, _) = server.accept().unwrap();
+            connection.read_exact(&mut [0; 3]).unwrap();
+            connection
+        };
+        assert_eq!(stopped_while_waiting(url, 0, asked, Stop::cancel), (Err(CANCELLED.into()), None));
+    }
+
+    #[test]
+    fn a_connection_gone_silent_is_given_up_and_the_download_resumes() {
+        let (body, sha) = body();
+        let (url, ranges) = serve(body.clone(), vec![Reply::Silent { n: 300_000, length_known: true }, Reply::Ranged]);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("file.bin");
+        let mut http = Http::new().unwrap();
+        assert_eq!([&http.download, &http.direct_download].map(|agent| agent.config().timeout_per_read()), [Some(SILENCE); 2]);
+        // The same with less patience.
+        http.direct_download = ureq::Agent::config_builder().proxy(None).timeout_per_read(Some(Duration::from_secs(5))).build().new_agent();
+        let (file, len) = (dest.clone(), body.len() as u64);
+        let stopped_at = promptly(move || {
+            let mut stopped_at = None;
+            http.download(&url, &file, len, &sha, &Stop::default(), &mut |t| {
+                if let Transfer::Reconnecting { done, .. } = t {
+                    stopped_at = Some(done.to_string());
+                }
+            })
+            .unwrap();
+            stopped_at
+        });
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        assert_eq!(stopped_at.as_deref(), Some("300000"), "the window says that it is reconnecting");
+        assert_eq!(*ranges.lock().unwrap(), [None, stopped_at]);
+    }
+
+    /// A server that ignores `Range` and stops at the same byte each time was asked forever.
+    #[test]
+    fn getting_the_same_bytes_again_is_no_progress() {
+        let (body, _) = body();
+        let len = body.len() as u64;
+        let (url, _) = serve(body, vec![Reply::DropAfter(300_000), Reply::DropAfter(300_000)]);
+        let dir = tempfile::tempdir().unwrap();
+        let (http, part) = (Http::new().unwrap(), dir.path().join("file.part"));
+        let progress = [0, 300_000].map(|have| match http.attempt(&url, &part, have, len, &Stop::default(), &mut |_| {}) {
+            Err(AttemptError::Retry { progressed, .. }) => Some(progressed),
+            _ => None,
+        });
+        assert_eq!(progress, [Some(true), Some(false)]);
     }
 
     #[test]
