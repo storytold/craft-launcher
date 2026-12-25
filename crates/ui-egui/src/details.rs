@@ -175,8 +175,7 @@ impl LauncherUi {
 
     /// The card: the panel's chrome and the scrollable page inside it, at `panel`.
     fn details_page(&mut self, ctx: &egui::Context, details: &AppDetails, id: &str, panel: Rect, k: f32, t: &Tokens) {
-        let entry = self.entry(id).cloned();
-        let Some(entry) = entry else { return };
+        let Some(entry) = self.entry_arc(id) else { return };
         let wide = panel.width() >= theme::PAGE_COLUMNS_FROM;
         let (previous, next) = self.neighbour_apps(id);
         egui::Area::new(Id::unique("details-drawer"))
@@ -380,7 +379,7 @@ impl LauncherUi {
         if self.detail_catalog_navigation || !ids.contains(&id) {
             // The open app keeps its place in the catalog even when a filter now hides it (Hide
             // App while the drawer is open); only the apps offered as neighbours must be searchable.
-            let catalog: Vec<&AppEntry> = self.entries.iter().filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
+            let catalog: Vec<&AppEntry> = self.entries.iter().map(std::sync::Arc::as_ref).filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
             let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
             let n = catalog.len();
             let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));

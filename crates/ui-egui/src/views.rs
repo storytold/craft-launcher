@@ -1402,7 +1402,7 @@ impl LauncherUi {
     }
 
     fn card(&mut self, ui: &mut Ui, id: &str, rect: Rect, icon_size: f32) {
-        let Some(entry) = self.entry(id).cloned() else { return };
+        let Some(entry) = self.entry_arc(id) else { return };
         let app = entry.app;
         // Shared with the Nightly page's cards, so the two pages' cards keep one layout.
         let own_h = crate::card_parts::card_own_height(ui, self.settings.icon_size);
@@ -1747,7 +1747,7 @@ impl LauncherUi {
                         })
                         .body(|mut body| {
                             for &id in &group {
-                                let Some(entry) = self.entry(id).cloned() else {
+                                let Some(entry) = self.entry_arc(id) else {
                                     continue;
                                 };
                                 let status = entry.status(self.platform, self.caps.manage_apps);
@@ -1982,7 +1982,7 @@ impl LauncherUi {
     }
 
     fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
-        if self.is_nightly_only(entry) {
+        if entry.app.has_separate_nightly_channel() && *status == AppStatus::NoRelease {
             return Primary::Unavailable(tl!("Nightly only"));
         }
         if !self.caps.manage_apps {

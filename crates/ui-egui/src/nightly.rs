@@ -2169,7 +2169,8 @@ mod layout_tests {
     #[test]
     fn the_build_line_leaves_out_the_apps_download_total() {
         let mut harness = page(1180.0);
-        harness.state_mut().as_mut().unwrap().entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap().downloads = Some(1_250_000);
+        std::sync::Arc::make_mut(harness.state_mut().as_mut().unwrap().entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap()).downloads =
+            Some(1_250_000);
         harness.run_steps(3);
         harness.get_by_label_contains("Build ace4bfc");
         assert!(harness.query_by_label_contains("downloads").is_none(), "download totals belong to Apps cards not yet installed");
@@ -3858,6 +3859,7 @@ mod polish_tests {
             state.settings.icon_size = crate::settings::IconSize::Small;
             state.settings.compact_density = true;
             for entry in &mut state.entries {
+                let entry = std::sync::Arc::make_mut(entry);
                 entry.detected = true;
                 entry.installed = None;
                 entry.latest = Some(LatestRelease::None);

@@ -282,7 +282,7 @@ impl Dialog {
 pub struct LauncherUi {
     pub(crate) backend: Box<dyn Backend>,
     pub settings: Settings,
-    pub(crate) entries: Vec<AppEntry>,
+    pub(crate) entries: Vec<std::sync::Arc<AppEntry>>,
     pub(crate) nightly: crate::nightly::NightlyState,
     /// AI agents: the gateway switch and the MCP clients.
     pub(crate) mcp_agents: McpAgents,
@@ -498,7 +498,7 @@ impl LauncherUi {
             entries: artcraft_launcher_core::hosted_catalog::apps()
                 .iter()
                 .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(AppEntry::new)
+                .map(|app| std::sync::Arc::new(AppEntry::new(app)))
                 .collect(),
             mcp_agents: McpAgents::default(),
             mcp_requested: false,
@@ -602,7 +602,7 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn preview_download_labels(&mut self, labels: &std::collections::BTreeMap<String, String>) {
         for entry in &mut self.entries {
-            entry.downloads_label = labels.get(entry.app.id).cloned();
+            std::sync::Arc::make_mut(entry).downloads_label = labels.get(entry.app.id).cloned();
         }
     }
 
@@ -897,11 +897,17 @@ impl LauncherUi {
     }
 
     pub(crate) fn entry(&self, id: &str) -> Option<&AppEntry> {
-        self.entries.iter().find(|e| e.app.id == id)
+        self.entries.iter().find(|e| e.app.id == id).map(std::sync::Arc::as_ref)
+    }
+
+    /// Cheap O(1) handle to an entry for drawing passes that also mutate `self` (details, menus,
+    /// actions), avoiding deep-cloning release notes and asset lists on every card every frame.
+    pub(crate) fn entry_arc(&self, id: &str) -> Option<std::sync::Arc<AppEntry>> {
+        self.entries.iter().find(|e| e.app.id == id).cloned()
     }
 
     fn entry_mut(&mut self, id: &str) -> Option<&mut AppEntry> {
-        self.entries.iter_mut().find(|e| e.app.id == id)
+        self.entries.iter_mut().find(|e| e.app.id == id).map(std::sync::Arc::make_mut)
     }
 
     /// Sends the backend the settings it needs and, when it changed, the order of the apps on
@@ -1066,9 +1072,9 @@ impl LauncherUi {
             Event::CatalogUpdated => {
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app.id) {
-                        entry.app = app;
+                        std::sync::Arc::make_mut(entry).app = app;
                     } else {
-                        self.entries.push(AppEntry::new(app));
+                        self.entries.push(std::sync::Arc::new(AppEntry::new(app)));
                     }
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
@@ -1881,6 +1887,7 @@ impl LauncherUi {
         let list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
+            .map(std::sync::Arc::as_ref)
             .enumerate()
             .filter(|(_, e)| {
                 self.in_filter(e, self.settings.filter)
@@ -1909,19 +1916,17 @@ impl LauncherUi {
         let (mut pinned, rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
         // Keep the user's pin order, skipping ids that are not in the filtered set.
         pinned.sort_by_key(|(_, e)| self.settings.pinned.iter().position(|p| p == e.app.id).unwrap_or(usize::MAX));
-        // Working out an app's status picks a download from every asset of its latest release, so
-        // do it once per app here, not in the comparator on every comparison (#2139). Each entry
-        // carries its status rank and whether it is installed, when the sort or grouping needs them.
-        let needs_status = matches!(sort, SortKey::Status | SortKey::Installation) || self.settings.group_not_installed;
+        // Working out an app's full status picks a download from every asset of its latest
+        // release, so only do it when sorting by status (#2139); installed checks need no asset
+        // scan.
+        let needs_rank = sort == SortKey::Status;
+        let needs_installed = sort == SortKey::Installation || self.settings.group_not_installed;
         let mut rest: Vec<(usize, &AppEntry, u8, bool)> = rest
             .into_iter()
             .map(|(i, e)| {
-                if needs_status {
-                    let status = e.status(platform, manage);
-                    (i, e, crate::model::status_rank(&status), status.is_installed())
-                } else {
-                    (i, e, 0, false)
-                }
+                let rank = if needs_rank { crate::model::status_rank(&e.status(platform, manage)) } else { 0 };
+                let installed = if needs_installed { e.is_installed_here(manage) } else { false };
+                (i, e, rank, installed)
             })
             .collect();
         rest.sort_by(|&(ia, a, rank_a, installed_a), &(ib, b, rank_b, installed_b)| {
@@ -1987,7 +1992,7 @@ impl LauncherUi {
 
     /// Whether the app on screen under `id` is installed on this computer.
     pub(crate) fn is_installed(&self, id: &str) -> bool {
-        self.entry(id).is_some_and(|e| e.status(self.platform, self.caps.manage_apps).is_installed())
+        self.entry(id).is_some_and(|e| e.is_installed_here(self.caps.manage_apps))
     }
 
     /// "ArtCraft API", "GitHub" or "ArtCraft API and GitHub": the services behind the releases on
@@ -2026,13 +2031,14 @@ impl LauncherUi {
         if !hidden && self.is_nightly_only(entry) {
             return false;
         }
-        let status = entry.status(self.platform, self.caps.manage_apps);
         match filter {
             Filter::Hidden => hidden,
             Filter::All => !hidden,
-            Filter::Installed => !hidden && status.is_installed(),
-            Filter::Updates => !hidden && status == AppStatus::UpdateAvailable,
-            Filter::NotInstalled => !hidden && !status.is_installed(),
+            Filter::Installed => !hidden && entry.is_installed_here(self.caps.manage_apps),
+            Filter::Updates => {
+                !hidden && entry.installed.is_some() && entry.status(self.platform, self.caps.manage_apps) == AppStatus::UpdateAvailable
+            }
+            Filter::NotInstalled => !hidden && !entry.is_installed_here(self.caps.manage_apps),
         }
     }
 
@@ -2317,7 +2323,7 @@ mod tests {
     fn catalog_event_adds_entries_in_suite_order_and_keeps_current_state() {
         let (mut ui, sent, _) = launcher();
         let id = ui.entries[0].app.id;
-        ui.entries[0].detected = true;
+        std::sync::Arc::make_mut(&mut ui.entries[0]).detected = true;
         ui.entries.pop();
         ui.entries.reverse();
         assert!(ui.handle(Event::CatalogUpdated));
