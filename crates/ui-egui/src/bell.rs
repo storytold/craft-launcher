@@ -197,17 +197,7 @@ mod tests {
     }
 
     fn notice(id: &str, title: &str, created_at: Option<i64>, expires_at: Option<i64>) -> Notice {
-        Notice {
-            id: id.into(),
-            title: title.into(),
-            body: format!("Body of {id}"),
-            link: None,
-            kind: Default::default(),
-            created_at,
-            expires_at,
-            min_version: None,
-            max_version: None,
-        }
+        Notice { id: id.into(), title: title.into(), body: format!("Body of {id}"), link: None, created_at, expires: expires_at }
     }
 
     #[test]

@@ -2682,23 +2682,23 @@ mod tests {
     /// entry-mutation changes while reusing the cached slice when inputs are unchanged.
     fn cached_visible_ids_tracks_filter_sort_and_entry_changes() {
         let (mut launcher, _sent, _ctx) = launcher();
-        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
 
         // Pinning and sorting invalidate the cache immediately.
         launcher.settings.pin_app("wordcraft");
-        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
         assert_eq!(launcher.cached_visible_ids().first().copied(), Some("wordcraft"));
 
         launcher.settings.sort = SortKey::Name;
         launcher.settings.sort_descending = true;
-        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
 
         // Search and hiding invalidate the cache.
         launcher.search = "photo".into();
-        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
         launcher.search.clear();
         launcher.settings.hidden.insert("photocraft".into());
-        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
         assert!(!launcher.cached_visible_ids().contains(&"photocraft"));
 
         // Entry mutations via backend events invalidate the cache (`entries_rev`).
@@ -2717,7 +2717,7 @@ mod tests {
                 installation: None,
             }),
         });
-        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
         assert_eq!(launcher.cached_visible_ids(), &["photocraft"]);
     }
 
