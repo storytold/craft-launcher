@@ -2467,7 +2467,7 @@ mod tests {
             .map(|a| a.id)
             .collect();
         let kept_id = ui.nightly.entries[0].app.id;
-        ui.nightly.entries[0].detected = true;
+        std::sync::Arc::make_mut(&mut ui.nightly.entries[0]).detected = true;
 
         // First: catalog updates while a Nightly sweep is already in-flight.
         nightly_events.borrow_mut().push(Event::CheckStarted);
