@@ -47,16 +47,22 @@ where
     .await
 }
 
+pub enum Stop {
+    /// Keep the results of requests already in flight.
+    Drain,
+    /// Drop the outstanding futures and let the caller report all unfinished items immediately.
+    Cancel,
+}
+
 /// Drives futures produced from `items` with at most `limit` in flight at once.
 ///
 /// Each result is passed to `on_done` as soon as its future completes. Returning
-/// `ControlFlow::Break(())` stops starting new items from `items` while draining futures already
-/// in flight; any unstarted items remain in `items` for the caller.
+/// Breaking stops new requests. The caller decides whether to drain or cancel pending futures.
 pub async fn for_each_bounded<I, F>(
     items: &mut I,
     limit: usize,
     mut make_future: impl FnMut(I::Item) -> F,
-    mut on_done: impl FnMut(F::Output) -> ControlFlow<()>,
+    mut on_done: impl FnMut(F::Output) -> ControlFlow<Stop>,
 ) where
     I: Iterator,
     F: Future,
@@ -90,8 +96,10 @@ pub async fn for_each_bounded<I, F>(
                 match fut.as_mut().poll(cx) {
                     Poll::Ready(output) => {
                         in_flight.swap_remove(idx);
-                        if on_done(output).is_break() {
-                            stopped = true;
+                        match on_done(output) {
+                            ControlFlow::Continue(()) => {}
+                            ControlFlow::Break(Stop::Drain) => stopped = true,
+                            ControlFlow::Break(Stop::Cancel) => return Poll::Ready(()),
                         }
                     }
                     Poll::Pending => {
@@ -103,6 +111,40 @@ pub async fn for_each_bounded<I, F>(
         }
     })
     .await;
+}
+
+/// Keep completed pictures in catalog order. A failure is held until the batch ends, when
+/// the browser can accept a retry. This also keeps the lead picture first if it fails.
+pub struct Gallery<T> {
+    slots: Vec<Option<Result<T, String>>>,
+    next: usize,
+}
+
+impl<T> Gallery<T> {
+    pub fn new(count: usize) -> Self {
+        Self { slots: (0..count).map(|_| None).collect(), next: 0 }
+    }
+
+    pub fn receive(&mut self, index: usize, result: Result<T, String>, mut emit: impl FnMut(usize, Result<T, String>)) {
+        self.slots[index] = Some(result);
+        while let Some(slot) = self.slots.get_mut(self.next)
+            && let Some(answer) = slot.take_if(|answer| answer.is_ok())
+        {
+            emit(self.next, answer);
+            self.next += 1;
+        }
+    }
+
+    pub fn finish(self, failure: Option<String>, mut emit: impl FnMut(usize, Result<T, String>)) {
+        for (index, slot) in self.slots.into_iter().enumerate().skip(self.next) {
+            emit(index, slot.unwrap_or_else(|| Err(failure.clone().unwrap_or_else(|| "picture request interrupted".into()))));
+        }
+    }
+}
+
+/// A forbidden repository alone does not establish a shared rate limit.
+pub fn shared_limit(status: u16, remaining: Option<&str>, retry_after: Option<&str>) -> bool {
+    status == 429 || (status == 403 && (remaining == Some("0") || retry_after.is_some_and(|s| s.parse::<u64>().is_ok())))
 }
 
 #[cfg(test)]
@@ -265,7 +307,7 @@ mod tests {
                 |i| GatedFuture { gate: gates[i].clone(), active: None, peak: None },
                 |i| {
                     done_out.borrow_mut().push(i);
-                    if i == 1 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                    if i == 1 { ControlFlow::Break(super::Stop::Drain) } else { ControlFlow::Continue(()) }
                 },
             ));
             let mut cx = Context::from_waker(Waker::noop());
@@ -284,5 +326,44 @@ mod tests {
         completed.sort_unstable();
         assert_eq!(completed, vec![0, 1, 2]);
         assert_eq!(iter.collect::<Vec<_>>(), vec![3, 4, 5]);
+    }
+
+    #[test]
+    fn cancellation_does_not_wait_for_siblings_or_start_queued_requests() {
+        let mut items = 0..3;
+        let gates: Vec<_> = (0..3).map(|_| Gate::<usize>::new()).collect();
+        gates[1].resolve(1);
+        let mut run = std::pin::pin!(for_each_bounded(
+            &mut items,
+            2,
+            |i| GatedFuture { gate: gates[i].clone(), active: None, peak: None },
+            |_| ControlFlow::Break(super::Stop::Cancel),
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(run.as_mut().poll(&mut cx), Poll::Ready(()));
+        assert!(!gates[0].completed.get() && !gates[2].started.get());
+    }
+
+    #[test]
+    fn gallery_delivers_lead_first_and_reports_every_cancelled_picture_once() {
+        let mut gallery = super::Gallery::new(5);
+        let mut answers = Vec::new();
+        gallery.receive(1, Ok("next"), |i, result| answers.push((i, result)));
+        assert!(answers.is_empty());
+        gallery.receive(0, Ok("lead"), |i, result| answers.push((i, result)));
+        assert_eq!(answers, [(0, Ok("lead")), (1, Ok("next"))]);
+        gallery.receive(2, Err("missing".into()), |i, result| answers.push((i, result)));
+        assert_eq!(answers.len(), 2, "retry must be possible when a failure is visible");
+        gallery.finish(Some("offline".into()), |i, result| answers.push((i, result)));
+        assert_eq!(answers[2..], [(2, Err("missing".into())), (3, Err("offline".into())), (4, Err("offline".into()))]);
+    }
+
+    #[test]
+    fn a_repository_refusal_does_not_stop_other_lookups() {
+        assert!(!super::shared_limit(403, None, None));
+        assert!(!super::shared_limit(403, Some("20"), None));
+        assert!(super::shared_limit(403, Some("0"), None));
+        assert!(super::shared_limit(403, Some("20"), Some("60")));
+        assert!(super::shared_limit(429, None, None));
     }
 }

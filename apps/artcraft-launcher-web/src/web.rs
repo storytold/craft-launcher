@@ -1,6 +1,7 @@
 //! The browser backend and entry point.
 
-use std::cell::{Cell, RefCell};
+use crate::concurrent::{Gallery, Stop, shared_limit};
+use std::cell::RefCell;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 
@@ -25,9 +26,21 @@ enum CheckTarget {
     Launcher,
 }
 
-fn record_rate_limit(rate_limited: &Cell<Option<i64>>, reset: i64) {
-    let next = rate_limited.get().map_or(reset, |prev| prev.max(reset));
-    rate_limited.set(Some(next));
+/// Abort the browser fetch if its Rust future is dropped before the reply has arrived.
+struct FetchGuard(web_sys::AbortController);
+
+impl FetchGuard {
+    fn attach(init: &web_sys::RequestInit) -> Option<Self> {
+        let controller = web_sys::AbortController::new().ok()?;
+        init.set_signal(Some(&controller.signal()));
+        Some(Self(controller))
+    }
+}
+
+impl Drop for FetchGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn latest_from_result(result: Result<LatestRelease, Option<i64>>) -> LatestRelease {
@@ -169,44 +182,38 @@ impl WebBackend {
             // Once the network has failed the rest would fail the same way: stop starting new
             // fetches and say so for any remaining shots at once.
             let mut offline: Option<String> = None;
-            let mut shots = details.shots.iter();
+            let mut shots = details.shots.iter().enumerate();
+            let mut gallery = Gallery::new(details.shots.len());
+            let emit = |index: usize, result| {
+                events.borrow_mut().push(Event::Screenshot { app: details.id.to_string(), key: details.shots[index].key.to_string(), result });
+                ctx.request_repaint();
+            };
             crate::concurrent::for_each_bounded(
                 &mut shots,
                 MAX_CONCURRENT_SCREENSHOT_FETCHES,
-                move |shot| async move {
+                move |(index, shot)| async move {
                     let result = match details.screenshot_url(shot.key) {
                         Some(url) => picture_or_fallback(details, shot.key, &url).await,
                         None => Err(PictureError::Picture("this page has no such picture".to_string())),
                     };
-                    (shot.key, result)
+                    (index, result)
                 },
-                |(key, result)| {
-                    let mut stop = false;
-                    let result = result.map_err(|failure| match failure {
-                        PictureError::Network(why) => {
-                            offline.get_or_insert_with(|| why.clone());
-                            stop = true;
-                            why
+                |(index, result)| {
+                    let result = match result {
+                        Err(PictureError::Network(why)) => {
+                            offline = Some(why);
+                            return ControlFlow::Break(Stop::Cancel);
                         }
-                        PictureError::Picture(why) => why,
-                    });
-                    events.borrow_mut().push(Event::Screenshot { app: details.id.to_string(), key: key.to_string(), result });
-                    ctx.request_repaint();
-                    if stop { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                        Err(PictureError::Picture(why)) => Err(why),
+                        Ok(bytes) => Ok(bytes),
+                    };
+                    gallery.receive(index, result, emit);
+                    ControlFlow::Continue(())
                 },
             )
             .await;
-            if let Some(why) = offline {
-                let mut emitted = false;
-                for shot in shots {
-                    events.borrow_mut().push(Event::Screenshot { app: details.id.to_string(), key: shot.key.to_string(), result: Err(why.clone()) });
-                    emitted = true;
-                }
-                if emitted {
-                    ctx.request_repaint();
-                }
-            }
             busy.borrow_mut().remove(details.id);
+            gallery.finish(offline, emit);
         });
     }
 
@@ -223,28 +230,27 @@ impl WebBackend {
             crate::hosted_catalog::refresh_once().await;
             events.borrow_mut().push(Event::CatalogUpdated);
             ctx.request_repaint();
-            let rate_limited = Cell::new(None);
-            let rate_limited_ref = &rate_limited;
-            let mut targets =
-                artcraft_launcher_core::hosted_catalog::apps().iter().map(CheckTarget::App).chain(std::iter::once(CheckTarget::Launcher));
+            let mut rate_limited = None;
+            let apps = artcraft_launcher_core::hosted_catalog::apps();
+            let mut reported = std::collections::HashSet::new();
+            let mut targets = apps.iter().map(CheckTarget::App).chain(std::iter::once(CheckTarget::Launcher));
             crate::concurrent::for_each_bounded(
                 &mut targets,
                 MAX_CONCURRENT_RELEASE_FETCHES,
                 move |target| async move {
                     let result = match target {
-                        CheckTarget::App(app) => latest_for_app(app, pre, rate_limited_ref).await,
-                        CheckTarget::Launcher => {
-                            latest(&release::ReleaseQuery::for_app(&catalog::LAUNCHER, catalog::LAUNCHER_REPO), false, rate_limited_ref).await
-                        }
+                        CheckTarget::App(app) => latest_for_app(app, pre).await,
+                        CheckTarget::Launcher => latest(&release::ReleaseQuery::for_app(&catalog::LAUNCHER, catalog::LAUNCHER_REPO), false).await,
                     };
                     (target, result)
                 },
                 |(target, result)| {
                     if let Err(Some(reset)) = &result {
-                        record_rate_limit(rate_limited_ref, *reset);
+                        rate_limited = Some(*reset);
                     }
                     match target {
                         CheckTarget::App(app) => {
+                            reported.insert(app.id);
                             events.borrow_mut().push(Event::Latest {
                                 app: app.id.to_string(),
                                 latest: latest_from_result(result),
@@ -262,13 +268,13 @@ impl WebBackend {
                             }
                         }
                     }
-                    if rate_limited_ref.get().is_some() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                    if rate_limited.is_some() { ControlFlow::Break(Stop::Cancel) } else { ControlFlow::Continue(()) }
                 },
             )
             .await;
-            if rate_limited.get().is_some() {
-                for target in targets {
-                    if let CheckTarget::App(app) = target {
+            if rate_limited.is_some() {
+                for app in apps {
+                    if !reported.contains(app.id) {
                         events.borrow_mut().push(Event::Latest {
                             app: app.id.to_string(),
                             latest: LatestRelease::Failed("GitHub's hourly limit was reached".into()),
@@ -278,7 +284,7 @@ impl WebBackend {
                 }
             }
             let at = (js_sys::Date::now() / 1000.0) as i64;
-            events.borrow_mut().push(Event::CheckFinished { at, source: Source::GitHubApi, rate_limited_until: rate_limited.get() });
+            events.borrow_mut().push(Event::CheckFinished { at, source: Source::GitHubApi, rate_limited_until: rate_limited });
             *checking.borrow_mut() = false;
             ctx.request_repaint();
         });
@@ -316,6 +322,7 @@ async fn picture(url: &str) -> Result<Vec<u8>, PictureError> {
     let init = web_sys::RequestInit::new();
     init.set_method("GET");
     init.set_mode(web_sys::RequestMode::Cors);
+    let _guard = FetchGuard::attach(&init);
     let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(|_| offline("bad request"))?;
     let resp: web_sys::Response = JsFuture::from(window.fetch_with_request(&request))
         .await
@@ -353,6 +360,7 @@ async fn release_answer(url: &str) -> Result<Option<String>, Option<i64>> {
     let init = web_sys::RequestInit::new();
     init.set_method("GET");
     init.set_mode(web_sys::RequestMode::Cors);
+    let _guard = FetchGuard::attach(&init);
     let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(|_| None)?;
     let _ = request.headers().set("Accept", "application/vnd.github+json");
     let resp: web_sys::Response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|_| None)?.dyn_into().map_err(|_| None)?;
@@ -360,6 +368,11 @@ async fn release_answer(url: &str) -> Result<Option<String>, Option<i64>> {
         200 => {}
         404 => return Ok(None),
         403 | 429 => {
+            let remaining = resp.headers().get("x-ratelimit-remaining").ok().flatten();
+            let retry = resp.headers().get("retry-after").ok().flatten();
+            if !shared_limit(resp.status(), remaining.as_deref(), retry.as_deref()) {
+                return Err(None);
+            }
             let reset = resp.headers().get("x-ratelimit-reset").ok().flatten().and_then(|r| r.parse().ok());
             return Err(Some(reset.unwrap_or(0)));
         }
@@ -376,21 +389,18 @@ fn page_items(text: &str) -> Result<usize, Option<i64>> {
 }
 
 /// The latest release for an app, falling back to its former repository name if needed.
-async fn latest_for_app(app: &'static catalog::CraftApp, pre: bool, rate_limited: &Cell<Option<i64>>) -> Result<LatestRelease, Option<i64>> {
+async fn latest_for_app(app: &'static catalog::CraftApp, pre: bool) -> Result<LatestRelease, Option<i64>> {
     let query = release::ReleaseQuery::for_app(app, app.repo);
-    let result = latest(&query, pre, rate_limited).await;
+    let result = latest(&query, pre).await;
     // No release under `repo`: its former name may have one (storytold/craft-launcher#1593).
     if let (Ok(LatestRelease::None), Some(former)) = (&result, query.former()) {
-        return latest(&former, pre, rate_limited).await;
+        return latest(&former, pre).await;
     }
     result
 }
 
 /// The latest release; `Err(Some(reset))` when rate-limited, `Err(None)` on other failures.
-async fn latest(query: &release::ReleaseQuery, prereleases: bool, rate_limited: &Cell<Option<i64>>) -> Result<LatestRelease, Option<i64>> {
-    if let Some(reset) = rate_limited.get() {
-        return Err(Some(reset));
-    }
+async fn latest(query: &release::ReleaseQuery, prereleases: bool) -> Result<LatestRelease, Option<i64>> {
     let repo = query.repo.as_str();
     if !prereleases {
         let Some(text) = release_answer(&format!("https://api.github.com/repos/{repo}/releases/latest")).await? else {
@@ -406,9 +416,6 @@ async fn latest(query: &release::ReleaseQuery, prereleases: bool, rate_limited: 
     // uses, so an ordinary release behind one cannot be reported as absence. An unfinished lookup
     // is an error, never `None`.
     for page in 1..=release::ORDINARY_PAGES {
-        if let Some(reset) = rate_limited.get() {
-            return Err(Some(reset));
-        }
         let url = if page == 1 {
             format!("https://api.github.com/repos/{repo}/releases?per_page={PRERELEASE_PAGE}")
         } else {

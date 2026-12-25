@@ -97,7 +97,7 @@ async fn fetch_missing_icons(catalog: &VerifiedCatalog) -> (HashMap<String, Vec<
                 ControlFlow::Continue(())
             }
             Ok(_) => ControlFlow::Continue(()),
-            Err(_) => ControlFlow::Break(()),
+            Err(_) => ControlFlow::Break(crate::concurrent::Stop::Drain),
         },
     )
     .await;
