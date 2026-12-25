@@ -2186,7 +2186,7 @@ mod tests {
     fn determinate_download_does_not_poll_for_repaints() {
         let (mut launcher, _, ctx) = launcher();
         ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
-        launcher.entries[0].job = Some(JobPhase::Downloading { done: 50, total: 100 });
+        std::sync::Arc::make_mut(&mut launcher.entries[0]).job = Some(JobPhase::Downloading { done: 50, total: 100 });
         let mut delay = Duration::MAX;
         for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
             let input = egui::RawInput {
