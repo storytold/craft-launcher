@@ -649,6 +649,10 @@ impl FontGrid {
             }
             return;
         }
+        // Said on the page too: a disabled button takes no keyboard focus, so its tooltip can stay unseen.
+        if !self.downloads_allowed && shown.iter().any(|i| self.families.get(*i).is_some_and(|item| !item.installed)) {
+            ui.label(list::downloads_off());
+        }
         // Owned: the views below also change `settings` (the favourites).
         let sample = if settings.sample.trim().is_empty() { preset_sample(&settings.preset) } else { &settings.sample }.to_owned();
         let sample = sample.as_str();

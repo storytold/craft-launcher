@@ -490,6 +490,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 # The page toggle (Apps, Fonts), the Fonts page and its download switch in Settings.
 	Fonts	Betűtípusok
 	Allow font downloads	Betűtípus-letöltések engedélyezése
+	Font downloads are off. Turn on “{setting}” in Settings > Fonts.	Font downloads are off. Turn on “{setting}” in Settings > Fonts.
 	Couldn't change the font download setting: {e}	Nem sikerült módosítani a betűtípus-letöltési beállítást: {e}
 	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	A betűtípusok csak telepítéskor töltődnek le a forrásukból. Az előnézeteknek lent saját beállításuk van. Ez a beállítás minden Craft-alkalmazásra érvényes.
 	Sources	Források
