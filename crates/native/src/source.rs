@@ -147,7 +147,7 @@ pub struct GitHubSource {
     /// Held across taking a snapshot of `cache` and writing it, so writes from several worker
     /// threads land in the order they were taken and an older snapshot never replaces a newer one.
     /// Stores the last `CacheFile::generation` persisted to disk.
-    saving: Mutex<u64>,
+    saving: Mutex<Option<u64>>,
 }
 
 /// The cache key for `repo` under one pre-release setting. Stable keeps the repo as the key
@@ -166,7 +166,7 @@ impl GitHubSource {
             limited_until: Mutex::new(None),
             over_budget_until: Mutex::new(None),
             pages_quiet_until: Mutex::new(None),
-            saving: Mutex::new(0),
+            saving: Mutex::new(Some(0)),
         }
     }
 
@@ -583,18 +583,21 @@ impl ReleaseSource for GitHubSource {
         let mut saved_gen = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let (generation, json) = {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if cache.generation == *saved_gen && ((cache.entries.is_empty() && cache.versions.is_empty()) || self.cache_path.is_file()) {
+            if Some(cache.generation) == *saved_gen && ((cache.entries.is_empty() && cache.versions.is_empty()) || self.cache_path.is_file()) {
                 return;
             }
             (cache.generation, serde_json::to_vec(&*cache))
         };
         match json {
             Ok(bytes) => {
-                if let Err(e) = crate::paths::write_atomic(&self.cache_path, &bytes) {
-                    log::warn!("release cache: {e}");
-                } else {
-                    *saved_gen = generation;
-                }
+                *saved_gen = match crate::paths::write_atomic_saved(&self.cache_path, &bytes) {
+                    Ok(crate::paths::Saved::Lasting) => Some(generation),
+                    Ok(crate::paths::Saved::MayRevert) => None,
+                    Err(e) => {
+                        log::warn!("release cache: {e}");
+                        None
+                    }
+                };
             }
             Err(e) => log::warn!("release cache: {e}"),
         }
