@@ -13,6 +13,14 @@ pub enum AppKind {
     Community,
 }
 
+/// The names and optional publisher an app uses in the Windows Installer uninstall registry.
+#[derive(Clone, Copy)]
+pub struct MsiRegistration<'a> {
+    pub name: &'a str,
+    pub former_names: &'a [&'a str],
+    pub publisher: Option<&'a str>,
+}
+
 /// One app in the suite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CraftApp {
@@ -109,6 +117,10 @@ impl CraftApp {
     /// Display names this app's installers may have registered, current first.
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         std::iter::once(self.name).chain(self.former_names.iter().copied())
+    }
+
+    pub fn msi_registration(&self) -> MsiRegistration<'static> {
+        MsiRegistration { name: self.name, former_names: self.former_names, publisher: self.msi_publisher }
     }
 
     /// The primary `.app` bundle stem on macOS (`ArtCraft` or `PhotoCraft`).

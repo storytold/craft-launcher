@@ -12,7 +12,7 @@ use ed25519_dalek::{Signature, VerifyingKey, pkcs8::DecodePublicKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::catalog::{ARTCRAFT_TEAM_ID, AppKind, CraftApp, SUITE};
+use crate::catalog::{ARTCRAFT_TEAM_ID, AppKind, CraftApp, MsiRegistration, SUITE};
 use crate::details::{AppDetails, Feature, Shot};
 
 pub const CATALOG_URL: &str = "https://getartcraft.com/launcher-catalog.toml";
@@ -163,6 +163,16 @@ impl VerifiedCatalog {
             let digest = r.nightly_icon_sha256.as_deref()?;
             Some((r.id.as_str(), url, digest))
         })
+    }
+
+    /// Looks up the registration in these signed bytes without activating a runtime catalog.
+    pub fn msi_registration(&self, id: &str) -> Option<MsiRegistration<'_>> {
+        let record = self.records.iter().find(|record| record.id == id)?;
+        if let Some(app) = SUITE.iter().find(|app| app.id == id) {
+            return Some(app.msi_registration());
+        }
+        // Policy allows only official additions with no former names or custom MSI publisher.
+        Some(MsiRegistration { name: &record.name, former_names: &[], publisher: None })
     }
 
     /// Publishes once per process; omitted bundled apps stay manageable after a remote removal.
@@ -528,6 +538,37 @@ mod tests {
         r = first_record();
         r.details.as_mut().unwrap().shots[0].url = "https://other.example/shot.jpg".into();
         assert!(!valid_record(&r));
+    }
+
+    #[test]
+    fn signed_hosted_only_app_can_supply_its_msi_registration_without_activation() {
+        let app = future_app();
+        assert!(!SUITE.iter().any(|bundled| bundled.id == app.id));
+        let document = format!(
+            r#"[[apps]]
+id = "{}"
+name = "{}"
+repo = "{}"
+kind = "official"
+publisher = "ArtCraft"
+mac_team = "{ARTCRAFT_TEAM_ID}"
+tagline = "Example app"
+color = [1, 2, 3]
+ink_light = [4, 5, 6]
+ink_dark = [7, 8, 9]
+icon_url = "{}"
+icon_sha256 = "{}"
+desktop_categories = ["Graphics"]
+startup_wm_class = "{}"
+"#,
+            app.id, app.name, app.repo, app.icon_url, app.icon_sha256, app.startup_wm_class
+        );
+        let verified = signed(document.as_bytes()).unwrap();
+        let registration = verified.msi_registration(&app.id).unwrap();
+        assert_eq!(registration.name, app.name);
+        assert!(registration.former_names.is_empty());
+        assert!(registration.publisher.is_none());
+        assert!(verified.msi_registration("photocraft").is_none());
     }
 
     #[test]
