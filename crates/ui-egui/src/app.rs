@@ -3400,8 +3400,11 @@ mod tests {
 
         // Desktop hidden in tray with manual checks: no periodic wakeups at all.
         let (mut desktop, _, clock, ctx) = clock_launcher(true, crate::settings::CheckEvery::Never);
-        // Drain the startup repaint from font setup.
-        let _ = next_delay(&mut desktop, &ctx);
+        // Settle font installation and the immediate follow-up passes before
+        // measuring steady-state scheduling on each fresh context.
+        for _ in 0..4 {
+            let _ = next_delay(&mut desktop, &ctx);
+        }
         desktop.set_hidden_in_tray(true);
         assert_eq!(next_delay(&mut desktop, &ctx), Duration::MAX, "hidden desktop with manual checks needs no periodic wake");
 
@@ -3419,7 +3422,9 @@ mod tests {
 
         // Web-like host (`manage_apps == false`) with manual checks needs no periodic wakeups.
         let (mut web, _, _, web_ctx) = clock_launcher(false, crate::settings::CheckEvery::Never);
-        let _ = next_delay(&mut web, &web_ctx);
+        for _ in 0..4 {
+            let _ = next_delay(&mut web, &web_ctx);
+        }
         assert_eq!(next_delay(&mut web, &web_ctx), Duration::MAX, "web host with manual checks needs no periodic wake");
     }
 }
