@@ -17,7 +17,9 @@ use artcraft_launcher_core::release::{Release, is_nightly, separate_channel_nigh
 use egui::{CornerRadius, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::app::LauncherUi;
+use crate::model::AppEntry;
 use crate::theme::Tokens;
+use crate::versions::LatestTag;
 use crate::widgets::{self, Kind};
 
 /// The tallest the list gets before it scrolls.
@@ -63,77 +65,21 @@ enum Notice {
 
 impl LauncherUi {
     /// The button and, while open, its list. `summary` is the button's text, `choice` what the app
-    /// follows now, and `latest` the tag of the newest stable release that installs here.
+    /// follows now, and `latest` the cached tag of the newest stable release that installs here
+    /// (resolved lazily only when the popup opens if the closed button did not need it).
     pub(crate) fn version_menu(
         &self,
         ui: &mut Ui,
         app: &CraftApp,
         summary: &str,
         choice: &VersionTrack,
-        latest: Option<&str>,
+        latest: LatestTag<'_>,
         label: egui::Id,
     ) -> Option<MenuPick> {
-        let t = Tokens::get(ui.ctx());
-        let button = menu_button(ui, summary, &t).labelled_by(label);
-        let popup_id = egui::Popup::default_response_id(&button);
-        let (rows, notice) = self.menu_rows(app, choice, latest);
-        let mut pick = None;
-        let frame = egui::Frame::popup(ui.style())
-            .fill(t.action_menu)
-            .stroke(Stroke::new(1.0, t.line_strong))
-            .corner_radius(CornerRadius::ZERO)
-            .inner_margin(egui::Margin::same(6));
-        let shown = egui::Popup::menu(&button)
-            .align(egui::RectAlign::BOTTOM_END)
-            .align_alternatives(&[egui::RectAlign::TOP_END])
-            .gap(4.0)
-            .frame(frame)
-            .style(egui::style::StyleModifier::default())
-            .width(LIST_W)
-            .max_height_from_constrain(true)
-            .show(|ui| {
-                ui.set_min_width(ui.available_width());
-                egui::ScrollArea::vertical().max_height(LIST_H).show(ui, |ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    // The row whose Install button had the keyboard focus last frame: that button
-                    // must be drawn again this frame, or the focus has nowhere to be.
-                    let focus_key = popup_id.with("install-focus");
-                    let was_focused: Option<usize> = ui.data(|d| d.get_temp(focus_key)).flatten();
-                    let mut now_focused = None;
-                    for (index, row) in rows.iter().enumerate() {
-                        let (clicked, install, focused) = menu_row(ui, row, was_focused == Some(index), &t);
-                        if focused {
-                            now_focused = Some(index);
-                        }
-                        if install {
-                            pick = Some(MenuPick { track: row.track.clone(), install: row.install.clone() });
-                        } else if clicked {
-                            pick = Some(MenuPick { track: row.track.clone(), install: None });
-                        }
-                    }
-                    ui.data_mut(|d| d.insert_temp(focus_key, now_focused));
-                    match &notice {
-                        Some(Notice::Checking) => {
-                            ui.horizontal(|ui| {
-                                crate::widgets::busy_spinner(ui, None, None);
-                                ui.label(tl!("Checking…"));
-                            });
-                        }
-                        Some(Notice::Failed(why)) => {
-                            ui.label(RichText::new(why).color(t.bad));
-                        }
-                        Some(Notice::Empty) => {
-                            ui.label(tl!("No release published yet"));
-                        }
-                        None => {}
-                    }
-                });
-            });
-        if shown.is_some() {
-            ui.ctx().accesskit_node_builder(popup_id, |node| node.set_role(egui::accesskit::Role::ListBox));
-        }
-        pick
+        show_version_menu(ui, summary, label, || {
+            let latest = latest.resolve(|| self.listed_latest(app));
+            self.menu_rows(app, choice, latest)
+        })
     }
 
     /// The list's rows, in the order the wider dropdown shows them, and what to say under them
@@ -167,20 +113,20 @@ impl LauncherUi {
             Some(Ok(releases)) if releases.is_empty() => Some(Notice::Empty),
             Some(Ok(_)) => None,
         };
+        let entry = self.entry(app.id);
         for release in published.map(Vec::as_slice).unwrap_or_default() {
             if (app.has_separate_nightly_channel() && separate_channel_nightly(release)) || !self.has_version_download(app, release) {
                 continue;
             }
-            rows.push(self.release_row(app, release, choice, latest));
+            rows.push(self.release_row(entry, release, choice, latest));
         }
         (rows, notice)
     }
 
-    fn release_row(&self, app: &CraftApp, release: &Release, choice: &VersionTrack, latest: Option<&str>) -> Row {
+    fn release_row(&self, entry: Option<&AppEntry>, release: &Release, choice: &VersionTrack, latest: Option<&str>) -> Row {
         let pin = VersionTrack::Pinned(release.tag.clone());
         let is_latest = latest == Some(release.tag.as_str());
         let text = release.version_label();
-        let entry = self.entry(app.id);
         let installed =
             entry.and_then(|e| e.installed.as_ref()).and_then(|i| i.version.as_ref()).is_some_and(|have| Some(have) == release.version.as_ref());
         // Install is for a copy this launcher manages, with nothing else running for the app.
@@ -204,22 +150,91 @@ impl LauncherUi {
     }
 }
 
+/// Draws the compact version button and, only while its popup is open, builds and renders the
+/// list rows inside the popup.
+fn show_version_menu(ui: &mut Ui, summary: &str, label: egui::Id, build_rows: impl FnOnce() -> (Vec<Row>, Option<Notice>)) -> Option<MenuPick> {
+    let t = Tokens::get(ui.ctx());
+    let button = menu_button(ui, summary, &t).labelled_by(label);
+    let popup_id = egui::Popup::default_response_id(&button);
+    let mut pick = None;
+    let frame = egui::Frame::popup(ui.style())
+        .fill(t.action_menu)
+        .stroke(Stroke::new(1.0, t.line_strong))
+        .corner_radius(CornerRadius::ZERO)
+        .inner_margin(egui::Margin::same(6));
+    let shown = egui::Popup::menu(&button)
+        .align(egui::RectAlign::BOTTOM_END)
+        .align_alternatives(&[egui::RectAlign::TOP_END])
+        .gap(4.0)
+        .frame(frame)
+        .style(egui::style::StyleModifier::default())
+        .width(LIST_W)
+        .max_height_from_constrain(true)
+        .show(|ui| {
+            let (rows, notice) = build_rows();
+            ui.set_min_width(ui.available_width());
+            egui::ScrollArea::vertical().max_height(LIST_H).show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // The row whose Install button had the keyboard focus last frame: that button
+                // must be drawn again this frame, or the focus has nowhere to be.
+                let focus_key = popup_id.with("install-focus");
+                let was_focused: Option<usize> = ui.data(|d| d.get_temp(focus_key)).flatten();
+                let mut now_focused = None;
+                for (index, row) in rows.iter().enumerate() {
+                    let (clicked, install, focused) = menu_row(ui, row, was_focused == Some(index), &t);
+                    if focused {
+                        now_focused = Some(index);
+                    }
+                    if install {
+                        pick = Some(MenuPick { track: row.track.clone(), install: row.install.clone() });
+                    } else if clicked {
+                        pick = Some(MenuPick { track: row.track.clone(), install: None });
+                    }
+                }
+                ui.data_mut(|d| d.insert_temp(focus_key, now_focused));
+                match &notice {
+                    Some(Notice::Checking) => {
+                        ui.horizontal(|ui| {
+                            crate::widgets::busy_spinner(ui, None, None);
+                            ui.label(tl!("Checking…"));
+                        });
+                    }
+                    Some(Notice::Failed(why)) => {
+                        ui.label(RichText::new(why).color(t.bad));
+                    }
+                    Some(Notice::Empty) => {
+                        ui.label(tl!("No release published yet"));
+                    }
+                    None => {}
+                }
+            });
+        });
+    if shown.is_some() {
+        ui.ctx().accesskit_node_builder(popup_id, |node| node.set_role(egui::accesskit::Role::ListBox));
+    }
+    pick
+}
+
 /// One row of the list. Returns whether the row was chosen, whether its Install button was
 /// pressed, and whether that button has the keyboard focus.
 fn menu_row(ui: &mut Ui, row: &Row, install_was_focused: bool, t: &Tokens) -> (bool, bool, bool) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), if row.enabled { Sense::click() } else { Sense::hover() });
-    let over = row.enabled && ui.rect_contains_pointer(rect);
-    // The chosen row is marked by its fill and by its selected state, not by colour alone.
-    let fill = match (row.selected, over) {
-        (true, _) => t.pressed,
-        (false, true) => t.menu_item_hover,
-        (false, false) => egui::Color32::TRANSPARENT,
-    };
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
-    widgets::paint_focus(ui, &response, t);
-    let ink = if row.enabled { t.ink } else { t.muted };
-    let font = egui::FontId::proportional(14.0);
-    ui.painter().text(pos2(rect.left() + ROW_PAD, rect.center().y), egui::Align2::LEFT_CENTER, &row.text, font, ink);
+    let visible = ui.is_rect_visible(rect);
+    let over = visible && row.enabled && ui.rect_contains_pointer(rect);
+    if visible {
+        // The chosen row is marked by its fill and by its selected state, not by colour alone.
+        let fill = match (row.selected, over) {
+            (true, _) => t.pressed,
+            (false, true) => t.menu_item_hover,
+            (false, false) => egui::Color32::TRANSPARENT,
+        };
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
+        widgets::paint_focus(ui, &response, t);
+        let ink = if row.enabled { t.ink } else { t.muted };
+        let font = egui::FontId::proportional(14.0);
+        ui.painter().text(pos2(rect.left() + ROW_PAD, rect.center().y), egui::Align2::LEFT_CENTER, &row.text, font, ink);
+    }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, row.enabled, row.selected, &row.name));
     if let Some(note) = row.note {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(note));
@@ -240,7 +255,7 @@ fn menu_row(ui: &mut Ui, row: &Row, install_was_focused: bool, t: &Tokens) -> (b
         };
         install = button.clicked();
         focused = button.has_focus();
-    } else if let Some(note) = row.note {
+    } else if visible && let Some(note) = row.note {
         let font = egui::FontId::proportional(12.5);
         ui.painter().text(pos2(rect.right() - ROW_PAD, rect.center().y), egui::Align2::RIGHT_CENTER, note, font, t.muted);
     }
@@ -278,4 +293,80 @@ fn menu_button(ui: &mut Ui, text: &str, t: &Tokens) -> egui::Response {
         info
     });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use artcraft_launcher_core::protocol::VersionTrack;
+    use egui_kittest::kittest::Queryable;
+
+    use super::{MenuPick, Row, show_version_menu};
+
+    #[test]
+    fn closed_version_menu_skips_building_rows_until_opened() {
+        let builds = Rc::new(Cell::new(0usize));
+        let builds_in_ui = Rc::clone(&builds);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(480.0, 480.0))
+            .build_ui_state(
+                move |ui, picked: &mut Option<MenuPick>| {
+                    let label = ui.label("Choose version").id;
+                    if let Some(pick) = show_version_menu(ui, "0.5.0", label, || {
+                        builds_in_ui.set(builds_in_ui.get() + 1);
+                        let rows = vec![
+                            Row {
+                                text: "0.5.0".into(),
+                                name: "0.5.0 (latest release)".into(),
+                                note: Some("Latest"),
+                                track: VersionTrack::Stable,
+                                selected: true,
+                                enabled: true,
+                                install: Some("v0.5.0".into()),
+                                refusal: None,
+                            },
+                            Row {
+                                text: "0.4.0".into(),
+                                name: "0.4.0".into(),
+                                note: None,
+                                track: VersionTrack::Pinned("v0.4.0".into()),
+                                selected: false,
+                                enabled: true,
+                                install: Some("v0.4.0".into()),
+                                refusal: None,
+                            },
+                        ];
+                        (rows, None)
+                    }) {
+                        *picked = Some(pick);
+                    }
+                },
+                None,
+            );
+
+        harness.run_steps(5);
+        assert_eq!(builds.get(), 0, "closed version menu must not build rows");
+        let button = harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Choose version");
+        assert_eq!(button.value().as_deref(), Some("0.5.0"));
+        assert!(harness.query_all_by_role(egui::accesskit::Role::ListBox).next().is_none());
+
+        button.click();
+        harness.run_steps(3);
+        assert!(builds.get() > 0, "opening the version menu must build its rows");
+        assert!(harness.query_all_by_role(egui::accesskit::Role::ListBox).next().is_some());
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "0.5.0 (latest release)").is_some());
+
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "0.4.0").click();
+        harness.run_steps(3);
+        let pick = harness.state().as_ref().expect("clicking a row returns its pick");
+        assert_eq!(pick.track, VersionTrack::Pinned("v0.4.0".into()));
+        assert_eq!(pick.install, None);
+
+        let builds_after_close = builds.get();
+        harness.run_steps(5);
+        assert_eq!(builds.get(), builds_after_close, "closing the version menu stops building rows again");
+    }
 }
