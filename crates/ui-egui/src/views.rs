@@ -2088,9 +2088,11 @@ impl LauncherUi {
                 _ => {}
             }
         }
-        if matches!(primary, Primary::Retry(..) | Primary::Update(_))
-            && let Some(update) = UpdateLabels::of(primary)
-        {
+        if !matches!(primary, Primary::Retry(..) | Primary::Update(_)) {
+            self.primary_button_with(ui, entry, id, status, primary, None, 117.0, Place::Details);
+            return;
+        }
+        if let Some(update) = UpdateLabels::of(primary) {
             // Right to left: the update at the right, Open before it.
             let resp = widgets::button(ui, &update.label, update_kind(status), 128.0);
             let resp = match update.tip {
@@ -2105,9 +2107,7 @@ impl LauncherUi {
             {
                 self.launch_app(id);
             }
-            return;
         }
-        self.primary_button_with(ui, entry, id, status, primary, None, 117.0, Place::Details);
     }
 
     /// Cancel an in-progress pin reorder (Escape), restoring the pinned order from drag start
