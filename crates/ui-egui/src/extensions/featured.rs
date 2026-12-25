@@ -165,7 +165,8 @@ mod tests {
         let mut extensions = Extensions::default();
         // Let the synchronous catalog pages finish while the featured cover reply stays pending.
         for _ in 0..4 {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
+            output.textures_delta.clear();
         }
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
         output.textures_delta.clear();
