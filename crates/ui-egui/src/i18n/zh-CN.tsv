@@ -947,6 +947,11 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Colors	颜色
 	Header	页眉
 	Buttons	按钮
+	Tabs and fields	选项卡与输入框
+	Selected	选中项
+	Menus	菜单
+	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	各部分都已单独指定颜色，调整基础色不会生效。让任一部分跟随整体配色即可解锁基础色。
+	{color}, locked	{color}，已锁定
 	Corners	边角
 	Buttons, fields, menus and cards follow them.	适用于按钮、输入框、菜单和卡片。
 	Edges	边缘
@@ -974,7 +979,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	The theme was not saved: {error}	未能保存主题：{error}
 	The suite folder did not answer the save. Try again.	套件文件夹未响应保存请求。请重试。
 	Exact colors	严格使用所选颜色
-	Use each color exactly as picked, even text that is hard to read. A background that would hide the other text still moves. Off, the theme tunes them into its pages and text.	即使文字难以辨认，也会保留您选择的颜色。如果背景色会遮住其他文字，仍会调整背景色。关闭后，主题会自动调整配色，使其与页面和文字协调。
+	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	严格使用您选定的颜色，即使文字难以辨认。关闭后，主题会自动调整配色，使其与页面和文字协调。
 	Hard to read in dark mode, kept as picked: {colors}.	以下颜色在深色模式下难以辨认，仍按原样保留：{colors}。
 	Hard to read in light mode, kept as picked: {colors}.	以下颜色在浅色模式下难以辨认，仍按原样保留：{colors}。
 	Your themes	我的主题
@@ -1002,7 +1007,6 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	The theme was not renamed: {error}	未能重命名主题：{error}
 	The suite folder did not answer. Try again.	套件文件夹未响应。请重试。
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	套件文件夹未响应。再次添加文件前，请先检查“我的主题”中是否已有此主题。
-	Accent and Base shape the whole theme. Header, Buttons, Cards, Headings and Body keep your pick when they change. With Exact colors off, text you could not read is adjusted. Success, Warning, Error and Info mark messages.	强调色和基础色决定主题的整体配色。更改这两种颜色时，页眉、按钮、卡片、标题和正文会保留您选定的颜色。关闭“严格使用所选颜色”后，系统会调整难以辨认的文字颜色。成功、警告、错误和信息色用于区分消息类型。
 	Headings	标题
 	Body	正文
 	How round	圆角程度
@@ -1087,3 +1091,32 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Flatpak 版保存的设置会保留在 ~/.var/app/{id} 中，不会迁移，因此 {name} 可能会以默认设置启动。
 	Switch to Flatpak	切换到 Flatpak
 	Switch to AppImage	切换到 AppImage
+	Pick a color from the window	从窗口中取色
+	Copy {hex}	复制 {hex}
+	Copied	已复制
+	Hue	色相
+	Saturation and brightness	饱和度与明度
+	The window's colors could not be read.	无法读取窗口中的颜色。
+	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}。点击或按 Enter 键取色，按 Esc 键取消。
+	Borders	边框
+	Parts	界面元素
+	Messages	消息
+	Hex value	十六进制色值
+	This theme has only a dark mode.	此主题仅支持深色模式。
+	This theme has only a light mode.	此主题仅支持浅色模式。
+	Light and dark have their own colors.	浅色模式和深色模式各有独立的配色。
+	Overall look	整体配色
+	Two colors shape the whole theme.	这两种颜色决定整个主题的配色。
+	Fine-tune	微调
+	Marked colors are your picks. They stay when the overall look changes.	带标记的颜色由您指定，更改整体配色时会保持不变。
+	Background	背景
+	Follow overall look	跟随整体配色
+	{color}, picked	{color}，已指定
+	Lightened so text stays readable: {colors}.	为确保文字清晰可读，已调亮以下颜色：{colors}。
+	Darkened so text stays readable: {colors}.	为确保文字清晰可读，已调暗以下颜色：{colors}。
+	Name your theme	为主题命名
+	Theme name	主题名称
+	Red	红
+	Green	绿
+	Blue	蓝
+	Saturation {saturation}%, brightness {brightness}%	饱和度 {saturation}%，明度 {brightness}%

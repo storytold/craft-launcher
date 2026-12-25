@@ -521,6 +521,7 @@ impl LauncherUi {
             .style(egui::style::StyleModifier::default())
             .width(200.0)
             .show(|ui| {
+                widgets::menu_rows(ui);
                 ui.set_min_width(ui.available_width());
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 for (density, name) in [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))] {
@@ -837,7 +838,7 @@ impl LauncherUi {
                             let r = ui.interact(rect, ui.scope_id().with(("search-hit", kind, name, description)), Sense::click());
                             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
                             if active || r.hovered() {
-                                ui.painter().rect_filled(rect, 0.0, if t.dark { t.action_menu } else { t.hover });
+                                ui.painter().rect_filled(rect, 0.0, crate::theme_map::lit(if t.dark { t.action_menu } else { t.hover }, t.surface));
                                 ui.painter().rect_filled(rect.with_max_x(rect.left() + 3.0), 0.0, t.accent);
                             }
                             let mut text_rect = rect.shrink2(vec2(14.0, 4.0));
@@ -1097,6 +1098,7 @@ impl LauncherUi {
         }
         let active = self.header_tab();
         egui::Popup::menu(&response).show(|ui| {
+            widgets::menu_rows(ui);
             for (page, cell) in choices {
                 if ui.selectable_label(active == Some(*page), cell.label).clicked() {
                     self.open_header_page(*page);
@@ -1155,6 +1157,7 @@ impl LauncherUi {
                 .selected_text(RichText::new(order.as_str()).size(13.0))
                 .width(width.max(SORT_W))
                 .show_ui(ui, |ui| {
+                    widgets::menu_rows(ui);
                     // The list is wider than the button: its rows keep to one line.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     for &choice in choices {
@@ -2179,7 +2182,7 @@ impl LauncherUi {
         };
         let (fraction, caption, color) = match phase {
             JobPhase::Downloading { done, total } => {
-                let f = (total > 0).then(|| done as f32 / total as f32);
+                let f = (total > 0).then_some(done as f32 / total as f32);
                 let pct = f.map(|f| format!(" · {:.0}%", f * 100.0)).unwrap_or_default();
                 let caption = if bar_w < 150.0 {
                     match f {
@@ -2194,7 +2197,7 @@ impl LauncherUi {
                 (f, caption, rgb(entry.app.color))
             }
             JobPhase::Reconnecting { done, total } => {
-                let f = (total > 0).then(|| done as f32 / total as f32);
+                let f = (total > 0).then_some(done as f32 / total as f32);
                 (f, if short { tl!("Reconnecting…").into() } else { format!("{} {}", tl!("Reconnecting…"), amount(done, total)) }, t.warn)
             }
             JobPhase::Verifying => (None, tl!("Verifying checksum…").into(), rgb(entry.app.color)),
