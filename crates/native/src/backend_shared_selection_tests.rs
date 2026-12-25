@@ -188,7 +188,7 @@ fn shared_selection_nightly_context_reports_configured_signing_trust() {
 #[test]
 fn has_retained_nightly_records_detects_installs_and_pending_recovery_only() {
     let root = tempfile::tempdir().unwrap();
-    let paths = Paths::under(root.path()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    let paths = Paths::under(&root.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
     assert!(!has_retained_nightly_records(&paths), "missing pre-release folder must not wake Nightly");
 
     std::fs::create_dir_all(&paths.data).unwrap();
