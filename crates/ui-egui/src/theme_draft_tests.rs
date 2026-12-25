@@ -393,3 +393,75 @@ fn square_radii_with_the_launchers_offset_are_not_square_corners() {
         assert_eq!((Corners::of(&theme), roundness(&theme)), (Some(Corners::Square), None), "offset {flat}");
     }
 }
+
+fn assert_resolved_matches_uncached(theme: &ThemeDef, label: &str) {
+    for mode in [Mode::Light, Mode::Dark] {
+        let resolved = ResolvedCustomize::resolve(theme, mode);
+        for part in Part::ALL {
+            assert_eq!(Some(resolved.part_color(part)), Swatch::Part(part).color(theme, mode), "{label} {mode:?} {part:?} colour");
+            assert_eq!(resolved.is_picked(part), is_picked(theme, mode, part), "{label} {mode:?} {part:?} picked");
+        }
+        for seed in SEEDS {
+            assert_eq!(
+                Some(resolved.swatch_color(Swatch::Seed(seed), theme, mode)),
+                Swatch::Seed(seed).color(theme, mode),
+                "{label} {mode:?} {seed:?}"
+            );
+        }
+        assert_eq!(resolved.base_is_covered(), base_is_covered(theme, mode), "{label} {mode:?} base_is_covered");
+        assert_eq!(Some(resolved.info_color), drawn_color(theme, mode, "status.info.text"), "{label} {mode:?} info");
+        assert_eq!(resolved.is_exact, is_exact(theme), "{label} {mode:?} is_exact");
+        assert_eq!(resolved.kept_text(Mode::Light), kept_text(theme, Mode::Light), "{label} {mode:?} kept light");
+        assert_eq!(resolved.kept_text(Mode::Dark), kept_text(theme, Mode::Dark), "{label} {mode:?} kept dark");
+        assert_eq!(resolved.corners, Corners::of(theme), "{label} {mode:?} corners");
+        assert_eq!(resolved.roundness, roundness(theme), "{label} {mode:?} roundness");
+        assert_eq!(resolved.edges, Edges::of(theme), "{label} {mode:?} edges");
+    }
+}
+
+/// The single-pass Customize resolution matches the uncached swatch, pick, shape and preview
+/// helpers across built-ins, launcher themes, edits, pin releases, Exact colors and mode flips.
+#[test]
+fn resolved_customize_matches_uncached_resolution_across_edits_and_modes() {
+    let pick = Rgba([0x7a, 0x1f, 0x5c, 0xff]);
+    let base = Rgba([0x1d, 0x3b, 0x2a, 0xff]);
+    let info = Rgba([0x12, 0x88, 0xd4, 0xff]);
+    let legacy = crate::theme_suite::own_theme(Palette::Legacy).cloned().unwrap_or_else(|| panic!("no legacy theme"));
+    let mut themes = vec![own(), legacy, suite_default_for_the_launcher()];
+    themes.extend(builtins().iter().cloned());
+
+    for theme in themes {
+        assert_resolved_matches_uncached(&theme, &theme.name);
+        let rebased = set_seed(&theme, Seed::Neutral, base)
+            .and_then(|t| set_seed(&t, Seed::Info, info))
+            .unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert_resolved_matches_uncached(&rebased, "rebased");
+
+        let exact = set_exact(&rebased, true).unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert_resolved_matches_uncached(&exact, "exact");
+
+        let with_parts = [Part::Cards, Part::Background, Part::Text, Part::Muted, Part::Borders]
+            .into_iter()
+            .try_fold(exact.clone(), |t, part| set_part(&t, part, pick))
+            .unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert_resolved_matches_uncached(&with_parts, "with_parts");
+
+        let all_picked = Part::ALL
+            .into_iter()
+            .try_fold(theme.clone(), |t, part| set_part(&t, part, pick))
+            .unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert_resolved_matches_uncached(&all_picked, "all_picked");
+
+        let released = modes(&all_picked)
+            .try_fold(all_picked, |t, mode| release_part_in(&t, mode, Part::Cards))
+            .unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert_resolved_matches_uncached(&released, "released");
+
+        let shaped = Corners::Rounded
+            .apply(&theme)
+            .and_then(|t| set_roundness(&t, 12.0))
+            .and_then(|t| Edges::Bevel.apply(&t))
+            .unwrap_or_else(|error| panic!("{}: {error}", theme.name));
+        assert_resolved_matches_uncached(&shaped, "shaped");
+    }
+}

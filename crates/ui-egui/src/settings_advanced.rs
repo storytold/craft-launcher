@@ -63,7 +63,11 @@ impl LauncherUi {
     fn settings_nightly(&mut self, ui: &mut Ui) {
         let enabled = self.settings.nightly_enabled;
         // Where builds can't be verified yet, nothing is offered to download; a choice
-        // already on can still be turned off.
+        // already on can still be turned off. Backends without a cheap availability query
+        // defer to their nightly context only when this section is opened.
+        if !self.nightly.is_initialized() && self.backend.nightly_installs_available().is_none() {
+            self.ensure_nightly_backend();
+        }
         let available = self.nightly.available();
         let mut clicked = None;
         let label = if enabled { tl!("Turn off Nightly builds") } else { tl!("Enable Nightly builds…") };

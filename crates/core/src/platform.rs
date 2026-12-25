@@ -249,60 +249,122 @@ impl AssetName {
     }
 }
 
+struct BorrowedAssetName<'a, 'b> {
+    stem: &'b str,
+    version: &'a str,
+    token: &'a str,
+    kind: PackageKind,
+}
+
+/// Strips a recognized [`PackageKind`] suffix from `name`, returning `(kind, base)`.
+fn strip_package_kind(name: &str) -> Option<(PackageKind, &str)> {
+    // Dispatched by final byte; all `PackageKind::suffix` values are mutually suffix-disjoint.
+    let candidate = match *name.as_bytes().last()? {
+        b'i' => PackageKind::Msi,
+        b'p' => PackageKind::PortableZip,
+        b'g' => {
+            if let Some(base) = name.strip_suffix(PackageKind::Dmg.suffix()) {
+                return Some((PackageKind::Dmg, base));
+            }
+            PackageKind::FreeBsdPkg
+        }
+        b'e' => PackageKind::AppImage,
+        b'b' => PackageKind::Deb,
+        b'm' => PackageKind::Rpm,
+        b't' => PackageKind::ArchPkg,
+        b'k' => PackageKind::Flatpak,
+        b'z' => PackageKind::TarGz,
+        _ => return None,
+    };
+    name.strip_suffix(candidate.suffix()).map(|base| (candidate, base))
+}
+
 /// Strips `<stem><sep>` (ASCII case-insensitively) from the start of `base`, returning the rest.
 fn strip_stem_prefix<'a>(base: &'a str, stem: &str, sep: char) -> Option<&'a str> {
     if base.get(..stem.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(stem)) && base.as_bytes().get(stem.len()) == Some(&(sep as u8)) {
-        Some(&base[stem.len() + 1..])
+        base.get(stem.len() + 1..)
     } else {
         None
     }
 }
 
+fn studio_token(kind: PackageKind, suffix: &str) -> Option<&'static str> {
+    let arch_token =
+        if suffix == "x86_64" || suffix.starts_with("x86_64_") { "x86_64" } else { suffix.split_once('_').map_or(suffix, |(arch, _)| arch) };
+    match (kind, arch_token) {
+        (PackageKind::Dmg, "universal") => Some("macos-universal"),
+        (PackageKind::Dmg, "x86_64" | "x64") => Some("macos-x86_64"),
+        (PackageKind::Dmg, "aarch64" | "arm64") => Some("macos-aarch64"),
+        (PackageKind::Msi | PackageKind::PortableZip, "x86_64" | "x64") => Some("windows-x64"),
+        (PackageKind::Msi | PackageKind::PortableZip, "x86") => Some("windows-x86"),
+        (PackageKind::Msi | PackageKind::PortableZip, "arm64" | "aarch64") => Some("windows-arm64"),
+        _ => None,
+    }
+}
+
+/// Extracts a borrowed `(version, token)` candidate for `base` under one `stem`, without running
+/// full version parsing yet.
+fn parse_stem_candidate<'a>(base: &'a str, kind: PackageKind, stem: &str) -> Option<(&'a str, &'a str)> {
+    if let Some(rest) = strip_stem_prefix(base, stem, '-') {
+        // rest = <version>-<os>-<arch>; os and arch never contain '-', versions may.
+        let (before_arch, _) = rest.rsplit_once('-')?;
+        let (version, _) = before_arch.rsplit_once('-')?;
+        if !version.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let token = rest.get(version.len() + 1..)?;
+        return Some((version, token));
+    }
+    if let Some(rest) = strip_stem_prefix(base, stem, '_') {
+        // Studio / Tauri format: <version>_<arch>[_<locale>] where <arch> may be `x86_64`.
+        let (version, suffix) = rest.split_once('_')?;
+        if !version.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let token = studio_token(kind, suffix)?;
+        return Some((version, token));
+    }
+    None
+}
+
+fn parse_asset_name_borrowed<'a, 'b>(name: &'a str, stems: &[&'b str]) -> Option<BorrowedAssetName<'a, 'b>> {
+    let (kind, base) = strip_package_kind(name)?;
+    for &stem in stems {
+        if let Some((version, token)) = parse_stem_candidate(base, kind, stem)
+            && crate::version::parse(version).is_some()
+        {
+            return Some(BorrowedAssetName { stem, version, token, kind });
+        }
+    }
+    None
+}
+
 /// Reads `<stem>-<version>-<os>-<arch>[-portable].<ext>` or Studio's `<Stem>_<version>_<arch>[_<locale>].<ext>`;
 /// `None` for checksums, zsync files, CLI and web bundles, or anything else.
 pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
-    const KINDS: [PackageKind; 10] = [
-        PackageKind::PortableZip,
-        PackageKind::FreeBsdPkg,
-        PackageKind::TarGz,
-        PackageKind::Msi,
-        PackageKind::Dmg,
-        PackageKind::AppImage,
-        PackageKind::Deb,
-        PackageKind::Rpm,
-        PackageKind::ArchPkg,
-        PackageKind::Flatpak,
-    ];
-    let (kind, base) = KINDS.iter().find_map(|k| name.strip_suffix(k.suffix()).map(|b| (*k, b)))?;
-    for stem in stems {
-        if let Some(rest) = strip_stem_prefix(base, stem, '-') {
-            // rest = <version>-<os>-<arch>; os and arch never contain '-', versions may.
-            let mut parts = rest.rsplitn(3, '-');
-            let (Some(arch), Some(os), Some(version)) = (parts.next(), parts.next(), parts.next()) else { continue };
-            if crate::version::parse(version).is_none() || !version.starts_with(|c: char| c.is_ascii_digit()) {
-                continue;
+    let parsed = parse_asset_name_borrowed(name, stems)?;
+    Some(AssetName { stem: parsed.stem.to_string(), version: parsed.version.to_string(), token: parsed.token.to_string(), kind: parsed.kind })
+}
+
+/// Returns the index in `allowed_tokens` if `parse_asset_name` would accept `(base, kind)` with a
+/// token in `allowed_tokens`, skipping version parsing when the token cannot win.
+fn matching_token_index(base: &str, kind: PackageKind, stems: &[&str], allowed_tokens: &[&str]) -> Option<usize> {
+    for (i, &stem) in stems.iter().enumerate() {
+        let Some((version, token)) = parse_stem_candidate(base, kind, stem) else {
+            continue;
+        };
+        if let Some(token_idx) = allowed_tokens.iter().position(|&t| t == token) {
+            if crate::version::parse(version).is_some() {
+                return Some(token_idx);
             }
-            return Some(AssetName { stem: (*stem).to_string(), version: version.to_string(), token: format!("{os}-{arch}"), kind });
+            continue;
         }
-        if let Some(rest) = strip_stem_prefix(base, stem, '_') {
-            // Studio / Tauri format: <version>_<arch>[_<locale>] where <arch> may be `x86_64`.
-            let Some((version, suffix)) = rest.split_once('_') else { continue };
-            if crate::version::parse(version).is_none() || !version.starts_with(|c: char| c.is_ascii_digit()) {
-                continue;
-            }
-            let arch_token = if suffix == "x86_64" || suffix.starts_with("x86_64_") { "x86_64" } else { suffix.split('_').next().unwrap_or("") };
-            let token = match (kind, arch_token) {
-                (PackageKind::Dmg, "universal") => Some("macos-universal".to_string()),
-                (PackageKind::Dmg, "x86_64" | "x64") => Some("macos-x86_64".to_string()),
-                (PackageKind::Dmg, "aarch64" | "arm64") => Some("macos-aarch64".to_string()),
-                (PackageKind::Msi | PackageKind::PortableZip, "x86_64" | "x64") => Some("windows-x64".to_string()),
-                (PackageKind::Msi | PackageKind::PortableZip, "x86") => Some("windows-x86".to_string()),
-                (PackageKind::Msi | PackageKind::PortableZip, "arm64" | "aarch64") => Some("windows-arm64".to_string()),
-                _ => None,
-            };
-            if let Some(token) = token {
-                return Some(AssetName { stem: (*stem).to_string(), version: version.to_string(), token, kind });
-            }
+        // Only pay for version parsing to check stem shadowing when a later stem could match.
+        let later_could_match = stems
+            .get(i + 1..)
+            .is_some_and(|rest| rest.iter().any(|&later| parse_stem_candidate(base, kind, later).is_some_and(|(_, t)| allowed_tokens.contains(&t))));
+        if !later_could_match || crate::version::parse(version).is_some() {
+            return None;
         }
     }
     None
@@ -311,15 +373,35 @@ pub fn parse_asset_name(name: &str, stems: &[&str]) -> Option<AssetName> {
 /// The best asset of `release` for `platform`, trying `kinds` in order and, within a kind, the
 /// platform's tokens in order (native before emulated).
 pub fn pick_asset<'a>(release: &'a Release, stems: &[&str], platform: Platform, kinds: &[PackageKind]) -> Option<(&'a Asset, PackageKind)> {
-    let parsed: Vec<(&Asset, AssetName)> = release.assets.iter().filter_map(|a| parse_asset_name(&a.name, stems).map(|n| (a, n))).collect();
-    for kind in kinds {
-        for token in platform.tokens() {
-            if let Some((asset, _)) = parsed.iter().find(|(_, n)| n.kind == *kind && n.token == *token) {
-                return Some((asset, *kind));
+    let tokens = platform.tokens();
+    if kinds.is_empty() || tokens.is_empty() || stems.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, usize, &'a Asset, PackageKind)> = None;
+    for asset in &release.assets {
+        let Some((kind, base)) = strip_package_kind(&asset.name) else {
+            continue;
+        };
+        let kind_limit = match best {
+            None => kinds.len(),
+            Some((best_k, 0, _, _)) => best_k,
+            Some((best_k, _, _, _)) => best_k + 1,
+        };
+        let Some(kind_idx) = kinds.get(..kind_limit)?.iter().position(|&k| k == kind) else {
+            continue;
+        };
+        let allowed_tokens = match best {
+            Some((best_k, best_t, _, _)) if kind_idx == best_k => tokens.get(..best_t)?,
+            _ => tokens,
+        };
+        if let Some(token_idx) = matching_token_index(base, kind, stems, allowed_tokens) {
+            if kind_idx == 0 && token_idx == 0 {
+                return Some((asset, kind));
             }
+            best = Some((kind_idx, token_idx, asset, kind));
         }
     }
-    None
+    best.map(|(_, _, asset, kind)| (asset, kind))
 }
 
 #[cfg(test)]
@@ -738,5 +820,99 @@ mod tests {
         for kind in [PackageKind::AppImage, PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::TarGz] {
             assert_eq!(pick_asset(&arm_only_release, &["photocraft"], p_x64, &[kind]), None, "x86_64 must never match an aarch64 asset for {kind:?}");
         }
+    }
+
+    #[test]
+    fn pick_asset_matches_full_parse_across_platforms_kinds_prereleases_and_ties() {
+        let reference_pick = |rel: &Release, stems: &[&str], platform: Platform, kinds: &[PackageKind]| -> Option<(String, PackageKind)> {
+            let parsed: Vec<(&Asset, AssetName)> = rel.assets.iter().filter_map(|a| parse_asset_name(&a.name, stems).map(|n| (a, n))).collect();
+            for kind in kinds {
+                for token in platform.tokens() {
+                    if let Some((asset, _)) = parsed.iter().find(|(_, n)| n.kind == *kind && n.token == *token) {
+                        return Some((asset.name.clone(), *kind));
+                    }
+                }
+            }
+            None
+        };
+
+        // Put fallback tokens, unsupported extensions (`.exe`), malformed/non-semver names, and
+        // duplicate `(kind, token)` entries ahead of native assets to exercise ranking and ties.
+        let mixed = release(&[
+            "SHA256SUMS.txt",
+            "photocraft-notaver-windows-x64.msi",
+            "photocraft-0.2.0-rc.1-windows-x64.exe",
+            "photocraft-0.2.0~rc.1-1-windows-x64-portable.zip",
+            "photocraft-0.2.0-rc.1-windows-x86.msi",
+            "photocraft-0.2.0~rc.1-1-windows-x64.msi",
+            "PhotoCraft_0.2.0-rc.1_x64_en-US.msi",
+            "photocraft-0.2.0-rc.1-macos-x86_64.dmg",
+            "photocraft-0.2.0~rc.1-1-macos-universal.dmg",
+            "photocraft-0.2.0-rc.1-macos-aarch64.dmg",
+            "photocraft-0.2.0-rc.1-linux-x86_64.AppImage.zsync",
+            "photocraft-0.2.0-rc.1-linux-x86_64.tar.gz",
+            "photocraft-0.2.0~rc.1-1-linux-x86_64.AppImage",
+            "photocraft-0.2.0-rc.1-linux-x86_64.AppImage",
+            "photocraft-0.2.0-rc.1-linux-x86_64.deb",
+            "photocraft-0.2.0-rc.1-linux-x86_64.rpm",
+            "photocraft-0.2.0-rc.1-linux-x86_64.pkg.tar.zst",
+            "photocraft-0.2.0-rc.1-linux-x86_64.flatpak",
+            "photocraft-0.2.0-rc.1-freebsd-x86_64.tar.gz",
+            "photocraft-0.2.0-rc.1-freebsd-x86_64.pkg",
+            "photocraft-server-0.2.0-rc.1-linux-x86_64.tar.gz",
+        ]);
+
+        // Verify explicit ranking, tilde pre-release handling, `.exe` rejection, and tie-breaking.
+        assert_eq!(
+            pick_asset(&mixed, &["photocraft"], Platform { os: Os::Windows, arch: Arch::X64 }, &[PackageKind::Msi, PackageKind::PortableZip])
+                .map(|(a, k)| (a.name.as_str(), k)),
+            Some(("photocraft-0.2.0~rc.1-1-windows-x64.msi", PackageKind::Msi)),
+            "first valid windows-x64 MSI wins over later Studio MSI, earlier x86 MSI, portable zip, and .exe"
+        );
+        assert_eq!(
+            pick_asset(&mixed, &["photocraft"], Platform { os: Os::Linux, arch: Arch::X64 }, &[PackageKind::AppImage, PackageKind::TarGz])
+                .map(|(a, k)| (a.name.as_str(), k)),
+            Some(("photocraft-0.2.0~rc.1-1-linux-x86_64.AppImage", PackageKind::AppImage)),
+            "first valid AppImage beats earlier tar.gz and later duplicate AppImage"
+        );
+
+        // Exhaustively check equivalence across every OS/Arch pair, default/download kinds, and reversed kinds.
+        let all_os = [Os::Windows, Os::MacOs, Os::Linux, Os::FreeBsd];
+        let all_arch = [Arch::X64, Arch::X86, Arch::Arm64, Arch::Riscv64];
+        for os in all_os {
+            for arch in all_arch {
+                let platform = Platform { os, arch };
+                let mut reversed_download = platform.download_kinds().to_vec();
+                reversed_download.reverse();
+                for kinds in [platform.default_kinds(), platform.download_kinds(), reversed_download.as_slice(), &[]] {
+                    let actual = pick_asset(&mixed, &["photocraft"], platform, kinds).map(|(a, k)| (a.name.clone(), k));
+                    let expected = reference_pick(&mixed, &["photocraft"], platform, kinds);
+                    assert_eq!(actual, expected, "mismatch for {platform:?} with {kinds:?}");
+                }
+            }
+        }
+
+        // Empty stems never match.
+        assert_eq!(pick_asset(&mixed, &[], Platform { os: Os::Linux, arch: Arch::X64 }, &[PackageKind::AppImage]), None);
+
+        // Stem shadowing: when an earlier stem parses an asset with a non-matching token, a later
+        // stem must not re-parse that same asset with a different token; when the earlier stem's
+        // version is invalid, the later stem still matches.
+        let shadowed = release(&["foo-1.0.0-a-b_2.0.0_x64.msi"]);
+        let stems = ["foo", "foo-1.0.0-a-b"];
+        let win_x64 = Platform { os: Os::Windows, arch: Arch::X64 };
+        assert_eq!(reference_pick(&shadowed, &stems, win_x64, &[PackageKind::Msi]), None);
+        assert_eq!(pick_asset(&shadowed, &stems, win_x64, &[PackageKind::Msi]), None);
+
+        let not_shadowed = release(&["foo-1.x.0-a-b_2.0.0_x64.msi"]);
+        let stems = ["foo", "foo-1.x.0-a-b"];
+        assert_eq!(
+            pick_asset(&not_shadowed, &stems, win_x64, &[PackageKind::Msi]).map(|(a, k)| (a.name.clone(), k)),
+            reference_pick(&not_shadowed, &stems, win_x64, &[PackageKind::Msi])
+        );
+        assert_eq!(
+            pick_asset(&not_shadowed, &stems, win_x64, &[PackageKind::Msi]).map(|(a, _)| a.name.as_str()),
+            Some("foo-1.x.0-a-b_2.0.0_x64.msi")
+        );
     }
 }

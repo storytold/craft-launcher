@@ -177,11 +177,51 @@ fn shared_selection_nightly_context_reports_configured_signing_trust() {
         let configured = crate::nightly_profile::new_installs_available(platform);
         let stable = tests::backend(&root.path().join(name).join("stable"), platform, None);
         assert!(!stable.nightly_available(), "the stable context never offers nightly builds");
+        assert_eq!(stable.nightly_installs_available(), Some(configured), "{name}");
         let paths = Paths::under(&root.path().join(name).join("home")).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
         let mut nightly = stable.nightly_with_paths(paths);
         nightly.platform = Some(platform);
         assert_eq!(nightly.nightly_available(), configured, "{name}");
     }
+}
+
+#[test]
+fn has_retained_nightly_records_detects_installs_and_pending_recovery_only() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::under(root.path()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    assert!(!has_retained_nightly_records(&paths), "missing pre-release folder must not wake Nightly");
+
+    std::fs::create_dir_all(&paths.data).unwrap();
+    std::fs::write(paths.nightly_checks(), b"{}").unwrap();
+    Manifest::default().save(&paths.manifest()).unwrap();
+    assert!(!has_retained_nightly_records(&paths), "empty manifest and scheduling metadata must not wake Nightly");
+
+    // A pending recovery journal wakes Nightly.
+    let journal = paths.data.join(".nightly-photocraft-journal-v1.jsonl");
+    std::fs::write(&journal, b"{}\n").unwrap();
+    assert!(has_retained_nightly_records(&paths), "pending journal must wake Nightly");
+    std::fs::remove_file(&journal).unwrap();
+    assert!(!has_retained_nightly_records(&paths));
+
+    // A recorded installed Nightly copy wakes Nightly.
+    let mut manifest = Manifest::default();
+    manifest.apps.insert(
+        "photocraft".into(),
+        crate::manifest::Record {
+            version: "0.23.1-nightly.20261120.1.1.gace4bfc68195".into(),
+            kind: PackageKind::TarGz,
+            path: paths.apps().join("photocraft"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        },
+    );
+    manifest.save(&paths.manifest()).unwrap();
+    assert!(has_retained_nightly_records(&paths), "installed Nightly record must wake Nightly");
+
+    // A corrupt manifest wakes Nightly so refusal/recovery surfaces cleanly.
+    std::fs::write(paths.manifest(), b"{not json").unwrap();
+    assert!(has_retained_nightly_records(&paths), "corrupt manifest must wake Nightly");
 }
 
 /// Unusable storage refuses everything, but whether Pre-Release is offered at all still follows

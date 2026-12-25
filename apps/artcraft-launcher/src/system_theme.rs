@@ -2,10 +2,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
-
-use zbus::blocking::{Proxy, connection::Builder};
 use zbus::zvariant::{OwnedValue, Value};
+
+use crate::settings_portal;
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME: &str = "color-scheme";
@@ -26,17 +25,13 @@ impl Monitor {
                     wake();
                 }
             };
-            // Retry after the portal goes away, backing off to every 5 minutes where there's none.
-            let mut retry = Duration::from_secs(5);
-            while state.strong_count() > 0 {
-                match watch(&publish) {
-                    Ok(()) => retry = Duration::from_secs(5),
-                    Err(e) => log::debug!("desktop appearance portal: {e}"),
-                }
-                publish(0);
-                std::thread::sleep(retry);
-                retry = (retry * 2).min(Duration::from_secs(300));
-            }
+            settings_portal::keep_watching(
+                "desktop appearance",
+                || state.strong_count() > 0,
+                |ready| watch(&publish, ready),
+                || publish(0),
+                std::thread::sleep,
+            );
         }) {
             log::warn!("couldn't monitor the system theme: {e}");
         }
@@ -71,17 +66,24 @@ fn scheme(value: OwnedValue) -> u8 {
     }
 }
 
-fn watch(publish: &impl Fn(u8)) -> zbus::Result<()> {
-    let connection = Builder::session()?.method_timeout(Duration::from_secs(3)).build()?;
-    let proxy = Proxy::new(&connection, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")?;
-    // Subscribe before reading so a theme switch during startup is not missed.
-    let changes = proxy.receive_signal_with_args("SettingChanged", &[(0, APPEARANCE), (1, COLOR_SCHEME)])?;
-    let initial: OwnedValue = proxy.call("ReadOne", &(APPEARANCE, COLOR_SCHEME)).or_else(|_| proxy.call("Read", &(APPEARANCE, COLOR_SCHEME)))?;
-    publish(scheme(initial));
-    for message in changes {
-        let (namespace, key, value): (String, String, OwnedValue) = message.body().deserialize()?;
-        if namespace == APPEARANCE && key == COLOR_SCHEME {
-            publish(scheme(value));
+fn watch(publish: &impl Fn(u8), ready: &mut dyn FnMut()) -> zbus::Result<()> {
+    let proxy = settings_portal::settings()?;
+    // Subscribe before reading so a theme switch or portal exit during startup is not missed.
+    let events = settings_portal::events(Some((APPEARANCE, COLOR_SCHEME)))?;
+    let initial = settings_portal::read_setting(&proxy, APPEARANCE, COLOR_SCHEME)?.map_or(0, scheme);
+    publish(initial);
+    ready();
+    for event in events {
+        match event? {
+            settings_portal::PortalEvent::SettingChanged(namespace, key, value) if namespace == APPEARANCE && key == COLOR_SCHEME => {
+                publish(scheme(value));
+            }
+            settings_portal::PortalEvent::OwnerLost => publish(0),
+            settings_portal::PortalEvent::OwnerAcquired => {
+                let current = settings_portal::read_setting(&proxy, APPEARANCE, COLOR_SCHEME)?.map_or(0, scheme);
+                publish(current);
+            }
+            settings_portal::PortalEvent::SettingChanged(..) => {}
         }
     }
     Ok(())
@@ -89,6 +91,8 @@ fn watch(publish: &impl Fn(u8)) -> zbus::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
