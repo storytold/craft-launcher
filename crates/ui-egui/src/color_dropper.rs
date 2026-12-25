@@ -149,6 +149,9 @@ fn step(ctx: &Context, dropper: &mut Dropper, frame: u64, from: Pos2, t: &Tokens
 /// The layer over the window, once there is a picture to pick from.
 fn pick(ctx: &Context, dropper: &mut Dropper, picture: &ColorImage, from: Pos2, t: &Tokens) -> Option<End> {
     let area = dropper.area;
+    // The loupe and sampled pixel follow every pointer move inside this single full-window layer.
+    #[cfg(not(target_arch = "wasm32"))]
+    craft_ui::runtime::pointer::follows_pointer(ctx, area);
     let layer = egui::Area::new(state_id().with("layer")).order(egui::Order::Foreground).fixed_pos(area.min).constrain(false);
     layer
         .show(ctx, |ui| {
@@ -296,5 +299,60 @@ mod tests {
         harness.drop_at(behind);
         harness.run();
         assert_eq!(harness.state().1, 0, "later clicks must also be blocked");
+    }
+
+    /// While the eyedropper is active, moving within its full-window layer still requests a pass
+    /// so the loupe and sampled pixel follow the pointer; dismissing it restores normal gating.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn eyedropper_follows_pointer_moves_within_its_layer() {
+        use egui_kittest::kittest::Queryable as _;
+        let owner = egui::Id::unique("test-dropper-follow");
+        let mut pixels = vec![Color32::from_rgb(200, 30, 40); 400 * 300];
+        for y in 0..300 {
+            for x in 200..400 {
+                pixels[y * 400 + x] = Color32::from_rgb(30, 80, 210);
+            }
+        }
+        let picture = Arc::new(ColorImage::new([400, 300], pixels));
+        let mut harness =
+            egui_kittest::Harness::builder().with_size(vec2(400.0, 300.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+                move |ui, arm: &mut bool| {
+                    let t = Tokens::get(ui.ctx());
+                    ui.label("Surface");
+                    if std::mem::take(arm) {
+                        start(ui.ctx(), owner);
+                        ui.ctx().data_mut(|d| {
+                            if let Some(mut dropper) = d.get_temp::<Dropper>(state_id()) {
+                                dropper.asked = true;
+                                *dropper.picture.lock() = Some(Arc::clone(&picture));
+                                d.insert_temp(state_id(), dropper);
+                            }
+                        });
+                    }
+                    show(ui.ctx(), owner, pos2(100.0, 150.0), &t);
+                },
+                true,
+            );
+        let left = pos2(100.0, 150.0);
+        let right = pos2(300.0, 150.0);
+        harness.hover_at(left);
+        harness.run();
+        assert!(harness.query_by_label_contains("#c81e28").is_some(), "left half should sample red");
+        assert!(
+            harness.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(left), right),
+            "pointer motion inside the active eyedropper layer must request a pass"
+        );
+        harness.hover_at(right);
+        harness.run();
+        assert!(harness.query_by_label_contains("#1e50d2").is_some(), "right half should sample blue");
+
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!active(&harness.ctx));
+        assert!(
+            !harness.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(right), right + vec2(2.0, 0.0)),
+            "dismissing the eyedropper should restore pointer-move gating"
+        );
     }
 }
