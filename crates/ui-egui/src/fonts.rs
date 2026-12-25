@@ -521,6 +521,11 @@ impl FontsTab {
         self.watch.is_some() || self.consent.is_some() || self.summary.is_some() || self.grid.has_context_state_for_test()
     }
 
+    #[cfg(test)]
+    pub(crate) fn watching_catalog_for_test(&self) -> bool {
+        self.watch.is_some()
+    }
+
     /// The page's toolbar: the tabs, the count, the category, Filters and the view button.
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
         self.watch_catalog(ui.ctx());

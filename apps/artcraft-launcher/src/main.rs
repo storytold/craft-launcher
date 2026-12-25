@@ -1271,6 +1271,7 @@ impl Launcher {
 
     /// One [`Self::tick`] with no window.
     fn tick_in_tray(&mut self) -> Vec<Request> {
+        self.ui.set_hidden_in_tray(true);
         let ctx = self.windowless.clone();
         // Only what this tick asks for says when the next one is due.
         self.run_again.try_iter().for_each(drop);
@@ -1379,6 +1380,7 @@ impl<'a> Shell<'a> {
             // app as `put_away` does, since the app is still being activated as it starts, which
             // would unhide it, window and all.
             shell.visible = false;
+            shell.launcher.ui.set_hidden_in_tray(true);
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             #[cfg(target_os = "macos")]
             if hidden_start_needs_reopen {
@@ -1387,8 +1389,11 @@ impl<'a> Shell<'a> {
             }
         } else if !visible {
             shell.put_away(&cc.egui_ctx);
-        } else if hidden {
-            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        } else {
+            shell.launcher.ui.set_hidden_in_tray(false);
+            if hidden {
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            }
         }
         shell
     }
@@ -1396,6 +1401,7 @@ impl<'a> Shell<'a> {
     /// Shows and focuses the window, restoring macOS app and Dock visibility when needed.
     fn show(&mut self, ctx: &egui::Context) {
         self.visible = true;
+        self.launcher.ui.set_hidden_in_tray(false);
         // Before the window is ordered front, so it comes to this desktop rather than taking the
         // user to its own (macOS; the setting doesn't exist elsewhere).
         #[cfg(target_os = "macos")]
@@ -1422,6 +1428,7 @@ impl<'a> Shell<'a> {
             // The window is already open and can't be raised from here: ask the desktop to point it out.
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         }
+        ctx.request_repaint();
     }
 
     /// Keeps the macOS menu-bar icon in sync with the tray setting, independent of window visibility.
@@ -1437,8 +1444,9 @@ impl<'a> Shell<'a> {
     /// Puts the window away without quitting where hiding is supported, or closes it to the tray
     /// otherwise. On macOS, the Dock or an enabled tray icon can bring the hidden app back.
     fn put_away(&mut self, ctx: &egui::Context) {
+        self.visible = false;
+        self.launcher.ui.set_hidden_in_tray(true);
         if self.window_hides {
-            self.visible = false;
             #[cfg(target_os = "macos")]
             {
                 spaces::set_dock_visibility(
@@ -1462,6 +1470,31 @@ impl<'a> Shell<'a> {
         self.quitting = true;
         self.launcher.closed_to_tray = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Draws the launcher UI only while the window is visible, skipping full layout and font
+    /// warm-up while hidden in the tray.
+    fn draw_visible_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.visible {
+            return;
+        }
+        artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
+        if let Some(wait) = self.launcher.ui.warm_up_fonts(ui.input(|i| i.time)) {
+            ui.ctx().request_repaint_after(wait);
+        }
+        ui.ctx().output_mut(|o| {
+            o.commands.retain(|cmd| {
+                // The Discord deep link goes to the system opener, falling back to the web invite;
+                // egui's own link handling only opens web pages.
+                if let egui::OutputCommand::OpenUrl(open_url) = cmd
+                    && open_url.url == artcraft_launcher_core::catalog::DISCORD_APP_URL
+                {
+                    artcraft_launcher_native::process::open_url_with_fallback(&open_url.url, artcraft_launcher_core::catalog::DISCORD_URL);
+                    return false;
+                }
+                true
+            });
+        });
     }
 }
 
@@ -1510,6 +1543,7 @@ impl eframe::App for Shell<'_> {
                 }
                 OnClose::ToTray => {
                     self.launcher.ui.hidden_to_tray(&mut self.launcher.host);
+                    self.visible = false;
                     self.launcher.closed_to_tray = true;
                 }
                 OnClose::Quit => {}
@@ -1519,26 +1553,13 @@ impl eframe::App for Shell<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if !self.visible {
+            return;
+        }
         frame_log::frame(ui.ctx(), frame);
         artcraft_launcher_ui_egui::framework::before_ui(ui.ctx(), frame);
-        artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
-        if let Some(wait) = self.launcher.ui.warm_up_fonts(ui.input(|i| i.time)) {
-            ui.ctx().request_repaint_after(wait);
-        }
+        self.draw_visible_ui(ui);
         frame_log::drew(self.launcher.ui.drawn());
-        ui.ctx().output_mut(|o| {
-            o.commands.retain(|cmd| {
-                // The Discord deep link goes to the system opener, falling back to the web invite;
-                // egui's own link handling only opens web pages.
-                if let egui::OutputCommand::OpenUrl(open_url) = cmd
-                    && open_url.url == artcraft_launcher_core::catalog::DISCORD_APP_URL
-                {
-                    artcraft_launcher_native::process::open_url_with_fallback(&open_url.url, artcraft_launcher_core::catalog::DISCORD_URL);
-                    return false;
-                }
-                true
-            });
-        });
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -1903,6 +1924,68 @@ mod tests {
         shell.put_away(&ctx);
         assert!(!shell.visible);
         assert!(!shell.launcher.closed_to_tray);
+    }
+
+    #[test]
+    fn hidden_shell_skips_ui_rendering_until_shown_again() {
+        let (mut launcher, _show, _) = launcher();
+        let ctx = launcher.windowless.clone();
+        artcraft_launcher_ui_egui::framework::install_headless(&ctx);
+        let mut shell = Shell {
+            launcher: &mut launcher,
+            window_hides: true,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
+        let run = |shell: &mut Shell<'_>, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| shell.draw_visible_ui(ui));
+            output.textures_delta.clear();
+            output
+        };
+
+        // Pass 1 clears the font gate; pass 2 draws the visible UI.
+        let _ = run(&mut shell, 0.0);
+        let shown = run(&mut shell, 0.1);
+        assert!(!shown.shapes.is_empty(), "visible shell should draw UI shapes");
+
+        // Hiding to the tray skips all UI layout and painting.
+        shell.put_away(&ctx);
+        assert!(!shell.visible);
+        let hidden = run(&mut shell, 0.2);
+        assert!(hidden.shapes.is_empty(), "hidden shell must not lay out or paint UI shapes");
+
+        // Reopening sets visible, requests an immediate repaint, and resumes rendering.
+        shell.launcher.run_again.try_iter().for_each(drop);
+        shell.show(&ctx);
+        assert!(shell.visible);
+        assert_eq!(shell.launcher.run_again.try_iter().min(), Some(Duration::ZERO), "reopening must request a repaint");
+        let reopened = run(&mut shell, 0.3);
+        assert!(!reopened.shapes.is_empty(), "reopened shell must draw UI shapes again");
+    }
+
+    #[test]
+    fn with_no_window_and_manual_checks_it_schedules_no_periodic_wakeups_or_rescans() {
+        let (mut launcher, _show, seen) = launcher();
+        launcher.ui.settings.check_every = artcraft_launcher_ui_egui::settings::CheckEvery::Never;
+        // Drain the startup repaint asked for by initial font setup.
+        assert!(launcher.tick_in_tray().is_empty());
+        assert!(launcher.tick_in_tray().is_empty());
+        assert_eq!(launcher.run_again.try_iter().min(), None, "no periodic wakeup when checks are manual in the tray");
+        seen.clock.store(NOW + 15 * 60, Ordering::Relaxed);
+        assert!(launcher.tick_in_tray().is_empty());
+        assert_eq!(launcher.run_again.try_iter().min(), None, "still no periodic wakeup after time passes");
+        assert_eq!(seen.detects.load(Ordering::Relaxed), 0, "no periodic installed-app rescan while in the tray");
     }
 
     #[test]
