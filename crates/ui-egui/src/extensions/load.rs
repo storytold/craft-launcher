@@ -98,10 +98,8 @@ impl Extensions {
         if let Some(rx) = &self.pending {
             let reply = match rx.try_recv() {
                 Ok(reply) => reply,
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                    return;
-                }
+                // The backend wakes the UI when the reply arrives or its channel closes.
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(tl!("Connection lost").to_owned()),
             };
             self.pending = None;
@@ -513,5 +511,25 @@ mod tests {
         harness.get_by_label("Retry").click();
         harness.run_steps(3);
         assert_eq!(offsets(&backend), [0, 1, 1], "Retry asks for the failed page again");
+    }
+
+    #[test]
+    fn waiting_on_catalog_or_featured_replies_does_not_poll_for_repaints() {
+        let backend = Fake::default();
+        let mut extensions = Extensions::default();
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
+            output.textures_delta.clear();
+            output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay)
+        };
+        // Let initial layout and the frame that sends the request settle.
+        frame();
+        frame();
+        for _ in 0..3 {
+            let delay = frame();
+            assert!(delay > std::time::Duration::from_secs(1), "in-flight extension catalog polled for repaints: {delay:?}");
+        }
+        assert_eq!(offsets(&backend), [0]);
     }
 }

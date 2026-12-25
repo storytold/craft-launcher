@@ -589,7 +589,8 @@ pub struct Capabilities {
 
 /// The UI's view of a backend.
 pub trait Backend {
-    /// Fetch one read-only marketplace page when the user opens Extensions.
+    /// Fetch one read-only marketplace page when the user opens Extensions. Implementations that
+    /// run asynchronously wake the UI when the reply is sent or the channel closes.
     fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
@@ -605,13 +606,14 @@ pub trait Backend {
 
     /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
     /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
-    /// Must not block.
+    /// Must not block; wakes the UI when the reply arrives or the channel closes.
     fn extension_featured(&self) -> Option<crate::extensions::FeaturedReply> {
         None
     }
 
     /// Starts fetching listing thumbnails from `urls` ([`crate::extensions::Listing::thumbnail_url`]);
-    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not block.
+    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not
+    /// block; wakes the UI as replies arrive and when the channel closes.
     fn extension_thumbnails(&self, _urls: Vec<String>) -> Option<crate::extensions::ThumbnailReply> {
         None
     }

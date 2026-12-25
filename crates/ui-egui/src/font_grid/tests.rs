@@ -165,13 +165,14 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
     let store: Arc<dyn Installer> = Arc::new(NoStore);
     let mut grid = FontGrid { initialized: true, ..FontGrid::default() };
 
-    grid.refresh(&catalog, &store);
+    let ctx = egui::Context::default();
+    grid.refresh(&ctx, &catalog, &store);
     assert!(grid.installed_generation.is_none(), "the page waited for the first scan");
 
     // Nothing but that refresh started a scan, so the catalog gets ready only if it did.
     wait_until("the refresh did not start the scan, or the scan never ended", || catalog.is_ready());
     assert!(!grid.warm(), "a scan that ended since the last refresh is not taken in yet: the page still has it to mark");
-    grid.refresh(&catalog, &store);
+    grid.refresh(&ctx, &catalog, &store);
     assert!(grid.installed_generation.is_some(), "the page never took in the finished scan");
     assert!(grid.warm());
     let _ = std::fs::remove_dir_all(&root);
@@ -194,18 +195,19 @@ fn the_page_takes_in_the_indexes_once_their_read_has_ended() {
     let (read, job) = mpsc::channel();
     let mut grid = FontGrid { initialized: true, index_job: Some(job), ..FontGrid::default() };
 
-    grid.refresh(&catalog, &store);
+    let ctx = egui::Context::default();
+    grid.refresh(&ctx, &catalog, &store);
     assert!(grid.index.is_none() && grid.index_job.is_some(), "the page did not wait for the running read");
     assert!(!grid.warm());
 
     catalog.scan_in_background();
     wait_until("the scan of the installed fonts never ended", || catalog.is_ready());
-    grid.refresh(&catalog, &store);
+    grid.refresh(&ctx, &catalog, &store);
     assert!(grid.installed_generation.is_none() && !grid.warm(), "the page took the installed fonts in before the indexes");
 
     read.send(Ok(craft_font_manager::index::bundled().unwrap())).unwrap();
     wait_until("the page never took in the indexes", || {
-        grid.warm_up(&catalog, &store);
+        grid.warm_up(&ctx, &catalog, &store);
         grid.warm()
     });
     assert!(grid.index.is_some() && !grid.families.is_empty(), "the page never took in the indexes");
@@ -224,4 +226,34 @@ fn a_preview_still_being_fetched_outlasts_a_font_change() {
     assert_eq!(grid.pending_previews.get(&preview), Some(&fetching), "its result would be thrown away when it arrives");
     assert!(!grid.preview_fonts.may_ask(&fetching, 2), "it would be fetched twice");
     assert!(grid.preview_fonts.may_ask(&shown, 2), "a face the new fonts no longer hold must be asked for again");
+}
+
+#[test]
+fn waiting_for_font_indexes_does_not_schedule_polling_repaints() {
+    use craft_font_manager::store::NoStore;
+    let root = std::env::temp_dir().join(format!("font-grid-no-poll-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let env = craft_font_manager::FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: root.clone(), ..Default::default() };
+    let catalog = Arc::new(Catalog::new(env));
+    catalog.scan_in_background();
+    wait_until("the catalog scan never ended", || catalog.is_ready());
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
+    let (_tx, job) = mpsc::channel();
+    let mut grid = FontGrid { initialized: true, index_job: Some(job), ..FontGrid::default() };
+    let mut settings = FontSettings::default();
+    let ctx = egui::Context::default();
+    let mut frame = || {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 200.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| grid.toolbar(ui, &catalog, &store, &mut settings));
+        output.textures_delta.clear();
+        output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay)
+    };
+    // Let initial egui layout/animation settle, then verify no 100 ms polling timer is armed.
+    for _ in 0..3 {
+        frame();
+    }
+    let delay = frame();
+    assert!(delay > std::time::Duration::from_secs(1), "waiting on font index read polled for repaints: {delay:?}");
+    let _ = std::fs::remove_dir_all(&root);
 }

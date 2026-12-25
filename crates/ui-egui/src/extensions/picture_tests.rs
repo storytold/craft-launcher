@@ -182,7 +182,7 @@ fn a_listing_that_leaves_the_window_gives_up_its_picture() {
 }
 
 #[test]
-fn a_page_that_asked_for_thumbnails_looks_for_them_again_without_being_touched() {
+fn a_page_waiting_for_thumbnails_does_not_poll_and_repaints_when_one_arrives() {
     let backend = Pictures::default();
     let mut thumbs = Thumbs::default();
     let ctx = egui::Context::default();
@@ -195,9 +195,15 @@ fn a_page_that_asked_for_thumbnails_looks_for_them_again_without_being_touched()
         frame(&[]);
     }
     assert_eq!(frame(&[]), Some(std::time::Duration::MAX), "an idle page asks for no frame");
-    let soon = frame(&[hosted()]);
+    let listings = [hosted()];
+    let waiting = frame(&listings);
     assert_eq!(backend.requests(), 1);
-    assert!(soon.is_some_and(|delay| delay < std::time::Duration::from_secs(1)), "the frame that sends the request asks for another: {soon:?}");
+    assert_eq!(waiting, Some(std::time::Duration::MAX), "waiting for thumbnails relies on backend wakeups instead of polling: {waiting:?}");
+    assert_eq!(frame(&listings), Some(std::time::Duration::MAX), "staying pending must not schedule a polling timer");
+    let sender = backend.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop().unwrap();
+    sender.send((listings[0].thumbnail_url().unwrap(), Ok(PNG.to_vec()))).unwrap();
+    let arrived = frame(&listings);
+    assert_eq!(arrived, Some(std::time::Duration::ZERO), "taking an arrived thumbnail requests a repaint to decode and draw it");
 }
 
 #[test]

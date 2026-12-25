@@ -258,8 +258,8 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 
 impl FontsTab {
     /// The `limit` best matches for `query` as (family, category).
-    pub fn search(&mut self, query: &str, limit: usize) -> Vec<(String, String)> {
-        self.grid.search(&self.catalog, &self.installer, query, limit)
+    pub fn search(&mut self, ctx: &egui::Context, query: &str, limit: usize) -> Vec<(String, String)> {
+        self.grid.search(ctx, &self.catalog, &self.installer, query, limit)
     }
 
     /// The process's font catalog and the user's font store.
@@ -472,18 +472,17 @@ impl FontsTab {
 
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// opens with both. `now` is the seconds since launch. Does nothing once the page has them.
-    /// Until the page has them it returns the seconds to the next call that has work to do, for
-    /// the caller to ask for a frame then: an idle window draws none by itself, and neither
-    /// background thread can wake it.
-    pub(crate) fn warm_up(&mut self, now: f64) -> Option<f64> {
+    /// Before `WARM_UP_AFTER_SECS` it returns the delay until warm-up should start; once started,
+    /// the background index read and catalog scan wake `ctx` directly when they finish.
+    pub(crate) fn warm_up(&mut self, ctx: &egui::Context, now: f64) -> Option<f64> {
         if self.grid.warm() {
             return None;
         }
         if now < WARM_UP_AFTER_SECS {
             return Some(WARM_UP_AFTER_SECS - now);
         }
-        self.grid.warm_up(&self.catalog, &self.installer);
-        (!self.grid.warm()).then(|| crate::font_grid::SCAN_POLL.as_secs_f64())
+        self.grid.warm_up(ctx, &self.catalog, &self.installer);
+        None
     }
 
     /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
@@ -731,11 +730,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The warm-up runs while another page is shown, in a window that may be idle. Neither of its
-    /// threads can wake the window, so the warm-up asks for another frame for as long as the page
-    /// has not taken their results in. Without that the results wait for the user's next input.
+    /// The warm-up runs while another page is shown, in a window that may be idle. Its index-read
+    /// and catalog-scan threads wake the window directly via `ctx.request_repaint()` when they
+    /// finish, so the warm-up does not schedule a 10 Hz polling timer while waiting.
     #[test]
-    fn the_warm_up_asks_for_another_frame_until_the_page_has_its_fonts() {
+    fn the_warm_up_wakes_the_window_without_polling_until_the_page_has_its_fonts() {
         let root = std::env::temp_dir().join(format!("launcher-fonts-warm-up-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         assert!(std::fs::create_dir_all(&root).is_ok());
@@ -751,19 +750,39 @@ mod tests {
             craft_only: None,
             summary: None,
         };
-        assert!(tab.warm_up(0.0).is_some_and(|wait| wait > 0.0), "before it is due, the warm-up says when to call again");
+        let ctx = egui::Context::default();
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |info| {
+            let _ = wake_tx.send(info.delay);
+        });
+        assert!(tab.warm_up(&ctx, 0.0).is_some_and(|wait| wait > 0.0), "before it is due, the warm-up says when to call again");
         assert!(!tab.grid.loading(), "the warm-up started before it was due");
 
+        // Run a real frame at WARM_UP_AFTER_SECS: warm_up returns None (no polling timer), and
+        // background workers wake `ctx` so driving frames only on wakeups reaches `warm()`.
+        let run = |tab: &mut FontsTab| {
+            let mut wait = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                wait = tab.warm_up(ui.ctx(), WARM_UP_AFTER_SECS);
+            });
+            output.textures_delta.clear();
+            let delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+            (wait, delay)
+        };
+        let (wait, mut next_frame) = run(&mut tab);
+        assert_eq!(wait, None, "warm-up relies on worker wakeups instead of returning a polling delay");
+
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let wait = tab.warm_up(WARM_UP_AFTER_SECS);
-            let warm = tab.grid.warm();
-            assert_eq!(wait.is_some(), !warm, "the warm-up asks for another frame exactly while the page lacks its fonts");
-            if warm {
-                break;
+        while !tab.grid.warm() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "the warm-up never woke the window to finish");
+            if !next_frame.is_zero() {
+                let delay = wake_rx.recv_timeout(left).expect("a warm-up worker must wake the window");
+                assert_eq!(delay, Duration::ZERO, "worker completion should request an immediate repaint");
             }
-            assert!(std::time::Instant::now() < deadline, "the warm-up never ended");
-            std::thread::yield_now();
+            let (wait, delay) = run(&mut tab);
+            next_frame = delay;
+            assert_eq!(wait, None);
         }
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -36,10 +36,8 @@ impl Covers {
                 ctx.request_repaint();
                 true
             }
-            Err(TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                false
-            }
+            // The backend wakes the UI when the featured list arrives or its channel closes.
+            Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
                 self.reply = None;
                 false
@@ -157,5 +155,21 @@ mod tests {
             extensions.load(&ctx, &backend);
         }
         assert_eq!(covers(&extensions), [false, false]);
+    }
+
+    #[test]
+    fn waiting_on_featured_covers_does_not_poll_for_repaints() {
+        let ctx = egui::Context::default();
+        let (_answer, reply) = std::sync::mpsc::sync_channel(1);
+        let backend = Slow { featured: RefCell::new(Some(reply)), kept: Default::default() };
+        let mut extensions = Extensions::default();
+        // Let the synchronous catalog pages finish while the featured cover reply stays pending.
+        for _ in 0..4 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
+        }
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
+        output.textures_delta.clear();
+        let delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+        assert!(delay > std::time::Duration::from_secs(1), "waiting for featured covers polled for repaints: {delay:?}");
     }
 }

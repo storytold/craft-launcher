@@ -650,12 +650,7 @@ impl LauncherUi {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if wanted(Scope::Fonts) {
-                let fonts = self.fonts.search(&query, Scope::Fonts.limit(scope, 3));
-                // The search starts the Fonts page's background load when nothing has yet. Its threads
-                // cannot wake the window, so look again shortly: the font hits arrive with the indexes.
-                if self.loading_fonts() {
-                    ui.ctx().request_repaint_after(crate::font_grid::SCAN_POLL);
-                }
+                let fonts = self.fonts.search(ui.ctx(), &query, Scope::Fonts.limit(scope, 3));
                 groups.push((tl!("Fonts"), fonts.into_iter().map(|(name, description)| (name.clone(), description, Hit::Font(name))).collect()));
             }
         }

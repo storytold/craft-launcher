@@ -4143,11 +4143,14 @@ fn reveal_installed_with(
 impl Backend for NativeBackend {
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
+        let waker = self.shared.waker.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("extension-catalog".into())
             .spawn(move || {
                 let _ = tx.send(http.extension_catalog(offset));
+                drop(tx);
+                (waker)();
             })
             .map_err(|error| error.to_string())?;
         Ok(rx)
@@ -4155,6 +4158,7 @@ impl Backend for NativeBackend {
 
     fn extension_featured(&self) -> Option<artcraft_launcher_core::extensions::FeaturedReply> {
         let http = self.http.clone()?;
+        let waker = self.shared.waker.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let fetch = move || {
             // The covers are an extra: a list that cannot be had or read sends nothing, and the
@@ -4164,6 +4168,8 @@ impl Backend for NativeBackend {
             {
                 let _ = tx.send(featured);
             }
+            drop(tx);
+            (waker)();
         };
         std::thread::Builder::new().name("extension-featured".into()).spawn(fetch).ok()?;
         Some(rx)
@@ -4189,16 +4195,27 @@ impl Backend for NativeBackend {
         // A few at a time, so one large cover does not hold the small icons back.
         const WORKERS: usize = 4;
         let (tx, rx) = std::sync::mpsc::channel();
+        let mut spawn_failed = false;
         crate::screenshots::share_thumbnails(&urls, WORKERS, &tx, |share, tx| {
-            let (http, paths) = (self.http.clone(), self.paths.clone());
+            let (http, paths, waker) = (self.http.clone(), self.paths.clone(), self.shared.waker.clone());
             let worker = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
                 // The page that asked may have gone; the pictures are still kept for next time.
                 crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
                     let _ = tx.send((url.to_owned(), result));
+                    (waker)();
                 });
+                drop(tx);
+                (waker)();
             });
+            if worker.is_err() {
+                spawn_failed = true;
+            }
             worker.map(drop)
         });
+        drop(tx);
+        if spawn_failed {
+            (self.shared.waker)();
+        }
         Some(rx)
     }
 
@@ -7341,6 +7358,39 @@ prerelease = true
                 assert!(backend.shared.jobs.lock().unwrap().is_empty());
             }
         }
+    }
+
+    /// Extension catalog, featured covers and thumbnail workers wake the UI when they send or
+    /// close their reply channels, so the Extensions page does not need to poll at 10 Hz.
+    #[test]
+    fn extension_workers_wake_the_ui_on_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let mut backend = backend(dir.path(), platform, None);
+        let (wake_tx, wake_rx) = mpsc::channel();
+        Arc::get_mut(&mut backend.shared).unwrap().waker = Arc::new(move || {
+            let _ = wake_tx.send(());
+        });
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests, |url, _| {
+            if url.contains("/featured") { Ok(Some(br#"{"items":[]}"#.to_vec())) } else { Ok(Some(br#"{"items":[],"next_offset":null}"#.to_vec())) }
+        });
+        backend.http = Some(http);
+
+        let catalog = backend.extension_catalog(0).unwrap();
+        assert!(catalog.recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
+        assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "extension_catalog worker must wake the UI");
+
+        let featured = backend.extension_featured().unwrap();
+        assert!(featured.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "extension_featured worker must wake the UI");
+
+        // Offline thumbnail fetch still sends one reply per URL and wakes the UI.
+        backend.http = None;
+        let thumbs = backend.extension_thumbnails(vec!["https://craft.ing/icon.png".into()]).unwrap();
+        let (url, _) = thumbs.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(url, "https://craft.ing/icon.png");
+        assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "extension_thumbnails worker must wake the UI");
     }
 }
 
