@@ -1798,11 +1798,11 @@ impl LauncherUi {
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// has both when it opens. The desktop shell calls this every frame with the seconds since
     /// launch; it does nothing in the first moments after launch and once the page has them.
-    /// Until the page has them it returns how long until the next call has work to do: the shell
-    /// asks for a frame then, because an idle window draws none.
+    /// Before warm-up starts it returns how long until the first warm-up frame; once started, the
+    /// background workers wake `ctx` directly when they finish.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn warm_up_fonts(&mut self, now: f64) -> Option<std::time::Duration> {
-        self.fonts.warm_up(now).map(std::time::Duration::from_secs_f64)
+    pub fn warm_up_fonts(&mut self, ctx: &egui::Context, now: f64) -> Option<std::time::Duration> {
+        self.fonts.warm_up(ctx, now).map(std::time::Duration::from_secs_f64)
     }
 
     /// Whether the Fonts page is still reading the font indexes or scanning the installed fonts

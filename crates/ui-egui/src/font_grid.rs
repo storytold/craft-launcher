@@ -112,6 +112,12 @@ pub(crate) struct FontGrid {
     check_preview_after: f64,
     /// The indexes being read on their thread ([`load`]); `None` once they are taken in.
     index_job: Option<load::IndexJob>,
+    /// The window context to wake when the index read or initial installed-font scan finishes.
+    wake: Arc<std::sync::Mutex<Option<egui::Context>>>,
+    /// Whether `Catalog::notify_when_ready` has already been registered for the initial scan.
+    scan_wake_registered: bool,
+    /// Whether a `Catalog::notify_scan_failure` retry wakeup is currently armed.
+    scan_retry_armed: Arc<std::sync::atomic::AtomicBool>,
     /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
     /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
     pub(crate) downloads_allowed: bool,
@@ -136,9 +142,8 @@ pub(crate) struct FontGrid {
     shown: Vec<usize>,
 }
 
-/// How soon the page, or the header's search, looks again while the indexes are read or the
-/// installed fonts are first scanned.
-pub(crate) const SCAN_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// Backoff before retrying a failed initial catalog scan (paced via `motion::tick`).
+const SCAN_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
 /// apply here too whenever the user has not supplied a custom sample.
@@ -170,21 +175,64 @@ impl FontGrid {
         }
     }
 
-    fn refresh(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
+    /// Updates the window context woken when background index/catalog workers complete.
+    fn set_wake(&self, ctx: Option<&egui::Context>) {
+        *self.wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ctx.cloned();
+    }
+
+    /// A wakeup callback for a background font worker (`load::start` or `Catalog::notify_when_ready`).
+    fn wake_callback(&self) -> impl Fn() + Send + 'static {
+        let wake = Arc::clone(&self.wake);
+        move || {
+            let target = wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            if let Some(ctx) = target {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Ensures the catalog's initial background scan wakes the window when it completes, or
+    /// schedules a paced retry wakeup if the scan thread fails without setting readiness.
+    fn watch_initial_scan(&mut self, catalog: &Arc<Catalog>) {
+        if !self.scan_wake_registered {
+            self.scan_wake_registered = true;
+            catalog.notify_when_ready(self.wake_callback());
+        }
+        if !self.scan_retry_armed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            let wake = Arc::clone(&self.wake);
+            let armed = Arc::clone(&self.scan_retry_armed);
+            catalog.notify_scan_failure(move || {
+                armed.store(false, std::sync::atomic::Ordering::Release);
+                let target = wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                if let Some(ctx) = target {
+                    ctx.request_repaint_after(crate::motion::tick(&ctx, SCAN_RETRY));
+                }
+            });
+        }
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
         if self.fixture {
             return;
         }
+        if !self.warm() {
+            self.set_wake(Some(ctx));
+        }
         if !self.initialized {
             self.initialized = true;
+            if !catalog.is_ready() {
+                self.watch_initial_scan(catalog);
+            }
             crate::perf::span("fonts.scan", || catalog.scan_in_background());
-            self.index_job = Some(load::start(store));
+            self.index_job = Some(load::start(store, self.wake_callback()));
         }
         self.take_index(store);
         // A catalog lookup waits for the whole first scan of the installed fonts, and this runs on
-        // the UI thread. Until the scan ends the page shows the index alone; `toolbar` asks for
-        // the frame that takes the installed fonts in. Asking again starts a scan that could not
-        // start or did not finish, and does nothing while one runs.
+        // the UI thread. Until the scan ends the page shows the index alone; `watch_initial_scan`
+        // wakes the window once the scan finishes. Asking again starts a scan that could not start
+        // or did not finish, and does nothing while one runs.
         if !catalog.is_ready() {
+            self.watch_initial_scan(catalog);
             catalog.scan_in_background();
             return;
         }
@@ -199,6 +247,7 @@ impl FontGrid {
             return;
         }
         self.installed_generation = Some(generation);
+        self.set_wake(None);
         let faces = crate::perf::span("fonts.faces", || catalog.faces());
         let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
         let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
@@ -258,12 +307,19 @@ impl FontGrid {
 
     /// Starts, or takes in, the index read and the scan of the installed fonts while another page
     /// is shown, so the Fonts page has them when it opens.
-    pub(crate) fn warm_up(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
-        self.refresh(catalog, store);
+    pub(crate) fn warm_up(&mut self, ctx: &egui::Context, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
+        self.refresh(ctx, catalog, store);
     }
 
-    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str, limit: usize) -> Vec<(String, String)> {
-        self.refresh(catalog, store);
+    pub(crate) fn search(
+        &mut self,
+        ctx: &egui::Context,
+        catalog: &Arc<Catalog>,
+        store: &Arc<dyn Installer>,
+        query: &str,
+        limit: usize,
+    ) -> Vec<(String, String)> {
+        self.refresh(ctx, catalog, store);
         let mut hits: Vec<_> = self
             .families
             .iter()
@@ -279,6 +335,7 @@ impl FontGrid {
 
     /// Drops resources and clocks tied to a destroyed `egui::Context` (e.g. reopening from tray on Wayland).
     pub(crate) fn detach_context(&mut self) {
+        self.set_wake(None);
         self.preview_fonts.clear();
         self.to_drop.clear();
         self.previews = None;
@@ -504,15 +561,10 @@ impl FontGrid {
     /// The page's toolbar. It runs first in a frame: it also takes in the catalog, the previews
     /// and a finished install, and works out which families the body shows.
     pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
-        crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
-        // Pending until the indexes are read and the installed fonts are marked on them. Asking the
-        // catalog instead would miss a scan that ended after `refresh` looked: the marks would be
-        // missing and nothing would ask for the frame that makes them. Neither the scan's thread
-        // nor the index read's can wake the window, so look again shortly.
+        crate::perf::span("fonts.refresh", || self.refresh(ui.ctx(), catalog, store));
+        // Pending until the indexes are read and the installed fonts are marked on them. The index
+        // read thread and the catalog's initial scan wake the window when they finish.
         let pending = !self.warm();
-        if pending {
-            ui.ctx().request_repaint_after(SCAN_POLL);
-        }
         self.drop_previews(ui.ctx());
         crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
