@@ -11,8 +11,10 @@
 //!
 //! The colours themselves are drawn by `settings_theme_colors`.
 
-use craft_theme::ThemeDef;
+use std::sync::Arc;
+
 use craft_theme::format::FormatErrors;
+use craft_theme::{Mode, ThemeDef};
 use egui::{RichText, Ui};
 
 use crate::app::LauncherUi;
@@ -32,13 +34,13 @@ pub(crate) fn error_id() -> egui::Id {
 impl LauncherUi {
     /// The theme the editor works on: the draft, or the theme shown in the launcher's mode (`dark`),
     /// which is not `Tokens::dark` for a theme of one variant.
-    pub(crate) fn theme_to_edit(&self, dark: bool) -> Option<ThemeDef> {
-        if let Some(draft) = self.suite.draft() {
-            return Some(draft.clone());
+    pub(crate) fn theme_to_edit(&self, dark: bool) -> Option<Arc<ThemeDef>> {
+        if let Some(draft) = self.suite.draft_arc() {
+            return Some(draft);
         }
         let [light, dark_theme] = &self.suite.look().themes;
         let shown = if dark { dark_theme } else { light };
-        shown.as_ref().map(|theme| (**theme).clone())
+        shown.clone()
     }
 
     /// Makes `change` to the draft. The first change to a theme outside the user's library works on
@@ -68,13 +70,15 @@ impl LauncherUi {
     }
 
     /// The editor's card: the Name while there is a draft of the colours, then the colours, the
-    /// corners and the edges. `shown` is the theme it works on.
-    pub(crate) fn settings_theme_editor(&mut self, ui: &mut Ui, shown: Option<&ThemeDef>) {
+    /// corners and the edges.
+    pub(crate) fn settings_theme_editor(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
         if crate::color_dropper::take_failure(ui.ctx()) {
             self.toast_from_ui(tl!("The window's colors could not be read."), true);
         }
-        let Some(shown) = shown.cloned() else {
+        let ui_dark = ui.ctx().theme() == egui::Theme::Dark;
+        let mode = if t.dark { Mode::Dark } else { Mode::Light };
+        let Some((shown, resolved)) = self.theme_to_edit(ui_dark).zip(self.customize_resolved(ui_dark, mode)) else {
             rows_card(ui, |ui| {
                 stacked_row(ui, tl!("Theme"), tl!("The theme shown has no file to edit. Choose another theme above."), 10.0, |_, _| {})
             });
@@ -82,8 +86,8 @@ impl LauncherUi {
         };
         rows_card(ui, |ui| {
             self.theme_name_row(ui, &shown);
-            self.theme_colors(ui, &shown, &t);
-            let mut exact = crate::theme_draft::is_exact(&shown);
+            self.theme_colors(ui, &shown, &resolved, &t);
+            let mut exact = resolved.is_exact;
             let was_exact = exact;
             crate::settings_general::switch_row(
                 ui,
@@ -91,20 +95,20 @@ impl LauncherUi {
                 tl!("Exact colors"),
                 tl!("Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text."),
             );
-            self.hard_to_read_note(ui, &shown);
+            self.hard_to_read_note(ui, &resolved);
             if exact != was_exact {
                 self.edit_theme(ui, &shown, |theme| crate::theme_draft::set_exact(theme, exact));
             }
             self.theme_update_row(ui);
-            let mut corners = Corners::of(&shown);
+            let mut corners = resolved.corners;
             let corner_cells = Corners::ALL.map(|c| (Some(c), Cell { label: c.label(), tip: c.label(), count: None }));
             setting_row(ui, tl!("Corners"), tl!("Buttons, fields, menus and cards follow them."), |ui, _| {
                 widgets::cells_filled(ui, &mut corners, &corner_cells, &[crate::settings_dialog::choice(ui, 2); 2]);
             });
-            if let Some(chosen) = corners.filter(|c| Some(*c) != Corners::of(&shown)) {
+            if let Some(chosen) = corners.filter(|c| Some(*c) != resolved.corners) {
                 self.edit_theme(ui, &shown, |theme| chosen.apply(theme));
             }
-            if let Some(mut radius) = crate::theme_draft::roundness(&shown).filter(|_| Corners::of(&shown) != Some(Corners::Square)) {
+            if let Some(mut radius) = resolved.roundness.filter(|_| resolved.corners != Some(Corners::Square)) {
                 let before = radius;
                 setting_row(
                     ui,
@@ -124,12 +128,12 @@ impl LauncherUi {
                     self.edit_theme(ui, &shown, |theme| crate::theme_draft::set_roundness(theme, radius));
                 }
             }
-            let mut edges = Edges::of(&shown);
+            let mut edges = resolved.edges;
             let edge_cells = Edges::ALL.map(|e| (e, Cell { label: e.label(), tip: e.label(), count: None }));
             setting_row(ui, tl!("Edges"), tl!("Flat, or a fine bevel on controls and cards."), |ui, _| {
                 widgets::cells_filled(ui, &mut edges, &edge_cells, &[crate::settings_dialog::choice(ui, 2); 2]);
             });
-            if edges != Edges::of(&shown) {
+            if edges != resolved.edges {
                 self.edit_theme(ui, &shown, |theme| edges.apply(theme));
             }
         });

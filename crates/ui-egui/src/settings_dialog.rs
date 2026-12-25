@@ -286,7 +286,7 @@ impl LauncherUi {
     fn settings_save_bar(&mut self, ui: &mut Ui) {
         if self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize {
             let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
-            self.theme_save_bar(ui, shown.as_ref());
+            self.theme_save_bar(ui, shown.as_deref());
         }
     }
 

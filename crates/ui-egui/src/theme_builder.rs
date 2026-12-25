@@ -23,11 +23,12 @@
 //! - Another Craft app deleting the theme being changed drops none of the changes: they stay a
 //!   draft, shown over Match suite, to save as a new theme ([`LauncherUi::theme_deleted_elsewhere`]).
 
-use craft_theme::{ThemeDef, ThemeId};
+use craft_theme::{Mode, ThemeDef, ThemeId};
 
 use crate::app::{Dialog, LauncherUi};
 use crate::settings_dialog::Category;
 use crate::settings_nav::SubPage;
+use crate::theme_draft::ResolvedCustomize;
 use crate::theme_layout::ThemeLayout;
 use crate::theme_suite::{Saved, Scope, ThemeSource};
 
@@ -69,6 +70,27 @@ pub(crate) enum Next {
     Header(Option<crate::app::Page>),
 }
 
+/// Which theme [`CustomizeCache`] was resolved from: the active draft at its revision, or the
+/// suite look's theme for the UI's light/dark mode at the suite's revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CustomizeThemeKey {
+    Draft(u64),
+    Look { revision: u64, dark: bool },
+}
+
+/// Snapshot key for [`CustomizeCache`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CustomizeKey {
+    theme: CustomizeThemeKey,
+    mode: Mode,
+}
+
+/// Cached [`ResolvedCustomize`] for Settings > Appearance > Customize and Live preview.
+struct CustomizeCache {
+    key: CustomizeKey,
+    resolved: ResolvedCustomize,
+}
+
 /// The builder's own state, beside the suite's colour draft.
 #[derive(Default)]
 pub(crate) struct ThemeBuild {
@@ -96,9 +118,39 @@ pub(crate) struct ThemeBuild {
     of_deleted: bool,
     /// The tiles' colours, kept until the suite or the mode changes (`settings_theme_tiles`).
     pub(crate) swatches: Option<crate::settings_theme_tiles::Swatches>,
+    /// The editor's and Live preview's resolved colours, picks and shape for the theme shown,
+    /// kept until the draft, the suite look or the mode changes.
+    customize: Option<CustomizeCache>,
+    /// How many times [`LauncherUi::customize_resolved`] had to recompute (cache misses).
+    #[cfg(test)]
+    pub(crate) customize_resolves: u64,
 }
 
 impl LauncherUi {
+    /// The resolved swatches, picks, shape and preview colours for the theme Customize and Live
+    /// preview work on in `mode`, cached until the draft, the suite look or the mode changes.
+    pub(crate) fn customize_resolved(&mut self, ui_dark: bool, mode: Mode) -> Option<ResolvedCustomize> {
+        let key = if self.suite.draft().is_some() {
+            CustomizeKey { theme: CustomizeThemeKey::Draft(self.suite.draft_revision()), mode }
+        } else {
+            self.suite.look().themes[usize::from(ui_dark)].as_ref()?;
+            CustomizeKey { theme: CustomizeThemeKey::Look { revision: self.suite.revision(), dark: ui_dark }, mode }
+        };
+        if let Some(cached) = &self.theme_build.customize
+            && cached.key == key
+        {
+            return Some(cached.resolved);
+        }
+        let shown = self.suite.draft().or_else(|| self.suite.look().themes[usize::from(ui_dark)].as_deref())?;
+        let resolved = ResolvedCustomize::resolve(shown, mode);
+        #[cfg(test)]
+        {
+            self.theme_build.customize_resolves += 1;
+        }
+        self.theme_build.customize = Some(CustomizeCache { key, resolved });
+        Some(resolved)
+    }
+
     /// The card layout and logo the window draws: the builder's draft, else the saved ones of the
     /// theme that is showing.
     pub fn theme_layout_shown(&self) -> ThemeLayout {
