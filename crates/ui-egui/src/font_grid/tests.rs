@@ -177,6 +177,28 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The indexes are often read before the first scan of the installed fonts has ended, and until
+/// then no family says that it is installed.
+#[test]
+fn no_font_is_listed_as_not_installed_before_the_installed_fonts_are_known() {
+    let families = vec![LibraryFamily {
+        family: "Abel".to_owned(),
+        source_id: String::new(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: 1,
+        variable: false,
+        source: String::new(),
+        installed: false,
+        favourite: false,
+    }];
+    let mut grid = FontGrid { initialized: true, families, section: Section::NotInstalled, ..FontGrid::default() };
+    let listed = |grid: &FontGrid| grid.matches(&grid.families[0], &FontSettings::default(), "");
+    assert!(!listed(&grid), "it may be installed");
+    grid.installed_generation = Some(1);
+    assert!(listed(&grid));
+}
+
 /// Reading the indexes takes long enough to freeze a frame, so the page leaves it to a thread:
 /// a frame drawn while the read runs shows no fonts yet, and the frame after it ends takes them in.
 /// That holds when the scan of the installed fonts ends first: the installed fonts alone would
