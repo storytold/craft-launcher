@@ -2629,7 +2629,7 @@ mod tree {
     pub fn unpack(app: &CraftApp, file: &Path, staging: &Path) -> Result<PathBuf, String> {
         let _ = std::fs::remove_dir_all(staging);
         std::fs::create_dir_all(staging).map_err(|e| format!("couldn't create {} ({e})", staging.display()))?;
-        let gz = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let gz = std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(file).map_err(|e| e.to_string())?);
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(gz));
         // Keep the default mode sanitising: an archive must not install setuid/setgid/sticky
         // files, and the mask drops group- and world-write bits from every mode it sets

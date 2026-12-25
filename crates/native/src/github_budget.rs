@@ -37,6 +37,9 @@ struct State {
     asked: Vec<i64>,
     /// GitHub's own count from its last answer: requests left, and when they refill.
     github: Option<(i64, i64)>,
+    /// Monotonic counter bumped on each in-memory mutation so disk writes never regress.
+    #[serde(skip)]
+    generation: u64,
 }
 
 pub(crate) struct GitHubBudget {
@@ -44,34 +47,40 @@ pub(crate) struct GitHubBudget {
     /// Where the last hour is kept, so quitting and starting again doesn't refill it.
     path: Option<PathBuf>,
     state: Mutex<State>,
+    /// Serializes disk writes outside `state` and records the newest generation already flushed.
+    save_lock: Mutex<u64>,
 }
 
 impl GitHubBudget {
     pub(crate) fn in_memory(limit: usize) -> Self {
-        Self { limit, path: None, state: Mutex::new(State::default()) }
+        Self { limit, path: None, state: Mutex::new(State::default()), save_lock: Mutex::new(0) }
     }
 
     /// The budget kept in `path`; an unreadable file starts afresh.
     pub(crate) fn load(path: PathBuf, limit: usize) -> Self {
         let state = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        Self { limit, path: Some(path), state: Mutex::new(state) }
+        Self { limit, path: Some(path), state: Mutex::new(state), save_lock: Mutex::new(0) }
     }
 
     /// Takes one request for `priority` at `now`, or says when the next one is free.
     pub(crate) fn take(&self, priority: Priority, now: i64) -> Result<(), i64> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        // A clock set back can't keep requests in the window for longer than an hour.
-        state.asked.retain(|at| *at > now - HOUR && *at <= now);
-        if let Some(until) = self.wait(&state, priority, now) {
-            return Err(until);
-        }
-        state.asked.push(now);
-        // Counted against GitHub's count at once: requests in flight on other threads haven't
-        // answered with a newer one yet.
-        if let Some((remaining, reset)) = state.github.filter(|(_, reset)| *reset > now && *reset - now <= MAX_NETWORK_WAIT) {
-            state.github = Some((remaining - 1, reset));
-        }
-        self.save(&state);
+        let target = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            // A clock set back can't keep requests in the window for longer than an hour.
+            state.asked.retain(|at| *at > now - HOUR && *at <= now);
+            if let Some(until) = self.wait(&state, priority, now) {
+                return Err(until);
+            }
+            state.asked.push(now);
+            // Counted against GitHub's count at once: requests in flight on other threads haven't
+            // answered with a newer one yet.
+            if let Some((remaining, reset)) = state.github.filter(|(_, reset)| *reset > now && *reset - now <= MAX_NETWORK_WAIT) {
+                state.github = Some((remaining - 1, reset));
+            }
+            state.generation += 1;
+            state.generation
+        };
+        self.persist(target);
         Ok(())
     }
 
@@ -101,25 +110,42 @@ impl GitHubBudget {
     pub(crate) fn observe(&self, remaining: Option<i64>, reset: Option<i64>, now: i64) {
         if let (Some(remaining), Some(reset)) = (remaining, reset) {
             let reset = reset.min(now + MAX_NETWORK_WAIT);
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.github = match state.github {
-                Some((known, window)) if window > now && reset == window => Some((known.min(remaining), window)),
-                // A late answer from a window GitHub has since refilled says nothing about this one.
-                Some((known, window)) if window > now && reset < window => Some((known, window)),
-                _ => Some((remaining, reset)),
+            let target = {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let next = match state.github {
+                    Some((known, window)) if window > now && reset == window => Some((known.min(remaining), window)),
+                    // A late answer from a window GitHub has since refilled says nothing about this one.
+                    Some((known, window)) if window > now && reset < window => Some((known, window)),
+                    _ => Some((remaining, reset)),
+                };
+                if next != state.github {
+                    state.github = next;
+                    state.generation += 1;
+                }
+                state.generation
             };
-            self.save(&state);
+            self.persist(target);
         }
     }
 
-    fn save(&self, state: &State) {
+    /// Writes the latest state outside `self.state`, serialized by `self.save_lock` so an older
+    /// snapshot can never overwrite a newer one and concurrent callers are not blocked by fsync.
+    fn persist(&self, target: u64) {
         let Some(path) = &self.path else { return };
-        match serde_json::to_vec(state) {
-            Ok(bytes) => {
-                if let Err(e) = crate::paths::write_atomic(path, &bytes) {
-                    log::warn!("GitHub budget: {e}");
-                }
-            }
+        let mut saved = self.save_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if *saved >= target {
+            return;
+        }
+        // Lock ordering is always `save_lock` then `state`, never the reverse.
+        let snapshot = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            serde_json::to_vec(&*state).map(|bytes| (bytes, state.generation))
+        };
+        match snapshot {
+            Ok((bytes, generation)) => match crate::paths::write_atomic(path, &bytes) {
+                Ok(()) => *saved = generation,
+                Err(e) => log::warn!("GitHub budget: {e}"),
+            },
             Err(e) => log::warn!("GitHub budget: {e}"),
         }
     }
@@ -206,5 +232,51 @@ mod tests {
         let budget = GitHubBudget::load(path.clone(), DEVELOPER_BUILDS);
         while budget.take(Priority::User, NOW).is_ok() {}
         assert!(GitHubBudget::load(path, DEVELOPER_BUILDS).take(Priority::User, NOW + 60).is_err());
+    }
+
+    #[test]
+    fn persisting_does_not_hold_the_budget_lock_across_disk_io() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("github-budget.json");
+        let budget = std::sync::Arc::new(GitHubBudget::load(path.clone(), 1));
+        let flush_in_flight = budget.save_lock.lock().unwrap();
+        let writer = {
+            let budget = std::sync::Arc::clone(&budget);
+            std::thread::spawn(move || budget.take(Priority::User, NOW))
+        };
+        while budget.state.lock().unwrap().asked.is_empty() {
+            std::thread::yield_now();
+        }
+        // `state` was released before `save_lock`, so another budget check completes without
+        // waiting on the disk flush.
+        assert!(budget.take(Priority::User, NOW).is_err());
+        drop(flush_in_flight);
+        assert_eq!(writer.join().unwrap(), Ok(()));
+        assert!(GitHubBudget::load(path, 1).take(Priority::User, NOW + 60).is_err());
+    }
+
+    #[test]
+    fn concurrent_takes_and_observes_persist_without_losing_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("github-budget.json");
+        let budget = std::sync::Arc::new(GitHubBudget::load(path.clone(), STABLE));
+        let taken: usize = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..6)
+                .map(|worker| {
+                    let budget = std::sync::Arc::clone(&budget);
+                    scope.spawn(move || {
+                        let mut count = 0;
+                        while budget.take(Priority::User, NOW).is_ok() {
+                            count += 1;
+                            budget.observe(Some(50 - worker), Some(NOW + HOUR), NOW);
+                        }
+                        count
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).sum()
+        });
+        assert_eq!(taken, STABLE);
+        assert!(GitHubBudget::load(path, STABLE).take(Priority::User, NOW + 60).is_err());
     }
 }

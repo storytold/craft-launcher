@@ -465,6 +465,46 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
 }
 
 #[test]
+fn streaming_gateway_comparison_handles_multi_chunk_and_short_reads() {
+    struct Chunked<'a> {
+        bytes: &'a [u8],
+        step: usize,
+    }
+    impl std::io::Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.bytes.len().min(buf.len()).min(self.step);
+            buf[..n].copy_from_slice(&self.bytes[..n]);
+            self.bytes = &self.bytes[n..];
+            Ok(n)
+        }
+    }
+
+    let data: Vec<u8> = (0..(COMPARE_BUF_SIZE * 2 + 137)).map(|i| (i % 251) as u8).collect();
+    let mut tail_diff = data.clone();
+    *tail_diff.last_mut().unwrap() ^= 0xff;
+    let mut head_diff = data.clone();
+    head_diff[0] ^= 0xff;
+
+    assert!(readers_equal(Chunked { bytes: &[], step: 7 }, Chunked { bytes: &[], step: 19 }).unwrap());
+    assert!(readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &data, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &tail_diff, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &head_diff, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &data[..data.len() - 1], step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data[..data.len() - 1], step: 7 }, Chunked { bytes: &data, step: 19 }).unwrap());
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("craft-ai-mcp");
+    std::fs::write(&src, &data).unwrap();
+    let copy = install_gateway(&src, dir.path()).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    // Change only the last byte past two 64 KiB chunks: detected and refreshed.
+    std::fs::write(&src, &tail_diff).unwrap();
+    install_gateway(&src, dir.path()).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), tail_diff);
+}
+
+#[test]
 fn ai_agents_are_off_by_default_and_respect_the_flag() {
     let default_flags = craft_flags::Flags::from_parts(None, None);
     assert!(!flag_on_in(&default_flags), "AI agents stay hidden without flags.toml");
