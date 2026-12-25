@@ -3394,7 +3394,8 @@ mod tests {
     fn logic_only_schedules_periodic_wakeups_when_background_work_is_configured() {
         let next_delay = |launcher: &mut LauncherUi, ctx: &egui::Context| {
             let input = egui::RawInput::default();
-            let output = ctx.run_logic(&input, |ctx| launcher.logic(ctx, &mut NoHost));
+            let mut output = ctx.run_ui(input, |ui| launcher.logic(ui.ctx(), &mut NoHost));
+            output.textures_delta.clear();
             output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay)
         };
 
