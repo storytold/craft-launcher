@@ -155,6 +155,8 @@ impl eframe::App for WebApp {
     }
 }
 
+type PictureBatch = (&'static str, Vec<&'static str>);
+
 struct WebBackend {
     events: Rc<RefCell<Vec<Event>>>,
     ctx: egui::Context,
@@ -162,7 +164,7 @@ struct WebBackend {
     checking: Rc<RefCell<bool>>,
     prereleases: bool,
     /// Apps whose details pictures are on their way (a second request meanwhile does nothing).
-    pictures_busy: Rc<RefCell<std::collections::HashSet<&'static str>>>,
+    pictures_busy: Rc<RefCell<std::collections::HashSet<PictureBatch>>>,
 }
 
 impl WebBackend {
@@ -174,7 +176,8 @@ impl WebBackend {
     /// The browser keeps them in its own cache, so there is nothing to save here.
     fn fetch_screenshots(&self, app: &str) {
         let Some(details) = AppDetails::by_id(app) else { return };
-        if !self.pictures_busy.borrow_mut().insert(details.id) {
+        let batch: PictureBatch = (details.id, details.shots.iter().map(|shot| shot.key).collect());
+        if !self.pictures_busy.borrow_mut().insert(batch.clone()) {
             return;
         }
         let (events, ctx, busy) = (self.events.clone(), self.ctx.clone(), self.pictures_busy.clone());
@@ -212,7 +215,7 @@ impl WebBackend {
                 },
             )
             .await;
-            busy.borrow_mut().remove(details.id);
+            busy.borrow_mut().remove(&batch);
             gallery.finish(offline, emit);
         });
     }
@@ -233,7 +236,7 @@ impl WebBackend {
             let mut rate_limited = None;
             let apps = artcraft_launcher_core::hosted_catalog::apps();
             let mut reported = std::collections::HashSet::new();
-            let mut targets = apps.iter().map(CheckTarget::App).chain(std::iter::once(CheckTarget::Launcher));
+            let mut targets = std::iter::once(CheckTarget::Launcher).chain(apps.iter().map(CheckTarget::App));
             crate::concurrent::for_each_bounded(
                 &mut targets,
                 MAX_CONCURRENT_RELEASE_FETCHES,
@@ -246,7 +249,7 @@ impl WebBackend {
                 },
                 |(target, result)| {
                     if let Err(Some(reset)) = &result {
-                        rate_limited = Some(*reset);
+                        rate_limited = rate_limited.max(Some(*reset));
                     }
                     match target {
                         CheckTarget::App(app) => {
