@@ -2202,6 +2202,43 @@ pub(crate) mod linux {
         data.join("icons/hicolor/128x128/apps").join(format!("{}.png", app.bundle_id()))
     }
 
+    static ICON_CACHE_REFRESH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Rebuilds the user Hicolor cache so the desktop sees added, changed, or removed icons.
+    /// `gtk-update-icon-cache` is optional, and failures never fail integration.
+    fn refresh_icon_cache(data: &Path, run: &dyn Fn(std::process::Command) -> Result<(), String>) {
+        let theme = data.join("icons/hicolor");
+        let mut command = if process::in_sandbox() {
+            let mut command = process::command("flatpak-spawn");
+            command.args(["--host", "--watch-bus", "gtk-update-icon-cache"]);
+            command
+        } else {
+            process::command("gtk-update-icon-cache")
+        };
+        command.args(["-q", "-t", "-f"]).arg(&theme);
+        if let Err(e) = run(command) {
+            log::warn!("couldn't refresh {} ({e})", theme.display());
+        }
+    }
+
+    pub(crate) fn run_icon_cache(command: std::process::Command) -> Result<(), String> {
+        process::run_command(command, "gtk-update-icon-cache", std::time::Duration::from_secs(10)).map(|_| ())
+    }
+
+    /// Starts the bounded cache refresh without holding up installation or record persistence.
+    fn run_icon_cache_background(command: std::process::Command) -> Result<(), String> {
+        std::thread::Builder::new()
+            .name("icon-cache-refresh".into())
+            .spawn(move || {
+                let _guard = ICON_CACHE_REFRESH_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Err(e) = run_icon_cache(command) {
+                    log::warn!("couldn't refresh the GTK icon cache ({e})");
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| format!("couldn't start the icon cache refresh ({e})"))
+    }
+
     /// [`super::adopted_appimage`] for the found copy `existing`, in the launcher's AppImage folder
     /// and the host's menu.
     pub fn adopt(app: &CraftApp, existing: Option<&Installed>) -> Option<Record> {
@@ -2268,7 +2305,7 @@ pub(crate) mod linux {
     /// install. Returns the files written, for the record.
     pub fn integrate(app: &CraftApp, appimage: &Path, replaced: &[PathBuf], previous: Option<&Record>) -> Vec<PathBuf> {
         match host_data_dir() {
-            Some(data) => integrate_into(&data, app, appimage, replaced, previous),
+            Some(data) => integrate_into_via(&data, app, appimage, replaced, previous, &run_icon_cache_background),
             None => Vec::new(),
         }
     }
@@ -2277,13 +2314,27 @@ pub(crate) mod linux {
     /// before: its own marked menu entry, an entry pointing at a copy this install replaced, and
     /// an icon listed in `previous`.
     pub(crate) fn integrate_into(data: &Path, app: &CraftApp, appimage: &Path, replaced: &[PathBuf], previous: Option<&Record>) -> Vec<PathBuf> {
+        integrate_into_via(data, app, appimage, replaced, previous, &run_icon_cache)
+    }
+
+    pub(crate) fn integrate_into_via(
+        data: &Path,
+        app: &CraftApp,
+        appimage: &Path,
+        replaced: &[PathBuf],
+        previous: Option<&Record>,
+        run: &dyn Fn(std::process::Command) -> Result<(), String>,
+    ) -> Vec<PathBuf> {
         let ours_before = |p: &Path| previous.is_some_and(|r| r.files.iter().any(|f| f == p));
         let mut written = Vec::new();
+        let mut refresh_cache = false;
         let icon = icon_path(data, app);
         let has_icon = match icon_png(app) {
             Some(png) if !icon.exists() || ours_before(&icon) => match crate::paths::write_atomic(&icon, png) {
                 Ok(()) => {
                     written.push(icon.clone());
+                    // Also rebuild when bytes are unchanged, to repair caches left stale by older launchers.
+                    refresh_cache = true;
                     true
                 }
                 Err(e) => {
@@ -2296,6 +2347,9 @@ pub(crate) mod linux {
         };
         let Some(text) = crate::desktop_entry::render(app, appimage, has_icon) else {
             log::warn!("{}: {} can't be written into a menu entry; skipping it", app.name, appimage.display());
+            if refresh_cache {
+                refresh_icon_cache(data, run);
+            }
             return written;
         };
         let desktop = desktop_path(data, app);
@@ -2310,11 +2364,18 @@ pub(crate) mod linux {
         };
         if !replace {
             log::info!("{}: leaving the existing menu entry {} alone", app.name, desktop.display());
+            if refresh_cache {
+                refresh_icon_cache(data, run);
+            }
             return written;
         }
         match crate::paths::write_atomic(&desktop, text.as_bytes()) {
             Ok(()) => written.push(desktop),
             Err(e) => log::warn!("{}: couldn't add the menu entry: {e}", app.name),
+        }
+        if refresh_cache {
+            // Retarget the menu before starting cache maintenance.
+            refresh_icon_cache(data, run);
         }
         written
     }
@@ -2362,7 +2423,7 @@ pub(crate) mod linux {
     /// Takes away what [`integrate`] added for the removed AppImage `appimage`.
     pub fn unintegrate(app: &CraftApp, appimage: &Path, record: Option<&Record>) {
         if let Some(data) = host_data_dir() {
-            unintegrate_from(&data, app, appimage, record);
+            unintegrate_from_via(&data, app, appimage, record, &run_icon_cache_background);
         }
     }
 
@@ -2370,6 +2431,16 @@ pub(crate) mod linux {
     /// or when the launcher wrote it and what it runs is gone; the icon only when the
     /// launcher's record lists it.
     pub(crate) fn unintegrate_from(data: &Path, app: &CraftApp, appimage: &Path, record: Option<&Record>) {
+        unintegrate_from_via(data, app, appimage, record, &run_icon_cache);
+    }
+
+    pub(crate) fn unintegrate_from_via(
+        data: &Path,
+        app: &CraftApp,
+        appimage: &Path,
+        record: Option<&Record>,
+        run: &dyn Fn(std::process::Command) -> Result<(), String>,
+    ) {
         let desktop = desktop_path(data, app);
         let entry = crate::desktop_entry::writing();
         if let Ok(text) = std::fs::read_to_string(&desktop) {
@@ -2382,8 +2453,8 @@ pub(crate) mod linux {
         }
         drop(entry);
         let icon = icon_path(data, app);
-        if record.is_some_and(|r| r.files.contains(&icon)) {
-            let _ = std::fs::remove_file(&icon);
+        if record.is_some_and(|r| r.files.contains(&icon)) && std::fs::remove_file(&icon).is_ok() {
+            refresh_icon_cache(data, run);
         }
     }
 }
@@ -4873,6 +4944,151 @@ mod tests {
         std::fs::write(&desktop, "[Desktop Entry]\nExec=/usr/bin/wordcraft\n").unwrap();
         linux::unintegrate_from(&data, app, &new, Some(&rec));
         assert!(desktop.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_icon_cache_refreshes_after_icon_changes_and_repairs_unchanged_owners() {
+        use std::cell::Cell;
+        use std::ffi::OsString;
+
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("custom data share");
+        let app = CraftApp::by_id("wordcraft").unwrap();
+        let appimage = root.path().join("WordCraft.AppImage");
+        let icon = data.join("icons/hicolor/128x128/apps/ai.storyteller.wordcraft.png");
+        let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
+        let calls = Cell::new(0);
+        let run = |command: std::process::Command| {
+            let (program, prefix): (&str, &[&str]) =
+                if process::in_sandbox() { ("flatpak-spawn", &["--host", "--watch-bus", "gtk-update-icon-cache"]) } else { ("gtk-update-icon-cache", &[]) };
+            assert_eq!(command.get_program(), program);
+            let mut expected = Vec::<OsString>::new();
+            expected.extend(prefix.iter().map(|arg| OsString::from(*arg)));
+            for arg in ["-q", "-t", "-f"] {
+                expected.push(OsString::from(arg));
+            }
+            expected.push(data.join("icons/hicolor").into_os_string());
+            assert_eq!(command.get_args().map(|arg| arg.to_os_string()).collect::<Vec<_>>(), expected);
+            if icon.is_file() {
+                let entry = std::fs::read_to_string(&desktop).expect("menu entry is written before cache refresh");
+                assert!(entry.contains(&appimage.display().to_string()), "cache refresh started before the menu was retargeted");
+            } else {
+                assert!(!desktop.exists(), "cache refresh started before the menu entry was removed");
+            }
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+
+        let files = linux::integrate_into_via(&data, app, &appimage, &[], None, &run);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(files, [icon.clone(), desktop.clone()]);
+        assert!(icon.is_file() && desktop.is_file());
+        let rec = record("0.3.0", PackageKind::AppImage, appimage.clone(), files.clone(), false);
+
+        // Reinstalling unchanged owned bytes still repairs an older launcher's stale cache.
+        assert_eq!(linux::integrate_into_via(&data, app, &appimage, &[], Some(&rec), &run), files);
+        assert_eq!(calls.get(), 2);
+
+        std::fs::write(&icon, b"previous version's icon").unwrap();
+        linux::integrate_into_via(&data, app, &appimage, &[], Some(&rec), &run);
+        assert_eq!(calls.get(), 3);
+        assert!(std::fs::read(&icon).unwrap().starts_with(b"\x89PNG"));
+
+        linux::unintegrate_from_via(&data, app, &appimage, Some(&rec), &run);
+        assert_eq!(calls.get(), 4);
+        assert!(!icon.exists());
+        linux::unintegrate_from_via(&data, app, &appimage, Some(&rec), &run);
+        assert_eq!(calls.get(), 4);
+
+        // Existing unowned files stay byte-for-byte unchanged, with no refresh.
+        std::fs::write(&icon, b"another application's icon").unwrap();
+        let custom = "[Desktop Entry]\nExec=/usr/bin/wordcraft\n";
+        std::fs::write(&desktop, custom).unwrap();
+        assert!(linux::integrate_into_via(&data, app, &appimage, &[], None, &run).is_empty());
+        linux::unintegrate_from_via(&data, app, &appimage, None, &run);
+        assert_eq!(calls.get(), 4);
+        assert_eq!(std::fs::read(&icon).unwrap(), b"another application's icon");
+        assert_eq!(std::fs::read_to_string(&desktop).unwrap(), custom);
+
+        // Failed icon writes and removals do not request a refresh.
+        std::fs::remove_file(&icon).unwrap();
+        std::fs::remove_file(&desktop).unwrap();
+        std::fs::create_dir(&icon).unwrap();
+        linux::integrate_into_via(&data, app, &appimage, &[], Some(&rec), &run);
+        linux::unintegrate_from_via(&data, app, &appimage, Some(&rec), &run);
+        assert_eq!(calls.get(), 4);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_integration_tolerates_missing_and_failing_icon_cache_tools() {
+        use std::cell::Cell;
+
+        for missing in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let data = root.path().join("share");
+            let app = CraftApp::by_id("vectorcraft").unwrap();
+            let appimage = root.path().join("VectorCraft.AppImage");
+            let icon = data.join("icons/hicolor/128x128/apps/ai.storyteller.vectorcraft.png");
+            let calls = Cell::new(0);
+            let run = |_: std::process::Command| {
+                calls.set(calls.get() + 1);
+                let command = if missing { process::command(root.path().join("missing-cache-tool")) } else { process::command("/bin/false") };
+                let result = linux::run_icon_cache(command);
+                assert!(result.is_err());
+                result
+            };
+
+            let files = linux::integrate_into_via(&data, app, &appimage, &[], None, &run);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(files.len(), 2);
+            assert!(icon.is_file());
+            let rec = record("0.3.0", PackageKind::AppImage, appimage.clone(), files, false);
+            assert_eq!(linux::integrate_into_via(&data, app, &appimage, &[], Some(&rec), &run).len(), 2);
+            assert_eq!(calls.get(), 2);
+            linux::unintegrate_from_via(&data, app, &appimage, Some(&rec), &run);
+            assert_eq!(calls.get(), 3);
+            assert!(!icon.exists());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_integration_repairs_a_stale_hicolor_cache_with_unchanged_icons() {
+        if which("gtk-update-icon-cache").is_none() || process::in_sandbox() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("custom data share");
+        let cache = data.join("icons/hicolor/icon-theme.cache");
+        let photo = CraftApp::by_id("photocraft").unwrap();
+        let word = CraftApp::by_id("wordcraft").unwrap();
+        let photo_image = root.path().join("PhotoCraft.AppImage");
+        let word_image = root.path().join("WordCraft.AppImage");
+        linux::integrate_into(&data, photo, &photo_image, &[], None);
+        let original = std::fs::read(&cache).unwrap();
+        let contains = |bytes: &[u8], id: &str| bytes.windows(id.len()).any(|part| part == id.as_bytes());
+        assert!(contains(&original, photo.bundle_id().as_str()));
+        assert!(!contains(&original, word.bundle_id().as_str()));
+
+        let files = linux::integrate_into(&data, word, &word_image, &[], None);
+        let installed = std::fs::read(&cache).unwrap();
+        assert!(contains(&installed, word.bundle_id().as_str()));
+        assert!(contains(&installed, photo.bundle_id().as_str()));
+        let rec = record("0.3.0", PackageKind::AppImage, word_image.clone(), files, false);
+
+        // Restore the stale cache while leaving the owned icon bytes unchanged.
+        std::fs::write(&cache, &original).unwrap();
+        linux::integrate_into(&data, word, &word_image, &[], Some(&rec));
+        let repaired = std::fs::read(&cache).unwrap();
+        assert!(contains(&repaired, word.bundle_id().as_str()));
+        assert!(contains(&repaired, photo.bundle_id().as_str()));
+
+        linux::unintegrate_from(&data, word, &word_image, Some(&rec));
+        let removed = std::fs::read(&cache).unwrap();
+        assert!(!contains(&removed, word.bundle_id().as_str()));
+        assert!(contains(&removed, photo.bundle_id().as_str()));
     }
 
     #[cfg(target_os = "linux")]
