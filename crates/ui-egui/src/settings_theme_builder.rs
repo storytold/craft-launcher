@@ -45,7 +45,7 @@ pub(crate) fn choice_tile(
     let picture = rect.with_max_y(rect.bottom() - scaled(ui, TILE_NAME_H));
     let (fill, ink) = match (on, resp.hovered()) {
         (true, _) => (t.segment_selected, t.ink_strong),
-        (false, true) => (t.hover, t.ink_strong),
+        (false, true) => (t.hover_on(t.sunken), t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, 0.0, fill);
@@ -125,10 +125,8 @@ impl LauncherUi {
     /// Appearance > Customize: the builder's sections in order. Its save bar is under the Live
     /// preview (`settings_context_cards`).
     pub(crate) fn settings_appearance_customize(&mut self, ui: &mut Ui) {
-        // The theme the editor and the saves work on, as it is before this frame's edits.
-        let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
         // No heading above the first card, as on every Settings page.
-        self.settings_theme_editor(ui, shown.as_ref());
+        self.settings_theme_editor(ui);
         section_heading(ui, tl!("Cards"), tl!("In Apps and Nightly"));
         self.theme_cards(ui);
         section_heading(ui, tl!("Spacing"), tl!("In the whole launcher"));

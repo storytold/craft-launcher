@@ -63,6 +63,9 @@ pub fn load_once(http: Option<&Http>, paths: &Paths) {
             }
             let mut nightly_icons = HashMap::new();
             for (id, url, digest) in catalog.nightly_icons() {
+                if artcraft_launcher_core::catalog::nightly_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
+                    continue;
+                }
                 if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-nightly-icon", url, digest, &mut network_available) {
                     nightly_icons.insert(id.to_string(), icon);
                 }

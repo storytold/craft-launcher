@@ -50,7 +50,7 @@ impl Skin {
         [
             (t.bg, t.line, t.muted),
             (t.control, t.line_strong, t.ink),
-            (t.hover, t.hover_border, t.ink_strong),
+            (t.hover_on(t.control), t.hover_border, t.ink_strong),
             (t.pressed, t.accent, t.ink_strong),
             (t.selected, t.line_strong, t.ink_strong),
         ]

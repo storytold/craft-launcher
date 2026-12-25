@@ -48,6 +48,8 @@ struct App {
     mac_bundle_name: Option<String>,
     icon_url: String,
     icon_sha256: String,
+    nightly_icon_url: Option<String>,
+    nightly_icon_sha256: Option<String>,
     details: Option<Details>,
 }
 
@@ -214,6 +216,66 @@ fn load_verified_icon(agent: &ureq::Agent, cache: &Path, app: &App) -> Result<Ve
     Ok(bytes)
 }
 
+fn load_verified_nightly_icon(agent: &ureq::Agent, cache: &Path, app: &App) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
+    let (url, digest) = match (&app.nightly_icon_url, &app.nightly_icon_sha256) {
+        (None, None) => return Ok(None),
+        (Some(url), Some(digest)) => (url.as_str(), digest.as_str()),
+        _ => return Err(format!("incomplete nightly icon metadata for {}", app.id).into()),
+    };
+    if digest.len() != 64
+        || !digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        || url != format!("https://getartcraft.com/launcher-nightly-icons/{}-{digest}.png", app.id)
+    {
+        return Err(format!("invalid nightly icon metadata for {}", app.id).into());
+    }
+
+    let icons_cache = cache.join("nightly-icons");
+    let cached_icon = icons_cache.join(format!("{digest}.png"));
+    if let Ok(bytes) = fs::read(&cached_icon)
+        && sha256_hex(&bytes) == digest
+    {
+        return Ok(Some(bytes));
+    }
+
+    if let Ok(override_dir) = env::var("ARTCRAFT_CATALOG_DIR")
+        && !override_dir.trim().is_empty()
+    {
+        let candidate = PathBuf::from(override_dir).join("launcher-nightly-icons").join(format!("{}-{digest}.png", app.id));
+        match fs::read(&candidate) {
+            Ok(bytes) => {
+                if sha256_hex(&bytes) != digest {
+                    return Err(format!("nightly icon SHA-256 mismatch for {} from {}", app.id, candidate.display()).into());
+                }
+                return Ok(Some(bytes));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                println!(
+                    "cargo:warning=Nightly icon not found in ARTCRAFT_CATALOG_DIR for {} ({}); falling back to static assets.",
+                    app.id,
+                    candidate.display()
+                );
+                return Ok(None);
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    match fetch_bytes(agent, url, MAX_ICON_BYTES) {
+        Ok(bytes) => {
+            if sha256_hex(&bytes) != digest {
+                return Err(format!("nightly icon SHA-256 mismatch for {} from {url}", app.id).into());
+            }
+            let _ = fs::create_dir_all(&icons_cache);
+            let _ = fs::write(&cached_icon, &bytes);
+            Ok(Some(bytes))
+        }
+        Err(err) => {
+            println!("cargo:warning=Could not fetch nightly icon for {} from {url} ({err}); falling back to static assets.", app.id);
+            Ok(None)
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=assets/launcher-catalog-public-key.pem");
     println!("cargo:rerun-if-env-changed=ARTCRAFT_CATALOG_DIR");
@@ -239,6 +301,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let out_icons = out.join("app-icons");
     fs::create_dir_all(&out_icons)?;
+    let out_nightly_icons = out.join("nightly-icons");
+    fs::create_dir_all(&out_nightly_icons)?;
 
     // Installer artwork uses the same verified catalog order, with no hard-coded app list.
     let installer_apps = manifest.apps.iter().filter(|app| app.kind == "official").map(|app| app.id.as_str()).collect::<Vec<_>>().join("\n");
@@ -247,6 +311,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let count = manifest.apps.iter().filter(|a| a.details.is_some()).count();
     let mut details = format!("pub const DETAILS: [AppDetails; {count}] = [\n");
     let mut icons = String::from("fn bundled_app_icon_png(id: &str) -> Option<&'static [u8]> {\n    Some(match id {\n");
+    let mut nightly_icons = String::from("fn bundled_nightly_icon_png(id: &str) -> Option<&'static [u8]> {\n    Some(match id {\n");
 
     for app in &manifest.apps {
         let kind = match app.kind.as_str() {
@@ -258,6 +323,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let icon_file = format!("{}.png", app.id);
         fs::write(out_icons.join(&icon_file), &icon_bytes)?;
         writeln!(icons, "        {:?} => include_bytes!(concat!(env!(\"OUT_DIR\"), \"/app-icons/{icon_file}\")),", app.id)?;
+        if let Some(nightly_bytes) = load_verified_nightly_icon(&agent, &cache, app)? {
+            fs::write(out_nightly_icons.join(&icon_file), &nightly_bytes)?;
+            writeln!(nightly_icons, "        {:?} => include_bytes!(concat!(env!(\"OUT_DIR\"), \"/nightly-icons/{icon_file}\")),", app.id)?;
+        }
 
         writeln!(
             apps,
@@ -298,7 +367,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     apps.push_str("];\n");
     details.push_str("];\n");
-    icons.push_str("        _ => return None,\n    })\n}\n");
+    icons.push_str("        _ => return None,\n    })\n}\n\n");
+    nightly_icons.push_str("        _ => return None,\n    })\n}\n");
+    icons.push_str(&nightly_icons);
 
     fs::write(out.join("catalog.rs"), apps)?;
     fs::write(out.join("details.rs"), details)?;

@@ -7,9 +7,9 @@
 //!
 //! Invariants: every colour is opaque (a translucent suite colour is laid over `surface.panel`,
 //! where the suite measures it), and [`fit`] holds the launcher's own contrast minimums whatever
-//! the theme, without moving a colour that already meets them. One text colour serves every page
-//! surface, so surfaces too far apart for any text colour are brought nearer the panel. The one
-//! exception is a text colour the person picked with Exact colors on ([`Kept`]): it is drawn as
+//! the theme, without moving a colour that already meets them. A surface is never moved: where they
+//! are too far apart for one text colour, text is fitted to the surface it is painted on
+//! ([`Tokens::apart`], `text_surface`). The one exception is a text colour the person picked with Exact colors on ([`Kept`]): it is drawn as
 //! picked, and the theme editor says so where it is hard to read.
 
 use craft_theme::{ColorTokens, Rgba, contrast_ratio, ensure_contrast};
@@ -29,6 +29,19 @@ pub(crate) struct Kept {
 
 impl Kept {
     pub const NONE: Self = Self { text: false, muted: false };
+}
+
+/// The bar of a slider or of a switch that is off. The suite has no token for it, and the launcher
+/// takes the edge colour: it is no edge, though, so a pick of Borders does not change it, and one of
+/// Tabs and fields, the controls at rest, does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestTrack {
+    /// Neither was picked: as the theme has it.
+    Theme,
+    /// Borders was picked: the edge colour without the pick.
+    Edge(Rgba),
+    /// Tabs and fields was picked: its colour.
+    Well,
 }
 
 /// A suite colour as the launcher paints it: opaque, over `on`.
@@ -103,10 +116,11 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
         border_top_bar_edge: divider,
         border_nav: line,
         border_popover: line_strong,
-        table_row_hover: hover,
-        menu_item_hover: hover,
-        surface_button_hover: hover,
+        table_row_hover: lit(hover, surface),
+        menu_item_hover: lit(hover, popover),
+        surface_button_hover: lit(hover, surface),
         toggle_track_off: line_strong,
+        slider_track: line_strong,
         card_hover_border: outline,
         transfer_active: accent_ink,
         transfer_paused: faint,
@@ -155,6 +169,47 @@ pub(crate) fn tokens(c: &ColorTokens, dark: bool, tuned: Option<&Tokens>, skin: 
     fit(t, kept, tuned.is_some_and(|own| own.faint == t.faint))
 }
 
+/// The most contrast between a surface and the theme's hover fill for the two to belong together.
+const HOVER_NEAR: f64 = 1.6;
+
+/// `hover`, the fill of what is under the pointer, for something that is `rest` otherwise: where the
+/// two are far apart, a step from `rest` toward black or white, whichever is further from it.
+pub(crate) fn lit(hover: Color32, rest: Color32) -> Color32 {
+    let contrast = |a: Color32, b: Color32| contrast_ratio(rgba(a), rgba(b));
+    if contrast(hover, rest) <= HOVER_NEAR {
+        return hover;
+    }
+    let far = if contrast(rest, Color32::WHITE) >= contrast(rest, Color32::BLACK) { Color32::WHITE } else { Color32::BLACK };
+    rest.lerp_to_gamma(far, 0.12)
+}
+
+/// The least contrast of a slider's bar with the card it is on, to be drawn in the picked colour.
+const TRACK_MIN: f64 = 1.3;
+
+/// `t` with the bars of sliders and of switches that are off as the person's picks have them.
+pub(crate) fn with_rest_track(mut t: Tokens, track: RestTrack) -> Tokens {
+    match track {
+        RestTrack::Theme => {}
+        RestTrack::Edge(color) => {
+            let edge = paint(color, rgba(t.surface));
+            t.slider_track = edge;
+            t.toggle_track_off = reach(edge, &[if t.dark { t.toggle_knob } else { t.muted }], 3.0);
+        }
+        RestTrack::Well => {
+            t.toggle_track_off = t.sunken;
+            t.toggle_edged = true;
+            // A bar has no edge of its own, so one the card's colour would be gone.
+            t.slider_track = if contrast_ratio(rgba(t.sunken), rgba(t.surface)) >= TRACK_MIN { t.sunken } else { t.line_strong };
+        }
+    }
+    t
+}
+
+/// `mark`, moved until it stands out from `on` as a control's part has to (3:1).
+pub(crate) fn mark_on(mark: Color32, on: Color32) -> Color32 {
+    reach(mark, &[on], 3.0)
+}
+
 /// `fg`, moved along its lightness only as far as it needs to reach `min` on each of `on`.
 fn reach(fg: Color32, on: &[Color32], min: f64) -> Color32 {
     let mut fg = rgba(fg);
@@ -186,10 +241,12 @@ fn all_surfaces(t: &Tokens) -> Vec<Color32> {
     text_backgrounds(&mut t).into_iter().map(|on| *on).chain([panel]).collect()
 }
 
-/// [`all_surfaces`] but for those a person picks beside the page, the buttons and the header. Text
-/// on these is fitted where it is drawn ([`Tokens::ink_on`]).
+/// [`all_surfaces`] but for those a person picks beside the page: the buttons, the header, the wells,
+/// the chosen cell and the menus, with the rows lit on them. Text on these is fitted where it is drawn ([`Tokens::ink_on`], `text_surface`).
 fn surfaces_not_picked(t: &Tokens) -> Vec<Color32> {
-    all_surfaces(&Tokens { control: t.surface, table_action: t.surface, top_bar: t.surface, ..*t })
+    let on = t.surface;
+    let menus = Tokens { popover: on, action_menu: on, menu_item_hover: on, table_row_hover: on, surface_button_hover: on, ..*t };
+    all_surfaces(&Tokens { control: on, table_action: on, top_bar: on, sunken: on, selected: on, segment_selected: on, ..menus })
 }
 
 /// Whether text in `fg` reads wherever text is drawn.
@@ -262,10 +319,8 @@ pub(crate) fn text_colors(t: &mut Tokens) -> [&mut Color32; 10] {
 /// the launcher's own, whose muted and faint text are tuned by hand and held to 4.5:1 on
 /// the page, so they are drawn as they are.
 ///
-/// A theme can pin surfaces no one colour reads on (white, black and a mid grey): then the panel
-/// keeps its colour, the muted text is fitted to it, and every other background text is drawn on
-/// moves until that text reads on it. The other text colours are fitted to the moved backgrounds
-/// too; one that cannot read on them all becomes the muted colour.
+/// A theme can have surfaces no one colour reads on (white cards on a black page): they keep their
+/// colours, and so does the text, which is fitted as it is painted ([`Tokens::apart`]).
 fn fit_page_text(t: &mut Tokens, own: bool) {
     let page = page(t);
     let muted = reach(t.muted, &page, 4.5);
@@ -280,21 +335,32 @@ fn fit_page_text(t: &mut Tokens, own: bool) {
         for color in [&mut t.ink, &mut t.ink_strong] {
             *color = fit_to(*color, &tiers, 4.5, t.muted);
         }
+        t.apart = !own && ![t.ink, t.muted, t.faint].into_iter().all(|color| reads(color, &all, 4.5));
         return;
     }
-    let (panel, text) = (t.surface, reach(t.muted, &[t.surface], 4.5));
-    t.muted = text;
-    let mut on = vec![panel];
-    for background in text_backgrounds(t) {
-        *background = reach(*background, &[text], 4.5);
-        on.push(*background);
+    t.apart = true;
+}
+
+/// The lightest a text colour of a theme fitted where it is painted ([`Tokens::apart`]) can be. egui
+/// draws a picture in its own colours by tinting it white, so white text could not be told from an app's
+/// icon, which is never changed (`text_surface`).
+pub(crate) const TEXT_WHITE: Color32 = Color32::from_gray(0xfa);
+
+/// Moves the white among the text colours of `t` that are not kept as picked to [`TEXT_WHITE`].
+fn no_white_text(t: &mut Tokens) {
+    let kept = t.kept;
+    let picked = [t.ink, t.ink_strong, t.muted, t.faint];
+    for color in text_colors(t).into_iter().filter(|color| **color == Color32::WHITE) {
+        *color = TEXT_WHITE;
     }
-    // Behind the danger button's text only.
-    t.danger_hover = reach(t.danger_hover, &[text], 4.5);
-    on.push(t.danger_hover);
-    for color in text_colors(t) {
-        let fitted = reach(*color, &on, 4.5);
-        *color = if reads(fitted, &on, 4.5) { fitted } else { text };
+    if t.muted == Color32::WHITE {
+        t.muted = TEXT_WHITE;
+    }
+    if kept.text {
+        [t.ink, t.ink_strong] = [picked[0], picked[1]];
+    }
+    if kept.muted {
+        [t.muted, t.faint] = [picked[2], picked[3]];
     }
 }
 
@@ -303,6 +369,13 @@ pub(crate) fn with_readable_text(mut t: Tokens) -> Tokens {
     if t.kept.text || t.kept.muted {
         t.kept = Kept::NONE;
         fit_page_text(&mut t, false);
+        if t.apart {
+            // Told by these colours, which are not the kept ones (`text_surface`).
+            for color in [&mut t.ink, &mut t.ink_strong, &mut t.muted, &mut t.faint] {
+                *color = reach(*color, &[t.surface], 4.5);
+            }
+            no_white_text(&mut t);
+        }
     }
     t
 }
@@ -320,7 +393,19 @@ fn fit(mut t: Tokens, kept: Kept, own: bool) -> Tokens {
     if kept.muted {
         (t.muted, t.faint) = (picked.muted, picked.faint);
     }
+    if t.apart && kept.text != kept.muted {
+        // `text_surface` tells text by its colour, so the text it fits is a step off the pick it leaves.
+        let (own, others) =
+            if kept.text { ([t.ink, t.ink_strong], [&mut t.muted, &mut t.faint]) } else { ([t.muted, t.faint], [&mut t.ink, &mut t.ink_strong]) };
+        for other in others.into_iter().filter(|other| own.contains(other) && !reads(**other, &page(&picked), 4.5)) {
+            let [r, g, b, _] = other.to_array();
+            *other = Color32::from_rgb(r, g, if b > 0 { b - 1 } else { 1 });
+        }
+    }
     t.kept = kept;
+    if t.apart {
+        no_white_text(&mut t);
+    }
     t.consent_action = reach(t.consent_action, &[Color32::WHITE], 4.5);
     // The knob stays light (the suite's `surface.knob`); the tracks move away from it. In light
     // mode the knob is edged in muted text, so it first moves away from that.

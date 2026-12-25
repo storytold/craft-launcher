@@ -146,7 +146,7 @@ impl LauncherUi {
     fn preview_caption(&self, ui: &mut Ui, t: &Tokens) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(RichText::new(self.settings.theme.label()).size(scaled(ui, 12.0)).color(t.accent_ink));
+            ui.label(RichText::new(self.mode_shown().label()).size(scaled(ui, 12.0)).color(t.accent_ink));
             let rest = format!(
                 " · {} · {}% · {}",
                 if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
@@ -264,7 +264,7 @@ impl LauncherUi {
     }
 
     /// One of each part the editor changes, on the page's own colour.
-    fn preview_parts(&self, ui: &mut Ui, t: &Tokens) {
+    fn preview_parts(&mut self, ui: &mut Ui, t: &Tokens) {
         text_sample(ui, t);
         let mut sample = ui.data(|d| d.get_temp::<Sample>(sample_id())).unwrap_or_default();
         let gap = crate::density::block_gap(ui);
@@ -301,11 +301,10 @@ impl LauncherUi {
         menu_picture(ui, t);
         ui.add_space(crate::density::block_gap(ui));
         let mode = if t.dark { Mode::Dark } else { Mode::Light };
-        let shown =
-            self.suite.draft().cloned().or_else(|| self.suite.look().themes[usize::from(ui.ctx().theme() == egui::Theme::Dark)].as_deref().cloned());
-        let info = shown.and_then(|theme| crate::theme_draft::drawn_color(&theme, mode, "status.info.text")).map(|c| {
-            let [r, g, b, _] = c.0;
-            egui::Color32::from_rgb(r, g, b)
+        let ui_dark = ui.ctx().theme() == egui::Theme::Dark;
+        let info = self.customize_resolved(ui_dark, mode).map(|resolved| {
+            let [r, g, b, _] = resolved.info_color.0;
+            crate::theme_map::readable(egui::Color32::from_rgb(r, g, b), t.sunken)
         });
         ui.horizontal_wrapped(|ui| {
             for (label, color) in [(tl!("Success"), Some(t.good)), (tl!("Warning"), Some(t.warn)), (tl!("Error"), Some(t.bad)), (tl!("Info"), info)] {

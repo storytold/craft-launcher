@@ -234,6 +234,30 @@ fn a_second_copy_never_replaces_the_first() {
     assert!(themes.iter().any(|theme| theme.id == moss.id && theme.name == "Moss"), "{themes:?}");
 }
 
+/// Numbered copies of a long name keep their full display name and distinct ids.
+#[test]
+fn long_theme_names_get_distinct_numbered_copies() {
+    let wanted = wanted(ThemeSource::Suite);
+    let (mut suite, moss) = with_moss(&wanted);
+    let name = "A long theme name with more than forty characters in its slug";
+    let mut saved = Vec::new();
+    for number in 1..=3 {
+        let free = suite.free_name(name);
+        let expected = if number == 1 { name.to_owned() } else { format!("{name} {number}") };
+        assert_eq!(free, expected);
+        let copy = crate::theme_draft::copy_named(&moss, &free).unwrap_or_else(|| panic!("no id for the copy"));
+        assert!(!saved.contains(&copy.id), "copy id must not collide");
+        saved.push(copy.id.clone());
+        suite.set_draft(Some(copy));
+        assert_eq!(suite.save(Scope::Launcher), Ok(()));
+        suite.refresh(&wanted);
+        suite.set_draft(None);
+    }
+    let themes = suite.own_themes();
+    assert_eq!(themes.len(), 4);
+    assert!(saved.iter().all(|id| themes.iter().any(|theme| &theme.id == id)));
+}
+
 /// A theme another app saved after the draft of it started is not saved over, and the draft stays.
 #[test]
 fn a_save_never_replaces_another_apps_later_change() {
@@ -400,11 +424,10 @@ fn the_suites_contrast_reaches_the_fonts_page() {
     }
 }
 
-/// A theme can pin page surfaces no one text colour reads on. The panel keeps its colour and the
-/// others come nearer it, so text still reads on all of them, and on the controls and menus that
-/// share its colour.
+/// A theme can pin page surfaces no one text colour reads on. Every one of them keeps its colour, and
+/// the text is fitted where it is painted (`text_surface`).
 #[test]
-fn text_reads_on_surfaces_pinned_far_apart() {
+fn surfaces_pinned_far_apart_keep_their_colours() {
     let Some(theme) = builtin(&ThemeId::suite_default()) else { panic!("no suite default") };
     for mode in [Mode::Light, Mode::Dark] {
         let appearance =
@@ -417,18 +440,11 @@ fn text_reads_on_surfaces_pinned_far_apart() {
         (color.surface.background, color.surface.control, color.surface.raised) = (grey, grey, grey);
         let black = craft_theme::Rgba([0x00, 0x00, 0x00, 0xff]);
         (color.text.normal, color.text.muted) = (black, black);
-        let mut t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft, shape, Default::default());
-        assert_eq!(t.surface, egui::Color32::BLACK, "the panel keeps its colour");
-        let mut backgrounds = vec![t.surface, t.danger_hover];
-        backgrounds.extend(crate::theme_map::text_backgrounds(&mut t).map(|on| *on));
-        let mut texts = vec![t.muted];
-        texts.extend(crate::theme_map::text_colors(&mut t).map(|text| *text));
-        for text in texts {
-            for &on in &backgrounds {
-                let ratio = craft_theme::contrast_ratio(text.into(), on.into());
-                assert!(ratio >= 4.5, "{mode:?} {text:?} on {on:?}: {ratio:.2}");
-            }
-        }
+        let t = crate::theme_map::tokens(&color, mode == Mode::Dark, None, Palette::ArtCraft, shape, Default::default());
+        let grey = egui::Color32::from_gray(0x95);
+        let drawn = [t.surface, t.sunken, t.bg, t.control, t.popover];
+        assert_eq!(drawn, [egui::Color32::BLACK, egui::Color32::WHITE, grey, grey, grey], "{mode:?}");
+        assert!(t.apart, "{mode:?}: the text is fitted where it is painted");
     }
 }
 
@@ -582,13 +598,16 @@ fn classic_copy(base: craft_theme::Rgba) -> ThemeDef {
     crate::theme_draft::set_seed(&copy, craft_theme::edit::Seed::Neutral, base).expect("a valid theme")
 }
 
-fn drafted(draft: &ThemeDef) -> [Tokens; 2] {
+pub(crate) fn drafted(draft: &ThemeDef) -> [Tokens; 2] {
     let look = resolve(&wanted(ThemeSource::Mine), &SuiteChoice::default(), Some(draft), &|_| None);
     [look.dark, look.light]
 }
 
 fn reads_on_page(text: egui::Color32, t: &Tokens) -> bool {
-    [t.table_header, t.context_surface, t.bg, t.surface].iter().all(|&on| craft_theme::contrast_ratio(text.into(), on.into()) >= 4.5)
+    [t.table_header, t.context_surface, t.bg, t.surface].iter().all(|&on| {
+        let text = crate::text_surface::painted_on(t, text, on);
+        craft_theme::contrast_ratio(text.into(), on.into()) >= 4.5
+    })
 }
 
 /// Exact colors pins the page to Base, white here, in the dark mode too. The text colours nobody

@@ -144,6 +144,7 @@ pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
         "boxes" => egui::include_image!("../../../assets/ui-icons/boxes.svg"),
         "check" => egui::include_image!("../../../assets/ui-icons/check.svg"),
         "chevron-down" => egui::include_image!("../../../assets/ui-icons/chevron-down.svg"),
+        "copy" => egui::include_image!("../../../assets/ui-icons/copy.svg"),
         "download" => egui::include_image!("../../../assets/ui-icons/download.svg"),
         "ellipsis" => egui::include_image!("../../../assets/ui-icons/ellipsis.svg"),
         "grid-3x3" => egui::include_image!("../../../assets/ui-icons/grid-3x3.svg"),
@@ -152,6 +153,7 @@ pub fn glyph(name: &str) -> Option<ImageSource<'static>> {
         "minus" => egui::include_image!("../../../assets/ui-icons/minus.svg"),
         "paintbrush" => egui::include_image!("../../../assets/ui-icons/paintbrush.svg"),
         "palette" => egui::include_image!("../../../assets/ui-icons/palette.svg"),
+        "pipette" => egui::include_image!("../../../assets/ui-icons/pipette.svg"),
         "plus" => egui::include_image!("../../../assets/ui-icons/plus.svg"),
         "puzzle" => egui::include_image!("../../../assets/ui-icons/puzzle.svg"),
         "refresh-cw" => egui::include_image!("../../../assets/ui-icons/refresh-cw.svg"),
@@ -198,10 +200,11 @@ fn nightly_icon_revision(id: &str) -> &'static str {
 }
 
 /// Deep-background nightly artwork: prefers the signed hosted catalog's nightly icon from
-/// `getartcraft.com/launcher-nightly-icons/`, falling back to bundled artwork for offline use.
+/// `getartcraft.com/launcher-nightly-icons/` (or the verified build-time copy), falling back to
+/// static bundled artwork for offline snapshots and the launcher's own icon.
 /// Community or future unknown brands retain their supplied artwork, never a runtime tint.
 fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
-    if let Some(png) = artcraft_launcher_core::hosted_catalog::nightly_icon(id) {
+    if let Some(png) = artcraft_launcher_core::catalog::nightly_icon_png(id) {
         let revision = nightly_icon_revision(id);
         return Some(ImageSource::Bytes { uri: format!("bytes://nightly-icons/{id}/{revision}.png").into(), bytes: png.into() });
     }
@@ -222,6 +225,7 @@ fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
         "gridcraft" => egui::include_image!("../../../assets/nightly-icons/gridcraft.png"),
         "texturecraft" => egui::include_image!("../../../assets/nightly-icons/texturecraft.png"),
         "materialcraft" => egui::include_image!("../../../assets/nightly-icons/materialcraft.png"),
+        "stencilcraft" => egui::include_image!("../../../assets/nightly-icons/stencilcraft.png"),
         "craft-anything" => egui::include_image!("../../../assets/nightly-icons/craft-anything.png"),
         artcraft_launcher_core::catalog::LAUNCHER_ID => egui::include_image!("../../../assets/nightly-icons/artcraft-launcher.png"),
         _ => return app(id),
@@ -238,7 +242,7 @@ pub(crate) fn nightly_icon(ui: &mut egui::Ui, id: &str, name: &str, size: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_image, desaturate, in_greys, nightly_app, nightly_icon_revision, set_custom};
+    use super::{app, app_image, desaturate, in_greys, nightly_app, nightly_icon_revision, set_custom};
 
     #[test]
     fn a_custom_icon_is_grey_while_its_app_is_not_installed() {
@@ -262,6 +266,14 @@ mod tests {
         assert_eq!(nightly_icon_revision("photocraft"), "bundled");
         assert!(nightly_app("photocraft").is_some());
         assert!(nightly_app("nonexistent-app-id").is_none());
+
+        let Some(egui::ImageSource::Bytes { bytes: stable_bytes, .. }) = app("stencilcraft") else {
+            panic!("expected bundled stable bytes for stencilcraft");
+        };
+        let Some(egui::ImageSource::Bytes { bytes: nightly_bytes, .. }) = nightly_app("stencilcraft") else {
+            panic!("expected bundled nightly bytes for stencilcraft");
+        };
+        assert!(nightly_bytes.as_ref() != stable_bytes.as_ref(), "stencilcraft nightly icon must differ from stable");
     }
 
     #[test]
@@ -274,5 +286,18 @@ mod tests {
         assert_eq!([px[3], px[7], px[11]], [200, 17, 255]);
         // Pure red is darker than pure white and pure grey stays put.
         assert!(px[0] < 255 && px[8] == 10);
+    }
+
+    #[test]
+    fn build_time_catalog_nightly_icons_differ_from_stable_when_unactivated() {
+        for id in ["boxcraft", "loopcraft", "stencilcraft"] {
+            let Some(egui::ImageSource::Bytes { bytes: stable_bytes, .. }) = super::app(id) else {
+                panic!("expected bundled stable bytes for {id}");
+            };
+            let Some(egui::ImageSource::Bytes { bytes: nightly_bytes, .. }) = nightly_app(id) else {
+                panic!("expected bundled nightly bytes for {id}");
+            };
+            assert!(nightly_bytes.as_ref() != stable_bytes.as_ref(), "{id} nightly icon must differ from stable");
+        }
     }
 }

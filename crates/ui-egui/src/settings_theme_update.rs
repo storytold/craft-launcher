@@ -1,6 +1,6 @@
 //! Settings > Appearance > Customize, the row for the buttons that install an update: outlined or
 //! solid ([`crate::update_look`]). The fill of a solid one is with the other colours
-//! (`settings_theme_editor`).
+//! (`settings_theme_colors`).
 //!
 //! Invariants: like the cards and the logo it is part of the theme's layout, so it changes the
 //! builder's draft only (`theme_builder`) and leaves the theme's file as it is.
@@ -27,6 +27,7 @@ impl LauncherUi {
             // Outlined holds no colour, so Outlined and then Solid is also the way back from a
             // picked colour to the theme's own.
             layout.update_look = if solid { UpdateLook::Solid(None) } else { UpdateLook::Outlined };
+            layout.update_light = None;
             self.draft_theme_layout(layout);
         }
     }

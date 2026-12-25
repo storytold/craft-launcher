@@ -282,7 +282,7 @@ impl Dialog {
 pub struct LauncherUi {
     pub(crate) backend: Box<dyn Backend>,
     pub settings: Settings,
-    pub(crate) entries: Vec<AppEntry>,
+    pub(crate) entries: Vec<std::sync::Arc<AppEntry>>,
     pub(crate) nightly: crate::nightly::NightlyState,
     /// AI agents: the gateway switch and the MCP clients.
     pub(crate) mcp_agents: McpAgents,
@@ -359,9 +359,12 @@ pub struct LauncherUi {
     /// Focus moves into the enlarged screenshot on the frame it opens.
     pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
-    /// The details pictures the backend has sent (or been asked for), by app and picture key.
-    pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
+    /// The details pictures retained for the active/most-recently-viewed app.
+    pub(crate) pictures: crate::details::AppPictures,
     started: bool,
+    /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
+    /// is shown again once the person leaves the page.
+    pub(crate) customize_mode: Option<theme::ThemeChoice>,
     /// The Mode and the suite look's revision last applied.
     applied_theme: Option<(theme::ThemeChoice, u64)>,
     /// The suite theme the colours follow (ThemeCraft's choice), or the launcher's own.
@@ -495,7 +498,7 @@ impl LauncherUi {
             entries: artcraft_launcher_core::hosted_catalog::apps()
                 .iter()
                 .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(AppEntry::new)
+                .map(|app| std::sync::Arc::new(AppEntry::new(app)))
                 .collect(),
             mcp_agents: McpAgents::default(),
             mcp_requested: false,
@@ -542,8 +545,9 @@ impl LauncherUi {
             detail_zoom_from: None,
             detail_zoom_focus: false,
             detail_tab: Default::default(),
-            pictures: std::collections::HashMap::new(),
+            pictures: crate::details::AppPictures::default(),
             started: false,
+            customize_mode: None,
             applied_theme: None,
             suite,
             theme_build: crate::theme_builder::ThemeBuild::default(),
@@ -598,7 +602,7 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn preview_download_labels(&mut self, labels: &std::collections::BTreeMap<String, String>) {
         for entry in &mut self.entries {
-            entry.downloads_label = labels.get(entry.app.id).cloned();
+            std::sync::Arc::make_mut(entry).downloads_label = labels.get(entry.app.id).cloned();
         }
     }
 
@@ -893,11 +897,17 @@ impl LauncherUi {
     }
 
     pub(crate) fn entry(&self, id: &str) -> Option<&AppEntry> {
-        self.entries.iter().find(|e| e.app.id == id)
+        self.entries.iter().find(|e| e.app.id == id).map(std::sync::Arc::as_ref)
+    }
+
+    /// Cheap O(1) handle to an entry for drawing passes that also mutate `self` (details, menus,
+    /// actions), avoiding deep-cloning release notes and asset lists on every card every frame.
+    pub(crate) fn entry_arc(&self, id: &str) -> Option<std::sync::Arc<AppEntry>> {
+        self.entries.iter().find(|e| e.app.id == id).cloned()
     }
 
     fn entry_mut(&mut self, id: &str) -> Option<&mut AppEntry> {
-        self.entries.iter_mut().find(|e| e.app.id == id)
+        self.entries.iter_mut().find(|e| e.app.id == id).map(std::sync::Arc::make_mut)
     }
 
     /// Sends the backend the settings it needs and, when it changed, the order of the apps on
@@ -1062,13 +1072,14 @@ impl LauncherUi {
             Event::CatalogUpdated => {
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app.id) {
-                        entry.app = app;
+                        std::sync::Arc::make_mut(entry).app = app;
                     } else {
-                        self.entries.push(AppEntry::new(app));
+                        self.entries.push(std::sync::Arc::new(AppEntry::new(app)));
                     }
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
                 self.backend.send(Command::Detect);
+                self.nightly.sync_catalog(self.platform, &self.settings);
                 true
             }
             Event::Latest { app, latest, from } => {
@@ -1087,7 +1098,7 @@ impl LauncherUi {
                 true
             }
             Event::Screenshot { app, key, result } => {
-                self.pictures.insert((app, key), crate::details::Picture::from_result(result));
+                self.pictures.receive(&app, key, result);
                 true
             }
             Event::Detected { app, installed } => {
@@ -1459,7 +1470,10 @@ impl LauncherUi {
         // becomes active next pass, so drawing with it in the pass that installed it would panic.
         set_current(drawable_lang(&self.settings.language, self.cjk_font));
         self.zoom_input(&ctx);
-        let look = (self.settings.theme, self.suite.revision());
+        if !self.on_customize() {
+            self.customize_mode = None;
+        }
+        let look = (self.mode_shown(), self.suite.revision());
         if self.applied_theme != Some(look) {
             theme::apply_look(&ctx, look.0, self.suite.look());
             #[cfg(not(target_arch = "wasm32"))]
@@ -1473,7 +1487,7 @@ impl LauncherUi {
         let shown = self.theme_layout_shown();
         crate::density::apply(ui, self.settings.compact_density, shown.spacing_pct);
         crate::card_style::set(ui.ctx(), crate::card_style::CardStyle::of_layout(&shown));
-        crate::update_look::set(ui.ctx(), shown.update_look);
+        crate::update_look::set(ui.ctx(), shown.update_look_in(Tokens::get(ui.ctx()).dark));
         motion::set_software(&ctx, host.software_rendering());
         let now = ctx.input(|i| i.time);
         if now >= self.motion_recheck {
@@ -1486,9 +1500,6 @@ impl LauncherUi {
         }
         self.discord_url = host.discord_url();
         let tokens = Tokens::get(&ctx);
-        if self.entries.iter().any(|e| e.job.is_some()) || self.checking {
-            ctx.request_repaint_after(motion::tick(&ctx, Duration::from_millis(50)));
-        }
 
         self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
 
@@ -1566,6 +1577,8 @@ impl LauncherUi {
                             // A job's message is drawn over Settings; Escape leaves both.
                             && self.to_acknowledge.is_empty()
                             && !egui::Popup::is_any_open(&ctx)
+                            // Escape leaves the eyedropper first.
+                            && !crate::color_dropper::active(&ctx)
                             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
                     {
                         self.dialog = None;
@@ -1868,9 +1881,10 @@ impl LauncherUi {
             (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
             _ => String::new(),
         };
-        let mut list: Vec<(usize, &AppEntry)> = self
+        let list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
+            .map(std::sync::Arc::as_ref)
             .enumerate()
             .filter(|(_, e)| {
                 self.in_filter(e, self.settings.filter)
@@ -1896,21 +1910,32 @@ impl LauncherUi {
         };
         let installed = |e: &AppEntry| e.installed.as_ref().and_then(|i| i.version.clone());
         let latest = |e: &AppEntry| e.release().and_then(|r| r.version.clone());
-        let (mut pinned, mut rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
+        let (mut pinned, rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
         // Keep the user's pin order, skipping ids that are not in the filtered set.
         pinned.sort_by_key(|(_, e)| self.settings.pinned.iter().position(|p| p == e.app.id).unwrap_or(usize::MAX));
-        rest.sort_by(|(ia, a), (ib, b)| {
+        // Working out an app's full status picks a download from every asset of its latest
+        // release, so only do it when sorting by status (#2139); installed checks need no asset
+        // scan.
+        let needs_rank = sort == SortKey::Status;
+        let needs_installed = sort == SortKey::Installation || self.settings.group_not_installed;
+        let mut rest: Vec<(usize, &AppEntry, u8, bool)> = rest
+            .into_iter()
+            .map(|(i, e)| {
+                let rank = if needs_rank { crate::model::status_rank(&e.status(platform, manage)) } else { 0 };
+                let installed = if needs_installed { e.is_installed_here(manage) } else { false };
+                (i, e, rank, installed)
+            })
+            .collect();
+        rest.sort_by(|&(ia, a, rank_a, installed_a), &(ib, b, rank_b, installed_b)| {
             let ord = match sort {
-                SortKey::Suite => dir(ia.cmp(ib)),
+                SortKey::Suite => dir(ia.cmp(&ib)),
                 SortKey::Name => dir(a.app.name.cmp(b.app.name)),
                 SortKey::Description => {
                     let description = |e: &AppEntry| crate::i18n::tr_ctx(crate::i18n::current(), e.app.id, e.app.tagline);
                     dir(description(a).cmp(description(b)))
                 }
                 SortKey::Publisher => dir(a.app.publisher.cmp(b.app.publisher)),
-                SortKey::Status => {
-                    dir(crate::model::status_rank(&a.status(platform, manage)).cmp(&crate::model::status_rank(&b.status(platform, manage))))
-                }
+                SortKey::Status => dir(rank_a.cmp(&rank_b)),
                 SortKey::Installed => {
                     let (x, y) = (installed(a), installed(b));
                     opt(x.as_ref().zip(y.as_ref()).map(|(x, y)| x.cmp_precedence(y)), x.is_some(), y.is_some())
@@ -1928,10 +1953,7 @@ impl LauncherUi {
                     let (x, y) = (at(a), at(b));
                     opt(x.zip(y).map(|(x, y)| x.cmp(&y)), x.is_some(), y.is_some())
                 }
-                SortKey::Installation => {
-                    let missing = |e: &AppEntry| !e.status(platform, manage).is_installed();
-                    dir(missing(a).cmp(&missing(b))).then(a.app.name.cmp(b.app.name))
-                }
+                SortKey::Installation => dir((!installed_a).cmp(&!installed_b)).then(a.app.name.cmp(b.app.name)),
                 // The user's own order has no direction; cards it does not hold yet go last.
                 SortKey::Custom => {
                     let rank = |e: &AppEntry| crate::card_order::rank(&self.settings.card_order, e.app.id);
@@ -1939,17 +1961,15 @@ impl LauncherUi {
                 }
             };
             // Ties keep suite order.
-            ord.then(ia.cmp(ib))
+            ord.then(ia.cmp(&ib))
         });
         if self.settings.group_not_installed {
             // A stable partition, so each section keeps the sort in force.
-            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, e)| e.status(platform, manage).is_installed());
+            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|&(_, _, _, installed)| installed);
             rest = installed;
             rest.append(&mut missing);
         }
-        list = pinned;
-        list.append(&mut rest);
-        list.into_iter().map(|(_, e)| e.app.id).collect()
+        pinned.into_iter().map(|(_, e)| e.app.id).chain(rest.into_iter().map(|(_, e, _, _)| e.app.id)).collect()
     }
 
     /// Splits `ids` (as [`Self::visible_ids`] orders them) into the Apps page's sections: pinned,
@@ -1969,7 +1989,7 @@ impl LauncherUi {
 
     /// Whether the app on screen under `id` is installed on this computer.
     pub(crate) fn is_installed(&self, id: &str) -> bool {
-        self.entry(id).is_some_and(|e| e.status(self.platform, self.caps.manage_apps).is_installed())
+        self.entry(id).is_some_and(|e| e.is_installed_here(self.caps.manage_apps))
     }
 
     /// "ArtCraft API", "GitHub" or "ArtCraft API and GitHub": the services behind the releases on
@@ -2008,19 +2028,21 @@ impl LauncherUi {
         if !hidden && self.is_nightly_only(entry) {
             return false;
         }
-        let status = entry.status(self.platform, self.caps.manage_apps);
         match filter {
             Filter::Hidden => hidden,
             Filter::All => !hidden,
-            Filter::Installed => !hidden && status.is_installed(),
-            Filter::Updates => !hidden && status == AppStatus::UpdateAvailable,
-            Filter::NotInstalled => !hidden && !status.is_installed(),
+            Filter::Installed => !hidden && entry.is_installed_here(self.caps.manage_apps),
+            Filter::Updates => {
+                !hidden && entry.installed.is_some() && entry.status(self.platform, self.caps.manage_apps) == AppStatus::UpdateAvailable
+            }
+            Filter::NotInstalled => !hidden && !entry.is_installed_here(self.caps.manage_apps),
         }
     }
 
     /// Draws the toasts and dismisses a clicked one. Drains messages queued since the last drawing
     /// pass, starting each expiry on this pass, keeps at most four (dropping the oldest), removes
-    /// expired ones, and asks for another frame while any remain; call it once per visible frame.
+    /// expired ones, and schedules a redraw for the earliest expiry while any remain; call it once
+    /// per visible frame.
     fn draw_toasts(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         // Logic may have queued these while no UI ran, with an old input time. They start their
@@ -2035,9 +2057,9 @@ impl LauncherUi {
         if self.toasts.is_empty() {
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(250));
         let t = Tokens::get(ctx);
         let anchor = egui::vec2(-20.0, -(crate::views::FOOTER_H + 12.0));
+        let mut dismissed = false;
         egui::Area::new(egui::Id::unique("toasts"))
             .role(egui::Role::Alert)
             .anchor(egui::Align2::RIGHT_BOTTOM, anchor)
@@ -2066,8 +2088,16 @@ impl LauncherUi {
                 }
                 if let Some(i) = dismiss {
                     self.toasts.remove(i);
+                    dismissed = true;
                 }
             });
+        if dismissed {
+            ctx.request_repaint();
+        } else if let Some(wait) = self.toasts.iter().map(|t| (t.until - now).max(0.0)).reduce(f64::min)
+            && let Ok(delay) = Duration::try_from_secs_f64(wait)
+        {
+            ctx.request_repaint_after(delay);
+        }
     }
 }
 
@@ -2132,6 +2162,9 @@ mod tests {
 
     fn repaint_delay_while_checking(host: &mut dyn Host) -> (Duration, f32) {
         let (mut launcher, _, ctx) = launcher();
+        // App icon decodes can request an immediate repaint on any pass. Keep that background
+        // work out of this context so the viewport delay reflects the UI's redraw pacing.
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
         launcher.checking = true;
         let mut delay = Duration::MAX;
         for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
@@ -2151,9 +2184,30 @@ mod tests {
     fn software_drawing_redraws_less_often_and_without_animations() {
         let (gpu_delay, gpu_animation) = repaint_delay_while_checking(&mut NoHost);
         let (software_delay, software_animation) = repaint_delay_while_checking(&mut SoftwareHost);
-        assert!(software_delay > gpu_delay, "software {software_delay:?}, GPU {gpu_delay:?}");
+        assert!(gpu_delay < software_delay && software_delay < Duration::MAX, "software {software_delay:?}, GPU {gpu_delay:?}");
         assert!(gpu_animation > 0.0);
         assert_eq!(software_animation, 0.0);
+    }
+
+    /// A download with a known percentage advances only when the backend delivers new bytes (and
+    /// wakes the window), so the UI must not schedule a 20 Hz polling timer while it waits.
+    #[test]
+    fn determinate_download_does_not_poll_for_repaints() {
+        let (mut launcher, _, ctx) = launcher();
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
+        std::sync::Arc::make_mut(&mut launcher.entries[0]).job = Some(JobPhase::Downloading { done: 50, total: 100 });
+        let mut delay = Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, &mut NoHost));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        assert!(delay > Duration::from_secs(1), "determinate download polled for repaints: {delay:?}");
     }
 
     #[test]
@@ -2296,7 +2350,7 @@ mod tests {
     fn catalog_event_adds_entries_in_suite_order_and_keeps_current_state() {
         let (mut ui, sent, _) = launcher();
         let id = ui.entries[0].app.id;
-        ui.entries[0].detected = true;
+        std::sync::Arc::make_mut(&mut ui.entries[0]).detected = true;
         ui.entries.pop();
         ui.entries.reverse();
         assert!(ui.handle(Event::CatalogUpdated));
@@ -2306,6 +2360,177 @@ mod tests {
         );
         assert!(ui.entry(id).unwrap().detected);
         assert_eq!(sent.borrow().as_slice(), &[Command::Detect]);
+    }
+
+    #[test]
+    fn catalog_event_syncs_nightly_entries_and_requests_refresh_after_in_flight_check() {
+        struct NightlySpy {
+            sent: Rc<RefCell<Vec<Command>>>,
+            events: Rc<RefCell<Vec<Event>>>,
+            clock: Rc<RefCell<i64>>,
+        }
+        impl Backend for NightlySpy {
+            fn send(&mut self, command: Command) {
+                self.sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                std::mem::take(&mut *self.events.borrow_mut())
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn now(&self) -> i64 {
+                *self.clock.borrow()
+            }
+        }
+        struct HostSpy {
+            stable_sent: Rc<RefCell<Vec<Command>>>,
+            nightly_sent: Rc<RefCell<Vec<Command>>>,
+            nightly_events: Rc<RefCell<Vec<Event>>>,
+            nightly_clock: Rc<RefCell<i64>>,
+        }
+        impl Backend for HostSpy {
+            fn send(&mut self, command: Command) {
+                self.stable_sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Linux, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+                Some(Box::new(NightlySpy { sent: self.nightly_sent.clone(), events: self.nightly_events.clone(), clock: self.nightly_clock.clone() }))
+            }
+            fn now(&self) -> i64 {
+                *self.nightly_clock.borrow()
+            }
+        }
+
+        let stable_sent = Rc::new(RefCell::new(Vec::new()));
+        let nightly_sent = Rc::new(RefCell::new(Vec::new()));
+        let nightly_events = Rc::new(RefCell::new(Vec::new()));
+        let nightly_clock = Rc::new(RefCell::new(1_000_000));
+        let ctx = egui::Context::default();
+        let mut ui = LauncherUi::new(
+            &ctx,
+            Box::new(HostSpy {
+                stable_sent,
+                nightly_sent: nightly_sent.clone(),
+                nightly_events: nightly_events.clone(),
+                nightly_clock: nightly_clock.clone(),
+            }),
+            Settings { nightly_enabled: true, ..Settings::default() },
+        );
+        let expected: Vec<&str> = artcraft_launcher_core::hosted_catalog::apps()
+            .iter()
+            .filter(|a| a.has_separate_nightly_channel() && a.runs_on(artcraft_launcher_core::Os::Linux))
+            .map(|a| a.id)
+            .collect();
+        let kept_id = ui.nightly.entries[0].app.id;
+        std::sync::Arc::make_mut(&mut ui.nightly.entries[0]).detected = true;
+
+        // First: catalog updates while a Nightly sweep is already in-flight.
+        nightly_events.borrow_mut().push(Event::CheckStarted);
+        let _ = ui.nightly.logic(&ui.settings);
+        nightly_sent.borrow_mut().clear();
+
+        ui.nightly.entries.pop();
+        ui.nightly.entries.reverse();
+        assert!(ui.handle(Event::CatalogUpdated));
+        assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
+        assert!(ui.nightly.entries.iter().find(|e| e.app.id == kept_id).unwrap().detected);
+        assert!(nightly_sent.borrow().contains(&Command::Detect));
+        assert!(
+            !nightly_sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })),
+            "must wait until the in-flight Nightly sweep completes before asking again: {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Once the in-flight sweep ends, Nightly immediately triggers a follow-up check/replay.
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().push(Event::CheckFinished {
+            at: 1_000_000,
+            source: artcraft_launcher_core::protocol::Source::Feed,
+            rate_limited_until: None,
+        });
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected follow-up Nightly check after CheckFinished: {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Second: catalog updates while Nightly appears idle -> Detect and CheckForUpdates fire at once.
+        nightly_sent.borrow_mut().clear();
+        let added_id = ui.nightly.entries.pop().unwrap().app.id;
+        assert!(ui.handle(Event::CatalogUpdated));
+        assert_eq!(ui.nightly.entries.iter().map(|e| e.app.id).collect::<Vec<_>>(), expected);
+        assert!(nightly_sent.borrow().contains(&Command::Detect));
+        assert!(nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }));
+
+        // Third: a replayed cached Latest(Found) without a check status must NOT cancel the
+        // bounded follow-up after an earlier pre-catalog sweep ends; and if that sweep ends with a
+        // catalog-budget hold, the hold deadline is preserved across the catalog follow-up so the
+        // scheduled post-hold sweep still runs once the deadline passes.
+        let hold_until = 1_000_300;
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().extend([
+            Event::Latest {
+                app: added_id.into(),
+                latest: LatestRelease::Found(artcraft_launcher_core::Release {
+                    tag: "v0.1.0-nightly.1".into(),
+                    name: "v0.1.0-nightly.1".into(),
+                    version: artcraft_launcher_core::version::parse("0.1.0-nightly.1"),
+                    notes: String::new(),
+                    published_at: None,
+                    prerelease: true,
+                    assets: Vec::new(),
+                    html_url: String::new(),
+                }),
+                from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+            },
+            Event::NightlyStatus {
+                app: kept_id.into(),
+                status: artcraft_launcher_core::protocol::NightlyStatus { attempted_at: Some(1_000_000), ..Default::default() },
+            },
+            Event::CheckStarted,
+            Event::CheckFinished { at: 1_000_000, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: Some(hold_until) },
+        ]);
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected one follow-up Nightly check even after cached Latest replay: {:?}",
+            nightly_sent.borrow()
+        );
+        // Native honored the hold without emitting CheckStarted/CheckFinished; advancing past the
+        // hold deadline must still trigger the scheduled post-hold sweep, and a subsequent
+        // CheckFinished must not loop.
+        nightly_sent.borrow_mut().clear();
+        *nightly_clock.borrow_mut() = hold_until;
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            nightly_sent.borrow().contains(&Command::CheckForUpdates { force: false }),
+            "expected preserved hold deadline to fire once elapsed: {:?}",
+            nightly_sent.borrow()
+        );
+        nightly_sent.borrow_mut().clear();
+        nightly_events.borrow_mut().extend([
+            Event::CheckStarted,
+            Event::CheckFinished { at: hold_until, source: artcraft_launcher_core::protocol::Source::Feed, rate_limited_until: None },
+        ]);
+        let _ = ui.nightly.logic(&ui.settings);
+        assert!(
+            !nightly_sent.borrow().iter().any(|c| matches!(c, Command::CheckForUpdates { .. })),
+            "follow-up check must be bounded to one retry: {:?}",
+            nightly_sent.borrow()
+        );
     }
 
     /// The last screen order sent to the backend for its download queue.
@@ -2511,6 +2736,36 @@ mod tests {
         // Past the stale (0 + 4.5) deadline this would already be gone; it is still fresh at 1000.
         frame(&mut launcher, &ctx, 1004.6);
         assert!(launcher.toasts.is_empty(), "the toast goes at its real expiry");
+    }
+
+    #[test]
+    /// An active toast wakes the window when it expires instead of polling every quarter-second.
+    fn active_toast_schedules_redraw_at_expiry_not_polling() {
+        let (mut launcher, _sent, ctx) = launcher();
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
+        launcher.started = true;
+        let run = |launcher: &mut LauncherUi, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, &mut NoHost));
+            output.textures_delta.clear();
+            output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay)
+        };
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4] {
+            run(&mut launcher, time);
+        }
+        launcher.toast("PhotoCraft updated", false);
+        let mut delay = Duration::MAX;
+        for time in [1.0, 1.1, 1.2, 1.3, 1.4, 1.5] {
+            delay = run(&mut launcher, time);
+        }
+        assert!(delay > Duration::from_secs(1), "active toast should wait until expiry, not poll every {delay:?}");
+        assert!(delay < Duration::from_secs(5), "active toast must still wake to expire: {delay:?}");
+        run(&mut launcher, 6.0);
+        assert!(launcher.toasts.is_empty(), "the toast should disappear once its expiry passes");
     }
 
     #[test]
