@@ -1428,8 +1428,14 @@ impl LauncherUi {
         if self.page != Page::Fonts || self.nightly.active || self.dialog.is_some() {
             crate::framework::return_window_escape(&ctx);
         }
-        if host.title_bar() == TitleBar::MacOs && ctx.input_mut(|i| i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::M)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        if host.title_bar() == TitleBar::MacOs {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::M)) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            // As the red button: the shell then hides the window to the tray or quits.
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::W)) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         // `effective_lang` only picks a CJK language once the system's font has loaded; install
         // that face now, and draw nothing until the context has switched to it.
