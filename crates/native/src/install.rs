@@ -2496,12 +2496,20 @@ pub mod macos {
         };
         if let Err(reason) = attached {
             let _ = std::fs::remove_dir(&mount);
-            return Err(format!("couldn't open the disk image: {reason}"));
+            return Err(attach_error(&reason));
         }
         let result = copy_app(app, &mount, existing, destination, approved_replace, expect);
         let _ = detach(&mount);
         let _ = std::fs::remove_dir(&mount);
         result
+    }
+
+    /// The error for an image that wouldn't open. macOS 27 starts all that hdiutil says with a notice
+    /// that the command is deprecated; people took it for the reason, which is on the next line.
+    pub(super) fn attach_error(said: &str) -> String {
+        let reason = said.lines().filter(|line| !line.starts_with("hdiutil: WARNING:")).collect::<Vec<_>>().join("\n");
+        let reason = reason.trim();
+        format!("couldn't open the disk image: {}", if reason.is_empty() { said } else { reason })
     }
 
     /// Copies the `.app` bundle from `mount` into staging, verifies it, and swaps it into Applications.
@@ -5453,7 +5461,7 @@ mod tests {
     mod macos_checks {
         use artcraft_launcher_core::{SUITE, version};
 
-        use super::macos::{Expect, install_dmg, signed_by};
+        use super::macos::{Expect, attach_error, install_dmg, signed_by};
         use super::*;
         use artcraft_launcher_core::catalog::ARTCRAFT_TEAM_ID as TEAM_ID;
 
@@ -5507,6 +5515,20 @@ mod tests {
                 said = String::from_utf8_lossy(&output.stderr).trim().to_string();
             }
             panic!("hdiutil create failed after 5 tries: {said}");
+        }
+
+        #[test]
+        fn a_disk_image_error_gives_the_reason_not_the_deprecation_notice() {
+            let notice = "hdiutil: WARNING: 'hdiutil attach -nobrowse -readonly -mountpoint ...' is deprecated. Please use \
+                          'diskutil image attach --mountOptions nobrowse --readOnly --mountPoint ...' instead.";
+            let reason = "hdiutil: attach failed - Permission denied";
+            let expected = "couldn't open the disk image: hdiutil: attach failed - Permission denied";
+            assert_eq!(attach_error(reason), expected, "an older macOS prints no notice");
+            for gap in ["\n", "\n\n"] {
+                assert_eq!(attach_error(&format!("{notice}{gap}{reason}")), expected);
+                let notices = format!("{notice}{gap}{notice}");
+                assert!(attach_error(&notices).ends_with(&notices), "with no reason given, the notice is better than nothing");
+            }
         }
 
         #[test]
