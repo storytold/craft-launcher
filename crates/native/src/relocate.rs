@@ -433,7 +433,8 @@ pub(crate) fn move_file(
     // Under a temporary name first: a copy cut short must not look like the app.
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| format!("couldn't write in {} ({e})", dir.display()))?;
     let mut input = std::fs::File::open(old).map_err(|e| format!("couldn't read {} ({e})", old.display()))?;
-    std::io::copy(&mut input, temp.as_file_mut()).map_err(|e| format!("couldn't copy the app ({e})"))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    crate::paths::copy_buffered(&mut input, temp.as_file_mut(), &mut buf).map_err(|e| format!("couldn't copy the app ({e})"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

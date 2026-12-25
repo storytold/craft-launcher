@@ -4,10 +4,9 @@
 //! fast desktop), and reading installed font files from disk can stall scrolling, so the page
 //! leaves both off the UI thread whenever a worker thread can be started.
 //!
-//! Invariants: every [`start`] ends in exactly one result on its channel. The index thread has no
-//! way to wake the window, so the page looks at the channel again while a read is running. The
-//! installed-preview worker is bounded ([`INSTALLED_PREVIEW_QUEUE`]) and wakes the context when a
-//! face finishes loading.
+//! Invariants: every [`start`] ends in exactly one result on its channel and calls `on_ready`
+//! after sending and closing its sender when running on a worker thread, so the window wakes
+//! without polling.
 
 use std::sync::{Arc, mpsc};
 
@@ -101,13 +100,16 @@ pub(super) fn read(store: &Arc<dyn Installer>) -> Result<Index, String> {
     store.indexes().map_err(|e| e.to_string())
 }
 
-/// Starts reading the store's indexes on a thread. Where no thread can be started, the read
-/// happens here before this returns, as it did before the page had a thread for it.
-pub(super) fn start(store: &Arc<dyn Installer>) -> IndexJob {
+/// Starts reading the store's indexes on a thread. When the worker finishes, it drops its sender
+/// and calls `on_ready` to wake the window. Where no thread can be started, the read happens here
+/// before this returns, as it did before the page had a thread for it.
+pub(super) fn start(store: &Arc<dyn Installer>, on_ready: impl Fn() + Send + 'static) -> IndexJob {
     let (tx, rx) = mpsc::channel();
     let (reader, sender) = (Arc::clone(store), tx.clone());
     let spawned = std::thread::Builder::new().name("font-index-read".into()).spawn(move || {
-        let _ = sender.send(read(&reader));
+        artcraft_launcher_core::protocol::run_reply_worker(sender, on_ready, |sender| {
+            let _ = sender.send(read(&reader));
+        });
     });
     if spawned.is_err() {
         let _ = tx.send(read(store));

@@ -312,7 +312,7 @@ pub struct SuiteTheme {
     look: Look,
     /// Goes up by one each time [`Self::look`] changes.
     revision: u64,
-    draft: Option<ThemeDef>,
+    draft: Option<Arc<ThemeDef>>,
     draft_revision: u64,
     /// The library theme the draft is an edit of, with its file's stamp when the edit started: what
     /// a save replaces. `None` for a draft new to the library.
@@ -430,7 +430,7 @@ impl SuiteTheme {
         // shortcut: such a theme follows a change when the library is listed again (a save from any
         // Craft app), not a file edited by hand; move the choice into the suite's selection
         // (`Scope::App`) to have it watched.
-        let look = resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), self.draft.as_ref(), &|id| client.preview(id));
+        let look = resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), self.draft.as_deref(), &|id| client.preview(id));
         // The themes too: the craft-ui pages read suite tokens the launcher has none for.
         let changed = look.dark != self.look.dark
             || look.light != self.look.light
@@ -498,7 +498,17 @@ impl SuiteTheme {
     /// The editor's draft, shown in place of the chosen theme until it is saved and loaded, or
     /// dropped.
     pub fn draft(&self) -> Option<&ThemeDef> {
-        self.draft.as_ref()
+        self.draft.as_deref()
+    }
+
+    /// A shared handle to the editor's draft, avoiding deep clones on redraws.
+    pub(crate) fn draft_arc(&self) -> Option<Arc<ThemeDef>> {
+        self.draft.clone()
+    }
+
+    /// Goes up by one each time the draft changes.
+    pub(crate) fn draft_revision(&self) -> u64 {
+        self.draft_revision
     }
 
     /// Whether the draft has a change no save has taken: a saved draft stays shown until its
@@ -512,11 +522,11 @@ impl SuiteTheme {
     /// The first draft of a theme decides what a save does: a theme in the library is replaced, if
     /// its file is still the one the draft started from; any other goes in as a new theme.
     pub fn set_draft(&mut self, draft: Option<ThemeDef>) {
-        let same = matches!((&self.draft, &draft), (Some(old), Some(new)) if old.id == new.id);
+        let same = matches!((self.draft.as_deref(), &draft), (Some(old), Some(new)) if old.id == new.id);
         if !same {
             self.replaces = draft.as_ref().and_then(|draft| self.stamp(&draft.id).map(|stamp| (draft.id.clone(), stamp)));
         }
-        self.draft = draft;
+        self.draft = draft.map(Arc::new);
         self.held = None;
         self.notice = None;
         self.draft_revision += 1;
