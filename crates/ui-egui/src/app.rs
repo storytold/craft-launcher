@@ -1494,9 +1494,6 @@ impl LauncherUi {
         }
         self.discord_url = host.discord_url();
         let tokens = Tokens::get(&ctx);
-        if self.entries.iter().any(|e| e.job.is_some()) || self.checking {
-            ctx.request_repaint_after(motion::tick(&ctx, Duration::from_millis(50)));
-        }
 
         self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
 
@@ -2175,6 +2172,27 @@ mod tests {
         assert!(gpu_delay < software_delay && software_delay < Duration::MAX, "software {software_delay:?}, GPU {gpu_delay:?}");
         assert!(gpu_animation > 0.0);
         assert_eq!(software_animation, 0.0);
+    }
+
+    /// A download with a known percentage advances only when the backend delivers new bytes (and
+    /// wakes the window), so the UI must not schedule a 20 Hz polling timer while it waits.
+    #[test]
+    fn determinate_download_does_not_poll_for_repaints() {
+        let (mut launcher, _, ctx) = launcher();
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
+        launcher.entries[0].job = Some(JobPhase::Downloading { done: 50, total: 100 });
+        let mut delay = Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, &mut NoHost));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        assert!(delay > Duration::from_secs(1), "determinate download polled for repaints: {delay:?}");
     }
 
     #[test]
