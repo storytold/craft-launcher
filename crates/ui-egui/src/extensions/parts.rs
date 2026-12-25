@@ -333,8 +333,7 @@ impl Extensions {
                     let full = format!("{} · {}", tl!("View details"), item.name);
                     let size = vec2(action_w, control_h);
                     let response = widgets::sized_button(ui, tl!("View details"), &full, widgets::Kind::TableAction, size);
-                    if response.gained_focus() {
-                        focus.remember(&response);
+                    if focus.register(&response) {
                         ui.scroll_to_rect(Rect::from_x_y_ranges(edges, row_y), None);
                     }
                     if response.clicked() {
@@ -419,8 +418,7 @@ impl Extensions {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let full = format!("{} · {}", tl!("View details"), item.name);
                     let details_btn = widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 0.0);
-                    if details_btn.gained_focus() {
-                        focus.remember(&details_btn);
+                    if focus.register(&details_btn) {
                         details_btn.scroll_to_me(None);
                     }
                     if details_btn.clicked() {
@@ -429,8 +427,7 @@ impl Extensions {
                     if let Some(url) = item.project_page() {
                         let link_btn =
                             widgets::labelled_button(ui, "craft.ing ↗", &format!("craft.ing ↗ · {}", item.name), widgets::Kind::Secondary, 0.0);
-                        if link_btn.gained_focus() {
-                            focus.remember(&link_btn);
+                        if focus.register(&link_btn) {
                             link_btn.scroll_to_me(None);
                         }
                         if link_btn.clicked() {

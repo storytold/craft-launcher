@@ -31,8 +31,15 @@ struct RowFocus {
 }
 
 impl RowFocus {
-    fn remember(self, response: &egui::Response) {
-        response.ctx.data_mut(|data| data.insert_temp(self.scope, (response.id, self.index)));
+    /// Tab can move focus before this pass lays out any rows. Record every rendered
+    /// button so the next one can be found before its first gained-focus response.
+    fn register(self, response: &egui::Response) -> bool {
+        let focused = response.has_focus();
+        response.ctx.data_mut(|data| {
+            let was_focused = data.get_temp::<(Self, bool)>(response.id).is_some_and(|(_, held)| held);
+            data.insert_temp(response.id, (self, focused));
+            focused && !was_focused
+        })
     }
 }
 
@@ -43,11 +50,11 @@ fn visible_rows(ui: &Ui, scope: egui::Id, top: f32, pitch: f32, count: usize) ->
     let first = (((view.min - top) / pitch).floor().max(0.0) as usize).min(count);
     let last = (((view.max - top) / pitch).ceil().max(0.0) as usize).min(count);
     let viewport = first.saturating_sub(1)..(last + 1).min(count);
-    let focused = ui.memory(|memory| memory.focused());
     let retained = ui
-        .data(|data| data.get_temp::<(egui::Id, usize)>(scope))
-        .filter(|(id, row)| Some(*id) == focused && *row < count)
-        .map_or(0..0, |(_, row)| row.saturating_sub(1)..(row + 2).min(count));
+        .memory(|memory| memory.focused())
+        .and_then(|id| ui.data(|data| data.get_temp::<(RowFocus, bool)>(id)))
+        .filter(|(row, _)| row.scope == scope && row.index < count)
+        .map_or(0..0, |(row, _)| row.index.saturating_sub(1)..(row.index + 2).min(count));
     // Visit both ranges in layout order, without constructing any intermediate rows.
     let above = retained.start..retained.end.min(viewport.start);
     let below = retained.start.max(viewport.end)..retained.end;

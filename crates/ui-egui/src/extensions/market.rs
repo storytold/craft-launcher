@@ -449,8 +449,7 @@ fn card(
         ui.spacing_mut().item_spacing.x = 6.0;
         parts::works(ui, item, t);
     });
-    if response.gained_focus() {
-        focus.remember(&response);
+    if focus.register(&response) {
         response.scroll_to_me(None);
     }
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
