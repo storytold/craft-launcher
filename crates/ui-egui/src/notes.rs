@@ -525,7 +525,7 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show_inside(ui, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     show_scaled(ui, sample, 1.0);
                     show_in_details(ui, sample);
                 });

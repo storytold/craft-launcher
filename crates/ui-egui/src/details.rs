@@ -32,7 +32,7 @@ const PLATFORM_ICON_SIZE: f32 = 18.0;
 /// allocate space instead of laying out their Markdown every frame.
 const RELEASE_HISTORY_OVERSCAN_Y: f32 = 120.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ReleaseHistoryLayoutKey {
     width_q: i32,
     body_size_q: i32,
