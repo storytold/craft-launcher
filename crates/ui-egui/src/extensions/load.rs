@@ -60,14 +60,17 @@ impl Extensions {
             {
                 bounded(&mut saved, 0);
                 self.page = Some(Ok(saved));
+                self.bump_catalog();
                 self.refreshing = true;
             }
         }
         if self.covers.poll(ctx) {
-            for held in [&mut self.page, &mut self.incoming] {
-                if let Some(Ok(page)) = held {
-                    self.covers.apply(page);
-                }
+            if let Some(Ok(page)) = &mut self.page {
+                self.covers.apply(page);
+                self.bump_catalog();
+            }
+            if let Some(Ok(page)) = &mut self.incoming {
+                self.covers.apply(page);
             }
             // A whole catalog kept before the covers landed is kept again with them.
             if !self.refreshing && self.pending.is_none() {
@@ -123,6 +126,7 @@ impl Extensions {
     /// Adds a reply to the window being loaded.
     fn take(&mut self, mut more: CatalogPage) {
         bounded(&mut more, self.asked);
+        let visible_changed = !self.refreshing;
         let held = if self.refreshing { &mut self.incoming } else { &mut self.page };
         match held {
             Some(Ok(page)) => {
@@ -134,6 +138,9 @@ impl Extensions {
         }
         if let Some(Ok(page)) = held {
             self.covers.apply(page);
+        }
+        if visible_changed {
+            self.bump_catalog();
         }
     }
 
@@ -153,6 +160,7 @@ impl Extensions {
             self.failure = Some(message);
         } else {
             self.page = Some(Err(message));
+            self.bump_catalog();
         }
     }
 
@@ -168,6 +176,7 @@ impl Extensions {
                 return;
             };
             self.page = Some(Ok(fresh));
+            self.bump_catalog();
         }
         // A window the request limit cut short is less than loading can hold, so it does not
         // replace the copy kept from a fuller load.
@@ -197,6 +206,7 @@ impl Extensions {
     pub(crate) fn retry(&mut self) {
         if matches!(self.page, Some(Err(_))) {
             self.page = None;
+            self.bump_catalog();
         }
         self.halted = false;
         self.failure = None;
@@ -221,6 +231,7 @@ impl Extensions {
     fn turn_to(&mut self, offset: u32) {
         self.offset = offset;
         self.page = None;
+        self.bump_catalog();
         self.incoming = None;
         self.refreshing = false;
         self.pending = None;

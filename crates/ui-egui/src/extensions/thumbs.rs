@@ -88,7 +88,8 @@ struct Drawn {
 
 pub(super) struct Thumbs {
     held: HashMap<String, Held>,
-    reply: Option<ThumbnailReply>,
+    /// The catalog revision that started the in-flight thumbnail batch, paired with its receiver.
+    reply: Option<(u64, ThumbnailReply)>,
     drawn: HashMap<String, Drawn>,
     /// The pictures drawn in sight since the last `sync`, each with the size wanted. The drawing
     /// code only reads the store, so it notes them here for `sync` to act on.
@@ -99,6 +100,10 @@ pub(super) struct Thumbs {
     requests: u64,
     /// The most bytes of decoded pixels kept.
     budget: usize,
+    /// The catalog revision last retained against `held` and `drawn`.
+    retained_revision: Option<u64>,
+    /// The catalog revision whose missing thumbnails were last requested from the backend.
+    requested_revision: Option<u64>,
 }
 
 impl Default for Thumbs {
@@ -112,6 +117,8 @@ impl Default for Thumbs {
             frame: 0,
             requests: 0,
             budget: BUDGET,
+            retained_revision: None,
+            requested_revision: None,
         }
     }
 }
@@ -119,13 +126,21 @@ impl Default for Thumbs {
 impl Thumbs {
     /// Takes the thumbnails that have arrived, lets go of the pictures `listings` no longer
     /// names, decodes the ones drawn in sight, then asks for those of `listings` not asked for yet.
-    pub(super) fn sync<'a>(&mut self, ctx: &egui::Context, backend: &dyn Backend, listings: impl IntoIterator<Item = &'a Listing>) {
+    ///
+    /// `revision` identifies the catalog window: when it matches what was already retained and
+    /// requested, `listings` is not scanned again.
+    pub(super) fn sync<'a>(&mut self, ctx: &egui::Context, backend: &dyn Backend, revision: u64, listings: impl IntoIterator<Item = &'a Listing>) {
         let mut waiting = false;
-        if let Some(reply) = &self.reply {
+        let mut stale_received = false;
+        if let Some((reply_revision, reply)) = &self.reply {
+            let reply_revision = *reply_revision;
             loop {
                 match reply.try_recv() {
                     Ok((url, result)) => {
                         self.held.insert(url, result.ok().filter(|bytes| thumbnail_ok(bytes)).map(Arc::from));
+                        if reply_revision != revision {
+                            stale_received = true;
+                        }
                         ctx.request_repaint();
                     }
                     Err(TryRecvError::Empty) => {
@@ -139,37 +154,54 @@ impl Thumbs {
                 }
             }
         }
+        let need_retain = self.retained_revision != Some(revision) || stale_received;
+        let need_request = !waiting && self.requested_revision != Some(revision);
+        if !need_retain && !need_request {
+            self.decode(ctx);
+            if waiting {
+                ctx.request_repaint_after(LOOK_AGAIN);
+            }
+            return;
+        }
         // One pass: `listings` can be read only once.
         let mut icons = HashSet::new();
         let mut named = HashSet::new();
         for listing in listings {
             if let Some(icon) = listing.thumbnail_url() {
-                named.insert(icon.clone());
-                icons.insert(icon);
+                if need_request {
+                    icons.insert(icon.clone());
+                }
+                named.insert(icon);
             }
             named.extend(listing.cover_url());
         }
-        // A record with no picture (on its way, or failed) is only its address, and stays so that
-        // nothing is asked for twice.
-        self.held.retain(|url, held| held.is_none() || named.contains(url));
-        self.drawn.retain(|url, _| named.contains(url));
+        if need_retain {
+            // A record with no picture (on its way, or failed) is only its address, and stays so
+            // that nothing is asked for twice.
+            self.held.retain(|url, held| held.is_none() || named.contains(url));
+            self.drawn.retain(|url, _| named.contains(url));
+            self.retained_revision = Some(revision);
+        }
         self.decode(ctx);
         if waiting {
             ctx.request_repaint_after(LOOK_AGAIN);
             return;
         }
-        let mut wanted: Vec<String> = named.into_iter().filter(|url| !self.held.contains_key(url)).collect();
-        wanted.sort_unstable();
-        // The small icons first; the covers are far larger.
-        wanted.sort_by_key(|url| !icons.contains(url));
-        if wanted.is_empty() {
-            return;
-        }
-        self.held.extend(wanted.iter().map(|url| (url.clone(), None)));
-        self.reply = backend.extension_thumbnails(wanted);
-        // The workers only send: without this an idle page would not look until its next frame.
-        if self.reply.is_some() {
-            ctx.request_repaint_after(LOOK_AGAIN);
+        if need_request {
+            self.requested_revision = Some(revision);
+            let mut wanted: Vec<String> = named.into_iter().filter(|url| !self.held.contains_key(url)).collect();
+            wanted.sort_unstable();
+            // The small icons first; the covers are far larger.
+            wanted.sort_by_key(|url| !icons.contains(url));
+            if wanted.is_empty() {
+                return;
+            }
+            self.held.extend(wanted.iter().map(|url| (url.clone(), None)));
+            self.reply = backend.extension_thumbnails(wanted).map(|reply| (revision, reply));
+            // The workers only send: without this an idle page would not look until its next frame.
+            if self.reply.is_some() {
+                ctx.request_repaint_after(LOOK_AGAIN);
+            }
         }
     }
 
@@ -177,7 +209,7 @@ impl Thumbs {
     /// finished and starts on the ones still to decode, each only when the budget has room for it.
     fn decode(&mut self, ctx: &egui::Context) {
         self.frame += 1;
-        let mut wanted: Vec<(String, u32)> = self.wanted.take().into_iter().collect();
+        let mut wanted: Vec<(String, u32)> = self.wanted.borrow_mut().drain().collect();
         // In a fixed order, so the same view gives the same pictures their room.
         wanted.sort_unstable();
         for (url, _) in &wanted {
@@ -394,7 +426,10 @@ impl Thumbs {
     /// A listing's picture for a dialog's header: its thumbnail, or the launcher's own icon when
     /// the listing is an app the launcher installs.
     pub(super) fn picture(&self, ctx: &egui::Context, item: &Listing) -> Option<egui::ImageSource<'static>> {
-        let thumbnail = self.texture(ctx, item.thumbnail_url(), TILE, true).map(|texture| egui::load::SizedTexture::from_handle(texture).into());
+        let thumbnail = (!self.held.is_empty())
+            .then(|| self.texture(ctx, item.thumbnail_url(), TILE, true))
+            .flatten()
+            .map(|texture| egui::load::SizedTexture::from_handle(texture).into());
         thumbnail.or_else(|| crate::icons::app(super::parts::craft_app(item)?))
     }
 
@@ -442,7 +477,9 @@ impl Thumbs {
     /// surface. The tile is decoration; the listing's name beside it is what a screen reader reads.
     pub(super) fn tile(&self, ui: &mut Ui, item: &Listing, size: f32, t: &Tokens) {
         let (tile, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
-        if let Some(picture) = self.texture(ui.ctx(), item.thumbnail_url(), TILE, ui.is_rect_visible(tile)) {
+        if !self.held.is_empty()
+            && let Some(picture) = self.texture(ui.ctx(), item.thumbnail_url(), TILE, ui.is_rect_visible(tile))
+        {
             egui::Image::new(egui::load::SizedTexture::from_handle(picture)).paint_at(ui, tile);
             return;
         }
@@ -463,6 +500,9 @@ impl Thumbs {
     /// `cover` rounds it, so a listing on the stage and in a rail is decoded once. A cover
     /// `in_sight` is noted for `sync` to decode and keep, within the budget.
     pub(super) fn cover_texture(&self, ui: &Ui, item: &Listing, size: egui::Vec2, in_sight: bool) -> Option<egui::load::SizedTexture> {
+        if self.held.is_empty() {
+            return None;
+        }
         let points = (size.x.max(size.y) / COVER_STEP).ceil() * COVER_STEP;
         self.texture(ui.ctx(), item.cover_url(), points, in_sight).map(egui::load::SizedTexture::from_handle)
     }
@@ -473,7 +513,8 @@ impl Thumbs {
     pub(super) fn cover(&self, ui: &mut Ui, item: &Listing, rect: egui::Rect, t: &Tokens) {
         ui.painter().rect_filled(rect, 0.0, t.context_surface);
         let points = (rect.width().max(rect.height()) / COVER_STEP).ceil() * COVER_STEP;
-        let Some(picture) = self.texture(ui.ctx(), item.cover_url(), points, ui.is_rect_visible(rect)) else {
+        let picture = (!self.held.is_empty()).then(|| self.texture(ui.ctx(), item.cover_url(), points, ui.is_rect_visible(rect))).flatten();
+        let Some(picture) = picture else {
             let tile = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(64.0_f32.min(rect.height())));
             ui.scope_builder(egui::UiBuilder::new().max_rect(tile), |ui| self.tile(ui, item, tile.width(), t));
             return;

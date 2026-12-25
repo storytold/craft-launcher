@@ -11,11 +11,12 @@
 //!
 //! Everything here leads to something the toolbar and the Filters popover can also do: a tile or
 //! a rail's View all sets a filter, and a card or a chart row opens the listing's details.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use artcraft_launcher_core::extensions::{CatalogPage, Listing};
 use egui::Ui;
 
+use super::browse::CachedAppTile;
 use super::thumbs::Thumbs;
 use super::{Extensions, parts};
 use crate::card_parts::CARD_ROW_GAP;
@@ -28,6 +29,93 @@ const CHART_ROWS: usize = 5;
 const CHART_HEAD_H: f32 = 46.0;
 const CHART_ROW_H: f32 = 51.0;
 
+/// A stable reference to a listing held in a [`CatalogPage`] (`items` or `apart`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListingRef {
+    Item(usize),
+    Apart(usize),
+}
+
+impl ListingRef {
+    pub(super) fn get(self, page: &CatalogPage) -> Option<&Listing> {
+        match self {
+            Self::Item(i) => page.items.get(i),
+            Self::Apart(i) => page.apart.get(i),
+        }
+    }
+}
+
+/// One cached rail group on the storefront.
+pub(super) struct StorefrontGroup {
+    pub key: String,
+    pub title: String,
+    pub indices: Vec<usize>,
+}
+
+/// Cached storefront groupings, charts, and Craft app tiles for a given catalog revision and filter.
+pub(super) struct StorefrontCache {
+    pub lang: crate::i18n::Lang,
+    pub top: Vec<usize>,
+    pub by_kind: bool,
+    pub loose: Vec<usize>,
+    pub groups: Vec<StorefrontGroup>,
+    pub app_tiles: Vec<CachedAppTile>,
+}
+
+impl StorefrontCache {
+    pub(super) fn build(items: &[Listing], visible: &[usize], kind: &str, lang: crate::i18n::Lang) -> Self {
+        let mut top = top_rated_indices(items, visible);
+        top.truncate(CHART_ROWS);
+        // The rails follow the kinds while there are several to choose from. Inside one kind (the
+        // chosen one, or the only one the catalog has) they follow its categories.
+        let mut first_kind: Option<&str> = None;
+        let mut several = false;
+        for &idx in visible {
+            let Some(item_kind) = items.get(idx).map(|item| item.details.kind.as_str()).filter(|k| !k.is_empty()) else {
+                continue;
+            };
+            match first_kind {
+                None => first_kind = Some(item_kind),
+                Some(first) if first != item_kind => {
+                    several = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let by_kind = kind.is_empty() && several;
+        let mut grouped: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for &idx in visible {
+            let Some(item) = items.get(idx) else {
+                continue;
+            };
+            let group = if by_kind { item.details.kind.as_str() } else { item.details.category.as_deref().unwrap_or_default() };
+            grouped.entry(group).or_default().push(idx);
+        }
+        let loose = grouped.remove("").unwrap_or_default();
+        // The group with the most listings leads; groups that tie keep their alphabetical order.
+        let mut sorted: Vec<(&str, Vec<usize>)> = grouped.into_iter().collect();
+        sorted.sort_by_key(|(_, listings)| std::cmp::Reverse(listings.len()));
+        let groups = sorted
+            .into_iter()
+            .map(|(group, indices)| StorefrontGroup {
+                title: if by_kind { parts::kind_plural(group) } else { parts::category_name(group) },
+                key: group.to_owned(),
+                indices,
+            })
+            .collect();
+        let app_tiles = super::browse::build_tiles(items, visible);
+        Self { lang, top, by_kind, loose, groups, app_tiles }
+    }
+
+    pub(super) fn retranslate(&mut self, lang: crate::i18n::Lang) {
+        for group in &mut self.groups {
+            group.title = if self.by_kind { parts::kind_plural(&group.key) } else { parts::category_name(&group.key) };
+        }
+        self.lang = lang;
+    }
+}
+
 /// What the storefront may change: the page's filters and the open listing.
 pub(super) struct Picks<'a> {
     pub kind: &'a mut String,
@@ -38,21 +126,55 @@ pub(super) struct Picks<'a> {
     pub size: crate::settings::IconSize,
 }
 
+/// Cached storefront inputs borrowed from `Extensions` for one frame.
+pub(super) struct StorefrontData<'a> {
+    pub items: &'a [Listing],
+    pub visible: &'a [usize],
+    pub departments: &'a [(String, String, usize)],
+    pub cache: &'a StorefrontCache,
+}
+
 /// The listings with a rating that counts, the highest first. A rating counts once three people
 /// have reviewed, so one five-star review does not lead the page.
-fn top_rated<'a>(listings: impl Iterator<Item = &'a Listing>) -> Vec<&'a Listing> {
-    let mut top: Vec<&Listing> = listings.filter(|item| item.details.rating_average.is_some() && item.details.review_count >= 3).collect();
-    top.sort_by(|a, b| b.details.rating_average.unwrap_or_default().total_cmp(&a.details.rating_average.unwrap_or_default()));
+fn top_rated_indices(items: &[Listing], visible: &[usize]) -> Vec<usize> {
+    let mut top: Vec<usize> = visible
+        .iter()
+        .copied()
+        .filter(|&i| items.get(i).is_some_and(|item| item.details.rating_average.is_some() && item.details.review_count >= 3))
+        .collect();
+    top.sort_by(|&a, &b| {
+        let ra = items.get(a).and_then(|item| item.details.rating_average).unwrap_or_default();
+        let rb = items.get(b).and_then(|item| item.details.rating_average).unwrap_or_default();
+        rb.total_cmp(&ra)
+    });
     top
 }
 
 /// The listings for the featured stage, of `kind` when one is chosen: the ones craft.ing
 /// features, wherever they stand in its catalog, or without any the top rated one.
-pub(super) fn featured<'a>(page: &'a CatalogPage, kind: &str) -> Vec<&'a Listing> {
-    let of_kind = || page.listings().filter(|item| kind.is_empty() || kind.eq_ignore_ascii_case(&item.details.kind));
-    let mut stage: Vec<&Listing> = of_kind().filter(|item| item.details.featured).collect();
+pub(super) fn featured_refs(page: &CatalogPage, kind: &str) -> Vec<ListingRef> {
+    let matches_kind = |item: &Listing| kind.is_empty() || kind.eq_ignore_ascii_case(&item.details.kind);
+    let all_refs = || {
+        (0..page.items.len())
+            .map(ListingRef::Item)
+            .chain((0..page.apart.len()).map(ListingRef::Apart))
+            .filter(|r| r.get(page).is_some_and(matches_kind))
+    };
+    let mut stage: Vec<ListingRef> = all_refs().filter(|r| r.get(page).is_some_and(|item| item.details.featured)).take(super::hero::MOST).collect();
     if stage.is_empty() {
-        stage.extend(top_rated(of_kind()).first());
+        let mut best: Option<(ListingRef, f32)> = None;
+        for r in all_refs() {
+            if let Some(item) = r.get(page)
+                && let Some(rating) = item.details.rating_average
+                && item.details.review_count >= 3
+                && best.is_none_or(|(_, best_rating)| rating.total_cmp(&best_rating).is_gt())
+            {
+                best = Some((r, rating));
+            }
+        }
+        if let Some((r, _)) = best {
+            stage.push(r);
+        }
     }
     stage
 }
@@ -61,88 +183,69 @@ fn open(detail: &mut Option<(String, String)>, item: &Listing) {
     *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
 }
 
-/// The storefront for `visible`, the listings of the chosen tab in the catalog's order. `items`
-/// is the whole catalog, for the counts on the tabs of kinds.
-pub(super) fn storefront(ui: &mut Ui, items: &[Listing], visible: &[&Listing], t: &Tokens, thumbs: &Thumbs, picks: Picks<'_>) {
+/// The storefront for `data.visible`, the listings of the chosen tab in the catalog's order.
+pub(super) fn storefront(ui: &mut Ui, data: &StorefrontData<'_>, t: &Tokens, thumbs: &Thumbs, picks: Picks<'_>) {
     // The same gaps as the Apps grid.
     ui.spacing_mut().item_spacing.x = crate::catalog_layout::CatalogLayout::gap(ui.ctx().content_rect().width());
-    let top = top_rated(visible.iter().copied());
-    if !top.is_empty() {
+    if !data.cache.top.is_empty() {
         ui.columns(2, |columns| {
             if let [rated, fresh] = columns {
-                chart(rated, t, thumbs, tl!("Top rated"), &top[..top.len().min(CHART_ROWS)], picks.detail);
-                chart(fresh, t, thumbs, tl!("New on craft.ing"), &visible[..visible.len().min(CHART_ROWS)], picks.detail);
+                chart(rated, (data.items, t, thumbs), tl!("Top rated"), &data.cache.top, picks.detail);
+                chart(fresh, (data.items, t, thumbs), tl!("New on craft.ing"), &data.visible[..data.visible.len().min(CHART_ROWS)], picks.detail);
             }
         });
     }
-    departments(ui, items, picks.kind);
+    departments(ui, data.departments, data.items.len(), picks.kind);
 
     // As many cards to a row as the Apps grid has at this size.
     let layout = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), picks.size);
     let (across, _) = layout.columns(ui.available_width());
-    // The rails follow the kinds while there are several to choose from. Inside one kind (the
-    // chosen one, or the only one the catalog has) they follow its categories.
-    let several = visible.iter().map(|item| item.details.kind.as_str()).filter(|kind| !kind.is_empty()).collect::<BTreeSet<_>>().len() > 1;
-    let by_kind = picks.kind.is_empty() && several;
-    let mut groups: BTreeMap<&str, Vec<&Listing>> = BTreeMap::new();
-    for item in visible {
-        let group = if by_kind { item.details.kind.as_str() } else { item.details.category.as_deref().unwrap_or_default() };
-        groups.entry(group).or_default().push(item);
-    }
     // Listings in no group have no rail of their own, so they all show under New. Without them
     // and without the chart, New is the catalog's first row.
-    let fresh = match groups.remove("") {
-        Some(loose) => loose,
-        None if top.is_empty() && groups.len() > 1 => visible[..visible.len().min(across)].to_vec(),
-        None => Vec::new(),
+    let fresh: &[usize] = if !data.cache.loose.is_empty() {
+        &data.cache.loose
+    } else if data.cache.top.is_empty() && data.cache.groups.len() > 1 {
+        &data.visible[..data.visible.len().min(across)]
+    } else {
+        &[]
     };
     if !fresh.is_empty() {
-        rail(ui, (t, thumbs), tl!("New on craft.ing"), &fresh, (&layout, picks.size), true, picks.detail);
+        rail(ui, (data.items, t, thumbs), tl!("New on craft.ing"), fresh, (&layout, picks.size), true, picks.detail);
     }
-    // The group with the most listings leads; groups that tie keep their alphabetical order.
-    let mut groups: Vec<_> = groups.into_iter().collect();
-    groups.sort_by_key(|(_, listings)| std::cmp::Reverse(listings.len()));
     // One rail alone is the whole page, so it shows every listing instead of one row.
-    let whole = groups.len() == 1 && fresh.is_empty();
-    for (group, listings) in groups {
-        let title = if by_kind { parts::kind_plural(group) } else { parts::category_name(group) };
-        if rail(ui, (t, thumbs), &title, &listings, (&layout, picks.size), whole, picks.detail) {
-            *(if by_kind { &mut *picks.kind } else { &mut *picks.category }) = group.to_owned();
+    let whole = data.cache.groups.len() == 1 && fresh.is_empty();
+    for group in &data.cache.groups {
+        if rail(ui, (data.items, t, thumbs), &group.title, &group.indices, (&layout, picks.size), whole, picks.detail) {
+            *(if data.cache.by_kind { &mut *picks.kind } else { &mut *picks.category }) = group.key.clone();
         }
     }
-    Extensions::browse(ui, visible, t, picks.host);
+    Extensions::browse(ui, &data.cache.app_tiles, t, picks.host);
 }
 
 /// The kinds of listing as tabs, with how many the catalog has of each: All, then the kind with
 /// the most listings first. Choosing one sets the same filter as the toolbar's type menu. With
 /// fewer than two kinds there is nothing to choose, and nothing is drawn.
-fn departments(ui: &mut Ui, items: &[Listing], kind: &mut String) {
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for item in items.iter().filter(|item| !item.details.kind.is_empty()) {
-        *counts.entry(item.details.kind.as_str()).or_default() += 1;
-    }
-    if counts.len() < 2 {
+fn departments(ui: &mut Ui, departments: &[(String, String, usize)], total_items: usize, kind: &mut String) {
+    if departments.len() < 2 {
         return;
     }
-    let mut kinds: Vec<(&str, usize)> = counts.into_iter().collect();
-    kinds.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    let labels: Vec<String> = kinds.iter().map(|(name, _)| parts::kind_plural(name)).collect();
-    let mut options = vec![(0, crate::widgets::Cell { label: tl!("All"), tip: tl!("All types"), count: Some((items.len(), None)) })];
-    for (index, (label, (_, count))) in labels.iter().zip(&kinds).enumerate() {
-        options.push((index + 1, crate::widgets::Cell { label, tip: label, count: Some((*count, None)) }));
+    let mut options = Vec::with_capacity(departments.len() + 1);
+    options.push((0, crate::widgets::Cell { label: tl!("All"), tip: tl!("All types"), count: Some((total_items, None)) }));
+    for (index, (_, label, count)) in departments.iter().enumerate() {
+        options.push((index + 1, crate::widgets::Cell { label: label.as_str(), tip: label.as_str(), count: Some((*count, None)) }));
     }
-    let mut chosen = kinds.iter().position(|(name, _)| name.eq_ignore_ascii_case(kind)).map_or(0, |index| index + 1);
+    let mut chosen = departments.iter().position(|(name, _, _)| name.eq_ignore_ascii_case(kind)).map_or(0, |index| index + 1);
     ui.add_space(22.0);
     ui.horizontal(|ui| {
         if crate::bar::tabs(ui, &mut chosen, &options) {
-            *kind = chosen.checked_sub(1).and_then(|index| kinds.get(index)).map_or_else(String::new, |(name, _)| (*name).to_owned());
+            *kind = chosen.checked_sub(1).and_then(|index| departments.get(index)).map_or_else(String::new, |(name, _, _)| name.clone());
         }
     });
 }
 
 /// A ranked list in a box: `title`, then one row per listing with its place, picture, name and
 /// either its rating or what it is. A row is a button that opens the listing's details.
-fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Listing], detail: &mut Option<(String, String)>) {
+fn chart(ui: &mut Ui, (items, t, thumbs): (&[Listing], &Tokens, &Thumbs), title: &str, listings: &[usize], detail: &mut Option<(String, String)>) {
     const INSET: f32 = 22.0;
     crate::boxes::surface(t).inner_margin(0).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -156,7 +259,10 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
             ui.add_space(INSET);
             ui.label(egui::RichText::new(title).size(15.0).strong().color(t.ink_strong));
         });
-        for (index, item) in listings.iter().enumerate() {
+        for (index, &item_idx) in listings.iter().enumerate() {
+            let Some(item) = items.get(item_idx) else {
+                continue;
+            };
             // The row's fill is decided after its content is laid out, and drawn under it.
             let fill = ui.painter().add(egui::Shape::Noop);
             let row = ui.allocate_ui_with_layout(egui::vec2(row_width, CHART_ROW_H), across, |ui| {
@@ -217,12 +323,13 @@ pub(super) fn heading(ui: &mut Ui, t: &Tokens, title: &str, count: usize, link: 
 
 /// A rail: `title` over cards, as many to a row as `layout` gives at `size`. It shows one row,
 /// with View all at the right of the title when there are more listings, or every listing when
-/// `whole`. Returns whether View all was pressed.
+/// `whole`. Only the rows intersecting the viewport (plus one neighbour on each side for keyboard
+/// focus) are laid out. Returns whether View all was pressed.
 fn rail(
     ui: &mut Ui,
-    (t, thumbs): (&Tokens, &Thumbs),
+    (items, t, thumbs): (&[Listing], &Tokens, &Thumbs),
     title: &str,
-    listings: &[&Listing],
+    listings: &[usize],
     (layout, size): (&crate::catalog_layout::CatalogLayout, crate::settings::IconSize),
     whole: bool,
     detail: &mut Option<(String, String)>,
@@ -233,14 +340,34 @@ fn rail(
     let more = heading(ui, t, title, listings.len(), (!whole && listings.len() > across).then_some(tl!("View all")));
     ui.add_space(12.0);
     let shown = if whole { listings.len() } else { listings.len().min(across) };
-    for row in listings[..shown].chunks(across) {
-        ui.horizontal(|ui| {
-            for item in row {
-                card(ui, item, (width.floor(), layout.icon, size), t, thumbs, detail);
+    let card_w = width.floor();
+    let cover_h = (card_w / 1.6).round();
+    let body_h = crate::card_parts::card_own_height(ui, size);
+    let card_h = cover_h + body_h;
+    let row_gap = CARD_ROW_GAP.max(ui.spacing().item_spacing.y);
+    let pitch = card_h + row_gap;
+    let row_count = shown.div_ceil(across);
+    let total_h = if row_count == 0 { 0.0 } else { row_count as f32 * pitch - row_gap };
+    let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), total_h), egui::Sense::hover());
+    let range = super::visible_rows(area.top(), ui.clip_rect().y_range(), pitch, row_count);
+    for row_idx in range {
+        let start = row_idx * across;
+        let end = (start + across).min(shown);
+        let row_rect = egui::Rect::from_min_size(egui::pos2(area.left(), area.top() + row_idx as f32 * pitch), egui::vec2(area.width(), card_h));
+        let mut row_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("extension-rail-row", title, row_idx))
+                .max_rect(row_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Min)),
+        );
+        row_ui.spacing_mut().item_spacing.x = layout.gap;
+        for &item_idx in &listings[start..end] {
+            if let Some(item) = items.get(item_idx) {
+                card(&mut row_ui, item, (card_w, layout.icon, size), t, thumbs, detail);
             }
-        });
-        ui.add_space((CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
+        }
     }
+    ui.add_space((CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));
     more
 }
 
@@ -315,6 +442,9 @@ fn card(
         ui.spacing_mut().item_spacing.x = 6.0;
         parts::works(ui, item, t);
     });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         open(detail, item);
     }

@@ -169,6 +169,22 @@ fn stacked(ui: &mut Ui, over: egui::RichText, under: Option<egui::RichText>) -> 
     .inner
 }
 
+/// A child of `ui` confined to `rect`; `salt` keeps the ids of its widgets apart from other rows'.
+fn table_cell<R>(
+    ui: &mut Ui,
+    rect: egui::Rect,
+    layout: egui::Layout,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    clip: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
+    if clip {
+        child.set_clip_rect(ui.clip_rect().intersect(rect));
+    }
+    add(&mut child)
+}
+
 impl Extensions {
     /// What the Extensions page puts in the shared Filters popover (`crate::filter_panel`).
     pub(super) fn filters(&mut self, ui: &mut Ui) {
@@ -177,25 +193,28 @@ impl Extensions {
         if filter_panel::header(ui) {
             self.reset_filters();
         }
-        let items = self.page.as_ref().and_then(|page| page.as_ref().ok()).map_or(&[][..], |page| page.items.as_slice());
-        let hosts: std::collections::BTreeSet<_> = items.iter().flat_map(|item| item.compatibility.iter().map(|c| c.host.clone())).collect();
-        let categories: std::collections::BTreeSet<_> =
-            items.iter().filter_map(|item| item.details.category.clone()).filter(|s| !s.is_empty()).collect();
+        self.ensure_catalog_cache();
         filter_panel::section(ui, |ui| {
             filter_panel::search(ui, tl!("Filter extensions"), &mut self.filter);
             ui.add_space(10.0);
             // shortcut: an app shows as the catalog names it ("photocraft"), upgrade to the app's
             // own name when the popover test in tests/ui.rs can change with it.
-            filter_panel::choice(ui, tl!("Works with app"), tl!("All"), &mut self.host, hosts.into_iter().map(|host| (host.clone(), host)));
+            filter_panel::choice(
+                ui,
+                tl!("Works with app"),
+                tl!("All"),
+                &mut self.host,
+                self.catalog_cache.hosts.iter().map(|host| (host.clone(), host.clone())),
+            );
             ui.add_space(10.0);
             filter_panel::label(ui, tl!("Publisher (craft.ing)"));
             ui.add_space(5.0);
             let publishers = [(None, tl!("All")), (Some(true), tl!("Official")), (Some(false), tl!("Community"))];
             filter_panel::segments(ui, &mut self.publisher, &publishers);
             // craft.ing sends a category for some listings only; with none there is nothing to pick.
-            if !categories.is_empty() {
+            if !self.catalog_cache.categories.is_empty() {
                 ui.add_space(10.0);
-                let categories = categories.into_iter().map(|category| (category.clone(), category));
+                let categories = self.catalog_cache.categories.iter().map(|category| (category.clone(), category.clone()));
                 filter_panel::choice(ui, tl!("Category"), tl!("All categories"), &mut self.category, categories);
             }
             ui.add_space(10.0);
@@ -213,97 +232,135 @@ impl Extensions {
     }
 
     /// The list view: one row per listing in the frame, heading row and dividers every table
-    /// shares, at the Apps table's row height and column proportions.
-    pub(super) fn listing_table(ui: &mut Ui, listings: &[&Listing], t: &Tokens, thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
-        use egui_extras::{Column, TableBuilder};
+    /// shares, at the Apps table's row height and column proportions. Only the rows whose
+    /// vertical span intersects the viewport (plus one neighbour on each side for keyboard
+    /// navigation) are laid out each frame.
+    pub(super) fn listing_table(
+        ui: &mut Ui,
+        items: &[Listing],
+        listings: &[usize],
+        t: &Tokens,
+        thumbs: &Thumbs,
+        detail: &mut Option<(String, String)>,
+    ) {
+        use egui::{Align, Layout, Rangef, Rect, vec2};
 
         use crate::table::{HEADER_H, ROW_H, SIDE};
 
+        const COL_GAP: f32 = 8.0;
         let side = f32::from(SIDE);
-        let row_h = crate::density::row_h(ui, ROW_H);
+        let stacked_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0 + ui.text_style_height(&egui::TextStyle::Small) + 8.0;
+        let row_h = crate::density::row_h(ui, ROW_H).max(crate::density::table_control_h(ui) + 8.0).max(stacked_h);
         crate::table::frame(ui, SIDE, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            let left = ui.cursor().left();
-            let top = ui.cursor().top();
             let inner = ui.available_width();
-            let edges = egui::Rangef::new(left - side, left + inner + side);
-            crate::table::header_band(ui, egui::Rect::from_x_y_ranges(edges, top..=top + HEADER_H));
+            let (head, _) = ui.allocate_exact_size(vec2(inner, HEADER_H), egui::Sense::hover());
+            let left = head.left();
+            let right = head.right();
+            let edges = Rangef::new(left - side, right + side);
+            crate::table::header_band(ui, Rect::from_x_y_ranges(edges, head.y_range()));
             // Whole points, so no column edge falls between pixels (the button's width follows its text).
             let publisher_w = (inner * (252.0 / 1320.0)).max(140.0).round();
             let hosts_w = (inner * (174.0 / 1320.0)).max(118.0).round();
             let version_w = (inner * (174.0 / 1320.0)).max(118.0).round();
             let action_w = widgets::button_width(ui, tl!("View details"), 76.0).ceil();
-            // Where each row starts. A cell that is not clipped can make its row taller than
-            // `row_h`, so the dividers go where the rows are, not at steps of `row_h`.
-            let mut row_tops = Vec::with_capacity(listings.len());
-            TableBuilder::new(ui)
-                .vscroll(false)
-                .striped(false)
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::remainder().at_least(180.0).clip(true))
-                .column(Column::exact(publisher_w).clip(true))
-                .column(Column::exact(hosts_w).clip(true))
-                .column(Column::exact(version_w).clip(true))
-                .column(Column::exact(action_w))
-                .header(HEADER_H, |mut row| {
-                    for label in [tl!("Extensions"), tl!("Publisher"), tl!("Works with"), tl!("Version")] {
-                        row.col(|ui| {
-                            crate::table::heading(ui, label);
-                        });
-                    }
-                    row.col(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::table::heading(ui, tl!("Actions")));
-                    });
-                })
-                .body(|mut body| {
-                    for item in listings {
-                        body.row(row_h, |mut row| {
-                            row.col(|ui| {
-                                row_tops.push(ui.max_rect().top());
-                                thumbs.tile(ui, item, 32.0, t);
-                                ui.add_space(12.0);
-                                let name = egui::RichText::new(&item.name).strong().color(t.ink_strong);
-                                let summary = (!item.summary.is_empty()).then(|| egui::RichText::new(&item.summary).small().color(t.muted));
-                                if let Some(under) = stacked(ui, name, summary) {
-                                    under.on_hover_text(&item.summary);
-                                }
-                            });
-                            row.col(|ui| {
-                                ui.add(egui::Label::new(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)])).truncate());
-                            });
-                            row.col(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                hosts(ui, item, 22.0);
-                            });
-                            row.col(|ui| {
-                                let rating = item.details.rating_average.map(|rating| format!("{rating:.1} / 5"));
-                                let facts: Vec<&str> = [item.details.size_label.as_deref(), rating.as_deref()].into_iter().flatten().collect();
-                                let facts = (!facts.is_empty()).then(|| egui::RichText::new(facts.join(" · ")).small().color(t.muted));
-                                match (&item.details.version, facts) {
-                                    (Some(version), facts) => {
-                                        stacked(ui, egui::RichText::new(version), facts);
-                                    }
-                                    (None, Some(facts)) => {
-                                        ui.label(facts);
-                                    }
-                                    (None, None) => {}
-                                }
-                            });
-                            row.col(|ui| {
-                                let full = format!("{} · {}", tl!("View details"), item.name);
-                                let size = egui::vec2(action_w, crate::density::table_control_h(ui));
-                                if widgets::sized_button(ui, tl!("View details"), &full, widgets::Kind::TableAction, size).clicked() {
-                                    *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
-                                }
-                            });
-                        });
+            let col_action = Rangef::new((right - action_w).max(left), right);
+            let col_version = Rangef::new((col_action.min - COL_GAP - version_w).max(left), (col_action.min - COL_GAP).max(left));
+            let col_hosts = Rangef::new((col_version.min - COL_GAP - hosts_w).max(left), (col_version.min - COL_GAP).max(left));
+            let col_publisher = Rangef::new((col_hosts.min - COL_GAP - publisher_w).max(left), (col_hosts.min - COL_GAP).max(left));
+            let col_name = Rangef::new(left, (col_publisher.min - COL_GAP).max(left));
+
+            let across = Layout::left_to_right(Align::Center);
+            let from_right = Layout::right_to_left(Align::Center);
+            for (range, label) in
+                [(col_name, tl!("Extensions")), (col_publisher, tl!("Publisher")), (col_hosts, tl!("Works with")), (col_version, tl!("Version"))]
+            {
+                table_cell(ui, Rect::from_x_y_ranges(range, head.y_range()), across, ("extension-list-head", label), true, |ui| {
+                    crate::table::heading(ui, label);
+                });
+            }
+            table_cell(ui, Rect::from_x_y_ranges(col_action, head.y_range()), from_right, ("extension-list-head", tl!("Actions")), false, |ui| {
+                crate::table::heading(ui, tl!("Actions"));
+            });
+
+            let total_h = listings.len() as f32 * row_h;
+            let (body_rect, _) = ui.allocate_exact_size(vec2(inner, total_h), egui::Sense::hover());
+            let visible = super::visible_rows(body_rect.top(), ui.clip_rect().y_range(), row_h, listings.len());
+            let control_h = crate::density::table_control_h(ui);
+            for row_idx in visible {
+                let Some(item) = listings.get(row_idx).and_then(|&i| items.get(i)) else {
+                    continue;
+                };
+                let row_top = body_rect.top() + row_idx as f32 * row_h;
+                let row_y = Rangef::new(row_top, row_top + row_h);
+                if row_idx > 0 {
+                    crate::table::rule(ui, edges, row_top);
+                }
+                let row_salt = (&item.namespace.handle, &item.path_slug, row_idx);
+                table_cell(ui, Rect::from_x_y_ranges(col_name, row_y), across, ("extension-list-name", row_salt), true, |ui| {
+                    thumbs.tile(ui, item, 32.0, t);
+                    ui.add_space(12.0);
+                    let name = egui::RichText::new(&item.name).strong().color(t.ink_strong);
+                    let summary = (!item.summary.is_empty()).then(|| egui::RichText::new(&item.summary).small().color(t.muted));
+                    if let Some(under) = stacked(ui, name, summary) {
+                        under.on_hover_text(&item.summary);
                     }
                 });
-            // Drawn in the table's parent so the first cell cannot clip the rules.
-            for row_top in row_tops.into_iter().skip(1) {
-                crate::table::rule(ui, edges, row_top);
+                table_cell(ui, Rect::from_x_y_ranges(col_publisher, row_y), across, ("extension-list-publisher", row_salt), true, |ui| {
+                    ui.add(egui::Label::new(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)])).truncate());
+                });
+                table_cell(ui, Rect::from_x_y_ranges(col_hosts, row_y), across, ("extension-list-hosts", row_salt), true, |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    hosts(ui, item, 22.0);
+                });
+                table_cell(ui, Rect::from_x_y_ranges(col_version, row_y), across, ("extension-list-version", row_salt), true, |ui| {
+                    let rating = item.details.rating_average.map(|rating| format!("{rating:.1} / 5"));
+                    let facts: Vec<&str> = [item.details.size_label.as_deref(), rating.as_deref()].into_iter().flatten().collect();
+                    let facts = (!facts.is_empty()).then(|| egui::RichText::new(facts.join(" · ")).small().color(t.muted));
+                    match (&item.details.version, facts) {
+                        (Some(version), facts) => {
+                            stacked(ui, egui::RichText::new(version), facts);
+                        }
+                        (None, Some(facts)) => {
+                            ui.label(facts);
+                        }
+                        (None, None) => {}
+                    }
+                });
+                table_cell(ui, Rect::from_x_y_ranges(col_action, row_y), across, ("extension-list-action", row_salt), false, |ui| {
+                    let full = format!("{} · {}", tl!("View details"), item.name);
+                    let size = vec2(action_w, control_h);
+                    let response = widgets::sized_button(ui, tl!("View details"), &full, widgets::Kind::TableAction, size);
+                    if response.gained_focus() {
+                        ui.scroll_to_rect(Rect::from_x_y_ranges(edges, row_y), None);
+                    }
+                    if response.clicked() {
+                        *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
+                    }
+                });
             }
         });
+    }
+
+    /// The uniform inner height of a grid [`Self::card`] whose name fits on one line.
+    pub(super) fn card_inner_height(ui: &Ui, icon: f32) -> f32 {
+        let (hud_family, _) = crate::card_type::label(ui);
+        let body_family = crate::card_type::body(ui);
+        let (hud_h, name_h, blurb_h) = ui.fonts_mut(|f| {
+            (
+                f.row_height(&egui::FontId::new(crate::theme::HUD_SIZE, hud_family)),
+                f.row_height(&egui::FontId::new(17.0, egui::FontFamily::Proportional)),
+                f.row_height(&egui::FontId::new(13.0, body_family)),
+            )
+        });
+        let meta_h = ui.text_style_height(&egui::TextStyle::Body).max(widgets::BADGE_H).max(ui.spacing().interact_size.y);
+        let top_h = icon.max(hud_h + 4.0 + name_h + 4.0 + meta_h);
+        let summary_h = 36.0_f32.max(2.0 * blurb_h);
+        let action_h = crate::density::control_h(ui).max(ui.spacing().interact_size.y);
+        // Top row, summary box (at least 36 px), 1 px rule, action row, 32 px explicit spaces,
+        // and 3 vertical item spacings between the four blocks.
+        let content = top_h + summary_h + 1.0 + action_h + 32.0 + 3.0 * ui.spacing().item_spacing.y;
+        150.0_f32.max(content.ceil())
     }
 
     /// A listing as a card at least `height` tall: what it is and who made it beside its picture
@@ -350,14 +407,22 @@ impl Extensions {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let full = format!("{} · {}", tl!("View details"), item.name);
-                    if widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 0.0).clicked() {
+                    let details_btn = widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 0.0);
+                    if details_btn.gained_focus() {
+                        details_btn.scroll_to_me(None);
+                    }
+                    if details_btn.clicked() {
                         *detail = Some((item.namespace.handle.clone(), item.path_slug.clone()));
                     }
-                    if let Some(url) = item.project_page()
-                        && widgets::labelled_button(ui, "craft.ing ↗", &format!("craft.ing ↗ · {}", item.name), widgets::Kind::Secondary, 0.0)
-                            .clicked()
-                    {
-                        widgets::open_external_link(ui.ctx(), &url);
+                    if let Some(url) = item.project_page() {
+                        let link_btn =
+                            widgets::labelled_button(ui, "craft.ing ↗", &format!("craft.ing ↗ · {}", item.name), widgets::Kind::Secondary, 0.0);
+                        if link_btn.gained_focus() {
+                            link_btn.scroll_to_me(None);
+                        }
+                        if link_btn.clicked() {
+                            widgets::open_external_link(ui.ctx(), &url);
+                        }
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;

@@ -98,11 +98,11 @@ fn numbered(count: usize) -> Vec<Listing> {
 
 /// Shows `listings`, with `item` in sight, until its thumbnail is decoded or found not to
 /// decode, and returns whether the thumbnail is drawn.
-fn drawn(thumbs: &mut Thumbs, ctx: &egui::Context, backend: &Pictures, listings: &[Listing], item: &Listing) -> bool {
+fn drawn(thumbs: &mut Thumbs, ctx: &egui::Context, backend: &Pictures, revision: u64, listings: &[Listing], item: &Listing) -> bool {
     // One frame asks; the backend here answers at once, and the next frame takes the answer.
-    thumbs.sync(ctx, backend, listings);
+    thumbs.sync(ctx, backend, revision, listings);
     for _ in 0..1000 {
-        thumbs.sync(ctx, backend, listings);
+        thumbs.sync(ctx, backend, revision, listings);
         if let Some(drawn) = thumbs.drawn(ctx, item) {
             return drawn;
         }
@@ -126,9 +126,9 @@ fn thumbnails_are_asked_for_once_from_craft_ing_only_and_only_a_picture_that_dec
         let backend = Pictures::answering(&bytes);
         let mut thumbs = Thumbs::default();
         let ctx = context();
-        assert_eq!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]), expected, "{what}");
+        assert_eq!(drawn(&mut thumbs, &ctx, &backend, 0, &listings, &listings[0]), expected, "{what}");
         for _ in 0..4 {
-            thumbs.sync(&ctx, &backend, &listings);
+            thumbs.sync(&ctx, &backend, 0, &listings);
         }
         let asked = backend.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(*asked, [vec!["https://craft.ing/craft-apps/hosted.png".to_owned()]], "one request, for the craft.ing picture only");
@@ -143,7 +143,7 @@ fn icons_are_asked_for_before_the_larger_covers() {
     let mut item = listing("Hosted", "hosted");
     item.details.icon_url = Some("/api/v1/project-images/z_icon".into());
     item.details.cover_url = Some("/api/v1/project-images/a_cover".into());
-    Thumbs::default().sync(&context(), &backend, &[item]);
+    Thumbs::default().sync(&context(), &backend, 0, &[item]);
     let asked = backend.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(*asked, [["z_icon", "a_cover"].map(|id| format!("https://craft.ing/api/v1/project-images/{id}"))]);
 }
@@ -155,13 +155,13 @@ fn a_picture_still_being_decoded_gives_way_to_the_icon_until_it_is_ready() {
     let ctx = context();
     let listings = [hosted()];
     // One frame asks; the backend here answers at once, and the next frame takes the answer.
-    thumbs.sync(&ctx, &backend, &listings);
-    thumbs.sync(&ctx, &backend, &listings);
+    thumbs.sync(&ctx, &backend, 0, &listings);
+    thumbs.sync(&ctx, &backend, 0, &listings);
     // The first look at a picture has it decoded on a worker from the next frame, so the answer
     // to that look is always "not yet". The listing is no app of the launcher's, so it has no
     // other picture.
     assert!(thumbs.picture(&ctx, &listings[0]).is_none(), "a picture not yet decoded is not drawn: the icon stands in");
-    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]));
+    assert!(drawn(&mut thumbs, &ctx, &backend, 0, &listings, &listings[0]));
     assert!(thumbs.picture(&ctx, &listings[0]).is_some(), "once decoded, the picture is drawn");
 }
 
@@ -171,13 +171,13 @@ fn a_listing_that_leaves_the_window_gives_up_its_picture() {
     let mut thumbs = Thumbs::default();
     let ctx = context();
     let (here, later) = ([hosted()], [listing("Plain", "plain")]);
-    assert!(drawn(&mut thumbs, &ctx, &backend, &here, &here[0]));
+    assert!(drawn(&mut thumbs, &ctx, &backend, 0, &here, &here[0]));
     // Next: another window of the catalog is on show.
-    thumbs.sync(&ctx, &backend, &later);
+    thumbs.sync(&ctx, &backend, 1, &later);
     assert_eq!(thumbs.drawn(&ctx, &here[0]), Some(false), "the picture is let go with its window");
     assert_eq!(backend.requests(), 1);
     // Previous: the picture is asked for again, and the backend has it on disk.
-    assert!(drawn(&mut thumbs, &ctx, &backend, &here, &here[0]));
+    assert!(drawn(&mut thumbs, &ctx, &backend, 2, &here, &here[0]));
     assert_eq!(backend.requests(), 2);
 }
 
@@ -186,16 +186,16 @@ fn a_page_that_asked_for_thumbnails_looks_for_them_again_without_being_touched()
     let backend = Pictures::default();
     let mut thumbs = Thumbs::default();
     let ctx = egui::Context::default();
-    let mut frame = |listings: &[Listing]| {
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| thumbs.sync(ui.ctx(), &backend, listings));
+    let mut frame = |revision: u64, listings: &[Listing]| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| thumbs.sync(ui.ctx(), &backend, revision, listings));
         output.textures_delta.clear();
         output.viewport_output.get(&egui::ViewportId::ROOT).map(|viewport| viewport.repaint_delay)
     };
     for _ in 0..3 {
-        frame(&[]);
+        frame(0, &[]);
     }
-    assert_eq!(frame(&[]), Some(std::time::Duration::MAX), "an idle page asks for no frame");
-    let soon = frame(&[hosted()]);
+    assert_eq!(frame(0, &[]), Some(std::time::Duration::MAX), "an idle page asks for no frame");
+    let soon = frame(1, &[hosted()]);
     assert_eq!(backend.requests(), 1);
     assert!(soon.is_some_and(|delay| delay < std::time::Duration::from_secs(1)), "the frame that sends the request asks for another: {soon:?}");
 }
@@ -207,10 +207,10 @@ fn a_picture_is_decoded_only_once_it_is_in_sight_and_no_larger_than_it_is_drawn(
     let ctx = context();
     let listings = [hosted()];
     for _ in 0..4 {
-        thumbs.sync(&ctx, &backend, &listings);
+        thumbs.sync(&ctx, &backend, 0, &listings);
     }
     assert_eq!((backend.requests(), thumbs.started()), (1, 0), "the picture is held, and not decoded while nothing draws it");
-    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]));
+    assert!(drawn(&mut thumbs, &ctx, &backend, 0, &listings, &listings[0]));
     let [width, height] = thumbs.decoded_size(&listings[0]).unwrap();
     assert!(width < 600 && height < 400, "decoded smaller than the file, for its tile: {width} by {height}");
     assert!(width > height, "in the picture's own proportions: {width} by {height}");
@@ -224,13 +224,13 @@ fn decoded_pictures_out_of_sight_are_let_go_past_the_budget_and_come_back_when_d
     // Room for two of these pictures.
     let mut thumbs = Thumbs::with_budget(2 * 32 * 32 * 4);
     for item in &listings {
-        assert!(drawn(&mut thumbs, &ctx, &backend, &listings, item));
+        assert!(drawn(&mut thumbs, &ctx, &backend, 0, &listings, item));
     }
-    thumbs.sync(&ctx, &backend, &listings);
+    thumbs.sync(&ctx, &backend, 0, &listings);
     assert!(thumbs.kept() > 0 && thumbs.kept() <= 2 * 32 * 32 * 4, "{} bytes kept", thumbs.kept());
     assert_eq!(thumbs.decoded_size(&listings[0]), None, "the picture longest out of sight is let go");
     assert!(thumbs.decoded_size(&listings[3]).is_some(), "the picture drawn last is kept");
-    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]), "a picture let go is decoded again when it is drawn");
+    assert!(drawn(&mut thumbs, &ctx, &backend, 0, &listings, &listings[0]), "a picture let go is decoded again when it is drawn");
     assert_eq!(backend.requests(), 1, "from the bytes held, with no new request");
 }
 
@@ -240,11 +240,11 @@ fn an_answer_from_a_decoding_since_replaced_does_not_take_the_place_of_the_pictu
     let mut thumbs = Thumbs::default();
     let ctx = context();
     let listings = [hosted()];
-    assert!(drawn(&mut thumbs, &ctx, &backend, &listings, &listings[0]));
+    assert!(drawn(&mut thumbs, &ctx, &backend, 0, &listings, &listings[0]));
     let sharp = thumbs.decoded_size(&listings[0]);
     // The worker of a record let go with its window answers only now, with a smaller picture.
     thumbs.answer_late(&listings[0], egui::ColorImage::filled([4, 4], egui::Color32::WHITE));
-    thumbs.sync(&ctx, &backend, &listings);
+    thumbs.sync(&ctx, &backend, 0, &listings);
     assert_eq!(thumbs.decoded_size(&listings[0]), sharp, "the picture decoded last stays");
 }
 
@@ -260,7 +260,7 @@ fn pictures_in_sight_past_the_budget_are_kept_smaller_and_none_is_let_go() {
     let mut settled = false;
     for _ in 0..1000 {
         let shown = all_in_sight(&thumbs);
-        thumbs.sync(&ctx, &backend, &listings);
+        thumbs.sync(&ctx, &backend, 0, &listings);
         settled = shown == listings.len() && thumbs.kept() <= budget;
         if settled {
             break;
@@ -272,7 +272,7 @@ fn pictures_in_sight_past_the_budget_are_kept_smaller_and_none_is_let_go() {
     // Still within the budget once the page has nothing left to decode.
     for _ in 0..20 {
         all_in_sight(&thumbs);
-        thumbs.sync(&ctx, &backend, &listings);
+        thumbs.sync(&ctx, &backend, 0, &listings);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(thumbs.kept() <= budget && all_in_sight(&thumbs) == listings.len(), "{} bytes kept", thumbs.kept());
@@ -291,7 +291,7 @@ fn the_pictures_kept_stay_within_the_budget_through_every_update_also_when_the_s
     let show = |thumbs: &mut Thumbs, in_sight: &[Listing], what: &str| {
         for _ in 0..1000 {
             let shown = in_sight.iter().filter(|item| thumbs.drawn(&ctx, item) == Some(true)).count();
-            thumbs.sync(&ctx, &backend, &listings);
+            thumbs.sync(&ctx, &backend, 0, &listings);
             assert!(thumbs.kept() <= budget, "{} bytes kept {what}", thumbs.kept());
             if shown == in_sight.len() {
                 return;
@@ -321,7 +321,7 @@ fn detaching_a_context_drops_textures_and_reuploads_without_refetching() {
     let backend = Pictures::answering(PNG);
     let listings = [hosted()];
     let mut thumbs = Thumbs::default();
-    assert!(drawn(&mut thumbs, &ctx1, &backend, &listings, &listings[0]));
+    assert!(drawn(&mut thumbs, &ctx1, &backend, 0, &listings, &listings[0]));
     assert!(thumbs.kept() > 0);
     assert_eq!(backend.requests(), 1);
 
@@ -329,6 +329,74 @@ fn detaching_a_context_drops_textures_and_reuploads_without_refetching() {
     assert_eq!(thumbs.kept(), 0, "textures belonging to the old context must be dropped");
 
     let ctx2 = context();
-    assert!(drawn(&mut thumbs, &ctx2, &backend, &listings, &listings[0]));
+    assert!(drawn(&mut thumbs, &ctx2, &backend, 0, &listings, &listings[0]));
     assert_eq!(backend.requests(), 1, "downloaded bytes stay cached so reopening does not refetch");
+}
+
+#[test]
+fn sync_skips_scanning_listings_while_revision_is_unchanged_and_resyncs_when_it_advances() {
+    fn counted<'a>(items: &'a [Listing], scans: &'a std::cell::Cell<usize>) -> impl Iterator<Item = &'a Listing> {
+        items.iter().inspect(move |_| scans.set(scans.get() + 1))
+    }
+
+    let backend = Pictures::default();
+    let mut thumbs = Thumbs::default();
+    let ctx = context();
+    let batch_one = numbered(2);
+    let batch_two = numbered(3);
+    let scans = std::cell::Cell::new(0usize);
+
+    // First sync at revision 1 scans the catalog once and sends a request.
+    thumbs.sync(&ctx, &backend, 1, counted(&batch_one, &scans));
+    assert_eq!(scans.get(), batch_one.len());
+    assert_eq!(backend.requests(), 1);
+
+    // Repeating at revision 1 while waiting for the first batch does not re-scan listings.
+    scans.set(0);
+    thumbs.sync(&ctx, &backend, 1, counted(&batch_one, &scans));
+    assert_eq!(scans.get(), 0, "unchanged revision must skip rescanning while waiting");
+
+    // Advancing to revision 2 while batch 1 is still open retains against batch 2 once,
+    // then finishes requesting the newly added listing once batch 1 closes.
+    scans.set(0);
+    thumbs.sync(&ctx, &backend, 2, counted(&batch_two, &scans));
+    assert_eq!(scans.get(), batch_two.len(), "a new revision scans once to retain");
+    assert_eq!(backend.requests(), 1, "still waiting on the open first batch");
+
+    // Deliver batch 1 and close its channel.
+    {
+        let mut open = backend.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tx = open.remove(0);
+        for item in &batch_one {
+            let url = item.thumbnail_url().unwrap();
+            let _ = tx.send((url, Ok(PNG.to_vec())));
+        }
+    }
+
+    // Next sync drains batch 1 and requests the remaining listing from revision 2.
+    scans.set(0);
+    thumbs.sync(&ctx, &backend, 2, counted(&batch_two, &scans));
+    assert_eq!(scans.get(), batch_two.len(), "closing batch 1 completes the pending request for revision 2");
+    assert_eq!(backend.requests(), 2);
+
+    // Close batch 2 after answering.
+    {
+        let mut open = backend.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tx = open.remove(0);
+        let url = batch_two[2].thumbnail_url().unwrap();
+        let _ = tx.send((url, Ok(PNG.to_vec())));
+    }
+
+    // Steady-state frames at revision 2 drain the answer and decode without rescanning listings.
+    scans.set(0);
+    for _ in 0..4 {
+        thumbs.sync(&ctx, &backend, 2, counted(&batch_two, &scans));
+    }
+    assert_eq!(scans.get(), 0, "steady-state frames at the same revision must not scan listings");
+
+    // Advancing to revision 3 with a smaller set drops removed listings.
+    scans.set(0);
+    thumbs.sync(&ctx, &backend, 3, counted(&batch_two[..1], &scans));
+    assert_eq!(scans.get(), 1, "advancing revision rescans to drop removed listings");
+    assert_eq!(thumbs.drawn(&ctx, &batch_two[2]), Some(false));
 }
