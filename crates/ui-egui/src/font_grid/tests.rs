@@ -225,3 +225,152 @@ fn a_preview_still_being_fetched_outlasts_a_font_change() {
     assert!(!grid.preview_fonts.may_ask(&fetching, 2), "it would be fetched twice");
     assert!(grid.preview_fonts.may_ask(&shown, 2), "a face the new fonts no longer hold must be asked for again");
 }
+
+/// Where the single font `font` records the offset and then the length of its table `tag`.
+fn table_record(font: &[u8], tag: &[u8; 4]) -> usize {
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    (0..tables).map(|i| 12 + 16 * i).find(|at| font[*at..].starts_with(tag)).unwrap() + 8
+}
+
+/// Where table `tag` lies in the single font `font`.
+fn table(font: &[u8], tag: &[u8; 4]) -> std::ops::Range<usize> {
+    let be32 = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
+    let record = table_record(font, tag);
+    be32(record)..be32(record) + be32(record + 4)
+}
+
+/// The weight `font` states in its OS/2 table.
+fn weight(font: &[u8]) -> u16 {
+    let at = table(font, b"OS/2").start + 4;
+    u16::from_be_bytes([font[at], font[at + 1]])
+}
+
+/// Ubuntu Light under the names and weight of a regular style of the same family.
+fn ubuntu_roman() -> Vec<u8> {
+    let mut font = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
+    let utf16 = |text: &str| text.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+    let (light, roman) = (utf16("Light"), utf16("Roman"));
+    let names = table(&font, b"name");
+    while let Some(at) = font[names.clone()].windows(light.len()).position(|bytes| bytes == light) {
+        font[names.start + at..][..roman.len()].copy_from_slice(&roman);
+    }
+    let at = table(&font, b"OS/2").start + 4;
+    font[at..at + 2].copy_from_slice(&400u16.to_be_bytes());
+    font
+}
+
+/// `fonts` in one collection file, padded to more than `over` bytes.
+fn collection(fonts: &[Vec<u8>], over: u64) -> Vec<u8> {
+    let mut starts = b"ttcf\x00\x01\x00\x00".to_vec();
+    starts.extend((fonts.len() as u32).to_be_bytes());
+    let mut start = starts.len() + 4 * fonts.len();
+    let mut faces = Vec::new();
+    for font in fonts {
+        starts.extend((start as u32).to_be_bytes());
+        let mut font = font.clone();
+        // A collection's tables are placed from the start of the file, not of their font.
+        for record in 0..usize::from(u16::from_be_bytes([font[4], font[5]])) {
+            let at = 12 + 16 * record + 8;
+            let offset = u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) + start as u32;
+            font[at..at + 4].copy_from_slice(&offset.to_be_bytes());
+        }
+        start += font.len();
+        faces.extend(font);
+    }
+    let mut file = [starts, faces].concat();
+    file.resize(file.len().max(over as usize + 1), 0);
+    file
+}
+
+/// The font the page registers to preview the installed `family`, with `files` as the installed
+/// fonts, in a folder named for `name`.
+fn installed_preview_of(name: &str, family: &str, files: &[Vec<u8>]) -> Option<Arc<egui::FontData>> {
+    preview_after(name, family, files, |_| {})
+}
+
+/// [`installed_preview_of`] when `change` was made to the files after the scan that found them.
+fn preview_after(name: &str, family: &str, files: &[Vec<u8>], change: impl FnOnce(&[std::path::PathBuf])) -> Option<Arc<egui::FontData>> {
+    let dir = std::env::temp_dir().join(format!("font-grid-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths: Vec<_> = (0..files.len()).map(|i| dir.join(format!("{i}.ttf"))).collect();
+    for (path, bytes) in paths.iter().zip(files) {
+        std::fs::write(path, bytes).unwrap();
+    }
+    let catalog = Arc::new(Catalog::of_files(paths.clone()));
+    catalog.rescan();
+    assert!(catalog.styles(family).len() > 1, "{family} is not installed in more than one style");
+    change(&paths);
+    let item = LibraryFamily {
+        family: family.to_owned(),
+        source_id: String::new(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: files.len(),
+        variable: false,
+        source: String::new(),
+        installed: true,
+        favourite: false,
+    };
+    let mut grid = FontGrid::default();
+    let ctx = egui::Context::default();
+    // The first pass asks for the font, and the second has it.
+    for _ in 0..2 {
+        let draw = |ui: &mut Ui| {
+            grid.typeface(ui, &catalog, &item);
+        };
+        ctx.run_ui(egui::RawInput::default(), draw).drop_without_applying_deltas();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    ctx.fonts(|fonts| fonts.definitions().font_data.get(&format!("library-preview/{family}")).cloned())
+}
+
+#[test]
+fn an_installed_family_is_previewed_in_its_regular_not_its_lightest_style() {
+    let light = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
+    assert!(weight(&light) < 400);
+    let preview = installed_preview_of("regular", "Ubuntu", &[light, ubuntu_roman()]).unwrap();
+    assert_eq!(weight((*preview.font).as_ref()), 400);
+}
+
+/// Figtree's file is Light until its weight is set: Regular is one of its named settings.
+#[test]
+fn an_installed_variable_font_is_previewed_at_its_regular_setting() {
+    let figtree = include_bytes!("../../../../assets/fonts/Figtree-Variable.ttf").to_vec();
+    assert!(weight(&figtree) < 400);
+    let preview = installed_preview_of("variable", "Figtree", &[figtree]).unwrap();
+    assert_eq!(preview.tweak.coords, egui::epaint::text::VariationCoords::new([(b"wght", 400.0)]));
+}
+
+/// The size limit is on what stays in memory, which is one face and not the file it came from.
+#[test]
+fn a_face_of_a_collection_over_the_size_limit_is_previewed() {
+    let faces = [epaint_default_fonts::UBUNTU_LIGHT.to_vec(), ubuntu_roman()];
+    let preview = installed_preview_of("collection", "Ubuntu", &[collection(&faces, MAX_INSTALLED_PREVIEW)]);
+    let preview = preview.expect("the family is drawn in the interface font");
+    assert_eq!(weight((*preview.font).as_ref()), 400);
+}
+
+#[test]
+fn a_family_whose_regular_is_over_the_size_limit_is_previewed_in_another_style() {
+    let mut regular = ubuntu_roman();
+    // A table that the scan of installed fonts doesn't read, again at the end of the file and longer than the limit.
+    let (record, rows, start) = (table_record(&regular, b"gasp"), table(&regular, b"gasp"), regular.len());
+    let length = MAX_INSTALLED_PREVIEW as u32 + 1;
+    regular.extend_from_within(rows);
+    regular.resize(start + length as usize, 0);
+    regular[record..record + 4].copy_from_slice(&(start as u32).to_be_bytes());
+    regular[record + 4..record + 8].copy_from_slice(&length.to_be_bytes());
+    let light = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
+    let preview = installed_preview_of("over-the-limit", "Ubuntu", &[light, regular]).expect("the family is drawn in the interface font");
+    assert!(weight((*preview.font).as_ref()) < 400);
+}
+
+/// egui panics on a font that it can't parse, which would end the launcher.
+#[test]
+fn a_family_whose_regular_was_damaged_since_the_scan_is_previewed_in_another_style() {
+    let light = epaint_default_fonts::UBUNTU_LIGHT.to_vec();
+    let damage = |paths: &[std::path::PathBuf]| std::fs::write(&paths[1], [0; 4096]).unwrap();
+    let preview = preview_after("damaged", "Ubuntu", &[light, ubuntu_roman()], damage).expect("the family is drawn in the interface font");
+    assert!(weight((*preview.font).as_ref()) < 400);
+}
