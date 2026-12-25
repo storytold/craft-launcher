@@ -331,6 +331,7 @@ filter	Installed	Telepítve
 @msg	Couldn't open {name}: {e}	{name} nem nyitható meg: {e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	Nem sikerült elindítani az ArtCraft Launcher ablakát ({backend}): {e}
 @msg	Download cancelled	Letöltés megszakítva
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	A letöltés szünetel, mert a kapcsolat folyton megszakad. Nyomd meg a „Folytatás” gombot, és ott folytatódik, ahol abbamaradt.
 @msg	{name} updated to {version}	{name} frissítve. Verzió: {version}
 @msg	{name} installed: {version}	{name} telepítve: {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} frissítve. Verzió: {version} (ehhez a kiadáshoz nem adtak meg ellenőrzőösszeget, ezért csak a fájl méretét ellenőriztük)

@@ -333,6 +333,7 @@ filter	Installed	インストール済み
 @msg	Couldn't open {name}: {e}	{name} を開けませんでした: {e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher のウィンドウを {backend} で起動できませんでした: {e}
 @msg	Download cancelled	ダウンロードをキャンセルしました
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	接続が何度も切れるため、ダウンロードを一時停止しました。「再開」を押すと、止まったところから続けます。
 @msg	{name} updated to {version}	{name} を {version} に更新しました
 @msg	{name} installed: {version}	{name} をインストールしました: {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} を {version} に更新しました（このリリースはチェックサムを公開していないため、サイズのみ確認しました）

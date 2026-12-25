@@ -309,6 +309,7 @@ filter	Installed	Встановлені
 # Message templates (@msg): toasts from the backend. {placeholders} match any text.
 @msg	Couldn't open {name}: {e}	Не вдалося відкрити {name}: {e}
 @msg	Download cancelled	Завантаження скасовано
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	Завантаження призупинено, бо з’єднання постійно обривається. Натисніть «Продовжити» — завантаження продовжиться з того місця, де зупинилося.
 @msg	{name} updated to {version}	Застосунок {name} оновлено до {version}
 @msg	{name} installed: {version}	Застосунок {name} встановлено: {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	Застосунок {name} оновлено до {version} (у цьому випуску немає контрольних сум, тому перевірено лише розмір)
