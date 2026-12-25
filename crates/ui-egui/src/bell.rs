@@ -218,12 +218,19 @@ mod tests {
         assert_eq!(launcher.unread_announcements(), 2);
         assert_eq!(launcher.sorted_announcements().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), vec!["newest", "older", "undated"]);
 
-        let mut harness = Harness::builder().with_size(egui::vec2(600.0, 500.0)).build_ui_state(
-            |ui, state: &mut LauncherUi| {
-                state.bell(ui, 36.0);
-            },
-            launcher,
-        );
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                crate::theme_fonts::install_fonts(ctx, None);
+                egui_extras::install_image_loaders(ctx);
+            })
+            .with_size(egui::vec2(600.0, 500.0))
+            .build_ui_state(
+                |ui, state: &mut LauncherUi| {
+                    state.bell(ui, 36.0);
+                },
+                launcher,
+            );
         harness.run();
         // Closed bell shows unread count in its accessible name and renders no popup content.
         assert!(harness.query_by_label("Announcements, 2 unread").is_some());

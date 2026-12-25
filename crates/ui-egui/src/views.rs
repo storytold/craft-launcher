@@ -2842,7 +2842,7 @@ mod tests {
             tag: "v1.0.0".into(),
             assets: vec![
                 Asset { name: "photocraft-1.0.0-linux-x86_64.AppImage".into(), size: 25_000_000, url: "https://dl.example/a".into(), sha256: None },
-                Asset { name: "photocraft-1.0.0-linux-amd64.deb".into(), size: 0, url: "https://dl.example/b".into(), sha256: None },
+                Asset { name: "photocraft-1.0.0-linux-x86_64.deb".into(), size: 0, url: "https://dl.example/b".into(), sha256: None },
             ],
             ..Default::default()
         }));
