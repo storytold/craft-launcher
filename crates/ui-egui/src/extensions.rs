@@ -22,26 +22,36 @@ mod sort;
 mod thumbs;
 mod turn;
 
-/// The rows, out of `count`, whose vertical span intersects `view`, plus one neighbour on each
-/// side so keyboard Tab focus can step past the viewport edge and scroll the next row into sight.
-pub(super) fn visible_rows(top: f32, view: egui::Rangef, pitch: f32, count: usize) -> std::ops::Range<usize> {
-    if pitch <= 0.0 || count == 0 {
-        return 0..0;
+/// Retain the keyboard row even when wheel scrolling takes it far outside the viewport.
+/// egui drops focus when the widget disappears, so stable IDs alone are insufficient.
+#[derive(Clone, Copy)]
+struct RowFocus {
+    scope: egui::Id,
+    index: usize,
+}
+
+impl RowFocus {
+    fn remember(self, response: &egui::Response) {
+        response.ctx.data_mut(|data| data.insert_temp(self.scope, (response.id, self.index)));
     }
-    // Keep a focusable boundary when the next section is entirely beyond the clip.
-    // Otherwise Tab skips its first row and Shift+Tab skips its last.
-    if view.max <= top {
-        return 0..1;
-    }
-    if view.min >= top + count as f32 * pitch {
-        return count - 1..count;
-    }
+}
+
+/// Include neighbors of the viewport and focus so Tab can step into the next row. Keep
+/// the nearest boundary row when the entire section is outside the viewport.
+fn visible_rows(ui: &Ui, scope: egui::Id, top: f32, pitch: f32, count: usize) -> impl Iterator<Item = RowFocus> + use<> {
+    let view = ui.clip_rect().y_range();
     let first = (((view.min - top) / pitch).floor().max(0.0) as usize).min(count);
     let last = (((view.max - top) / pitch).ceil().max(0.0) as usize).min(count);
-    if first >= last {
-        return 0..0;
-    }
-    first.saturating_sub(1)..(last + 1).min(count)
+    let viewport = first.saturating_sub(1)..(last + 1).min(count);
+    let focused = ui.memory(|memory| memory.focused());
+    let retained = ui
+        .data(|data| data.get_temp::<(egui::Id, usize)>(scope))
+        .filter(|(id, row)| Some(*id) == focused && *row < count)
+        .map_or(0..0, |(_, row)| row.saturating_sub(1)..(row + 2).min(count));
+    // Visit both ranges in layout order, without constructing any intermediate rows.
+    let above = retained.start..retained.end.min(viewport.start);
+    let below = retained.start.max(viewport.end)..retained.end;
+    above.chain(viewport).chain(below).map(move |index| RowFocus { scope, index })
 }
 
 /// Catalog-derived metadata cached by `catalog_revision` (and translated labels by `lang`).
@@ -601,11 +611,12 @@ impl Extensions {
             let (cols, card_w) = layout.columns(ui.available_width());
             let inner_h = Self::card_inner_height(ui, layout.icon);
             if self.view_cache.has_multiline_text {
-                for row in visible.chunks(cols) {
+                for (index, row) in visible.chunks(cols).enumerate() {
+                    let focus = RowFocus { scope: ui.make_persistent_id("extensions-grid-focus"), index };
                     ui.columns(cols, |cells| {
                         for (cell, &item_idx) in cells.iter_mut().zip(row) {
                             if let Some(item) = page.items.get(item_idx) {
-                                Self::card(cell, item, (inner_h, layout.icon), &t, &self.thumbs, &mut self.detail);
+                                Self::card(cell, item, (inner_h, layout.icon), focus, &t, &self.thumbs, &mut self.detail);
                             }
                         }
                     });
@@ -618,8 +629,9 @@ impl Extensions {
                 let row_count = visible.len().div_ceil(cols);
                 let total_h = if row_count == 0 { 0.0 } else { row_count as f32 * pitch - row_gap };
                 let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), total_h), egui::Sense::hover());
-                let range = visible_rows(area.top(), ui.clip_rect().y_range(), pitch, row_count);
-                for row_idx in range {
+                let scope = ui.make_persistent_id("extensions-grid-focus");
+                for focus in visible_rows(ui, scope, area.top(), pitch, row_count) {
+                    let row_idx = focus.index;
                     let start = row_idx * cols;
                     let end = (start + cols).min(visible.len());
                     let row_top = area.top() + row_idx as f32 * pitch;
@@ -637,7 +649,7 @@ impl Extensions {
                                 .max_rect(cell_rect)
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                         );
-                        Self::card(&mut cell, item, (inner_h, layout.icon), &t, &self.thumbs, &mut self.detail);
+                        Self::card(&mut cell, item, (inner_h, layout.icon), focus, &t, &self.thumbs, &mut self.detail);
                     }
                 }
                 ui.add_space((crate::card_parts::CARD_ROW_GAP - ui.spacing().item_spacing.y).max(0.0));

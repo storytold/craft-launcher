@@ -285,9 +285,11 @@ impl Extensions {
 
             let total_h = listings.len() as f32 * row_h;
             let (body_rect, _) = ui.allocate_exact_size(vec2(inner, total_h), egui::Sense::hover());
-            let visible = super::visible_rows(body_rect.top(), ui.clip_rect().y_range(), row_h, listings.len());
+            let scope = ui.make_persistent_id("extensions-table-focus");
+            let visible = super::visible_rows(ui, scope, body_rect.top(), row_h, listings.len());
             let control_h = crate::density::table_control_h(ui);
-            for row_idx in visible {
+            for focus in visible {
+                let row_idx = focus.index;
                 let Some(item) = listings.get(row_idx).and_then(|&i| items.get(i)) else {
                     continue;
                 };
@@ -332,6 +334,7 @@ impl Extensions {
                     let size = vec2(action_w, control_h);
                     let response = widgets::sized_button(ui, tl!("View details"), &full, widgets::Kind::TableAction, size);
                     if response.gained_focus() {
+                        focus.remember(&response);
                         ui.scroll_to_rect(Rect::from_x_y_ranges(edges, row_y), None);
                     }
                     if response.clicked() {
@@ -366,7 +369,15 @@ impl Extensions {
     /// A listing as a card at least `height` tall: what it is and who made it beside its picture
     /// (`icon` wide), its summary in two lines, then what it works with and the two things a card
     /// can do (show the listing's details, open its project page).
-    pub(super) fn card(ui: &mut Ui, item: &Listing, (height, icon): (f32, f32), t: &Tokens, thumbs: &Thumbs, detail: &mut Option<(String, String)>) {
+    pub(super) fn card(
+        ui: &mut Ui,
+        item: &Listing,
+        (height, icon): (f32, f32),
+        focus: super::RowFocus,
+        t: &Tokens,
+        thumbs: &Thumbs,
+        detail: &mut Option<(String, String)>,
+    ) {
         /// Two lines of the summary, kept even when it is shorter, so a row's cards end level.
         const SUMMARY_H: f32 = 36.0;
         let salt = ("extension-card", &item.namespace.handle, &item.path_slug);
@@ -409,6 +420,7 @@ impl Extensions {
                     let full = format!("{} · {}", tl!("View details"), item.name);
                     let details_btn = widgets::labelled_button(ui, tl!("View details"), &full, widgets::Kind::Secondary, 0.0);
                     if details_btn.gained_focus() {
+                        focus.remember(&details_btn);
                         details_btn.scroll_to_me(None);
                     }
                     if details_btn.clicked() {
@@ -418,6 +430,7 @@ impl Extensions {
                         let link_btn =
                             widgets::labelled_button(ui, "craft.ing ↗", &format!("craft.ing ↗ · {}", item.name), widgets::Kind::Secondary, 0.0);
                         if link_btn.gained_focus() {
+                            focus.remember(&link_btn);
                             link_btn.scroll_to_me(None);
                         }
                         if link_btn.clicked() {

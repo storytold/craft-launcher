@@ -337,7 +337,12 @@ fn rail(
     let (across, width) = layout.columns(ui.available_width());
     // The room the Apps page leaves over a block and under its heading.
     ui.add_space(28.0);
-    let more = heading(ui, t, title, listings.len(), (!whole && listings.len() > across).then_some(tl!("View all")));
+    let heading_id = ui.make_persistent_id(("extension-rail-heading", group));
+    let more = ui
+        .scope_builder(egui::UiBuilder::new().scope_id(heading_id), |ui| {
+            heading(ui, t, title, listings.len(), (!whole && listings.len() > across).then_some(tl!("View all")))
+        })
+        .inner;
     ui.add_space(12.0);
     let shown = if whole { listings.len() } else { listings.len().min(across) };
     let card_w = width.floor();
@@ -349,8 +354,9 @@ fn rail(
     let row_count = shown.div_ceil(across);
     let total_h = if row_count == 0 { 0.0 } else { row_count as f32 * pitch - row_gap };
     let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), total_h), egui::Sense::hover());
-    let range = super::visible_rows(area.top(), ui.clip_rect().y_range(), pitch, row_count);
-    for row_idx in range {
+    let scope = ui.make_persistent_id(("extension-rail-focus", group));
+    for focus in super::visible_rows(ui, scope, area.top(), pitch, row_count) {
+        let row_idx = focus.index;
         let start = row_idx * across;
         let end = (start + across).min(shown);
         let row_rect = egui::Rect::from_min_size(egui::pos2(area.left(), area.top() + row_idx as f32 * pitch), egui::vec2(area.width(), card_h));
@@ -363,7 +369,7 @@ fn rail(
         row_ui.spacing_mut().item_spacing.x = layout.gap;
         for &item_idx in &listings[start..end] {
             if let Some(item) = items.get(item_idx) {
-                card(&mut row_ui, item, (card_w, layout.icon, size), t, thumbs, detail);
+                card(&mut row_ui, item, (card_w, layout.icon, size), focus, t, thumbs, detail);
             }
         }
     }
@@ -382,6 +388,7 @@ fn card(
     ui: &mut Ui,
     item: &Listing,
     (width, icon, size): (f32, f32, crate::settings::IconSize),
+    focus: super::RowFocus,
     t: &Tokens,
     thumbs: &Thumbs,
     detail: &mut Option<(String, String)>,
@@ -443,6 +450,7 @@ fn card(
         parts::works(ui, item, t);
     });
     if response.gained_focus() {
+        focus.remember(&response);
         response.scroll_to_me(None);
     }
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

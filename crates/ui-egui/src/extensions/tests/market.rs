@@ -40,14 +40,18 @@ fn tab_enters_a_rail_below_the_viewport_and_scrolls_the_card_into_sight() {
         .with_size(egui::vec2(1440.0, 600.0))
         .allow_missing_glyphs()
         .build_ui_state(
-            |ui, extensions: &mut Extensions| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+            |ui, (extensions, offset): &mut (Extensions, Option<f32>)| {
+                let mut scroll = egui::ScrollArea::vertical();
+                if let Some(offset) = offset.take() {
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
+                scroll.show(ui, |ui| {
                     let _ = ui.button("Before rail");
                     ui.add_space(700.0);
                     extensions.body(ui, &NoBackend);
                 });
             },
-            extensions,
+            (extensions, None),
         );
     harness.run_steps(3);
     harness.get_by_label("Before rail").focus();
@@ -57,4 +61,14 @@ fn tab_enters_a_rail_below_the_viewport_and_scrolls_the_card_into_sight() {
     let card = harness.get_by_label("Item 0 · View details");
     assert!(card.is_focused());
     assert!(card.rect().top() < 600.0, "the first rail card scrolls into view");
+
+    // Move the viewport far enough to cull the first row without changing keyboard focus.
+    harness.state_mut().1 = Some(3000.0);
+    harness.run_steps(3);
+    let card = harness.get_by_label("Item 0 · View details");
+    assert!(card.rect().bottom() < 0.0);
+    assert!(card.is_focused());
+    harness.key_press(egui::Key::Tab);
+    harness.run_steps(30);
+    assert!(harness.get_by_label("Item 1 · View details").is_focused());
 }
