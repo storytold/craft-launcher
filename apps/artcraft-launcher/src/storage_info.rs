@@ -16,7 +16,7 @@ use artcraft_launcher_ui_egui::{Disk, MoveSupport, Storage, StorageApp, StorageF
 
 /// A measurement is taken again after this long while the page is shown.
 const FRESH_FOR: Duration = Duration::from_secs(60);
-/// How long an assembled snapshot's disk-space and downloads-path lookup is reused before
+/// How long an assembled snapshot's disk-space lookup is reused before
 /// re-querying the OS. Invalidated immediately on state changes (`clear_cache`, `move_cache`,
 /// worker completion, or a different `apps` / `apps_folder` input).
 const SNAPSHOT_FRESH_FOR: Duration = Duration::from_secs(2);
@@ -25,6 +25,7 @@ const SNAPSHOT_FRESH_FOR: Duration = Duration::from_secs(2);
 const MEASURERS: usize = 4;
 
 struct CachedSnapshot {
+    paths: Paths,
     at: Instant,
     apps: Vec<StorageApp>,
     apps_folder: Option<String>,
@@ -136,7 +137,7 @@ impl StorageInfo {
         query_disk: impl FnOnce(&Path) -> Option<Disk>,
         spawn: impl FnOnce(Box<dyn FnOnce() + Send>),
     ) -> Option<Storage> {
-        let generation = {
+        {
             let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let measure_due = due(measured.running, measured.apps == apps, measured.finished.map(|at| now.saturating_duration_since(at)));
             if !measure_due
@@ -146,17 +147,18 @@ impl StorageInfo {
                 && cached.apps_folder.as_deref() == apps_folder
             {
                 let mut storage = cached.storage.clone();
+                // The chosen drive can disappear or return between redraws.
+                // Keep the displayed Clear/Move target in sync with move status.
+                let downloads = cached.paths.downloads();
+                storage.cache_folder = crate::runtime_info::shorten_known(&downloads);
+                storage.cache_custom = downloads != cached.paths.default_downloads();
                 storage.cache_failure = measured.move_failure.take();
                 return Some(storage);
             }
-            measured.invalidated
-        };
+        }
 
-        // Run filesystem/OS lookups outside the mutex so slow mounts cannot stall workers.
+        // Query disk capacity outside the mutex so slow mounts cannot stall workers.
         let paths = resolve_paths()?;
-        let downloads = paths.downloads();
-        let cache_folder = crate::runtime_info::shorten_known(&downloads);
-        let cache_custom = downloads != paths.default_downloads();
         let disk_of = apps_folder.map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
         let disk = query_disk(&disk_of);
 
@@ -203,10 +205,11 @@ impl StorageInfo {
                 } else {
                     None
                 };
+            let downloads = paths.downloads();
             let base = Storage {
-                cache_folder,
+                cache_folder: crate::runtime_info::shorten_known(&downloads),
                 cache_bytes: measured.cache_bytes,
-                cache_custom,
+                cache_custom: downloads != paths.default_downloads(),
                 cache_moving: measured.moving,
                 cache_failure: None,
                 disk,
@@ -215,11 +218,8 @@ impl StorageInfo {
                 models_folder: measured.models_folder.as_deref().map(crate::runtime_info::shorten_known),
                 measuring: measured.finished.is_none(),
             };
-            // Only cache when no clear/move invalidated the downloads folder mid-lookup.
-            if measured.invalidated == generation {
-                measured.snapshot =
-                    Some(CachedSnapshot { at: now, apps: apps.to_vec(), apps_folder: apps_folder.map(str::to_owned), storage: base.clone() });
-            }
+            measured.snapshot =
+                Some(CachedSnapshot { paths, at: now, apps: apps.to_vec(), apps_folder: apps_folder.map(str::to_owned), storage: base.clone() });
             let mut out = base;
             out.cache_failure = measured.move_failure.take();
             (work, out)
@@ -728,7 +728,7 @@ mod tests {
         assert!(first.measuring);
         assert_eq!((path_lookups.get(), disk_lookups.get()), (1, 1));
 
-        // Repeated frame within TTL while worker runs hits cache with zero OS lookups.
+        // Repeated frame within TTL while worker runs reuses the resolved roots and disk capacity.
         let second = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(1));
         assert!(second.measuring);
         assert_eq!((path_lookups.get(), disk_lookups.get()), (1, 1));
