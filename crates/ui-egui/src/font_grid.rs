@@ -199,17 +199,35 @@ impl FontGrid {
             return;
         }
         self.installed_generation = Some(generation);
-        let faces = crate::perf::span("fonts.faces", || catalog.faces());
+        let faces = crate::perf::span("fonts.faces", || catalog.scanned_faces());
         let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
-        let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
+        let names: BTreeSet<_> = installed.iter().map(|f| f.name.to_lowercase()).collect();
+        // Match aliases only within the installed families. An exact document or app
+        // family name must not hide a spelling alias from the system or store.
+        let alias_key = |name: &str| name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let mut aliases = HashMap::new();
+        for family in &installed {
+            let canonical = family.name.to_lowercase();
+            for name in std::iter::once(family.name.as_str())
+                .chain(family.faces.iter().flat_map(|face| face.localized_families.iter().map(|alias| alias.name.as_str())))
+            {
+                let key = alias_key(name);
+                if !key.is_empty() {
+                    aliases.entry(key).or_insert_with(|| canonical.clone());
+                }
+            }
+        }
         let mut known = BTreeSet::new();
         self.families.retain(|f| self.index.as_ref().is_some_and(|index| index.family(&f.family).is_some()));
         for f in &mut self.families {
-            f.installed = names.contains(f.family.as_str());
-            known.insert(f.family.clone());
+            let name = f.family.to_lowercase();
+            let installed_name = names.get(&name).or_else(|| aliases.get(&alias_key(&f.family)));
+            f.installed = installed_name.is_some();
+            known.extend(installed_name.cloned());
+            known.insert(name);
         }
         for f in installed {
-            if known.insert(f.name.clone()) {
+            if known.insert(f.name.to_lowercase()) {
                 self.families.push(LibraryFamily {
                     family: f.name,
                     source_id: String::new(),
