@@ -563,6 +563,12 @@ mod sources;
 mod tests {
     use super::*;
     use craft_font_manager::FontEnv;
+    use craft_font_manager::index::{Family, Index, SourceProblem};
+    use craft_font_manager::store::{Downloaded, PreviewStore, Progress, RemoveRequest, StoreError, UserSource};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn store_in(dir: &std::path::Path) -> Option<SuiteStore> {
         let env = FontEnv { font_store: Some(dir.to_path_buf()), ..FontEnv::default() };
@@ -766,5 +772,135 @@ mod tests {
             std::thread::yield_now();
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A store with two sources the person added and no saved copy of either. While `failing`, a
+    /// download reports why each failed, and reading the indexes again does not, as in the store.
+    struct AddedSources {
+        added: Mutex<Vec<UserSource>>,
+        allowed: AtomicBool,
+        failing: AtomicBool,
+        saved: AtomicBool,
+    }
+
+    impl AddedSources {
+        fn with_problem(&self, error: &str) -> Index {
+            let problem = |source: UserSource| SourceProblem { name: source.url.clone(), source: source.url, error: error.into() };
+            Index::default().with_problems(self.user_sources().into_iter().map(problem))
+        }
+    }
+
+    impl PreviewStore for AddedSources {}
+
+    impl Installer for AddedSources {
+        fn downloads_allowed(&self) -> bool {
+            self.allowed.load(Ordering::SeqCst)
+        }
+        fn allow_downloads(&self, allowed: bool) -> Result<(), StoreError> {
+            self.allowed.store(allowed, Ordering::SeqCst);
+            Ok(())
+        }
+        fn install(&self, _: &Index, _: &Family, _: &mut dyn FnMut(Progress)) -> Result<(), StoreError> {
+            Err(StoreError::new("not in this test"))
+        }
+        fn install_file(&self, _: &Index, _: &Family, _: &str, _: &mut dyn FnMut(Progress)) -> Result<(), StoreError> {
+            Err(StoreError::new("not in this test"))
+        }
+        fn remove(&self, _: &RemoveRequest) -> Result<(), StoreError> {
+            Err(StoreError::new("not in this test"))
+        }
+        fn download(&self, _: &Index, _: &Family, _: &mut dyn FnMut(Progress)) -> Result<Vec<Downloaded>, StoreError> {
+            Err(StoreError::new("not in this test"))
+        }
+        fn indexes(&self) -> Result<Index, StoreError> {
+            Ok(if self.saved.load(Ordering::SeqCst) { Index::default() } else { self.with_problem("not downloaded yet") })
+        }
+        fn fetch_indexes(&self) -> Result<Index, StoreError> {
+            if self.failing.load(Ordering::SeqCst) {
+                return Ok(self.with_problem("HTTP 404"));
+            }
+            self.saved.store(true, Ordering::SeqCst);
+            Ok(Index::default())
+        }
+        fn user_sources(&self) -> Vec<UserSource> {
+            self.added.lock().unwrap().clone()
+        }
+        fn add_user_source(&self, url: &str) -> Result<(), StoreError> {
+            let mut added = self.added.lock().unwrap();
+            if !added.iter().any(|source| source.url == url) {
+                added.push(UserSource { url: url.into(), added_at: 0, last_sha256: None });
+            }
+            Ok(())
+        }
+        fn remove_user_source(&self, url: &str) -> Result<(), StoreError> {
+            self.added.lock().unwrap().retain(|source| source.url != url);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_source_that_failed_to_download_says_why_until_it_downloads() {
+        let store = Arc::new(AddedSources {
+            added: Mutex::default(),
+            allowed: AtomicBool::new(true),
+            failing: AtomicBool::new(true),
+            saved: AtomicBool::new(false),
+        });
+        for url in ["https://a.example/index.json", "https://b.example/index.json"] {
+            store.add_user_source(url).unwrap();
+        }
+        let tab = FontsTab::with_options(Options::new(Arc::new(Catalog::new(FontEnv::default())), store.clone(), Ok(Index::default())));
+        let mut h = Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                crate::theme::install_fonts(ctx, None);
+            })
+            .with_size(egui::vec2(900.0, 900.0))
+            .build_ui_state(|ui, tab: &mut FontsTab| tab.sources_ui(ui), tab);
+        let update = |h: &mut Harness<'_, FontsTab>| {
+            h.get_by_label("Update sources").click();
+            h.run_steps(2);
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while h.state().fetching_sources() {
+                assert!(std::time::Instant::now() < deadline, "the download of the sources never ended");
+                std::thread::yield_now();
+                h.step();
+            }
+            h.run_steps(2);
+        };
+        // Announced, since the keyboard is on the button.
+        let reasons = |h: &Harness<'_, FontsTab>| {
+            h.query_all_by_label("HTTP 404").filter(|n| n.accesskit_node().live() == egui::accesskit::Live::Polite).count()
+        };
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("not downloaded yet").count(), 2, "nothing was downloaded yet");
+
+        update(&mut h);
+        assert_eq!(reasons(&h), 2, "a failed download does not say why");
+        assert!(h.query_by_label("not downloaded yet").is_none(), "the reason is shown beside the store's own, vaguer one");
+
+        // The list is read from the store again, which does not know the reason.
+        h.get_by_label("Remove https://b.example/index.json").click();
+        h.run_steps(3);
+        assert_eq!(reasons(&h), 1, "removing one source changed what the other says");
+
+        // Added again while downloads are off, it waits for its first download like a new one. The
+        // other is still in the list, so adding it changes nothing.
+        h.state_mut().set_downloads_allowed(false).unwrap();
+        for (url, waiting) in [("https://a.example/index.json", 0), ("https://b.example/index.json", 1)] {
+            h.get_by_label("Index address").focus();
+            h.step();
+            h.get_by_label("Index address").type_text(url);
+            h.run_steps(2);
+            h.get_by_label("Add").click();
+            h.run_steps(3);
+            assert_eq!((reasons(&h), h.query_all_by_label("not downloaded yet").count()), (1, waiting), "after adding {url}");
+        }
+        h.state_mut().set_downloads_allowed(true).unwrap();
+        h.run_steps(2);
+
+        store.failing.store(false, Ordering::SeqCst);
+        update(&mut h);
+        assert_eq!(reasons(&h), 0, "the reason stayed after the source downloaded");
     }
 }
