@@ -678,7 +678,12 @@ fn destination(
     if let Some(inst) = existing {
         let exe = Path::new(&inst.location);
         return Ok(match kind {
-            PackageKind::AppImage => previous.filter(|r| r.kind == kind).and_then(|r| r.path.parent()).map(Path::to_path_buf),
+            PackageKind::AppImage => previous.filter(|r| r.kind == kind).and_then(|r| {
+                // A copy moved since it was recorded is updated in the folder it is in now. With the
+                // recorded folder gone, the update goes in the default one, as for a copy with no record.
+                let current = if moved_appimage(exe, r) { exe } else { r.path.as_path() };
+                current.parent().filter(|dir| dir.is_dir()).map(Path::to_path_buf)
+            }),
             PackageKind::Msi => exe.parent().filter(|_| exe.is_absolute()).map(Path::to_path_buf),
             _ => None,
         });
@@ -1183,6 +1188,13 @@ pub fn uninstall(
         InstallSource::Launcher => remove_appimage(app, &path, record),
         other => Err(format!("{} can't be removed from here", other.label())),
     }
+}
+
+/// Whether `found` looks like the recorded AppImage after the person moved it: nothing is left at
+/// the recorded path and the file name is the same. This picks the folder an update goes in; it is
+/// not proof of ownership, so it never allows writing over or removing `found`.
+fn moved_appimage(found: &Path, record: &Record) -> bool {
+    record.kind == PackageKind::AppImage && !record.path.exists() && record.path.file_name() == found.file_name()
 }
 
 /// Whether the AppImage at `path` is the launcher's to remove. AppImages found elsewhere (Gear
@@ -3700,6 +3712,53 @@ mod tests {
             locations.per_app.insert(app.id.into(), dir.path().display().to_string());
             assert_eq!(destination(app, PackageKind::Dmg, None, None, &locations).unwrap(), Some(dir.path().into()));
         }
+    }
+
+    #[test]
+    fn an_appimage_moved_since_it_was_recorded_is_updated_in_its_new_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let rec = record("0.5.0", PackageKind::AppImage, dir.path().join("old").join("p.AppImage"), vec![], false);
+        let moved = dir.path().join("moved");
+        std::fs::create_dir(&moved).unwrap();
+        let mut found = Installed {
+            version: None,
+            source: InstallSource::AppImage,
+            location: moved.join("p.AppImage").display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let locations = InstallLocations::default();
+        assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), Some(moved.clone()));
+        // Another file name is not the recorded copy: the recorded folder stands, unless it is gone.
+        found.location = moved.join("mine.AppImage").display().to_string();
+        assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), None);
+        std::fs::create_dir(dir.path().join("old")).unwrap();
+        assert_eq!(destination(app, PackageKind::AppImage, Some(&found), Some(&rec), &locations).unwrap(), Some(dir.path().join("old")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_moved_appimage_is_neither_written_over_nor_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let download = dir.path().join("download");
+        std::fs::write(&download, b"new").unwrap();
+        let moved = dir.path().join("moved.d");
+        std::fs::create_dir(&moved).unwrap();
+        let rec = record("0.5.0", PackageKind::AppImage, dir.path().join("gone").join("p-0.5.0.AppImage"), vec![], false);
+        let old = moved.join("p-0.5.0.AppImage");
+        std::fs::write(&old, b"old").unwrap();
+
+        // A matching name doesn't show the launcher wrote this file.
+        assert!(linux::install_appimage(&download, "p-0.5.0.AppImage", Some(&moved), Some(&rec), false).is_err());
+        assert!(remove_appimage(app, &old, Some(&rec)).is_err());
+
+        let (path, removed) = linux::install_appimage(&download, "p-0.6.0.AppImage", Some(&moved), Some(&rec), false).unwrap();
+        assert_eq!((path, removed), (moved.join("p-0.6.0.AppImage"), vec![]));
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
     }
 
     #[test]
