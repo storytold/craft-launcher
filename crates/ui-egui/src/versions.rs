@@ -81,6 +81,7 @@ impl LauncherUi {
         let Some(app) = CraftApp::by_id(id) else {
             return true;
         };
+        self.request_versions(id);
         let t = Tokens::get(ui.ctx());
         ui.set_width(480.0f32.min((ui.ctx().content_rect().width() - 80.0).max(240.0)));
         ui.heading(format!("{} · {}", app.name, tl!("Choose version")));
@@ -501,7 +502,10 @@ impl LauncherUi {
         let pinned: Vec<String> =
             self.settings.versions.iter().filter(|(_, track)| matches!(track, VersionTrack::Pinned(_))).map(|(id, _)| id.clone()).collect();
         for id in pinned {
-            self.request_versions(&id);
+            // One that failed waits for a page that shows it, to spare GitHub (docs/github-budget.md).
+            if !self.version_lists.contains_key(&id) {
+                self.request_versions(&id);
+            }
         }
     }
 }
