@@ -872,12 +872,20 @@ mod tests {
             summary: None,
         };
 
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 1200.0)).build_ui_state(
-            |ui, tab: &mut FontsTab| {
-                egui::ScrollArea::vertical().show(ui, |ui| tab.sources_ui(ui));
-            },
-            tab,
-        );
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                crate::theme::install_fonts(ctx, None);
+                egui_extras::install_image_loaders(ctx);
+                crate::theme::apply(ctx, crate::theme::ThemeChoice::Light);
+            })
+            .with_size(egui::vec2(900.0, 1200.0))
+            .build_ui_state(
+                |ui, tab: &mut FontsTab| {
+                    egui::ScrollArea::vertical().show(ui, |ui| tab.sources_ui(ui));
+                },
+                tab,
+            );
         harness.step();
         assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "sources_ui must not call installer.indexes() on the UI thread");
 
