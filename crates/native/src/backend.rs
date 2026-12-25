@@ -397,10 +397,10 @@ impl Shared {
     }
 
     /// What this system can install, asked again at most once a [`SYSTEM_KINDS_FOR`]: inside the
-    /// Flatpak sandbox asking runs a program on the host (up to 3 s), and the installability answer
-    /// is worked out for each installed app on every check. An install still asks afresh. Always
-    /// asked before `reporting` is taken. [`report_partial`] asks it holding `planning`, which only
-    /// its own worker threads take.
+    /// Flatpak sandbox asking runs a program on the host (up to 3 s), and both installability
+    /// answers and download planning ask it for each app on every check, detection or settings
+    /// change. An install still asks afresh. Always asked before `reporting` is taken.
+    /// [`report_partial`] asks it holding `planning`, which only its own worker threads take.
     fn system_kinds(&self) -> install::SystemKinds {
         if let Some((at, kinds)) = self.system.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
             && at.elapsed() < SYSTEM_KINDS_FOR
@@ -800,6 +800,7 @@ impl NativeBackend {
                     if valid && let Err(error) = crate::nightly_profile::clean_downloads(&paths) {
                         log::warn!("Nightly download-cache housekeeping was left unchanged: {error}");
                     }
+                    let mut system = None;
                     for app in artcraft_launcher_core::hosted_catalog::apps()
                         .iter()
                         .chain(std::iter::once(&LAUNCHER))
@@ -821,7 +822,7 @@ impl NativeBackend {
                             let found = nightly_detection_result(app, &snapshot, &paths, platform);
                             publish_nightly_detection_result(app, &snapshot, found, &shared, platform);
                         }
-                        report_partial(app, &shared, &paths, platform);
+                        report_partial_with(app, &shared, &paths, platform, &mut system);
                     }
                 }
                 if shared.detect_pending.load(Ordering::SeqCst) {
@@ -906,14 +907,15 @@ impl NativeBackend {
     }
 
     /// Works out again, off the UI thread, what each app's install would download, and tells the
-    /// UI ([`report_partial`]): inside the Flatpak sandbox that asks the host (up to 3 s an app).
+    /// UI ([`report_partial`]): inside the Flatpak sandbox that can ask the host (up to 3 s).
     fn replan(&self) {
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
+            let mut system = None;
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial(app, &shared, &paths, platform);
+                report_partial_with(app, &shared, &paths, platform, &mut system);
             }
         });
     }
@@ -960,8 +962,9 @@ impl NativeBackend {
                 publish_unless(app, found, &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
             }
             // Downloads paused (or cut off by quitting) in an earlier run.
+            let mut system = None;
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial(app, &shared, &paths, platform);
+                report_partial_with(app, &shared, &paths, platform, &mut system);
             }
             // Local MCP state: which installed apps can be exposed + the unified bridge.
             {
@@ -1125,8 +1128,9 @@ impl NativeBackend {
                     #[cfg(test)]
                     review_after_scheduling_failure();
                     self.replay_nightly_status(crate::now);
+                    let mut system = None;
                     for app in &apps {
-                        report_installable(app, &self.shared, self.platform);
+                        report_installable_with(app, &self.shared, self.platform, &mut system);
                     }
                     return;
                 }
@@ -1165,8 +1169,9 @@ impl NativeBackend {
                 #[cfg(test)]
                 review_after_scheduling_failure();
                 self.replay_nightly_status(crate::now);
+                let mut system = None;
                 for app in &apps {
-                    report_installable(app, &self.shared, self.platform);
+                    report_installable_with(app, &self.shared, self.platform, &mut system);
                 }
                 return;
             }
@@ -1387,8 +1392,9 @@ impl NativeBackend {
             }
             // Nightly adapters are unavailable: do not probe stable/native package machinery.
             if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
+                let mut system = None;
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                    report_partial(app, &shared, &paths, platform);
+                    report_partial_with(app, &shared, &paths, platform, &mut system);
                 }
             }
             let source_used = source_used_of(&sources);
@@ -3072,20 +3078,27 @@ fn planned_asset_on(
     pick_asset(release, &stems, platform, &kinds).map(|(a, k)| (a.clone(), k))
 }
 
+#[cfg(test)]
+fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
+    let mut system = None;
+    report_installable_with(app, shared, platform, &mut system);
+}
+
 /// Tells the UI whether installing `app` would go ahead now ([`Event::Installable`]): the same
 /// [`install_plan`] an install makes, for the copy that is installed. Nothing is said until its
 /// release is known, or while nothing is installed (the UI only uses it for an installed copy).
-fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app)).then(|| shared.system_kinds());
+fn report_installable_with(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: &mut Option<install::SystemKinds>) {
+    let resolved = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app))
+        .then(|| &*system.get_or_insert_with(|| shared.system_kinds()));
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-    shared.emit_all(installable_event(app, shared, platform, system));
+    shared.emit_all(installable_event(app, shared, platform, resolved));
 }
 
-/// [`report_installable`]'s answer from the shared state as it is, with the current settings:
+/// [`report_installable_with`]'s answer from the shared state as it is, with the current settings:
 /// whether [`install_plan`] would let an install go ahead. `system` is what this system can
 /// install, asked before `reporting` was taken; when a copy appeared since, the view its detection
 /// asked for is used, so nothing is probed here. The caller holds `reporting`.
-fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<install::SystemKinds>) -> Option<Event> {
+fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<&install::SystemKinds>) -> Option<Event> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         // UI eligibility uses signed catalog listings and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
@@ -3093,8 +3106,15 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         let fresh = platform.is_some_and(|platform| {
             nightly_offer_ready(app, shared, platform, &shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner), crate::now())
         });
-        let system = system.unwrap_or_else(|| shared.last_system_kinds());
-        let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
+        let cached;
+        let system = match system {
+            Some(system) => system,
+            None => {
+                cached = shared.last_system_kinds();
+                &cached
+            }
+        };
+        let installable = nightly_installable(app, shared, platform, &options, system, options.nightly_enabled && fresh);
         return Some(Event::Installable { app: app.id.into(), installable });
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
@@ -3106,8 +3126,15 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         Some(update) => update.is_ok(),
         None => {
             // A copy appeared after the caller looked: what was asked moments ago, not a probe here.
-            let system = system.unwrap_or_else(|| shared.last_system_kinds());
-            install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(&system)).is_ok()
+            let cached;
+            let system = match system {
+                Some(system) => system,
+                None => {
+                    cached = shared.last_system_kinds();
+                    &cached
+                }
+            };
+            install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(system)).is_ok()
         }
     };
     Some(Event::Installable { app: app.id.to_string(), installable })
@@ -3238,7 +3265,7 @@ fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &
         shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
         shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
     }
-    let installable = installable_event(app, shared, platform, system);
+    let installable = installable_event(app, shared, platform, system.as_ref());
     shared.emit_all(installable.into_iter().chain([Event::Latest { app: app.id.to_string(), latest, from }]));
 }
 
@@ -3258,7 +3285,7 @@ fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, pla
         return;
     }
     shared.store_detected(app.id, found.as_ref());
-    let installable = installable_event(app, shared, platform, system);
+    let installable = installable_event(app, shared, platform, system.as_ref());
     shared.emit_all(installable.into_iter().chain([Event::Detected { app: app.id.to_string(), installed: found }]));
 }
 
@@ -3267,14 +3294,21 @@ fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, pla
 /// with the settings and state as they are now, one report at a time (`planning`), so a worker
 /// that started before a settings change never has the last word.
 fn report_partial(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>) {
+    let mut system = None;
+    report_partial_with(app, shared, paths, platform, &mut system);
+}
+
+/// [`report_partial`], reusing `system` across apps in one pass so [`Shared::system_kinds`] is
+/// asked at most once for the pass.
+fn report_partial_with(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>, system: &mut Option<install::SystemKinds>) {
     let _one_at_a_time = shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
     // A release or detection can change during planning; retry any rejected report.
     loop {
         // Capture the revision before the options: Configure invalidates it while changing options.
         let revision = shared.download_revision(app.id);
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        report_installable(app, shared, platform);
-        let planned = planned_download(app, shared, paths, platform, &options);
+        report_installable_with(app, shared, platform, system);
+        let planned = planned_download_with(app, shared, paths, platform, &options, system);
         let download = planned.as_ref().and_then(|(dest, _, size)| Some(PausedDownload { done: http::partial_bytes(dest, *size)?, total: *size }));
         let ready = planned.as_ref().is_some_and(|(dest, _, size)| http::finished(dest, *size));
         if shared.report_download(
@@ -3298,6 +3332,18 @@ fn planned_download(
     platform: Option<Platform>,
     options: &BackendOptions,
 ) -> Option<(std::path::PathBuf, PackageKind, u64)> {
+    let mut system = None;
+    planned_download_with(app, shared, paths, platform, options, &mut system)
+}
+
+fn planned_download_with(
+    app: &CraftApp,
+    shared: &Shared,
+    paths: &Paths,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+    system: &mut Option<install::SystemKinds>,
+) -> Option<(std::path::PathBuf, PackageKind, u64)> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         let platform = platform?;
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3316,7 +3362,11 @@ fn planned_download(
             let stems: Vec<&str> = app.stems().collect();
             pick_asset(&release, &stems, platform?, &[to]).map(|(asset, kind)| (asset.clone(), kind))?
         }
-        None => planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?,
+        None => {
+            let platform = platform?;
+            let system = system.get_or_insert_with(|| shared.system_kinds());
+            planned_asset_on(app, &release, platform, options, (existing.as_ref(), record.as_ref()), Some(system))?
+        }
     };
     artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| (install::download_path(paths, &asset), kind, asset.size))
 }
@@ -6377,6 +6427,67 @@ prerelease = true
         assert_eq!(answer, Some(Event::Installable { app: APP.to_string(), installable: true }), "from the view it had");
         let kept = backend.shared.system.lock().unwrap().as_ref().map(|(at, _)| *at);
         assert_eq!(kept, Some(asked), "the expired view wasn't asked again under the lock");
+    }
+
+    /// Download planning (`planned_download`, `report_partial`, and `Command::Cancel`) uses the
+    /// cached `Shared::system_kinds` view rather than re-probing the live host on every app.
+    #[test]
+    fn download_planning_uses_cached_system_kinds_without_reprobing() {
+        let app = CraftApp::by_id(APP).unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.shared.latest.lock().unwrap().insert(APP.to_string(), stable("0.6.0"));
+        let options = BackendOptions::default();
+
+        for expected in [PackageKind::Rpm, PackageKind::Deb] {
+            let asked = Instant::now();
+            *backend.shared.system.lock().unwrap() = Some((asked, install::SystemKinds { available: vec![expected], can_pacman: false }));
+
+            let (dest, kind, size) = planned_download(app, &backend.shared, &backend.paths, Some(platform), &options).unwrap();
+            assert_eq!(kind, expected, "planned_download should use the cached SystemKinds");
+
+            report_partial(app, &backend.shared, &backend.paths, Some(platform));
+            assert_eq!(backend.download_size(APP).map(|(k, _)| k), Some(expected), "report_partial should use the cached SystemKinds");
+
+            std::fs::create_dir_all(backend.paths.downloads()).unwrap();
+            std::fs::write(&dest, vec![0u8; size as usize]).unwrap();
+            backend.send(Command::Cancel { app: APP.into() });
+            assert!(!dest.exists(), "Cancel should discard the download chosen from the cached SystemKinds");
+
+            let kept = backend.shared.system.lock().unwrap().as_ref().map(|(at, _)| *at);
+            assert_eq!(kept, Some(asked), "the cached SystemKinds entry should stay untouched");
+        }
+
+        // A multi-app pass hoists one SystemKinds snapshot across apps without re-probing even if
+        // the shared cache expires between apps.
+        let second = artcraft_launcher_core::SUITE.iter().find(|candidate| candidate.id != APP && candidate.runs_on(Os::Linux)).unwrap();
+        let stem = second.stems().next().unwrap();
+        let second_release = Release {
+            version: version::parse("0.6.0"),
+            assets: [".rpm", ".deb"]
+                .iter()
+                .map(|suffix| {
+                    let name = format!("{stem}-0.6.0-linux-x86_64{suffix}");
+                    Asset { url: format!("https://example.invalid/{name}"), name, size: 3, sha256: None }
+                })
+                .collect(),
+            ..Release::default()
+        };
+        backend.shared.latest.lock().unwrap().insert(second.id.to_string(), second_release);
+        let asked = Instant::now();
+        *backend.shared.system.lock().unwrap() = Some((asked, install::SystemKinds { available: vec![PackageKind::Rpm], can_pacman: false }));
+        let mut system = None;
+        report_partial_with(app, &backend.shared, &backend.paths, Some(platform), &mut system);
+        assert_eq!(backend.download_size(APP).map(|(k, _)| k), Some(PackageKind::Rpm));
+        assert!(system.is_some());
+
+        let expired = Instant::now().checked_sub(SYSTEM_KINDS_FOR * 2).unwrap_or_else(Instant::now);
+        *backend.shared.system.lock().unwrap() = Some((expired, install::SystemKinds { available: vec![PackageKind::Deb], can_pacman: false }));
+        report_partial_with(second, &backend.shared, &backend.paths, Some(platform), &mut system);
+        assert_eq!(backend.download_size(second.id).map(|(k, _)| k), Some(PackageKind::Rpm));
+        let kept = backend.shared.system.lock().unwrap().as_ref().map(|(at, _)| *at);
+        assert_eq!(kept, Some(expired), "a pass with hoisted SystemKinds must not re-probe the expired cache");
     }
 
     /// However polls and publications interleave, a poll never holds a `Latest` or `Detected`
