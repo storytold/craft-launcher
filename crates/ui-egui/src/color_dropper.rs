@@ -136,11 +136,18 @@ fn step(ctx: &Context, dropper: &mut Dropper, frame: u64, from: Pos2, t: &Tokens
                 repaint.request_repaint();
             });
         }
-        if ctx.input(|i| i.time) - dropper.started > PATIENCE {
+        let elapsed = ctx.input(|i| i.time) - dropper.started;
+        if elapsed >= PATIENCE {
             ctx.data_mut(|d| d.insert_temp(failure_id(), true));
             return Some(End::Cancelled);
         }
-        ctx.request_repaint_after_secs(0.1);
+        // The screenshot callback calls `request_repaint()` when the image arrives; while waiting,
+        // schedule a single wakeup at the timeout instead of polling at 10 Hz.
+        if !dropper.asked {
+            ctx.request_repaint();
+        } else if let Ok(delay) = std::time::Duration::try_from_secs_f64((PATIENCE - elapsed.max(0.0)).max(0.0)) {
+            ctx.request_repaint_after(delay);
+        }
         return None;
     };
     pick(ctx, dropper, &picture, from, t)
@@ -354,5 +361,51 @@ mod tests {
             !harness.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(right), right + vec2(2.0, 0.0)),
             "dismissing the eyedropper should restore pointer-move gating"
         );
+    }
+
+    /// Waiting for the window screenshot relies on the screenshot callback's repaint and schedules
+    /// a single timeout wakeup at `PATIENCE` instead of polling every 100 ms.
+    #[test]
+    fn pending_screenshot_waits_for_patience_instead_of_polling() {
+        let owner = egui::Id::unique("test-dropper-patience");
+        let ctx = Context::default();
+        let run = |time: f64, arm: bool| {
+            let mut ended = None;
+            let input =
+                egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let t = Tokens::get(ui.ctx());
+                if arm {
+                    start(ui.ctx(), owner);
+                    ui.ctx().data_mut(|d| {
+                        if let Some(mut dropper) = d.get_temp::<Dropper>(state_id()) {
+                            dropper.asked = true;
+                            d.insert_temp(state_id(), dropper);
+                        }
+                    });
+                }
+                ended = show(ui.ctx(), owner, pos2(10.0, 10.0), &t);
+            });
+            output.textures_delta.clear();
+            let delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+            (ended, delay)
+        };
+        // Settle the initial egui frame before arming the eyedropper.
+        run(0.0, false);
+        run(0.5, false);
+        let (ended, _) = run(1.0, true);
+        assert_eq!(ended, None);
+        // On the arming frame `start()` requested an immediate repaint; the following waiting frame
+        // must schedule only the timeout wakeup near `PATIENCE`, not a 100 ms poll.
+        let (ended, _) = run(1.2, false);
+        assert_eq!(ended, None);
+        let (ended, delay2) = run(1.6, false);
+        assert_eq!(ended, None);
+        assert!(delay2 > std::time::Duration::from_secs(2), "waiting dropper polled instead of sleeping until timeout: {delay2:?}");
+        assert!(delay2 <= std::time::Duration::from_secs_f64(PATIENCE), "timeout wakeup must not exceed PATIENCE: {delay2:?}");
+
+        let (ended, _) = run(1.0 + PATIENCE, false);
+        assert_eq!(ended, Some(End::Cancelled));
+        assert!(take_failure(&ctx), "timing out must record the capture failure");
     }
 }

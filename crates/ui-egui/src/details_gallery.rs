@@ -83,7 +83,7 @@ impl LauncherUi {
                 if i == 0 {
                     // Only the lead is large enough for the words.
                     let failed = self.failure(details.id, shot.key);
-                    placeholder(ui, rect, Id::unique("gallery-placeholder"), failed.as_deref(), t, false);
+                    placeholder(ui, rect, Id::unique("gallery-placeholder"), failed, t, false);
                 } else {
                     ui.painter().rect_filled(rect, CornerRadius::ZERO, t.sunken);
                 }
