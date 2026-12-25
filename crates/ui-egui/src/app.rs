@@ -359,8 +359,8 @@ pub struct LauncherUi {
     /// Focus moves into the enlarged screenshot on the frame it opens.
     pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
-    /// The details pictures the backend has sent (or been asked for), by app and picture key.
-    pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
+    /// The details pictures retained for the active/most-recently-viewed app.
+    pub(crate) pictures: crate::details::AppPictures,
     started: bool,
     /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
     /// is shown again once the person leaves the page.
@@ -538,7 +538,7 @@ impl LauncherUi {
             detail_zoom_from: None,
             detail_zoom_focus: false,
             detail_tab: Default::default(),
-            pictures: std::collections::HashMap::new(),
+            pictures: crate::details::AppPictures::default(),
             started: false,
             customize_mode: None,
             applied_theme: None,
@@ -1131,7 +1131,7 @@ impl LauncherUi {
                 true
             }
             Event::Screenshot { app, key, result } => {
-                self.pictures.insert((app, key), crate::details::Picture::from_result(result));
+                self.pictures.receive(&app, key, result);
                 true
             }
             Event::Detected { app, installed } => {
@@ -1831,11 +1831,11 @@ impl LauncherUi {
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// has both when it opens. The desktop shell calls this every frame with the seconds since
     /// launch; it does nothing in the first moments after launch and once the page has them.
-    /// Until the page has them it returns how long until the next call has work to do: the shell
-    /// asks for a frame then, because an idle window draws none.
+    /// Before warm-up starts it returns how long until the first warm-up frame; once started, the
+    /// background workers wake `ctx` directly when they finish.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn warm_up_fonts(&mut self, now: f64) -> Option<std::time::Duration> {
-        self.fonts.warm_up(now).map(std::time::Duration::from_secs_f64)
+    pub fn warm_up_fonts(&mut self, ctx: &egui::Context, now: f64) -> Option<std::time::Duration> {
+        self.fonts.warm_up(ctx, now).map(std::time::Duration::from_secs_f64)
     }
 
     /// Whether the Fonts page is still reading the font indexes or scanning the installed fonts

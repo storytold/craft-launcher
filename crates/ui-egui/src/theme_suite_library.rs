@@ -102,7 +102,7 @@ impl SuiteTheme {
     /// library goes in as a copy; one already there is saved over, unless another app changed it
     /// since it was loaded. The answer arrives with a later [`Self::refresh`].
     pub fn save(&mut self, scope: Scope) -> Result<(), String> {
-        let Some(draft) = &self.draft else {
+        let Some(draft) = self.draft.as_deref() else {
             return Err(crate::i18n::t("There is nothing to save.").to_owned());
         };
         if self.is_saving() {
@@ -184,7 +184,7 @@ impl SuiteTheme {
             }
         };
         if let Some(draft) = &mut self.draft {
-            draft.id = saved.id.clone();
+            Arc::make_mut(draft).id = saved.id.clone();
         }
         self.replaces = stamp.map(|stamp| (saved.id.clone(), stamp));
         // Edits made while the save was on its way stay a draft, now of the saved theme.
@@ -460,7 +460,7 @@ impl SuiteTheme {
         self.library.notice = Some(match (pending, answer) {
             (Pending::Rename(_, id, name, replaced), Ok(output)) => {
                 if let Some(draft) = self.draft.as_mut().filter(|draft| draft.id == id) {
-                    draft.name = name;
+                    Arc::make_mut(draft).name = name;
                 }
                 // The draft now starts from the renamed file, unless another app's change came
                 // between the two: then its save must still be refused.
