@@ -202,7 +202,7 @@ impl WebBackend {
                     let result = match result {
                         Err(PictureError::Network(why)) => {
                             offline = Some(why);
-                            return ControlFlow::Break(Stop::Cancel);
+                            return ControlFlow::Break(if index == 0 { Stop::Cancel } else { Stop::Drain });
                         }
                         Err(PictureError::Picture(why)) => Err(why),
                         Ok(bytes) => Ok(bytes),
@@ -268,7 +268,7 @@ impl WebBackend {
                             }
                         }
                     }
-                    if rate_limited.is_some() { ControlFlow::Break(Stop::Cancel) } else { ControlFlow::Continue(()) }
+                    if rate_limited.is_some() { ControlFlow::Break(Stop::Drain) } else { ControlFlow::Continue(()) }
                 },
             )
             .await;

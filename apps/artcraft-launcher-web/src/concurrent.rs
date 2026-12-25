@@ -56,7 +56,7 @@ pub enum Stop {
 
 /// Drives futures produced from `items` with at most `limit` in flight at once.
 ///
-/// Each result is passed to `on_done` as soon as its future completes. Returning
+/// Each result is passed to `on_done` as soon as its future completes.
 /// Breaking stops new requests. The caller decides whether to drain or cancel pending futures.
 pub async fn for_each_bounded<I, F>(
     items: &mut I,
