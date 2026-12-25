@@ -1270,6 +1270,7 @@ impl LauncherUi {
     }
 
     /// Offers the launcher's own update once per new version, unless automatic updates install it.
+    /// The settings remember the version the dialog showed, so later starts leave it to the banner.
     fn on_launcher_update(&mut self, r: Release) -> bool {
         // Whether the launcher can replace itself is only known once an update is found.
         self.caps = self.backend.capabilities();
@@ -1277,7 +1278,10 @@ impl LauncherUi {
         self.launcher_update = Some(r.clone());
         let automatic = self.settings.auto_update && self.caps.self_update;
         if fresh && !automatic && self.dialog.is_none() && self.launcher_job.is_none() {
-            self.dialog = Some(Dialog::LauncherUpdate(r));
+            let shown = self.settings.notified.get(artcraft_launcher_core::catalog::LAUNCHER_ID) == Some(&r.version_label());
+            if !shown {
+                self.dialog = Some(Dialog::LauncherUpdate(r));
+            }
         }
         fresh
     }
