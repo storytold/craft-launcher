@@ -666,6 +666,13 @@ fn startup_plan(named_by_env: bool) -> Vec<RendererAttempt> {
     }
 }
 
+/// eframe's desktop wgpu defaults (`SurfaceConfig::LOW_LATENCY`), rather than
+/// `WgpuConfiguration::default()` which resets `desired_maximum_frame_latency` to
+/// `HIGH_THROUGHPUT` (`Some(2)`).
+fn default_wgpu_options() -> eframe::WgpuConfiguration {
+    eframe::NativeOptions::default().wgpu_options
+}
+
 /// Windows tries hardware D3D12, hardware GL, WARP, then software GL (`startup_plan`), not Vulkan:
 /// Vulkan goes through vendor ICDs and third-party overlay layers, and on hybrid AMD laptops whose
 /// integrated and discrete GPUs run different driver packages (common on OEM machines, where the
@@ -677,12 +684,24 @@ fn startup_plan(named_by_env: bool) -> Vec<RendererAttempt> {
 /// borderless window's drop shadow moves its client area down a pixel, and a swapchain made from
 /// the window is then stretched over it vertically by the compositor, blurring every horizontal
 /// edge and line of text. `WGPU_DX12_PRESENTATION_SYSTEM` still overrides it.
+///
+/// The launcher defaults to [`eframe::wgpu::PowerPreference::LowPower`] unless `WGPU_POWER_PREF`
+/// is set, so hybrid laptops stay on the integrated GPU instead of waking the discrete one (#399).
 #[cfg(windows)]
 fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
+    windows_wgpu_options(attempt, eframe::wgpu::PowerPreference::from_env())
+}
+
+/// Builds Windows' wgpu configuration using `env_power_pref` (normally
+/// `PowerPreference::from_env()`), defaulting to `LowPower` while preserving eframe's
+/// `LOW_LATENCY` surface configuration.
+#[cfg(any(windows, test))]
+fn windows_wgpu_options(attempt: RendererAttempt, env_power_pref: Option<eframe::wgpu::PowerPreference>) -> eframe::WgpuConfiguration {
     use eframe::wgpu::{Backends, Dx12Compiler, Dx12SwapchainKind, PowerPreference};
-    let mut config = eframe::WgpuConfiguration::default();
+    let mut config = default_wgpu_options();
     pin_dx12_compiler(&mut config, Dx12Compiler::from_env());
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        setup.power_preference = env_power_pref.unwrap_or(PowerPreference::LowPower);
         setup.instance_descriptor.backend_options.dx12.presentation_system =
             Dx12SwapchainKind::from_env().unwrap_or(Dx12SwapchainKind::DxgiFromVisual);
         let named = Backends::from_env();
@@ -746,7 +765,7 @@ fn adapter_rank(backend: eframe::wgpu::Backend, device_type: eframe::wgpu::Devic
 #[cfg(not(any(windows, target_os = "macos")))]
 fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
     use eframe::wgpu::{DeviceType, PowerPreference};
-    let mut config = eframe::WgpuConfiguration::default();
+    let mut config = default_wgpu_options();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
         if let Some(backends) = attempt.backends() {
             setup.instance_descriptor.backends = backends;
@@ -768,13 +787,24 @@ fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
     config
 }
 
-/// Returns wgpu's defaults, except that Intel Macs skip the indirect-call validation shaders
+/// Keeps eframe's desktop wgpu defaults (`LOW_LATENCY`), defaults to
+/// [`eframe::wgpu::PowerPreference::LowPower`] unless `WGPU_POWER_PREF` is set so dual-GPU Macs
+/// stay on the integrated GPU, and skips indirect-call validation shaders on Intel Macs
 /// ([`skips_indirect_validation`]).
 #[cfg(target_os = "macos")]
 fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
-    use eframe::wgpu::InstanceFlags;
-    let mut config = eframe::WgpuConfiguration::default();
+    macos_wgpu_options(attempt, eframe::wgpu::PowerPreference::from_env())
+}
+
+/// Builds macOS's wgpu configuration using `env_power_pref` (normally
+/// `PowerPreference::from_env()`), defaulting to `LowPower` while preserving eframe's
+/// `LOW_LATENCY` surface configuration.
+#[cfg(any(target_os = "macos", test))]
+fn macos_wgpu_options(attempt: RendererAttempt, env_power_pref: Option<eframe::wgpu::PowerPreference>) -> eframe::WgpuConfiguration {
+    use eframe::wgpu::{InstanceFlags, PowerPreference};
+    let mut config = default_wgpu_options();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        setup.power_preference = env_power_pref.unwrap_or(PowerPreference::LowPower);
         if let Some(backends) = attempt.backends() {
             setup.instance_descriptor.backends = backends;
         }
@@ -2190,19 +2220,71 @@ mod tests {
     #[test]
     fn hardware_gl_beats_warp_and_keeps_d3d12_and_power_preference() {
         use eframe::wgpu::{Backend, DeviceType};
-        let warp = adapter_rank(Backend::Dx12, DeviceType::Cpu, false);
         let (discrete, integrated) = (DeviceType::DiscreteGpu, DeviceType::IntegratedGpu);
-        // Hardware beats software on either backend, while hardware D3D12 still beats hardware GL.
-        for backend in [Backend::Dx12, Backend::Gl] {
-            for device in [discrete, integrated, DeviceType::Other, DeviceType::VirtualGpu] {
-                assert!(adapter_rank(backend, device, false) < warp, "{backend:?} {device:?}");
+        // Hardware beats software on either backend under both power preferences, while hardware
+        // D3D12 still beats hardware GL and WARP beats software GL.
+        for low_power in [false, true] {
+            let warp = adapter_rank(Backend::Dx12, DeviceType::Cpu, low_power);
+            let software_gl = adapter_rank(Backend::Gl, DeviceType::Cpu, low_power);
+            assert!(warp < software_gl, "low_power={low_power}");
+            for backend in [Backend::Dx12, Backend::Gl] {
+                for device in [discrete, integrated, DeviceType::Other, DeviceType::VirtualGpu] {
+                    assert!(adapter_rank(backend, device, low_power) < warp, "{backend:?} {device:?} low_power={low_power}");
+                }
             }
+            assert!(adapter_rank(Backend::Dx12, integrated, low_power) < adapter_rank(Backend::Gl, integrated, low_power));
+            assert!(adapter_rank(Backend::Gl, integrated, low_power) < warp);
+        }
+        for backend in [Backend::Dx12, Backend::Gl] {
             assert!(adapter_rank(backend, discrete, false) < adapter_rank(backend, integrated, false));
             assert!(adapter_rank(backend, integrated, true) < adapter_rank(backend, discrete, true));
         }
-        for low_power in [false, true] {
-            assert!(adapter_rank(Backend::Dx12, integrated, low_power) < adapter_rank(Backend::Gl, integrated, low_power));
-            assert!(adapter_rank(Backend::Gl, integrated, low_power) < adapter_rank(Backend::Dx12, DeviceType::Cpu, low_power));
+    }
+
+    /// `native_options` preserves eframe's `LOW_LATENCY` surface configuration
+    /// (`desired_maximum_frame_latency: Some(1)`) on every startup attempt and platform path,
+    /// rather than resetting to `HIGH_THROUGHPUT` (`Some(2)`).
+    #[test]
+    fn native_wgpu_options_preserve_low_latency_surface_config() {
+        use eframe::egui_wgpu::SurfaceConfig;
+        for attempt in startup_plan(false) {
+            let surface = native_options(false, attempt).wgpu_options.surface;
+            assert_eq!(surface, SurfaceConfig::LOW_LATENCY, "{attempt:?}");
+            assert_eq!(surface.desired_maximum_frame_latency, Some(1), "{attempt:?}");
+        }
+        for (platform, config) in
+            [("windows", windows_wgpu_options(RendererAttempt::Default, None)), ("macos", macos_wgpu_options(RendererAttempt::Default, None))]
+        {
+            assert_eq!(config.surface, SurfaceConfig::LOW_LATENCY, "{platform}");
+            assert_eq!(config.surface.desired_maximum_frame_latency, Some(1), "{platform}");
+        }
+    }
+
+    /// Windows and macOS default to `PowerPreference::LowPower` so hybrid laptops stay on the
+    /// integrated GPU, while honoring an explicit `WGPU_POWER_PREF` override (#399).
+    #[test]
+    fn windows_and_macos_default_to_low_power_unless_overridden_by_env() {
+        use eframe::egui_wgpu::WgpuSetup;
+        use eframe::wgpu::PowerPreference;
+        fn power_pref(config: eframe::WgpuConfiguration) -> PowerPreference {
+            match config.wgpu_setup {
+                WgpuSetup::CreateNew(setup) => setup.power_preference,
+                WgpuSetup::Existing(_) => panic!("the launcher creates its own wgpu instance"),
+            }
+        }
+        for (env_choice, expected) in [
+            (None, PowerPreference::LowPower),
+            (Some(PowerPreference::LowPower), PowerPreference::LowPower),
+            (Some(PowerPreference::HighPerformance), PowerPreference::HighPerformance),
+            (Some(PowerPreference::None), PowerPreference::None),
+        ] {
+            assert_eq!(power_pref(windows_wgpu_options(RendererAttempt::Default, env_choice)), expected, "windows {env_choice:?}");
+            assert_eq!(power_pref(macos_wgpu_options(RendererAttempt::Default, env_choice)), expected, "macos {env_choice:?}");
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let expected = PowerPreference::from_env().unwrap_or(PowerPreference::LowPower);
+            assert_eq!(power_pref(native_options(false, RendererAttempt::Default).wgpu_options), expected);
         }
     }
 
