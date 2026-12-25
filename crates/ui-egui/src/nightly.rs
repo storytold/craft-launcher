@@ -425,6 +425,8 @@ fn nightly_failure(app: &str, reason: &str, template: &str) -> String {
 
 pub(crate) struct NightlyState {
     backend: Option<Box<dyn Backend>>,
+    /// Whether the Nightly backend has been requested from the stable backend yet.
+    initialized: bool,
     /// New builds can be discovered and installed here: the platform's signing trust is
     /// configured. Copies already installed are managed either way.
     available: bool,
@@ -461,8 +463,19 @@ impl NightlyState {
     pub fn new(backend: Option<Box<dyn Backend>>, platform: Option<Platform>) -> Self {
         // Without a nightly context the page already says installation is unavailable.
         let available = backend.as_ref().is_none_or(|backend| backend.nightly_available());
+        Self::with_state(backend, available, true, platform)
+    }
+
+    /// Builds Nightly UI state without constructing the separate Nightly backend yet.
+    /// `LauncherUi::ensure_nightly_backend` attaches the real context on first demand.
+    pub fn deferred(available: bool, platform: Option<Platform>) -> Self {
+        Self::with_state(None, available, false, platform)
+    }
+
+    fn with_state(backend: Option<Box<dyn Backend>>, available: bool, initialized: bool, platform: Option<Platform>) -> Self {
         Self {
             backend,
+            initialized,
             available,
             active: false,
             consent_open: false,
@@ -494,6 +507,23 @@ impl NightlyState {
 
     fn entry_mut(&mut self, id: &str) -> Option<&mut AppEntry> {
         self.entries.iter_mut().find(|entry| entry.app.id == id).map(Arc::make_mut)
+    }
+
+    /// Whether the separate Nightly backend has already been created (or injected by a test).
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.initialized || self.backend.is_some()
+    }
+
+    /// Attaches the lazily created Nightly backend and refreshes availability from it.
+    pub(crate) fn attach_backend(&mut self, backend: Option<Box<dyn Backend>>) {
+        self.available = backend.as_ref().is_none_or(|backend| backend.nightly_available());
+        self.backend = backend;
+        self.initialized = true;
+        self.options = None;
+    }
+
+    pub(crate) fn set_available(&mut self, available: bool) {
+        self.available = available;
     }
 
     /// Brings Nightly's roster in step after `hosted_catalog` activates a newer signed catalog.
@@ -656,10 +686,9 @@ impl NightlyState {
             simultaneous_downloads: settings.simultaneous_downloads,
             ..Default::default()
         };
+        let Some(backend) = &mut self.backend else { return };
         if self.options.as_ref() != Some(&options) {
-            if let Some(backend) = &mut self.backend {
-                backend.send(Command::Configure(options.clone()));
-            }
+            backend.send(Command::Configure(options.clone()));
             self.options = Some(options);
         }
     }
@@ -854,6 +883,9 @@ impl LauncherUi {
     /// Whether the Nightly tab belongs in the top bar.
     /// Clearing stale active state here also handles removal of the final retained copy.
     pub(crate) fn nightly_tab_visible(&mut self) -> bool {
+        if self.settings.nightly_enabled {
+            self.ensure_nightly_backend();
+        }
         if !self.nightly.destination_visible(self.settings.nightly_enabled) {
             self.nightly.active = false;
             self.nightly.focus_tab = false;

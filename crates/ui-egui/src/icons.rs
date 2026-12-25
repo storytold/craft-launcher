@@ -1,12 +1,44 @@
 //! Bundled images: each Craft App's icon and the launcher's own.
 
+use std::sync::RwLock;
+
 use egui::ImageSource;
+
+struct CachedUri {
+    prefix: &'static str,
+    id: &'static str,
+    revision: &'static str,
+    uri: &'static str,
+}
+
+static URI_CACHE: RwLock<Vec<CachedUri>> = RwLock::new(Vec::new());
+
+/// Returns a cached `'static` `bytes://` URI for a validated catalog icon so per-frame card
+/// drawing does not heap-allocate a formatted string on every frame. Only called after
+/// `app_icon_png` / `nightly_icon_png` validates `id`, so entries are bounded by the catalog.
+fn cached_uri(prefix: &'static str, id: &str, revision: &'static str) -> &'static str {
+    {
+        let cache = URI_CACHE.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = cache.iter().find(|entry| entry.prefix == prefix && entry.revision == revision && entry.id == id) {
+            return entry.uri;
+        }
+    }
+    let mut cache = URI_CACHE.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(entry) = cache.iter().find(|entry| entry.prefix == prefix && entry.revision == revision && entry.id == id) {
+        return entry.uri;
+    }
+    let uri: &'static str = Box::leak(format!("bytes://{prefix}/{id}/{revision}.png").into_boxed_str());
+    let id_start = "bytes://".len() + prefix.len() + 1;
+    let id_static = uri.get(id_start..id_start + id.len()).unwrap_or_default();
+    cache.push(CachedUri { prefix, id: id_static, revision, uri });
+    uri
+}
 
 /// The 128 px icon of a Craft App ([`catalog::app_icon_png`](artcraft_launcher_core::catalog::app_icon_png)).
 pub fn app(id: &str) -> Option<ImageSource<'static>> {
     let png = artcraft_launcher_core::catalog::app_icon_png(id)?;
     let revision = icon_revision(id);
-    Some(ImageSource::Bytes { uri: format!("bytes://app-icons/{id}/{revision}.png").into(), bytes: png.into() })
+    Some(ImageSource::Bytes { uri: cached_uri("app-icons", id, revision).into(), bytes: png.into() })
 }
 
 fn icon_revision(id: &str) -> &'static str {
@@ -49,25 +81,21 @@ fn in_greys(image: &egui::ColorImage) -> egui::ColorImage {
 
 /// A Craft App's icon: in colour, or in greys for an app that is not installed. The grey copy is
 /// made once per app from the same picture, bundled or the person's own, and kept in the context.
+/// The colour picture loads on demand when `in_colour` is requested, rather than pre-decoding
+/// every uninstalled app's colour icon on startup.
 pub fn app_image(ctx: &egui::Context, id: &str, in_colour: bool) -> Option<egui::Image<'static>> {
     if let Some(custom) = if in_colour { custom(ctx, id) } else { custom_grey(ctx, id) } {
         return Some(egui::Image::new(&custom));
     }
-    let colour = app(id).map(egui::Image::new);
     if in_colour {
-        return colour;
-    }
-    // The colour picture decodes on a background thread the first time it's asked for. Ask now,
-    // while the card is grey, so it is ready when the pointer comes over it (a cache hit after).
-    if let Some(colour) = &colour {
-        let _ = colour.load_for_size(ctx, egui::Vec2::splat(64.0));
+        return app(id).map(egui::Image::new);
     }
     let key = egui::Id::unique(("grey-app-icon", id, icon_revision(id)));
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return Some(egui::Image::new(&texture));
     }
-    let ImageSource::Bytes { bytes, .. } = app(id)? else { return None };
-    let picture = image::load_from_memory(bytes.as_ref()).ok()?.to_rgba8();
+    let bytes = artcraft_launcher_core::catalog::app_icon_png(id)?;
+    let picture = image::load_from_memory(bytes).ok()?.to_rgba8();
     let size = [picture.width() as usize, picture.height() as usize];
     let mut pixels = picture.into_raw();
     desaturate(&mut pixels);
@@ -206,7 +234,7 @@ fn nightly_icon_revision(id: &str) -> &'static str {
 fn nightly_app(id: &str) -> Option<ImageSource<'static>> {
     if let Some(png) = artcraft_launcher_core::catalog::nightly_icon_png(id) {
         let revision = nightly_icon_revision(id);
-        return Some(ImageSource::Bytes { uri: format!("bytes://nightly-icons/{id}/{revision}.png").into(), bytes: png.into() });
+        return Some(ImageSource::Bytes { uri: cached_uri("nightly-icons", id, revision).into(), bytes: png.into() });
     }
     Some(match id {
         "photocraft" => egui::include_image!("../../../assets/nightly-icons/photocraft.png"),
@@ -299,5 +327,53 @@ mod tests {
             };
             assert!(nightly_bytes.as_ref() != stable_bytes.as_ref(), "{id} nightly icon must differ from stable");
         }
+    }
+
+    #[test]
+    fn uninstalled_icon_does_not_preload_colour_image_and_caches_uris() {
+        use std::borrow::Cow;
+        use std::sync::{Arc, Mutex};
+
+        struct SpyImageLoader {
+            loaded: Arc<Mutex<Vec<String>>>,
+        }
+        impl egui::load::ImageLoader for SpyImageLoader {
+            fn id(&self) -> &str {
+                "icons::tests::SpyImageLoader"
+            }
+            fn load(&self, _ctx: &egui::Context, uri: &str, _size_hint: egui::SizeHint) -> egui::load::ImageLoadResult {
+                self.loaded.lock().unwrap().push(uri.to_owned());
+                Ok(egui::load::ImagePoll::Ready { image: Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::WHITE)) })
+            }
+            fn forget(&self, _uri: &str) {}
+            fn forget_all(&self) {}
+            fn byte_size(&self) -> usize {
+                0
+            }
+        }
+
+        let ctx = egui::Context::default();
+        let loaded = Arc::new(Mutex::new(Vec::new()));
+        ctx.add_image_loader(Arc::new(SpyImageLoader { loaded: Arc::clone(&loaded) }));
+
+        let first = app_image(&ctx, "photocraft", false).expect("greyscale image");
+        let second = app_image(&ctx, "photocraft", false).expect("cached greyscale image");
+        let id_of = |img: &egui::Image<'static>| match img.source(&ctx) {
+            egui::ImageSource::Texture(t) => Some(t.id),
+            _ => None,
+        };
+        assert!(id_of(&first).is_some(), "uninstalled card gets a greyscale texture");
+        assert_eq!(id_of(&first), id_of(&second), "subsequent frames reuse the cached greyscale texture");
+        assert!(loaded.lock().unwrap().is_empty(), "uninstalled non-hovered card must not trigger colour image loads: {:?}", loaded.lock().unwrap());
+
+        let colour_a = app_image(&ctx, "photocraft", true).expect("colour image");
+        let colour_b = app("photocraft").expect("colour source");
+        let (egui::ImageSource::Bytes { uri: uri_a, .. }, egui::ImageSource::Bytes { uri: uri_b, .. }) = (colour_a.source(&ctx), colour_b) else {
+            panic!("expected bytes image sources");
+        };
+        assert!(matches!(uri_a, Cow::Borrowed(_)) && matches!(uri_b, Cow::Borrowed(_)), "URIs must be cached static borrows, not per-frame Strings");
+        assert!(std::ptr::eq(uri_a.as_ref(), uri_b.as_ref()), "repeated calls must reuse the exact cached URI");
+        assert!(colour_a.load_for_size(&ctx, egui::Vec2::splat(64.0)).is_ok());
+        assert_eq!(loaded.lock().unwrap().as_slice(), [uri_a.as_ref()]);
     }
 }

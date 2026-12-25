@@ -310,11 +310,14 @@ mod tests {
         let builds = Rc::new(Cell::new(0usize));
         let builds_in_ui = Rc::clone(&builds);
         let mut harness = egui_kittest::Harness::builder()
-            .with_context_setup(crate::framework::install_headless)
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                crate::theme_fonts::install_fonts(ctx, None);
+                egui_extras::install_image_loaders(ctx);
+            })
             .with_size(egui::vec2(480.0, 480.0))
             .build_ui_state(
                 move |ui, picked: &mut Option<MenuPick>| {
-                    egui_extras::install_image_loaders(ui.ctx());
                     let label = ui.label("Choose version").id;
                     if let Some(pick) = show_version_menu(ui, "0.5.0", label, || {
                         builds_in_ui.set(builds_in_ui.get() + 1);
