@@ -6,6 +6,7 @@
 //! Invariants: every colour comes from [`Tokens`]; nothing here owns state; the card is never
 //! larger than the window, and a window too narrow for two columns gets one.
 
+use crate::controls::Controls as _;
 use egui::{Color32, Context, CornerRadius, Frame, ImageSource, Margin, Ui, Vec2, vec2};
 
 use crate::theme::{self, Tokens, tint};
@@ -55,7 +56,7 @@ pub(crate) fn hero(ui: &mut Ui, icon: Option<ImageSource<'static>>, title: &str,
                 }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(widgets::heading(title, theme::SHEET_TITLE, t.ink_strong));
+                    ui.caption(widgets::heading(title, theme::SHEET_TITLE, t.ink_strong));
                     if !caption.is_empty() {
                         widgets::hud(ui, caption, t.faint);
                     }

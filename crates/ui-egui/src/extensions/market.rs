@@ -11,6 +11,7 @@
 //!
 //! Everything here leads to something the toolbar and the Filters popover can also do: a tile or
 //! a rail's View all sets a filter, and a card or a chart row opens the listing's details.
+use crate::controls::Controls as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use artcraft_launcher_core::extensions::{CatalogPage, Listing};
@@ -154,7 +155,7 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
         ui.allocate_ui_with_layout(egui::vec2(row_width, CHART_HEAD_H), across, |ui| {
             ui.set_min_height(CHART_HEAD_H);
             ui.add_space(INSET);
-            ui.label(egui::RichText::new(title).size(15.0).strong().color(t.ink_strong));
+            ui.caption(egui::RichText::new(title).size(15.0).strong().color(t.ink_strong));
         });
         for (index, item) in listings.iter().enumerate() {
             // The row's fill is decided after its content is laid out, and drawn under it.
@@ -164,17 +165,17 @@ fn chart(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, title: &str, listings: &[&Lis
                 ui.style_mut().interaction.selectable_labels = false;
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.add_space(INSET);
-                ui.label(egui::RichText::new(format!("{:02}", index + 1)).family(crate::theme::mono()).color(t.muted));
+                ui.caption(egui::RichText::new(format!("{:02}", index + 1)).family(crate::theme::mono()).color(t.muted));
                 thumbs.tile(ui, item, 28.0, t);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(INSET);
                     if let Some(rating) = item.details.rating_average {
-                        ui.label(egui::RichText::new(format!("{rating:.1}")).family(crate::theme::mono()).color(t.ink_strong));
+                        ui.caption(egui::RichText::new(format!("{rating:.1}")).family(crate::theme::mono()).color(t.ink_strong));
                         parts::star(ui, t);
                     }
-                    ui.label(egui::RichText::new(parts::kind_name(&item.details.kind)).color(t.muted));
+                    ui.caption(egui::RichText::new(parts::kind_name(&item.details.kind)).color(t.muted));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).truncate());
+                        ui.add(crate::controls::Caption::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).truncate());
                     });
                 });
             });
@@ -204,11 +205,11 @@ pub(super) fn heading(ui: &mut Ui, t: &Tokens, title: &str, count: usize, link: 
     let mut pressed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(egui::RichText::new(title).size(15.0).strong().color(t.ink_strong));
-        ui.label(egui::RichText::new(count.to_string()).family(crate::theme::mono()).color(t.muted));
+        ui.caption(egui::RichText::new(title).size(15.0).strong().color(t.ink_strong));
+        ui.caption(egui::RichText::new(count.to_string()).family(crate::theme::mono()).color(t.muted));
         if let Some(link) = link {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                pressed = ui.link(link).accessible_name(format!("{link} · {title}")).clicked();
+                pressed = ui.text_link(link).accessible_name(format!("{link} · {title}")).clicked();
             });
         }
     });
@@ -297,13 +298,13 @@ fn card(
         }
         ui.with_layout(across, |ui| {
             let name = egui::RichText::new(&item.name).size(geometry.name_size()).strong().color(t.ink_strong);
-            ui.add(egui::Label::new(name).truncate());
+            ui.add(crate::controls::Caption::new(name).truncate());
         });
     });
     crate::card_parts::blurb(&mut identity, &item.summary, t.muted, 1);
     let mut meta = part(ui, geometry.meta(identity.min_rect().bottom()), from_right);
     parts::rating_end(&mut meta, item, t);
-    meta.with_layout(across, |ui| ui.add(egui::Label::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate()));
+    meta.with_layout(across, |ui| ui.add(crate::controls::Caption::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate()));
     let foot = geometry.actions(crate::card_parts::card_action_h(ui));
     ui.painter().hline(foot.x_range(), foot.top(), t.hairline());
     let mut foot = part(ui, foot, from_right);

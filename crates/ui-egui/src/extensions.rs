@@ -1,4 +1,5 @@
 //! Read-only project discovery. All platform-specific transport belongs to the backend.
+use crate::controls::Controls as _;
 use artcraft_launcher_core::extensions::{CatalogPage, CatalogReply, MARKETPLACE};
 use artcraft_launcher_core::protocol::Backend;
 use egui::Ui;
@@ -274,7 +275,9 @@ impl Extensions {
         }
         let t = Tokens::get(ui.ctx());
         if self.untracked() {
-            ui.label(egui::RichText::new(tl!("The launcher lists extensions from craft.ing. It does not install or track them yet.")).color(t.muted));
+            ui.caption(
+                egui::RichText::new(tl!("The launcher lists extensions from craft.ing. It does not install or track them yet.")).color(t.muted),
+            );
             return;
         }
         self.load(ui.ctx(), backend);
@@ -356,16 +359,16 @@ impl Extensions {
                             self.thumbs.tile(ui, item, 40.0, &t);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                                ui.add(egui::Label::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).wrap());
+                                ui.add(crate::controls::Caption::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).wrap());
                                 if !item.summary.is_empty() {
-                                    ui.add(egui::Label::new(egui::RichText::new(&item.summary).small().color(t.muted)).wrap());
+                                    ui.add(crate::controls::Caption::new(egui::RichText::new(&item.summary).small().color(t.muted)).wrap());
                                 }
                                 ui.horizontal_wrapped(|ui| {
                                     parts::hosts(ui, item, 18.0);
                                     let rating = item.details.rating_average.map(|rating| format!("{rating:.1} / 5"));
                                     let facts: Vec<&str> = [item.details.version.as_deref(), rating.as_deref()].into_iter().flatten().collect();
                                     if !facts.is_empty() {
-                                        ui.label(egui::RichText::new(facts.join(" · ")).small().color(t.muted));
+                                        ui.caption(egui::RichText::new(facts.join(" · ")).small().color(t.muted));
                                     }
                                 });
                                 ui.horizontal_wrapped(|ui| {

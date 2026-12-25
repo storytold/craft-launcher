@@ -164,7 +164,7 @@ impl LauncherUi {
         let size = size.map(|size| if entry.downloads_label.is_some() { size } else { fmt(tl!("Download size: {size}"), &[("size", &size)]) });
         let download = total.into_iter().chain(size).collect::<Vec<_>>().join(" · ");
         if !download.is_empty() {
-            let line = ui.add(egui::Label::new(RichText::new(download).font(small.clone()).color(t.muted)).selectable(false).truncate());
+            let line = ui.add(crate::controls::Caption::new(RichText::new(download).font(small.clone()).color(t.muted)).truncate());
             if let Some(tip) = tip {
                 line.on_hover_text(tip);
             }
@@ -177,7 +177,7 @@ impl LauncherUi {
             crate::card_parts::blurb(ui, tr_ctx(current(), details.id, details.headline), t.muted, rows);
         }
         if let Some(updated) = updated {
-            ui.add(egui::Label::new(RichText::new(updated).font(small).color(t.faint)).selectable(false).truncate());
+            ui.add(crate::controls::Caption::new(RichText::new(updated).font(small).color(t.faint)).truncate());
         }
     }
 }

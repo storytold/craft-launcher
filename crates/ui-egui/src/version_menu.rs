@@ -11,6 +11,7 @@
 //! - The Install button is reachable by keyboard: it stays while its row or the button has focus.
 //! - Nothing here installs by itself: the caller applies the returned [`MenuPick`].
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::catalog::CraftApp;
 use artcraft_launcher_core::protocol::VersionTrack;
 use artcraft_launcher_core::release::{Release, is_nightly, separate_channel_nightly};
@@ -117,14 +118,14 @@ impl LauncherUi {
                         Some(Notice::Checking) => {
                             ui.horizontal(|ui| {
                                 crate::widgets::busy_spinner(ui, None, None);
-                                ui.label(tl!("Checking…"));
+                                ui.caption(tl!("Checking…"));
                             });
                         }
                         Some(Notice::Failed(why)) => {
-                            ui.label(RichText::new(why).color(t.bad));
+                            ui.caption(RichText::new(why).color(t.bad));
                         }
                         Some(Notice::Empty) => {
-                            ui.label(tl!("No release published yet"));
+                            ui.caption(tl!("No release published yet"));
                         }
                         None => {}
                     }

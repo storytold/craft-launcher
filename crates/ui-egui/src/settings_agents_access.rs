@@ -5,6 +5,7 @@
 //! `McpSetAccess`; Cancel, Escape or a click outside drops the draft. The list is the installed
 //! apps the backend says agents can work with, never the whole catalog.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::CraftApp;
 use artcraft_launcher_core::protocol::Command;
 use egui::{RichText, Ui, vec2};
@@ -100,7 +101,7 @@ impl LauncherUi {
         let editable = access.editable;
         let help = if editable { help } else { format!("{help} {}", tl!("Changing this comes later.")) };
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("App access"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+        ui.caption(widgets::heading(tl!("App access"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         let mut open = false;
         rows_card(ui, |ui| {
@@ -129,7 +130,7 @@ impl LauncherUi {
         let (mut done, mut cancel) = (false, false);
         let response = crate::sheet::modal(egui::Id::unique("agent-access")).frame(frame).show(ctx, |ui| {
             ui.set_width(520.0f32.min(ctx.content_rect().width() - 80.0));
-            ui.label(RichText::new(tl!("App access")).size(18.0).family(theme::semibold()).color(t.ink_strong));
+            ui.caption(RichText::new(tl!("App access")).size(18.0).family(theme::semibold()).color(t.ink_strong));
             note(ui, tl!("Choose which Craft apps MCP clients can use."));
             note(ui, tl!("A change applies the next time an AI app connects. One that is running keeps the apps it started with."));
             ui.add_space(12.0);

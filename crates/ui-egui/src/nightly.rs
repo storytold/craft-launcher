@@ -1,5 +1,6 @@
 //! Pre-release discovery and consent. The same backend contract owns all side effects.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::Platform;
 use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyOperation, NightlyStatus};
 use egui::{RichText, Ui};
@@ -273,7 +274,7 @@ fn nightly_status_times(ui: &mut Ui, status: &NightlyStatus, now: i64) {
     let time = |ui: &mut Ui, template, at| {
         let text = crate::fmt(template, &[("ago", &nightly_ago(at, now))]);
         let style = RichText::new(text).small().monospace().color(Tokens::get(ui.ctx()).muted);
-        ui.add(egui::Label::new(style).wrap());
+        ui.add(crate::controls::Caption::new(style).wrap());
     };
     if let Some(at) = status.verified_at {
         time(ui, tl!("Last verified: {ago}"), at);
@@ -282,7 +283,7 @@ fn nightly_status_times(ui: &mut Ui, status: &NightlyStatus, now: i64) {
         time(ui, tl!("Last attempt: {ago}"), at);
     }
     if let Some(line) = retry_line(status.retry_at.into_iter().chain(status.verification_retry_at).max(), now) {
-        ui.add(egui::Label::new(line).wrap());
+        ui.add(crate::controls::Caption::new(line).wrap());
     }
 }
 
@@ -899,7 +900,7 @@ impl LauncherUi {
     fn nightly_check_details(&self, ui: &mut Ui, now: i64) {
         self.nightly_storage_notices(ui, true);
         if let Some((app, why)) = &self.nightly.scheduling_error {
-            ui.add(egui::Label::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
+            ui.add(crate::controls::Caption::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
         }
         let mut separated = self.nightly.scheduling_error.is_some() || !self.nightly.storage_notices.is_empty();
         for entry in &self.nightly.entries {
@@ -913,17 +914,17 @@ impl LauncherUi {
             };
             if separated {
                 ui.add_space(crate::theme::PAD / 6.0);
-                ui.separator();
+                ui.rule();
             }
             separated = true;
             let reason = |ui: &mut Ui| {
-                ui.add(egui::Label::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
+                ui.add(crate::controls::Caption::new(crate::widgets::heading(entry.app.name, crate::theme::DIALOG_TITLE, tokens.ink_strong)).wrap());
                 ui.horizontal(|ui| {
                     let diameter = ui.text_style_height(&egui::TextStyle::Small) * 0.5;
                     let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(diameter), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), diameter / 2.0, color);
                     let text = status.message.as_deref().map(crate::i18n::msg).unwrap_or_else(|| label.to_owned());
-                    ui.add(egui::Label::new(RichText::new(text).color(tokens.ink)).wrap());
+                    ui.add(crate::controls::Caption::new(RichText::new(text).color(tokens.ink)).wrap());
                 });
             };
             if ui.available_width() >= 440.0 && (status.verified_at.is_some() || status.attempted_at.is_some()) {
@@ -1040,7 +1041,7 @@ impl LauncherUi {
             if in_check_details && self.nightly.statuses.get(app).is_some_and(|status| status.message.as_ref() == Some(why)) {
                 continue; // The app's check details already carry this explanation.
             }
-            ui.add(egui::Label::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
+            ui.add(crate::controls::Caption::new(nightly_failure(app, why, tl!("{app} developer build: {reason}"))).wrap());
         }
     }
 
@@ -1054,9 +1055,14 @@ impl LauncherUi {
             if self.settings.nightly_enabled && !self.nightly.available() {
                 crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(tl!("Developer builds aren't available on this platform yet.")).strong()).wrap());
                     ui.add(
-                        egui::Label::new(tl!("Separate installs, settings and data. Turning this off keeps installed copies and their data.")).wrap(),
+                        crate::controls::Caption::new(RichText::new(tl!("Developer builds aren't available on this platform yet.")).strong()).wrap(),
+                    );
+                    ui.add(
+                        crate::controls::Caption::new(tl!(
+                            "Separate installs, settings and data. Turning this off keeps installed copies and their data."
+                        ))
+                        .wrap(),
                     );
                     if crate::widgets::button(ui, tl!("Turn off developer builds"), crate::widgets::Kind::Secondary, 0.0).clicked() {
                         self.act(UiAction::NightlyConsent(false));
@@ -1065,9 +1071,9 @@ impl LauncherUi {
             } else if !self.settings.nightly_enabled {
                 crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(tl!("Developer builds are off.")).strong());
+                    ui.caption(RichText::new(tl!("Developer builds are off.")).strong());
                     ui.add(
-                        egui::Label::new(tl!(
+                        crate::controls::Caption::new(tl!(
                             "Installed copies and their data are kept. To discover new builds, enable developer builds in Settings."
                         ))
                         .wrap(),
@@ -1080,7 +1086,7 @@ impl LauncherUi {
                 });
             }
             if self.nightly.backend.is_none() {
-                ui.label(tl!("Developer build installation is unavailable on this platform."));
+                ui.caption(tl!("Developer build installation is unavailable on this platform."));
             }
             let enabled = self.nightly.discovering(self.settings.nightly_enabled);
             let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
@@ -1118,12 +1124,12 @@ impl LauncherUi {
                 let next = state.attempted_at.filter(|at| *at <= now).map(|at| at.saturating_add(NightlyStatus::MANUAL_COALESCE));
                 crate::boxes::sunken(&tokens).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(message).wrap());
+                    ui.add(crate::controls::Caption::new(message).wrap());
                     if !retry {
                         return;
                     }
                     if let Some(wait) = retry_line(next, now) {
-                        ui.label(wait);
+                        ui.caption(wait);
                         if let Some(at) = next {
                             ui.ctx().request_repaint_after(std::time::Duration::from_secs(at.saturating_sub(now) as u64));
                         }
@@ -1228,7 +1234,7 @@ impl LauncherUi {
         let mut any = false;
         if installed {
             any = true;
-            if ui.button(tl!("Show in folder")).clicked() {
+            if ui.action(tl!("Show in folder")).clicked() {
                 self.act(UiAction::NightlyCommand(Command::Reveal { app: id.into() }));
                 ui.close();
             }
@@ -1236,7 +1242,7 @@ impl LauncherUi {
         // Existing stable actions always go to the stable backend, never this context.
         if self.is_installed(id) {
             any = true;
-            if ui.button(tl!("Open stable")).clicked() {
+            if ui.action(tl!("Open stable")).clicked() {
                 self.launch_app(id);
                 ui.close();
             }
@@ -1252,7 +1258,7 @@ impl LauncherUi {
             crate::widgets::menu_separator(ui);
         }
         for (label, url) in [(tl!("Website"), entry.app.website()), (tl!("GitHub repository"), entry.app.repo_url())] {
-            if ui.button(label).clicked() {
+            if ui.action(label).clicked() {
                 crate::widgets::open_external_link(ui.ctx(), &url);
                 ui.close();
             }
@@ -1260,7 +1266,7 @@ impl LauncherUi {
         let mut uninstall = false;
         if installed {
             crate::widgets::menu_separator(ui);
-            if ui.button(RichText::new(tl!("Uninstall…")).color(Tokens::get(ui.ctx()).bad)).clicked() {
+            if ui.action(RichText::new(tl!("Uninstall…")).color(Tokens::get(ui.ctx()).bad)).clicked() {
                 uninstall = true;
                 ui.close();
             }
@@ -1354,7 +1360,7 @@ impl LauncherUi {
             return;
         }
         if blocked {
-            ui.add(egui::Label::new(RichText::new(tl!("This build can’t be installed.")).small().color(tokens.muted)).wrap());
+            ui.add(crate::controls::Caption::new(RichText::new(tl!("This build can’t be installed.")).small().color(tokens.muted)).wrap());
         }
         if let Some(phase) = entry.job {
             let (fraction, caption) = nightly_job_progress(phase);
@@ -1413,7 +1419,7 @@ impl LauncherUi {
             let name = egui::vec2((ui.available_width() - badge).max(0.0), row_h);
             ui.allocate_ui_with_layout(name, Layout::left_to_right(Align::Center), |ui| {
                 let text = crate::widgets::wordmark_text(ui, entry.app, geometry.name_size(), true);
-                ui.add(egui::Label::new(text).selectable(false).truncate());
+                ui.add(crate::controls::Caption::new(text).truncate());
             });
             if nightly_only {
                 crate::widgets::badge(ui, tl!("Nightly only"), tokens.accent_ink);
@@ -1424,7 +1430,7 @@ impl LauncherUi {
         // A minimal card (`CardStyle::minimal`) stops at the name, as on Apps.
         if !style.minimal {
             crate::card_parts::description(&mut identity, entry.app, tokens.muted, geometry.blurb_rows());
-            let byline = egui::Label::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
+            let byline = crate::controls::Caption::new(crate::card_parts::byline(entry.app.publisher, tokens)).truncate();
             let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
             meta.spacing_mut().interact_size.y = 0.0;
             meta.add(byline);
@@ -1468,7 +1474,8 @@ impl LauncherUi {
             return;
         }
         if blocked {
-            actions.add(egui::Label::new(RichText::new(tl!("This build can’t be installed.")).size(12.0).color(tokens.muted)).truncate());
+            actions
+                .add(crate::controls::Caption::new(RichText::new(tl!("This build can’t be installed.")).size(12.0).color(tokens.muted)).truncate());
         } else if offer_install {
             let width = actions.available_width();
             self.nightly_actions(&mut actions, entry, true, false, tl!("Install"), width);
@@ -1549,9 +1556,9 @@ impl LauncherUi {
             let mut cancel = false;
             let response = crate::sheet::modal(egui::Id::unique("nightly-uninstall-v1")).frame(frame).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 32.0).clamp(300.0, 600.0).min(ctx.content_rect().width()));
-                ui.label(crate::widgets::heading(tl!("Uninstall developer build?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
+                ui.caption(crate::widgets::heading(tl!("Uninstall developer build?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(tl!("Only this developer build will be removed. Stable copies and user data are kept.")).wrap());
+                ui.add(crate::controls::Caption::new(tl!("Only this developer build will be removed. Stable copies and user data are kept.")).wrap());
                 ui.add_space(16.0);
                 ui.horizontal_wrapped(|ui| {
                     let no = crate::widgets::button(ui, tl!("Cancel"), crate::widgets::Kind::Secondary, 0.0);
@@ -1583,17 +1590,22 @@ impl LauncherUi {
                 ui.ctx().layer_painter(ui.layer_id()).rect_filled(crate::sheet::content_rect(ctx), 0.0, crate::theme::consent_scrim());
                 frame.show(ui, |ui| {
                     ui.set_width((ctx.content_rect().width() - 80.0).clamp(1.0, 550.0));
-                    ui.label(crate::widgets::heading(tl!("Enable Nightly builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
+                    ui.caption(crate::widgets::heading(tl!("Enable Nightly builds?"), crate::theme::DIALOG_TITLE, tokens.ink_strong));
                     ui.add_space(22.0);
-                    ui.add(egui::Label::new(RichText::new(tl!("Experimental builds may crash or lose unsaved work.")).strong()).wrap());
+                    ui.add(crate::controls::Caption::new(RichText::new(tl!("Experimental builds may crash or lose unsaved work.")).strong()).wrap());
                     ui.add_space(18.0);
-                    ui.add(egui::Label::new(tl!("Each Nightly installs alongside its Stable app, with separate settings and data.")).wrap());
+                    ui.add(
+                        crate::controls::Caption::new(tl!("Each Nightly installs alongside its Stable app, with separate settings and data.")).wrap(),
+                    );
                     ui.add_space(28.0);
-                    ui.add(egui::Label::new(tl!("Back up important files. Files saved in Nightly may not open in Stable.")).wrap());
+                    ui.add(crate::controls::Caption::new(tl!("Back up important files. Files saved in Nightly may not open in Stable.")).wrap());
                     ui.add_space(28.0);
                     // Says nothing about MCP: Nightly apps take no agent connections yet (Settings > Advanced).
                     ui.add(
-                        egui::Label::new(RichText::new(tl!("Enabling discovery does not install any apps.")).size(12.0).color(tokens.muted)).wrap(),
+                        crate::controls::Caption::new(
+                            RichText::new(tl!("Enabling discovery does not install any apps.")).size(12.0).color(tokens.muted),
+                        )
+                        .wrap(),
                     );
                     let button_bottom = (300.0 - (ui.cursor().top() - ui.min_rect().top()) - crate::density::control_h(ui)).max(16.0);
                     ui.add_space(button_bottom);

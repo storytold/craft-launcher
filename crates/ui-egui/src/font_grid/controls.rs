@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use egui::{RichText, Ui};
 
 use super::{FontGrid, FontOrder};
+use crate::controls::Controls as _;
 use crate::filter_panel;
 use crate::settings::FontSettings;
 use crate::theme::Tokens;
@@ -19,8 +20,8 @@ pub(super) fn font_preview_bar(ui: &mut Ui, settings: &mut FontSettings) {
     crate::boxes::surface(&tokens).inner_margin(egui::Margin::symmetric(13, 0)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
-            let preview_label = ui.label(RichText::new(tl!("Preview")).size(11.0).color(tokens.muted));
-            ui.separator();
+            let preview_label = ui.caption(RichText::new(tl!("Preview")).size(11.0).color(tokens.muted));
+            ui.rule();
             let size_width = (ui.available_width() * 0.45).clamp(180.0, 244.0);
             let text_width = (ui.available_width() - size_width - 2.0 * ui.spacing().item_spacing.x - 1.0).max(44.0);
             ui.add(
@@ -44,15 +45,14 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
     const MIN: u16 = 12;
     const MAX: u16 = 120;
     const VALUE_WIDTH: f32 = 40.0;
-    let label = ui.label(RichText::new(tl!("Size")).size(11.0).color(tokens.muted));
+    let label = ui.caption(RichText::new(tl!("Size")).size(11.0).color(tokens.muted));
     let rail_width = (ui.available_width() - VALUE_WIDTH - ui.spacing().item_spacing.x).max(60.0);
     crate::slider::slider(ui, size, MIN..=MAX, 1.0, rail_width, label.id);
     ui.add_sized(
         [VALUE_WIDTH, 18.0],
-        egui::Label::new(
+        crate::controls::Caption::new(
             RichText::new(crate::i18n::fmt(tl!("{size} pt"), &[("size", &size.to_string())])).monospace().size(11.0).color(tokens.muted),
-        )
-        .selectable(false),
+        ),
     );
 }
 

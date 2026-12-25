@@ -3,6 +3,7 @@
 //! footer bar pinned under the page with the app's website, source code and support links.
 //! Narrower cards keep the stacked layout in `details.rs`.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::CraftApp;
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::release::{Release, is_nightly};
@@ -52,14 +53,14 @@ impl LauncherUi {
             ui.vertical(|ui| {
                 ui.set_width((width * 0.62).floor());
                 ui.spacing_mut().item_spacing.y = 14.0;
-                ui.label(widgets::heading(tl!("About this app"), 16.0, t.ink));
+                ui.caption(widgets::heading(tl!("About this app"), 16.0, t.ink));
                 for paragraph in details.paragraphs() {
-                    ui.add(egui::Label::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
+                    ui.add(crate::controls::Caption::new(RichText::new(tr_ctx(current(), entry.app.id, paragraph)).color(t.muted)).wrap());
                 }
                 if let Some(release) = entry.release() {
                     ui.add_space(8.0);
                     let version = release.version_label();
-                    ui.label(widgets::heading(&fmt(tl!("What's new in {version}"), &[("version", &version)]), 16.0, t.ink));
+                    ui.caption(widgets::heading(&fmt(tl!("What's new in {version}"), &[("version", &version)]), 16.0, t.ink));
                     let released = match release.published_at {
                         Some(at) => fmt(tl!("Released {date} · {channel}"), &[("date", &date_text(at)), ("channel", channel(release))]),
                         None => channel(release).to_owned(),
@@ -78,7 +79,7 @@ impl LauncherUi {
     /// The Installation column: Version, Available, Release and App size, then Choose version
     /// with, while a version is pinned, what that means.
     fn installation(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
-        ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
+        ui.caption(widgets::heading(tl!("Installation"), 16.0, t.ink));
         ui.add_space(4.0);
         let size = self.backend.download_size(entry.app.id).and_then(|(_, bytes)| widgets::known_bytes(bytes));
         let rows = [
@@ -91,15 +92,15 @@ impl LauncherUi {
         for (label, value) in rows {
             if let Some(value) = value {
                 fact_row(ui, |ui| {
-                    ui.label(RichText::new(label).color(t.muted));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(value));
+                    ui.caption(RichText::new(label).color(t.muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.caption(value));
                 });
             }
         }
         self.request_versions(entry.app.id);
         // One row like the facts above: the label left, a compact dropdown right.
         fact_row(ui, |ui| {
-            let label = ui.label(RichText::new(tl!("Choose version")).color(t.muted));
+            let label = ui.caption(RichText::new(tl!("Choose version")).color(t.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.version_combo_compact(ui, entry.app.id, entry.app, label.id);
             });
@@ -108,14 +109,19 @@ impl LauncherUi {
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(fmt(tl!("Installing {version} keeps it pinned."), &[("version", &tag)])).size(12.0).color(t.muted));
+            ui.caption(RichText::new(fmt(tl!("Installing {version} keeps it pinned."), &[("version", &tag)])).size(12.0).color(t.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.link(RichText::new(tl!("Release history")).size(12.0).color(t.accent_ink)).clicked() {
+                if ui.text_link(RichText::new(tl!("Release history")).size(12.0).color(t.accent_ink)).clicked() {
                     self.detail_tab = DetailTab::Notes;
                 }
             });
         });
-        ui.add(egui::Label::new(RichText::new(tl!("Files saved by a newer version may not open in an older one.")).size(12.0).color(t.muted)).wrap());
+        ui.add(
+            crate::controls::Caption::new(
+                RichText::new(tl!("Files saved by a newer version may not open in an older one.")).size(12.0).color(t.muted),
+            )
+            .wrap(),
+        );
     }
 
     /// The bar pinned under the page: App website and Source code at the left, Support at the

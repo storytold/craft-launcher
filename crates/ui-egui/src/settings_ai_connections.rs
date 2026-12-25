@@ -6,6 +6,7 @@
 //! off, with a line that says so. Do not enable one before the thing it does works. The page
 //! shows what the store says (on or off), never "connected": the launcher contacts no connection.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::CraftApp;
 use artcraft_launcher_core::ai_connections::{AiAppUse, AiConnection};
 use egui::{RichText, Ui, vec2};
@@ -57,13 +58,13 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
         // would push the second line down onto the divider.
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {
-            ui.strong(&c.name);
+            ui.caption(egui::RichText::from(&c.name).strong());
             if c.default {
                 ui.add_space(8.0);
-                ui.label(RichText::new(tl!("Default")).size(crate::settings_dialog::scaled(ui, 11.0)).color(t.muted));
+                ui.caption(RichText::new(tl!("Default")).size(crate::settings_dialog::scaled(ui, 11.0)).color(t.muted));
             }
         });
-        ui.label(RichText::new(subtitle(c)).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+        ui.caption(RichText::new(subtitle(c)).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
     });
     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_enabled_ui(false, |ui| {
@@ -74,7 +75,7 @@ fn connection_row(ui: &mut Ui, index: usize, c: &AiConnection) {
         ui.allocate_ui_with_layout(vec2(STATE_W, crate::density::control_h(ui)), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             // The word carries the state; the colour only repeats it.
             let (state, ink) = if c.enabled { (tl!("On"), t.muted) } else { (tl!("Off"), t.warn) };
-            ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 13.0)).color(ink));
+            ui.caption(RichText::new(state).size(crate::settings_dialog::scaled(ui, 13.0)).color(ink));
         });
     });
     row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
@@ -120,9 +121,9 @@ impl LauncherUi {
             widgets::button(ui, tl!("Add connection"), Kind::Secondary, 162.0).on_disabled_hover_text(coming_later());
         });
         ui.add_space(8.0);
-        ui.add(egui::Label::new(RichText::new(coming_later()).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).wrap());
+        ui.add(crate::controls::Caption::new(RichText::new(coming_later()).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).wrap());
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Which app uses which"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+        ui.caption(widgets::heading(tl!("Which app uses which"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(10.0);
         rows_card(ui, |ui| {
             for app_use in &shown.apps {
@@ -150,12 +151,12 @@ impl LauncherUi {
             fact(ui, tl!("Saved keys"), &keys);
             fact(ui, tl!("Local connections"), &shown.connections.iter().filter(|c| c.local).count().to_string());
             ui.add_space(14.0);
-            ui.label(widgets::heading(tl!("Feature flag"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+            ui.caption(widgets::heading(tl!("Feature flag"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.add_space(6.0);
             fact(ui, tl!("Flag key"), FLAG_KEY);
             fact(ui, tl!("Default"), tl!("Hidden (off)"));
             note(ui, tl!("This page shows only while the flag is on."));
-            ui.separator();
+            ui.rule();
             ui.add_enabled_ui(false, |ui| {
                 widgets::button(ui, tl!("Test all connections"), Kind::Secondary, ui.available_width()).on_disabled_hover_text(coming_later());
             });

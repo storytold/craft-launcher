@@ -1,4 +1,5 @@
 //! Published-release selector. A choice changes the release used by future checks, not a running install.
+use crate::controls::Controls as _;
 use artcraft_launcher_core::catalog::{CraftApp, LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::platform::pick_asset;
 use artcraft_launcher_core::protocol::VersionTrack;
@@ -55,10 +56,10 @@ impl LauncherUi {
             return true;
         };
         ui.set_width(440.0f32.min((ui.ctx().content_rect().width() - 80.0).max(240.0)));
-        ui.heading(tl!("Unlock version?"));
+        ui.caption(egui::RichText::from(tl!("Unlock version?")).heading());
         ui.add_space(8.0);
         ui.add(
-            egui::Label::new(crate::fmt(
+            crate::controls::Caption::new(crate::fmt(
                 tl!("{app} is pinned to {version}. Follow the latest release instead?"),
                 &[("app", app.name), ("version", tag)],
             ))
@@ -83,20 +84,20 @@ impl LauncherUi {
         };
         let t = Tokens::get(ui.ctx());
         ui.set_width(480.0f32.min((ui.ctx().content_rect().width() - 80.0).max(240.0)));
-        ui.heading(format!("{} · {}", app.name, tl!("Choose version")));
+        ui.caption(egui::RichText::from(format!("{} · {}", app.name, tl!("Choose version"))).heading());
         ui.add_space(8.0);
-        let label = ui.label(tl!("Version"));
+        let label = ui.caption(tl!("Version"));
         // A choice keeps the dialog open: the Install button below follows it.
         self.version_combo(ui, id, app, 440.0, label.id);
         ui.add_space(10.0);
-        ui.label(RichText::new(tl!("Your files may not open in older versions.")).color(t.muted));
+        ui.caption(RichText::new(tl!("Your files may not open in older versions.")).color(t.muted));
         let nightly_note = if app.has_separate_nightly_channel() {
             // Its nightlies are not in this picker: they install separately on the Pre-Release page.
             tl!("Nightly builds use a separate install and settings. Stable updates stay unchanged.")
         } else {
             tl!("Enable automatic installs in Settings to follow new nightly builds.")
         };
-        ui.label(RichText::new(nightly_note).color(t.muted));
+        ui.caption(RichText::new(nightly_note).color(t.muted));
         ui.add_space(12.0);
         let (mut close, mut install) = (false, false);
         ui.horizontal(|ui| {
@@ -301,7 +302,7 @@ impl LauncherUi {
             ui.spacing_mut().item_spacing.y = 0.0;
             let option_size = egui::vec2(ui.available_width(), 42.0);
             if latest.is_none()
-                && ui.add(egui::Button::selectable(choice == VersionTrack::Stable, tl!("Latest release")).min_size(option_size)).clicked()
+                && ui.add(crate::controls::Action::selectable(choice == VersionTrack::Stable, tl!("Latest release")).min_size(option_size)).clicked()
             {
                 picked = Some(VersionTrack::Stable);
             }
@@ -318,14 +319,14 @@ impl LauncherUi {
             match &list {
                 None => {
                     crate::widgets::busy_spinner(ui, None, None);
-                    ui.label(tl!("Checking…"));
+                    ui.caption(tl!("Checking…"));
                 }
                 Some(Err(why)) => {
-                    ui.label(RichText::new(why).color(t.bad));
+                    ui.caption(RichText::new(why).color(t.bad));
                 }
                 Some(Ok(releases)) => {
                     if releases.is_empty() {
-                        ui.label(tl!("No release published yet"));
+                        ui.caption(tl!("No release published yet"));
                     }
                     for r in releases {
                         if (app.has_separate_nightly_channel() && artcraft_launcher_core::release::separate_channel_nightly(r))
@@ -347,7 +348,7 @@ impl LauncherUi {
             }
         };
         if let Some(width) = width {
-            egui::ComboBox::from_id_salt(("version", id))
+            crate::controls::Picker::from_id_salt(("version", id))
                 .selected_text(summary)
                 .width(width)
                 .height(390.0)
@@ -398,7 +399,7 @@ impl LauncherUi {
             if let Some(release) =
                 self.version_lists.get(LAUNCHER_ID).and_then(|r| r.as_ref().ok()).and_then(|releases| releases.iter().find(|r| &r.tag == tag))
                 && self.has_version_download(&LAUNCHER, release)
-                && ui.link(tl!("Download selected version")).clicked()
+                && ui.text_link(tl!("Download selected version")).clicked()
             {
                 let url = self
                     .platform
@@ -406,10 +407,10 @@ impl LauncherUi {
                     .unwrap_or_else(|| release.html_url.clone());
                 widgets::open_external_link(ui.ctx(), &url);
             }
-            ui.label(RichText::new(tl!("Older launcher versions require a manual reinstall.")).color(t.muted));
+            ui.caption(RichText::new(tl!("Older launcher versions require a manual reinstall.")).color(t.muted));
         }
         if self.settings.launcher_version == VersionTrack::Nightly {
-            ui.label(RichText::new(tl!("Enable automatic installs in Settings to follow new nightly builds.")).color(t.muted));
+            ui.caption(RichText::new(tl!("Enable automatic installs in Settings to follow new nightly builds.")).color(t.muted));
         }
     }
 

@@ -48,6 +48,27 @@ pub fn install(ctx: &egui::Context, app_id: &str) -> Result<(), String> {
 
 /// Installs the runtime on a context with no native window of its own: test windows.
 pub fn install_headless(ctx: &egui::Context) {
+    // Headless hosts do not get eframe's raw input hook. Supply their
+    // initial appearance after setup has selected the window theme.
+    struct HeadlessTheme;
+    impl egui::Plugin for HeadlessTheme {
+        fn debug_name(&self) -> &'static str {
+            "Launcher headless appearance"
+        }
+        fn input_hook(&mut self, ctx: &egui::Context, _: &mut egui::RawInput) {
+            if ctx.cumulative_pass_nr() == 0 {
+                let mode = if ctx.theme() == egui::Theme::Dark { Mode::Dark } else { Mode::Light };
+                let mut root = RootEnv::new().mode(mode).scale(Scale::new(ctx.zoom_factor()));
+                if let Some(theme) = crate::theme_suite::own_theme(Palette::ArtCraft) {
+                    root = root.library_theme(Arc::new(theme.clone()));
+                }
+                craft_ui::runtime::frame::set_input(ctx, FrameInput::new(root));
+            }
+        }
+    }
+    if ctx.plugin_opt::<HeadlessTheme>().is_none() {
+        ctx.add_plugin(HeadlessTheme);
+    }
     if let Err(error) = install_with(ctx, "", ShellInfo::default(), Arc::new(NoWindows)) {
         log::warn!("{error}");
     }

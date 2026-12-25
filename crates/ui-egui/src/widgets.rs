@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::controls::Controls as _;
 use egui::{Color32, CornerRadius, Galley, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::theme::{self, Tokens};
@@ -1169,7 +1170,7 @@ const MENU_PAD_Y: f32 = 8.0;
 
 /// The rule between groups in an app menu: the menu's full width, 8 px clear above and below.
 pub fn menu_separator(ui: &mut Ui) {
-    ui.add(egui::Separator::default().horizontal().spacing(2.0 * MENU_PAD_Y));
+    ui.menu_rule(2.0 * MENU_PAD_Y);
 }
 
 /// The "…" button that opens an app's menu: an outlined square like [`glyph_button`]. The visible
@@ -1400,7 +1401,7 @@ pub fn wordmark(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32) 
 
 /// [`wordmark`], with "Craft" in the app's colour or, when `in_colour` is false, in grey.
 pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> Response {
-    ui.add(egui::Label::new(wordmark_text(ui, app, size, in_colour)).selectable(false))
+    ui.add(crate::controls::Caption::new(wordmark_text(ui, app, size, in_colour)))
 }
 
 pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> egui::text::LayoutJob {

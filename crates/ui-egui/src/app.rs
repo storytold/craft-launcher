@@ -2066,7 +2066,7 @@ impl LauncherUi {
                             ui.horizontal(|ui| {
                                 let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
                                 ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, accent);
-                                ui.add(egui::Label::new(egui::RichText::new(crate::i18n::msg(&toast.text)).color(t.ink)).wrap());
+                                ui.add(crate::controls::Caption::new(egui::RichText::new(crate::i18n::msg(&toast.text)).color(t.ink)).wrap());
                             });
                         });
                     if r.response.interact(egui::Sense::click()).clicked() {

@@ -271,7 +271,7 @@ fn eyebrow(ui: &mut Ui, item: &Listing, t: &Tokens, width: f32) {
 
 /// The name of the listing in front, `size` high, on one line.
 fn name(ui: &mut Ui, item: &Listing, size: f32, scene: &Scene<'_>) {
-    let response = ui.add(egui::Label::new(egui::RichText::new(&item.name).size(size).strong().color(scene.t.ink_strong)).truncate());
+    let response = ui.add(crate::controls::Caption::new(egui::RichText::new(&item.name).size(size).strong().color(scene.t.ink_strong)).truncate());
     if scene.quiet {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
     }
@@ -309,7 +309,7 @@ fn about(ui: &mut Ui, area: Rect, scene: &Scene<'_>, state: &mut Stage, detail: 
     words.spacing_mut().item_spacing = vec2(8.0, 6.0);
     words.horizontal(|ui| eyebrow(ui, item, t, (above.width() - 180.0).max(80.0)));
     name(&mut words, item, crate::theme::SHEET_TITLE, scene);
-    words.add(egui::Label::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
+    words.add(crate::controls::Caption::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
     words.add_space(4.0);
     crate::card_parts::blurb(&mut words, &item.summary, t.muted, 3);
     words.add_space(10.0);
@@ -368,9 +368,9 @@ fn foot(ui: &mut Ui, scene: &Scene<'_>, state: &mut Stage, detail: &mut Option<(
                 ui.horizontal(|ui| eyebrow(ui, item, t, (text_width - 180.0).max(80.0)));
                 ui.horizontal(|ui| {
                     name(ui, item, 20.0, scene);
-                    ui.add(egui::Label::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
+                    ui.add(crate::controls::Caption::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
                 });
-                ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.muted)).truncate());
+                ui.add(crate::controls::Caption::new(egui::RichText::new(&item.summary).color(t.muted)).truncate());
             });
             ui.add_space(16.0);
             actions(ui, item, detail);

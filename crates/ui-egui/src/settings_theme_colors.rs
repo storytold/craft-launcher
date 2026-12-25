@@ -259,7 +259,7 @@ fn moved_text(shown: &ThemeDef, t: &Tokens) -> Option<String> {
 /// text colours picked.
 fn note(ui: &mut Ui, text: String) {
     let ink = crate::theme_map::readable_ink(&Tokens::get(ui.ctx()));
-    let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+    let line = ui.add(crate::controls::Caption::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
     ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
 }
 
@@ -285,7 +285,7 @@ fn fine_group(
             }
         });
     };
-    let name = egui::Label::new(RichText::new(group).size(scaled(ui, 13.0)).color(t.muted)).truncate();
+    let name = crate::controls::Caption::new(RichText::new(group).size(scaled(ui, 13.0)).color(t.muted)).truncate();
     if !beside {
         ui.add(name);
         swatches(ui);
