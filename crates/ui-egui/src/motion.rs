@@ -19,7 +19,9 @@ fn software_id() -> egui::Id {
 }
 
 pub(crate) fn set_software(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(software_id(), on));
+    if ctx.data(|d| d.get_temp::<bool>(software_id())) != Some(on) {
+        ctx.data_mut(|d| d.insert_temp(software_id(), on));
+    }
 }
 
 pub(crate) fn tick(ctx: &egui::Context, normal: Duration) -> Duration {
