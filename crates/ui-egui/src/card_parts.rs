@@ -7,6 +7,7 @@
 //! nothing is drawn that has no content; dates come from `views::date_text`; colours come only
 //! from the theme tokens.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::status::AppStatus;
 use egui::{Color32, FontId, Ui};
 
@@ -85,7 +86,7 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
 /// sat against the label, with the gap between widgets on its other side.
 pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) -> egui::Response {
     let prefix = format!("{label} · ");
-    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted, FontId::proportional(12.0)))
+    ui.caption(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted, FontId::proportional(12.0)))
 }
 
 /// `text` in the small muted type of a card's meta line, with `highlight` (a byte range of it) in
@@ -311,6 +312,7 @@ pub(crate) fn classic_identity(
         let wide = ui.painter().layout_job(text.clone()).size().x.ceil();
         let name = egui::vec2(wide.min((ui.available_width() - badge_w).max(0.0)), name_h);
         let row = egui::Layout::left_to_right(egui::Align::Center);
+        // Preserve the wordmark's letter spacing used to measure the space beside the badge.
         ui.allocate_ui_with_layout(name, row, |ui| ui.add(egui::Label::new(text).selectable(false).truncate()));
         if !minimal {
             widgets::badge(ui, badge, t.accent_ink);
@@ -318,7 +320,7 @@ pub(crate) fn classic_identity(
     });
     if !minimal {
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline);
-        identity.add(egui::Label::new(egui::RichText::new(tagline).font(tagline_font).color(t.muted)).selectable(false).truncate());
+        identity.add(crate::controls::Caption::new(egui::RichText::new(tagline).font(tagline_font).color(t.muted)).truncate());
     }
     (beside, tagline_h)
 }

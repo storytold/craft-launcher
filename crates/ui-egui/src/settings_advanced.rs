@@ -14,6 +14,7 @@
 //! - "Copy diagnostics" copies no folder path, because a path holds the account name and the
 //!   text is pasted into public issues.
 
+use crate::controls::Controls as _;
 use egui::Ui;
 
 use crate::RuntimeFolder;
@@ -50,7 +51,7 @@ impl LauncherUi {
                 // One choice only: the launcher has no proxy setting of its own (`native::proxy`).
                 let mut system = true;
                 crate::settings_dialog::picker(ui, "settings-proxy", tl!("System"), CONTROL_W, label, |ui| {
-                    ui.selectable_value(&mut system, true, tl!("System"));
+                    ui.choose(&mut system, true, tl!("System"));
                 });
             });
         });
@@ -178,17 +179,17 @@ impl LauncherUi {
             if has_folders {
                 let t = Tokens::get(ui.ctx());
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tl!("Config file")).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+                    ui.caption(egui::RichText::new(tl!("Config file")).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // The file eframe keeps the settings in (`settings_file` in the desktop shell).
-                        ui.label(egui::RichText::new("app.ron").monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink));
+                        ui.caption(egui::RichText::new("app.ron").monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink));
                     });
                 });
             }
             fact(ui, tl!("Nightly builds"), if nightly_on { tl!("On") } else { tl!("Off") });
             ui.add_space(10.0);
             if has_folders {
-                ui.strong(tl!("Before resetting"));
+                ui.caption(egui::RichText::from(tl!("Before resetting")).strong());
                 note(ui, tl!("Export a copy of app.ron or grab diagnostics before resetting launcher state."));
                 ui.add_space(10.0);
             }

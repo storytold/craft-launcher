@@ -1,5 +1,6 @@
 //! Modal dialogs: release notes, uninstall confirmation, settings.
 
+use crate::controls::Controls as _;
 use crate::i18n::fmt;
 use artcraft_launcher_core::Os;
 use artcraft_launcher_core::protocol::{Command, WayBack};
@@ -132,10 +133,10 @@ impl LauncherUi {
         let mut ok = false;
         modal.show(ctx, |ui| {
             ui.set_width(440.0f32.min(ctx.content_rect().width() - 80.0));
-            ui.label(RichText::new(title).size(18.0).family(theme::semibold()).color(t.ink_strong));
+            ui.caption(RichText::new(title).size(18.0).family(theme::semibold()).color(t.ink_strong));
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.5).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(body).color(t.muted)).wrap());
+                ui.add(crate::controls::Caption::new(RichText::new(body).color(t.muted)).wrap());
             });
             ui.add_space(14.0);
             // A row: a right-to-left layout straight in the column would fill the height left.
@@ -166,7 +167,7 @@ impl LauncherUi {
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(widgets::heading(title, theme::DIALOG_TITLE, t.ink_strong));
+                ui.caption(widgets::heading(title, theme::DIALOG_TITLE, t.ink_strong));
                 if !subtitle.is_empty() {
                     widgets::hud(ui, subtitle, t.faint);
                 }
@@ -193,7 +194,7 @@ impl LauncherUi {
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if release.notes.is_empty() {
-                    ui.label(tl!("These notes weren't fetched (GitHub's request limit was reached). They're on the release page."));
+                    ui.caption(tl!("These notes weren't fetched (GitHub's request limit was reached). They're on the release page."));
                 } else {
                     crate::notes::show_scaled(ui, &release.notes, self.notes_zoom);
                 }
@@ -226,7 +227,7 @@ impl LauncherUi {
         } else {
             tl!("A new version is available. Download it to replace this version?")
         };
-        ui.label(RichText::new(message).color(t.muted));
+        ui.caption(RichText::new(message).color(t.muted));
         ui.add_space(14.0);
         let mut close = false;
         ui.horizontal(|ui| {
@@ -278,7 +279,7 @@ impl LauncherUi {
             ) => tl!("Your system's package manager will remove it, and may ask for your password. Your documents and settings stay."),
             _ => tl!("The app will be removed. Your documents and settings stay."),
         };
-        ui.label(RichText::new(how).color(t.muted));
+        ui.caption(RichText::new(how).color(t.muted));
         ui.add_space(20.0);
         let mut close = false;
         // A row: a right-to-left layout straight in the column would fill the height left.
@@ -332,9 +333,9 @@ impl LauncherUi {
             ),
         };
         Self::title(ui, crate::icons::app(id), &fmt(title, &args), "");
-        ui.label(RichText::new(fmt(how, &args)).color(t.muted));
+        ui.caption(RichText::new(fmt(how, &args)).color(t.muted));
         ui.add_space(8.0);
-        ui.label(RichText::new(fmt(settings, &args)).color(t.muted));
+        ui.caption(RichText::new(fmt(settings, &args)).color(t.muted));
         ui.add_space(20.0);
         let mut close = false;
         ui.horizontal(|ui| {
@@ -365,7 +366,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         ui.set_width(460.0f32.min(ui.ctx().content_rect().width() - 80.0));
         Self::title(ui, crate::icons::app(id), &fmt(tl!("{name} launch options"), &[("name", app.name)]), "");
-        let label = ui.label(tl!("Flags added each time the app is opened"));
+        let label = ui.caption(tl!("Flags added each time the app is opened"));
         ui.add(egui::TextEdit::singleline(flags).id_salt("launch_flags").hint_text("--flag \"…\"").desired_width(f32::INFINITY))
             .labelled_by(label.id);
         let split = artcraft_launcher_core::args::split(flags);
@@ -373,7 +374,7 @@ impl LauncherUi {
             Ok(_) => (tl!("Separate flags with spaces. Quote a value that has spaces in it."), t.muted),
             Err(_) => (tl!("A quote isn't closed."), t.bad),
         };
-        ui.label(RichText::new(note).color(color));
+        ui.caption(RichText::new(note).color(color));
         ui.add_space(14.0);
         let mut close = false;
         ui.horizontal(|ui| {
@@ -402,7 +403,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
         Self::title(ui, crate::icons::app(id), tl!("Replace what's there?"), "");
-        ui.label(
+        ui.caption(
             RichText::new(fmt(tl!("{path} already exists. Installing {name} will overwrite it."), &[("path", path), ("name", app.name)]))
                 .color(t.muted),
         );
@@ -446,7 +447,7 @@ impl LauncherUi {
                 &[("app", app.name), ("installed", installed), ("chosen", &shown(chosen))],
             ),
         };
-        ui.add(egui::Label::new(RichText::new(text).color(t.muted)).wrap());
+        ui.add(crate::controls::Caption::new(RichText::new(text).color(t.muted)).wrap());
         ui.add_space(20.0);
         let mut close = false;
         ui.horizontal(|ui| {
@@ -475,7 +476,7 @@ impl LauncherUi {
         let default = self.settings.install_locations.root.clone().or_else(|| self.default_folder_for(id, host));
         Self::folder_field(ui, folder, default.as_deref(), host);
         if self.platform.is_some_and(|p| p.os == Os::Linux) {
-            ui.label(RichText::new(tl!("Custom folders use AppImage on Linux.")).color(t.muted));
+            ui.caption(RichText::new(tl!("Custom folders use AppImage on Linux.")).color(t.muted));
         }
         ui.add_space(20.0);
         let mut close = false;
@@ -554,7 +555,8 @@ impl LauncherUi {
                 // Always there, so the row does not jump; it has nothing to do on the default.
                 let reset = ui.add_enabled(
                     !folder.is_empty(),
-                    egui::Button::new(RichText::new(tl!("Use default")).color(if folder.is_empty() { t.faint } else { t.accent_ink })).frame(false),
+                    crate::controls::Action::new(RichText::new(tl!("Use default")).color(if folder.is_empty() { t.faint } else { t.accent_ink }))
+                        .frame(false),
                 );
                 // A frameless button draws no focus state of its own.
                 widgets::paint_focus(ui, &reset, &t);
@@ -564,7 +566,7 @@ impl LauncherUi {
                 // The button takes its width first; the explanation has the rest and wraps there, so
                 // in a narrow column it does not run under the button.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted)).wrap());
+                    ui.add(crate::controls::Caption::new(RichText::new(tl!("Apps are placed inside this folder.")).color(t.muted)).wrap());
                 });
             });
         });

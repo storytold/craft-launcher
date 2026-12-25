@@ -86,7 +86,7 @@ impl FontGrid {
                         let mut specimen =
                             egui::text::LayoutJob::simple_singleline(sample.to_owned(), egui::FontId::new(f32::from(settings.size), family), t.ink);
                         specimen.wrap = egui::text::TextWrapping::truncate_at_width(preview.width());
-                        ui.add(egui::Label::new(specimen)).on_hover_text(sample);
+                        ui.add(crate::controls::Caption::new(specimen)).on_hover_text(sample);
                     });
                     let star = Rect::from_min_size(rect.right_top() + vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
                     Self::favourite(&mut card, star, &item, settings, &t);
@@ -95,7 +95,7 @@ impl FontGrid {
                     let metadata = Rect::from_min_max(pos2(rect.left() + 18.0, rule + 12.0), rect.right_bottom() - vec2(116.0, 10.0));
                     card.scope_builder(UiBuilder::new().max_rect(metadata), |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add(egui::Label::new(RichText::new(&item.family).strong()).truncate());
+                        ui.add(crate::controls::Caption::new(RichText::new(&item.family).strong()).truncate());
                         let styles = crate::i18n::fmt(tl!("{count} styles"), &[("count", &item.styles_count.to_string())]);
                         let mut details = Vec::with_capacity(4);
                         if !item.category.is_empty() {
@@ -107,7 +107,7 @@ impl FontGrid {
                         }
                         details.push(&item.source);
                         let info = details.join(" · ");
-                        ui.add(egui::Label::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(info);
+                        ui.add(crate::controls::Caption::new(RichText::new(&info).small().color(t.muted)).truncate()).on_hover_text(info);
                     });
                     let action = Rect::from_min_size(rect.right_bottom() - vec2(110.0, 46.0), vec2(92.0, 32.0));
                     card.scope_builder(UiBuilder::new().max_rect(action).layout(Layout::right_to_left(Align::Center)), |ui| {

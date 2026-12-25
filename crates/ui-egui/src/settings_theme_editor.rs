@@ -11,6 +11,7 @@
 //!
 //! The colours themselves are drawn by `settings_theme_colors`.
 
+use crate::controls::Controls as _;
 use craft_theme::ThemeDef;
 use craft_theme::format::FormatErrors;
 use egui::{RichText, Ui};
@@ -112,7 +113,7 @@ impl LauncherUi {
                     tl!("From slight rounding to pills. Every button, field, menu and card follows it."),
                     |ui, label| {
                         let range = crate::theme_draft::ROUNDNESS;
-                        ui.label(
+                        ui.caption(
                             RichText::new(crate::i18n::fmt(tl!("{size} pt"), &[("size", &format!("{radius:.0}"))]))
                                 .monospace()
                                 .size(scaled(ui, 12.0)),

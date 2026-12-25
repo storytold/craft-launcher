@@ -8,6 +8,7 @@
 //! the launcher does not know: no address or transport. App access is in
 //! `settings_agents_access.rs`.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
 use artcraft_launcher_core::protocol::{Command, McpClientState};
 use egui::{RichText, Ui, vec2};
@@ -28,7 +29,7 @@ fn snippet_plate(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(text).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink)).wrap());
+        ui.add(crate::controls::Caption::new(RichText::new(text).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink)).wrap());
     });
 }
 
@@ -62,10 +63,10 @@ impl LauncherUi {
         }
         ui.add_space(24.0);
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+            ui.caption(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let help = tl!("Adds the Craft apps to that client. Restart the client afterwards.");
-                ui.add(egui::Label::new(RichText::new(help).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).truncate());
+                ui.add(crate::controls::Caption::new(RichText::new(help).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).truncate());
             });
         });
         ui.add_space(10.0);
@@ -116,10 +117,10 @@ impl LauncherUi {
         line.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(18.0);
-            ui.strong(&c.name);
+            ui.caption(egui::RichText::from(&c.name).strong());
             // A client that is listed is installed, or has our entry left from when it was.
             let (state, ink) = if c.added { (tl!("Added"), t.accent_ink) } else { (tl!("Installed"), t.muted) };
-            ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
+            ui.caption(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
         });
         line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(8.0);

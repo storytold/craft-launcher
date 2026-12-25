@@ -9,6 +9,7 @@
 //! - No text is lost. A mark with no partner (`**` with no closing `**`) stays as plain text.
 //! - A link is only clickable when [`safe_web_link`] accepts it; otherwise its text shows alone.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::release::safe_web_link;
 use egui::{Color32, RichText, Ui};
 
@@ -120,16 +121,16 @@ pub(crate) fn show(ui: &mut Ui, line: &str, color: Color32, size: f32, t: &Token
         }
         match span.kind {
             Kind::Plain => {
-                ui.label(text);
+                ui.caption(text);
             }
             Kind::Code => {
-                ui.label(text.monospace().color(t.ink));
+                ui.caption(text.monospace().color(t.ink));
             }
             Kind::Link(url) if safe_web_link(url) => {
-                ui.hyperlink_to(text.color(t.accent_ink), url);
+                ui.web_link(text.color(t.accent_ink), url);
             }
             Kind::Link(_) => {
-                ui.label(text);
+                ui.caption(text);
             }
         }
     }

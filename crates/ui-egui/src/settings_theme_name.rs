@@ -5,6 +5,7 @@
 //! to where Save as new was clicked, with the changes kept. The field has the keyboard when it opens,
 //! with the suggested name selected, so typing replaces it. An empty name cannot be saved.
 
+use crate::controls::Controls as _;
 use craft_theme::ThemeDef;
 use egui::Ui;
 use egui::text::{CCursor, CCursorRange};
@@ -48,7 +49,7 @@ impl LauncherUi {
         let modal = crate::sheet::modal(egui::Id::unique("theme-name-ask")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let response = modal.show(ui.ctx(), |ui| {
             ui.set_width(NAME_W.min((ui.ctx().content_rect().width() - 80.0).max(0.0)));
-            ui.label(widgets::heading(tl!("Name your theme"), theme::DIALOG_TITLE, t.ink_strong));
+            ui.caption(widgets::heading(tl!("Name your theme"), theme::DIALOG_TITLE, t.ink_strong));
             ui.add_space(10.0);
             let field = ui.add(egui::TextEdit::singleline(&mut naming.name).id(field_id).desired_width(f32::INFINITY));
             let field = field.accessible_name(tl!("Theme name"));

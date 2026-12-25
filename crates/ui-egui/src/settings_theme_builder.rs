@@ -10,6 +10,7 @@
 //! Save as new. The cards, the spacing and the logo are the theme's, so they are here and not on
 //! Display.
 
+use crate::controls::Controls as _;
 use egui::{RichText, Ui, vec2};
 
 use crate::app::LauncherUi;
@@ -90,7 +91,7 @@ fn logo_grid(ui: &mut Ui, value: &mut LogoStyle) {
 
 /// A slider's value beside it, in percent.
 fn percent(ui: &mut Ui, pct: u16) {
-    ui.label(RichText::new(format!("{pct}%")).monospace().size(scaled(ui, 12.0)));
+    ui.caption(RichText::new(format!("{pct}%")).monospace().size(scaled(ui, 12.0)));
 }
 
 /// Card height: one slider with three fixed points, marked under the track (`card_style`). The

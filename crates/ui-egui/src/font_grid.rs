@@ -1,5 +1,6 @@
 //! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
 //! share the filters, the preview settings and the verified font store.
+use crate::controls::Controls as _;
 use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
 use std::collections::{BTreeSet, HashMap};
 
@@ -609,7 +610,7 @@ impl FontGrid {
         let shown = self.shown.clone();
         font_preview_bar(ui, settings);
         if let Some(message) = &self.message {
-            let response = ui.label(message);
+            let response = ui.caption(message);
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
         let filtered = self.variable_only || [&self.source, &self.category, &self.script, &self.language, &self.query].iter().any(|s| !s.is_empty());

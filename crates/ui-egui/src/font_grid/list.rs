@@ -8,6 +8,7 @@
 //! is at least [`MIN_ROW_H`] tall and grows with the preview size so the specimen is never cut
 //! vertically. Colours come only from [`Tokens`].
 
+use crate::controls::Controls as _;
 use std::sync::Arc;
 
 use craft_font_manager::Catalog;
@@ -111,7 +112,7 @@ impl FontGrid {
     /// while this family installs, or an Install button of `size`.
     pub(super) fn status(&mut self, ui: &mut Ui, item: &LibraryFamily, store: &Arc<dyn Installer>, size: egui::Vec2) {
         if item.installed {
-            ui.label(RichText::new(tl!("Installed")).small().color(Tokens::get(ui.ctx()).muted));
+            ui.caption(RichText::new(tl!("Installed")).small().color(Tokens::get(ui.ctx()).muted));
         } else if self.job.as_ref().is_some_and(|(name, _)| name == &item.family) {
             crate::widgets::busy_spinner(ui, None, None);
         } else {
@@ -202,12 +203,12 @@ impl FontGrid {
         cell(ui, centred(cols.name, 40.0), stacked, "name", |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let name = RichText::new(&item.family).size(14.0).family(crate::theme::semibold()).color(t.ink);
-            ui.add(egui::Label::new(name).truncate()).on_hover_text(&item.family);
+            ui.add(crate::controls::Caption::new(name).truncate()).on_hover_text(&item.family);
             let category = sentence_case(&item.category);
             let kind: Vec<&str> =
                 [category.as_str(), if item.variable { tl!("Variable") } else { "" }].into_iter().filter(|s| !s.is_empty()).collect();
             if !kind.is_empty() {
-                ui.add(egui::Label::new(RichText::new(kind.join(" · ")).size(11.5).color(t.muted)).truncate());
+                ui.add(crate::controls::Caption::new(RichText::new(kind.join(" · ")).size(11.5).color(t.muted)).truncate());
             }
         });
 
@@ -218,7 +219,7 @@ impl FontGrid {
                 let mut specimen =
                     egui::text::LayoutJob::simple_singleline(sample.to_owned(), egui::FontId::new(f32::from(settings.size), family), t.ink);
                 specimen.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
-                ui.add(egui::Label::new(specimen)).on_hover_text(sample);
+                ui.add(crate::controls::Caption::new(specimen)).on_hover_text(sample);
             });
         }
 
@@ -226,8 +227,8 @@ impl FontGrid {
             cell(ui, centred(styles, 34.0), stacked, "styles", |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let count = crate::i18n::fmt(tl!("{count} styles"), &[("count", &item.styles_count.to_string())]);
-                ui.add(egui::Label::new(RichText::new(count).size(12.5).color(t.muted)).truncate());
-                ui.add(egui::Label::new(RichText::new(&item.source).size(11.5).color(t.muted)).truncate()).on_hover_text(&item.source);
+                ui.add(crate::controls::Caption::new(RichText::new(count).size(12.5).color(t.muted)).truncate());
+                ui.add(crate::controls::Caption::new(RichText::new(&item.source).size(11.5).color(t.muted)).truncate()).on_hover_text(&item.source);
             });
         }
 

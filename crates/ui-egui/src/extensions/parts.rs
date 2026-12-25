@@ -1,5 +1,6 @@
 //! The drawn pieces of the Extensions page: the Filters popover's rows, the list view's table and
 //! the listing card. They only read a listing; the one action they offer is opening its project page.
+use crate::controls::Controls as _;
 use artcraft_launcher_core::extensions::Listing;
 use egui::Ui;
 
@@ -112,7 +113,7 @@ pub(super) fn platforms(item: &Listing) -> String {
 /// What a listing runs with or on: the Craft apps it works with, or else its platforms.
 pub(super) fn works(ui: &mut Ui, item: &Listing, t: &Tokens) {
     if !item.compatibility.is_empty() {
-        ui.label(egui::RichText::new(tl!("Works with")).small().color(t.muted));
+        ui.caption(egui::RichText::new(tl!("Works with")).small().color(t.muted));
         hosts(ui, item, 22.0);
     } else if !item.details.platforms.is_empty() {
         crate::details::platform_icons(ui, &platforms(item), t);
@@ -123,10 +124,10 @@ pub(super) fn works(ui: &mut Ui, item: &Listing, t: &Tokens) {
 /// number of reviews after a star, or that nobody has rated it yet.
 pub(super) fn rating_end(ui: &mut Ui, item: &Listing, t: &Tokens) {
     if let Some(rating) = item.details.rating_average {
-        ui.label(format!("{rating:.1} ({})", item.details.review_count));
+        ui.caption(format!("{rating:.1} ({})", item.details.review_count));
         star(ui, t);
     } else {
-        ui.label(egui::RichText::new(tl!("Not rated yet")).small().color(t.muted));
+        ui.caption(egui::RichText::new(tl!("Not rated yet")).small().color(t.muted));
     }
 }
 
@@ -163,8 +164,8 @@ fn stacked(ui: &mut Ui, over: egui::RichText, under: Option<egui::RichText>) -> 
     let block = egui::vec2(ui.available_width(), height);
     ui.allocate_ui_with_layout(block, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = GAP;
-        ui.add(egui::Label::new(over).truncate());
-        under.map(|under| ui.add(egui::Label::new(under).truncate()))
+        ui.add(crate::controls::Caption::new(over).truncate());
+        under.map(|under| ui.add(crate::controls::Caption::new(under).truncate()))
     })
     .inner
 }
@@ -269,7 +270,7 @@ impl Extensions {
                                 }
                             });
                             row.col(|ui| {
-                                ui.add(egui::Label::new(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)])).truncate());
+                                ui.add(crate::controls::Caption::new(fmt(tl!("by {name}"), &[("name", &item.namespace.display_name)])).truncate());
                             });
                             row.col(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -284,7 +285,7 @@ impl Extensions {
                                         stacked(ui, egui::RichText::new(version), facts);
                                     }
                                     (None, Some(facts)) => {
-                                        ui.label(facts);
+                                        ui.caption(facts);
                                     }
                                     (None, None) => {}
                                 }
@@ -326,13 +327,13 @@ impl Extensions {
                     if !eyebrow.is_empty() {
                         widgets::hud_elided(ui, &eyebrow, t.muted, ui.available_width());
                     }
-                    ui.add(egui::Label::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
+                    ui.add(crate::controls::Caption::new(egui::RichText::new(&item.name).size(17.0).strong().color(t.ink_strong)).truncate());
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             rating_end(ui, item, t);
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 trust_badge(ui, item, t);
-                                ui.add(egui::Label::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
+                                ui.add(crate::controls::Caption::new(crate::card_parts::byline(&item.namespace.display_name, t)).truncate());
                             });
                         });
                     });
@@ -369,7 +370,7 @@ impl Extensions {
     }
     pub(super) fn project_link(ui: &mut Ui, item: &artcraft_launcher_core::extensions::Listing) {
         if let Some(url) = item.project_page()
-            && ui.link("craft.ing ↗").accessible_name(format!("craft.ing ↗ · {}", item.name)).clicked()
+            && ui.text_link("craft.ing ↗").accessible_name(format!("craft.ing ↗ · {}", item.name)).clicked()
         {
             widgets::open_external_link(ui.ctx(), &url);
         }

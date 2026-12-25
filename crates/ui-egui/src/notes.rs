@@ -2,6 +2,7 @@
 //! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules);
 //! `notes_inline.rs` reads the marks inside a line (bold, code, links).
 
+use crate::controls::Controls as _;
 use std::borrow::Cow;
 
 use egui::{RichText, Ui};
@@ -86,7 +87,7 @@ fn fold_chevron(ui: &mut Ui, openness: f32, response: &egui::Response) {
 fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     let t = Tokens::get(ui.ctx());
     if notes.trim().is_empty() {
-        ui.label(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
+        ui.caption(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
         return;
     }
     let rows = rows(notes);
@@ -114,7 +115,7 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     for line in &changelog {
         if let Some(url) = full_changelog(line) {
             ui.add_space(6.0);
-            ui.hyperlink_to(tl!("Full changelog"), url);
+            ui.web_link(tl!("Full changelog"), url);
         }
     }
 }
@@ -260,7 +261,7 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
     match line {
         Line::Heading(h) => {
             ui.add_space(6.0);
-            ui.label(crate::widgets::heading(h, 16.0 * scale, t.ink_strong));
+            ui.caption(crate::widgets::heading(h, 16.0 * scale, t.ink_strong));
         }
         Line::Bullet(text, link) => {
             // The author's handle is noise in a list of what changed.
@@ -268,11 +269,11 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
             ui.horizontal_wrapped(|ui| {
                 // The runs carry their own spaces (notes_inline.rs), so none is added between them.
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new("•  ").color(t.faint));
+                ui.caption(RichText::new("•  ").color(t.faint));
                 crate::notes_inline::show(ui, text, t.ink, body, t);
                 if let Some(url) = link.filter(|u| artcraft_launcher_core::release::safe_web_link(u)) {
                     let short = url.rsplit('/').next().map_or_else(|| tl!("link").to_string(), |n| format!("#{n}"));
-                    ui.label(" ");
+                    ui.caption(" ");
                     ui.hyperlink_to(RichText::new(short).size(12.0 * scale), url);
                 }
             });
@@ -296,10 +297,10 @@ fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
             ui.painter().vline(row.left() + 1.0, row.y_range(), egui::Stroke::new(2.0, t.line_strong));
         }
         Line::Code(text) => {
-            ui.label(RichText::new(*text).size(body).monospace().color(t.ink));
+            ui.caption(RichText::new(*text).size(body).monospace().color(t.ink));
         }
         Line::Rule => {
-            ui.separator();
+            ui.rule();
         }
         Line::Blank => {}
     }

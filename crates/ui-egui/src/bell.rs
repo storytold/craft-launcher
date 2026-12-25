@@ -2,6 +2,7 @@
 //! user looks. A mark on the bell says some are unread; opening it marks them all read.
 //! Nothing here opens by itself, makes a sound or raises a system notification.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::notices::Notice;
 use egui::{Rect, RichText, Ui, vec2};
 
@@ -84,7 +85,7 @@ impl LauncherUi {
         ui.set_width(width.max(200.0));
         let mut dismissed = None;
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("Announcements"), 18.0, t.ink));
+            ui.caption(widgets::heading(tl!("Announcements"), 18.0, t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)")).clicked() {
                     *close = true;
@@ -92,7 +93,7 @@ impl LauncherUi {
             });
         });
         ui.add_space(8.0);
-        ui.separator();
+        ui.rule();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             widgets::cells(
@@ -116,10 +117,10 @@ impl LauncherUi {
                     continue;
                 }
                 shown = true;
-                ui.separator();
+                ui.rule();
                 ui.add_space(8.0);
-                ui.strong(&n.title);
-                ui.label(RichText::new(&n.body).color(t.muted));
+                ui.caption(egui::RichText::from(&n.title).strong());
+                ui.caption(RichText::new(&n.body).color(t.muted));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let target_page = self.notice_pages.get(&n.id).copied().filter(|&page| page != crate::Page::Extensions || self.flags.extensions);
@@ -143,7 +144,7 @@ impl LauncherUi {
                 ui.add_space(8.0);
             }
             if !shown {
-                ui.label(tl!("No announcements"));
+                ui.caption(tl!("No announcements"));
             }
         });
         dismissed

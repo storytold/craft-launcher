@@ -9,6 +9,7 @@
 //! Downloading runs on a worker thread and never while downloads are off. After any change the
 //! Fonts page reads the indexes again.
 
+use crate::controls::Controls as _;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -123,11 +124,11 @@ impl FontsTab {
         section_heading(ui, tl!("Font sources"), &summary);
         rows_card(ui, |ui| {
             let small = |ui: &mut Ui, text: &str, color: egui::Color32| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
+                ui.add(crate::controls::Caption::new(RichText::new(text).size(12.0).color(color)).wrap());
                 ui.add_space(10.0);
             };
             let count = |ui: &mut Ui, n: usize| {
-                ui.label(RichText::new(families(n)).size(12.0).color(t.muted));
+                ui.caption(RichText::new(families(n)).size(12.0).color(t.muted));
             };
             if let Err(e) = &index {
                 ui.add_space(14.0);
@@ -164,7 +165,7 @@ impl FontsTab {
             // Add a source: the field takes the row, with Add at its right.
             let start = ui.cursor().top();
             ui.add_space(14.0);
-            let title = ui.strong(tl!("Add a source"));
+            let title = ui.caption(egui::RichText::from(tl!("Add a source")).strong());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let add_width = widgets::button_width(ui, tl!("Add"), 76.0);
@@ -183,7 +184,7 @@ impl FontsTab {
             );
             if let Some((error, text)) = &message {
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(if *error { t.bad } else { t.muted })).wrap());
+                ui.add(crate::controls::Caption::new(RichText::new(text).size(12.0).color(if *error { t.bad } else { t.muted })).wrap());
             }
             ui.add_space(14.0);
             row_divider(ui, ui.max_rect().x_range(), start, ui.cursor().top());

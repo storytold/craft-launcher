@@ -8,6 +8,7 @@
 //! - Rows the host cannot act on (no tray, no desktops, no login item) are left out, never shown
 //!   disabled, and the runtime card is drawn only where the host reports its folders.
 
+use crate::controls::Controls as _;
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
@@ -169,10 +170,10 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) 
 pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
     let t = Tokens::get(ui.ctx());
     ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+        ui.caption(RichText::new(key).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Wrapped: a long value takes more lines in the room beside the key, and never runs over it.
-            ui.add(egui::Label::new(RichText::new(value).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.ink)).wrap());
+            ui.add(crate::controls::Caption::new(RichText::new(value).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.ink)).wrap());
         });
     });
 }
@@ -180,8 +181,8 @@ pub(crate) fn fact(ui: &mut Ui, key: &str, value: &str) {
 /// A folder of the runtime card: its name, then the path in the monospace face, wrapped.
 pub(crate) fn folder(ui: &mut Ui, name: &str, path: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(name).size(crate::settings_dialog::scaled(ui, 13.0)).color(t.ink));
-    ui.add(egui::Label::new(RichText::new(path).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.muted)).wrap());
+    ui.caption(RichText::new(name).size(crate::settings_dialog::scaled(ui, 13.0)).color(t.ink));
+    ui.add(crate::controls::Caption::new(RichText::new(path).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.muted)).wrap());
 }
 
 impl LauncherUi {
@@ -252,9 +253,9 @@ impl LauncherUi {
         setting_row(ui, tl!("Language"), tl!("The launcher follows your system language unless you pick one."), |ui, label| {
             let shown = Settings::language_label(&lang_code, installed);
             crate::settings_dialog::picker(ui, "language", shown, CONTROL_W, label, |ui| {
-                ui.selectable_value(&mut lang_code, Settings::LANGUAGE_AUTO.to_string(), tl!("Automatic"));
+                ui.choose(&mut lang_code, Settings::LANGUAGE_AUTO.to_string(), tl!("Automatic"));
                 for lang in crate::i18n::Lang::for_picker() {
-                    ui.selectable_value(&mut lang_code, lang.code().to_string(), Settings::language_label(lang.code(), installed));
+                    ui.choose(&mut lang_code, lang.code().to_string(), Settings::language_label(lang.code(), installed));
                 }
             });
         });
@@ -276,7 +277,10 @@ impl LauncherUi {
             let text = "No font for this language was found on this system, so the interface stays in English. \
                         Installing one (for example Noto Sans CJK or Noto Sans Georgian) and restarting fixes it.";
             ui.add_space(crate::density::block_gap(ui));
-            ui.add(egui::Label::new(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(Tokens::get(ui.ctx()).warn)).wrap());
+            ui.add(
+                crate::controls::Caption::new(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(Tokens::get(ui.ctx()).warn))
+                    .wrap(),
+            );
         }
     }
 
@@ -296,11 +300,11 @@ impl LauncherUi {
             if let Some(per_user) = runtime.per_user {
                 fact(ui, tl!("Install scope"), if per_user { tl!("Per user") } else { tl!("All users") });
             }
-            ui.separator();
+            ui.rule();
             folder(ui, tl!("Program folder"), &runtime.program_folder);
             ui.add_space(6.0);
             folder(ui, tl!("Config & logs"), &runtime.logs_folder);
-            ui.separator();
+            ui.rule();
             ui.horizontal(|ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
                 for (label, which) in [(tl!("Open config"), RuntimeFolder::Config), (tl!("Open logs"), RuntimeFolder::Logs)] {

@@ -8,6 +8,7 @@
 //! Invariants: every control is [`h`] tall; every colour comes from [`Tokens`]; nothing here owns
 //! state, the caller passes the value in; every control exposes its visible label or its tip.
 
+use crate::controls::Controls as _;
 use egui::{Ui, vec2};
 
 use crate::buttons::{Mark, Tone};
@@ -130,6 +131,7 @@ pub(crate) fn dropdown<'a>(
 /// One row of a dropdown's list. The list scrolls once its choices wrap onto more lines, so the
 /// row the keyboard moves to is brought into view.
 fn dropdown_choice(ui: &mut Ui, value: &mut String, choice: &str, label: &str) {
+    // A long family category can wrap across multiple lines in this menu.
     let response = ui.selectable_value(value, choice.to_owned(), label);
     if response.gained_focus() {
         response.scroll_to_me(None);
@@ -144,7 +146,7 @@ fn count_text(text: &str) -> egui::RichText {
 /// How many things the page lists, in the toolbar's small muted type.
 pub(crate) fn count(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    ui.label(count_text(text).color(t.muted))
+    ui.caption(count_text(text).color(t.muted))
 }
 
 /// The room a [`count`] of `text` takes in a toolbar row, with the gap before it. A control drawn
