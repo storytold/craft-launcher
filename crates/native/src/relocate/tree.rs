@@ -103,6 +103,7 @@ fn copy_tree(
         std::fs::create_dir(&folder).map_err(|e| failed(&folder, e))?;
         written.folders.push(folder);
     }
+    let mut buf = vec![0u8; 256 * 1024];
     for file in files {
         stop.check().map_err(|_| STOPPED.to_string())?;
         let target = to.join(file);
@@ -112,7 +113,7 @@ fn copy_tree(
         copied.push(meta.as_ref().and_then(stamp));
         let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| failed(&target, e))?;
         written.files.push(target.clone());
-        std::io::copy(&mut input, &mut output).map_err(|e| failed(&target, e))?;
+        crate::paths::copy_buffered(&mut input, &mut output, &mut buf).map_err(|e| failed(&target, e))?;
         // The copy keeps the file's dates. Best effort: a disk that cannot hold them still
         // holds the app.
         if let Some(times) = meta.as_ref().and_then(times) {

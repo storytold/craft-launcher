@@ -9,6 +9,7 @@ use artcraft_launcher_core::{Arch, CraftApp, Os, PackageKind, Platform};
 
 const MAX_FILES: usize = 10_000;
 const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const IO_BUF_SIZE: usize = 64 * 1024;
 
 /// Custom destinations may have OS-managed links in their host ancestors.
 pub fn validate_directory(path: &Path) -> Result<(), String> {
@@ -110,7 +111,8 @@ impl Drop for Staging {
 }
 
 fn extract(file: &Path, destination: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
-    let file = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    use std::io::{BufReader, BufWriter, Read, Write};
+    let file = BufReader::with_capacity(IO_BUF_SIZE, std::fs::File::open(file).map_err(|e| e.to_string())?);
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("couldn't read the portable ZIP ({e})"))?;
     if archive.len() > MAX_FILES {
         return Err("The portable ZIP contains too many files.".into());
@@ -119,6 +121,7 @@ fn extract(file: &Path, destination: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf
     let mut entries = Vec::new();
     let mut total = 0u64;
     let mut seen = std::collections::BTreeSet::new();
+    let mut buf = vec![0u8; IO_BUF_SIZE];
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
         let relative = entry.enclosed_name().ok_or("The portable ZIP contains an unsafe path.")?;
@@ -143,10 +146,12 @@ fn extract(file: &Path, destination: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| e.to_string())?;
-        use std::io::Read;
+        let output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| e.to_string())?;
+        let mut output = BufWriter::with_capacity(IO_BUF_SIZE, output);
         let declared = entry.size();
-        let copied = std::io::copy(&mut (&mut entry).take(declared.saturating_add(1)), &mut output).map_err(|e| e.to_string())?;
+        let copied =
+            crate::paths::copy_buffered(&mut (&mut entry).take(declared.saturating_add(1)), &mut output, &mut buf).map_err(|e| e.to_string())?;
+        output.flush().map_err(|e| e.to_string())?;
         if copied != declared {
             return Err("The portable ZIP has an unexpected unpacked size.".into());
         }
@@ -276,6 +281,7 @@ fn install_with_authentication(
     let (files, entries) = extract(file, &unpacked)?;
     check_layout(&files, &entries)?;
     let _held_verified_executables = authenticate.map(|verify| verify(&unpacked, &files)).transpose()?;
+    let empty_dirs = has_empty_dirs(&files, &entries);
     // Accept both a flat layout (files at the ZIP root) and a single wrapper-folder layout,
     // but never arbitrary nesting.
     let (unpacked, files) = flatten_zip_layout(app, &unpacked, files, &entries)?;
@@ -299,15 +305,29 @@ fn install_with_authentication(
         }
     }
     std::fs::create_dir_all(destination.parent().ok_or("no destination parent")?).map_err(|e| e.to_string())?;
-    // Only create_dir success grants this transaction ownership of the directory itself.
-    // An existing empty folder still belongs to its owner, not to rollback housekeeping.
-    let created_destination = match std::fs::create_dir(&destination) {
-        Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            validate_owned_directory(&destination, &destination)?;
-            false
+    // On a fresh install into a non-existent destination on the same volume, rename the unpacked
+    // tree directly instead of copying every file a second time. Skip when executables are held
+    // open for Authenticode pinning (Windows denies directory rename while handles inside it are
+    // open) or when explicit empty directories in the ZIP would not be tracked by rollback.
+    let renamed_tree = authenticate.is_none()
+        && old_files.is_empty()
+        && !empty_dirs
+        && std::fs::symlink_metadata(&destination).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && std::fs::rename(&unpacked, &destination).is_ok();
+    // Only creating `destination` (via `rename` or `create_dir`) grants this transaction ownership
+    // of the directory itself. An existing empty folder still belongs to its owner, not to
+    // rollback housekeeping.
+    let created_destination = if renamed_tree {
+        true
+    } else {
+        match std::fs::create_dir(&destination) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                validate_owned_directory(&destination, &destination)?;
+                false
+            }
+            Err(error) => return Err(error.to_string()),
         }
-        Err(error) => return Err(error.to_string()),
     };
     let backup = staging.0.join("backup");
     let record = Record {
@@ -319,34 +339,21 @@ fn install_with_authentication(
         needs_root: false,
     };
     let mut moved = Vec::new();
-    let mut copied = Vec::new();
+    let mut copied = if renamed_tree { files.clone() } else { Vec::new() };
     let transaction = (|| {
-        for relative in &old_files {
-            let old = destination.join(relative);
-            if !old.exists() {
-                continue;
-            }
-            let saved = backup.join(relative);
-            std::fs::create_dir_all(saved.parent().ok_or("no backup folder")?).map_err(|e| e.to_string())?;
-            // Copy the rollback copy: cache and custom installation can be on different drives.
-            std::fs::copy(&old, &saved).map_err(|e| e.to_string())?;
-            std::fs::remove_file(&old).map_err(|e| e.to_string())?;
-            moved.push(relative.clone());
-        }
-        for relative in &files {
-            let target = destination.join(relative);
-            std::fs::create_dir_all(target.parent().ok_or("no destination folder")?).map_err(|e| e.to_string())?;
-            let mut input = std::fs::File::open(unpacked.join(relative)).map_err(|e| e.to_string())?;
-            let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| e.to_string())?;
-            copied.push(relative.clone());
-            std::io::copy(&mut input, &mut output).map_err(|e| e.to_string())?;
+        if !renamed_tree {
+            backup_old_files(&destination, &backup, &old_files, &mut moved)?;
+            copy_new_files(&unpacked, &destination, &files, &mut copied)?;
         }
         commit(&record)?;
         Ok::<(), String>(())
     })();
     if let Err(error) = transaction {
-        for relative in copied {
+        for relative in &copied {
             let _ = std::fs::remove_file(destination.join(relative));
+        }
+        if created_destination {
+            remove_empty_parents(&destination, &copied);
         }
         for relative in moved {
             if let Err(restore) = std::fs::copy(backup.join(&relative), destination.join(&relative)) {
@@ -365,6 +372,54 @@ fn install_with_authentication(
         return Err(error);
     }
     Ok(record)
+}
+
+fn has_empty_dirs(files: &[PathBuf], entries: &[PathBuf]) -> bool {
+    let ancestors: std::collections::HashSet<&Path> = files.iter().flat_map(|file| file.ancestors()).collect();
+    entries.iter().any(|entry| !ancestors.contains(entry.as_path()))
+}
+
+fn backup_old_files(destination: &Path, backup: &Path, old_files: &[PathBuf], moved: &mut Vec<PathBuf>) -> Result<(), String> {
+    for relative in old_files {
+        let old = destination.join(relative);
+        if !old.exists() {
+            continue;
+        }
+        let saved = backup.join(relative);
+        std::fs::create_dir_all(saved.parent().ok_or("no backup folder")?).map_err(|e| e.to_string())?;
+        // Copy the rollback copy: cache and custom installation can be on different drives.
+        std::fs::copy(&old, &saved).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&old).map_err(|e| e.to_string())?;
+        moved.push(relative.clone());
+    }
+    Ok(())
+}
+
+fn copy_new_files(unpacked: &Path, destination: &Path, files: &[PathBuf], copied: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut buf = vec![0u8; IO_BUF_SIZE];
+    for relative in files {
+        let target = destination.join(relative);
+        std::fs::create_dir_all(target.parent().ok_or("no destination folder")?).map_err(|e| e.to_string())?;
+        let mut input = std::fs::File::open(unpacked.join(relative)).map_err(|e| e.to_string())?;
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| e.to_string())?;
+        copied.push(relative.clone());
+        crate::paths::copy_buffered(&mut input, &mut output, &mut buf).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Removes empty subdirectories under `destination` created for `files`, stopping before
+/// `destination` itself so an unrecorded file in any folder keeps that folder intact.
+fn remove_empty_parents(destination: &Path, files: &[PathBuf]) {
+    for relative in files {
+        let mut directory = destination.join(relative).parent().map(Path::to_path_buf);
+        while let Some(path) = directory.filter(|p| p.starts_with(destination) && p != destination) {
+            if std::fs::remove_dir(&path).is_err() {
+                break;
+            }
+            directory = path.parent().map(Path::to_path_buf);
+        }
+    }
 }
 
 /// Whether a ZIP-relative path sits at the archive root and is one of the app's executables.
@@ -1076,5 +1131,24 @@ pub(crate) mod tests {
         assert!(!dir.path().join("escape.exe").exists());
         assert!(validate_directory(Path::new("relative/folder")).is_err());
         assert!(validate_directory(&dir.path().join("../escape")).is_err());
+    }
+
+    #[test]
+    fn buffered_extraction_and_fresh_install_rollback_handle_multi_chunk_nested_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let paths = Paths::under(dir.path());
+        let payload: Vec<u8> = (0..(IO_BUF_SIZE * 3 + 17)).map(|i| (i % 251) as u8).collect();
+        let zip = archive(dir.path(), "large.zip", &[("photocraft.exe", &payload), ("lib/runtime.dll", &payload[..IO_BUF_SIZE + 5])]);
+
+        // Failed fresh commit cleans up nested subdirectories and removes the newly created folder.
+        let err = install(app, &zip, "0.7.0", None, &paths, None, false, &mut |_| Err("commit failed".into())).unwrap_err();
+        assert_eq!(err, "commit failed");
+        assert!(!paths.apps().join(app.id).exists());
+
+        // Successful fresh install preserves every byte across chunk boundaries.
+        let record = install(app, &zip, "0.7.0", None, &paths, None, false, &mut |_| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&record.path).unwrap(), payload);
+        assert_eq!(std::fs::read(paths.apps().join("photocraft/lib/runtime.dll")).unwrap(), &payload[..IO_BUF_SIZE + 5]);
     }
 }
