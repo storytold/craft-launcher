@@ -38,8 +38,6 @@ use crate::theme::Tokens;
 // to a retry when the page gains a refresh action.
 type Held = Option<Arc<[u8]>>;
 
-/// How long until the page looks again for thumbnails that are on their way.
-const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
 /// The largest tile a thumbnail is drawn in, in points. Every tile's picture is decoded for this
 /// size, so one listing drawn at two sizes is decoded once.
 const TILE: f32 = 64.0;
@@ -155,7 +153,6 @@ impl Thumbs {
         self.drawn.retain(|url, _| named.contains(url));
         self.decode(ctx);
         if waiting {
-            ctx.request_repaint_after(LOOK_AGAIN);
             return;
         }
         let mut wanted: Vec<String> = named.into_iter().filter(|url| !self.held.contains_key(url)).collect();
@@ -166,11 +163,8 @@ impl Thumbs {
             return;
         }
         self.held.extend(wanted.iter().map(|url| (url.clone(), None)));
+        // The backend wakes the UI as each thumbnail arrives and when its workers finish.
         self.reply = backend.extension_thumbnails(wanted);
-        // The workers only send: without this an idle page would not look until its next frame.
-        if self.reply.is_some() {
-            ctx.request_repaint_after(LOOK_AGAIN);
-        }
     }
 
     /// Notes the pictures drawn in sight since the last call, uploads the ones the decoder has
