@@ -944,7 +944,7 @@ pub mod linux {
     /// app's binary ([`owned_install`]), else a binary found on disk.
     pub fn detect(app: &CraftApp, snapshot: &Snapshot) -> Option<Installed> {
         let first_appimage = match snapshot.appimage_files.as_deref() {
-            Some(files) => appimages_from_files(app, files).into_iter().next(),
+            Some(files) => appimages_from_files(app, files).into_iter().find(|(path, _)| path.is_file()),
             None => appimages(app).into_iter().next(),
         };
         if let Some((path, version)) = first_appimage {
@@ -1270,12 +1270,26 @@ mod linux_tests {
         let scanned = linux::scan_appimage_dirs(&[apps.clone(), gear.clone()]);
         assert_eq!(scanned.len(), 2);
         let snapshot = Snapshot { packages: Vec::new(), appimage_files: Some(scanned), flatpak_remotes: std::collections::HashMap::new() };
-        // Even if the files are deleted after the snapshot was taken, detection uses the cached scan.
-        std::fs::remove_file(&photo_path).unwrap();
+        // A newer file is invisible until the next scan. Revalidate the saved paths
+        // so a vanished AppImage cannot mask a package-managed installation.
+        std::fs::write(apps.join("photocraft-0.9.0-linux-x86_64.AppImage"), b"").unwrap();
         let found = linux::detect(CraftApp::by_id("photocraft").unwrap(), &snapshot).unwrap();
         assert_eq!(found.source, InstallSource::AppImage);
         assert_eq!(found.location, photo_path.display().to_string());
         assert_eq!(found.version.unwrap().to_string(), "0.8.0");
+        std::fs::remove_file(&photo_path).unwrap();
+        let mut snapshot = snapshot;
+        snapshot.packages.push(crate::packages::Package {
+            manager: InstallSource::Deb,
+            name: "photocraft".into(),
+            version: "0.7.0".into(),
+            user: false,
+            origin: Some("debian".into()),
+            installation: None,
+        });
+        let app = CraftApp::by_id("photocraft").unwrap();
+        assert_eq!(linux::appimages_from_files(app, snapshot.appimage_files.as_ref().unwrap())[0].0, photo_path);
+        assert_eq!(linux::detect(app, &snapshot).unwrap().source, InstallSource::Deb);
     }
 
     #[test]
