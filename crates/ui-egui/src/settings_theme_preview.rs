@@ -17,6 +17,7 @@
 //! at the chosen gap,
 //! and it takes the app's colour under the pointer when Color on hover is on.
 
+use crate::controls::Controls as _;
 use craft_theme::Mode;
 use egui::{RichText, Ui, vec2};
 
@@ -81,7 +82,7 @@ fn text_sample(ui: &mut Ui, t: &Tokens) {
     for (i, (text, color)) in [(tl!("Headings"), t.ink), (tl!("Body"), t.muted), (tl!("Accent"), t.accent_ink)].into_iter().enumerate() {
         job.append(text, if i == 0 { 0.0 } else { 16.0 }, egui::TextFormat::simple(font.clone(), color));
     }
-    ui.label(job);
+    ui.caption(job);
 }
 
 /// A menu as a popup draws it, its second row under the pointer. A picture: it takes no input.
@@ -146,14 +147,14 @@ impl LauncherUi {
     fn preview_caption(&self, ui: &mut Ui, t: &Tokens) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(RichText::new(self.mode_shown().label()).size(scaled(ui, 12.0)).color(t.accent_ink));
+            ui.caption(RichText::new(self.mode_shown().label()).size(scaled(ui, 12.0)).color(t.accent_ink));
             let rest = format!(
                 " · {} · {}% · {}",
                 if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
                 self.settings.text_scale_pct.unwrap_or(100),
                 crate::settings_appearance::icon_size_label(self.settings.icon_size)
             );
-            ui.label(RichText::new(rest).size(scaled(ui, 12.0)).color(t.muted));
+            ui.caption(RichText::new(rest).size(scaled(ui, 12.0)).color(t.muted));
         });
     }
 
@@ -220,7 +221,7 @@ impl LauncherUi {
                 ui.vertical(|ui| {
                     widgets::wordmark(ui, app, 16.0);
                     if let Some(version) = version {
-                        ui.label(RichText::new(version).size(scaled(ui, 12.0)).color(t.muted));
+                        ui.caption(RichText::new(version).size(scaled(ui, 12.0)).color(t.muted));
                     }
                 });
             };

@@ -3,6 +3,7 @@
 //! and screenshots come from `core::details`; the live facts (version, date, download size, release
 //! notes) from the app's latest GitHub release.
 
+use crate::controls::Controls as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -90,12 +91,12 @@ fn release_history_heights_id(app_id: &str) -> Id {
 fn render_release_section(ui: &mut Ui, idx: usize, release: &artcraft_launcher_core::release::Release, width: f32) -> Option<f32> {
     let section = ui.push_id((idx, &release.tag), |ui| {
         ui.set_width(width);
-        ui.heading(&release.tag);
+        ui.caption(egui::RichText::from(&release.tag).heading());
         if let Some(at) = release.published_at {
-            ui.label(date_text(at));
+            ui.caption(date_text(at));
         }
         let stable = crate::notes::show_scaled(ui, &release.notes, 1.0);
-        ui.separator();
+        ui.rule();
         stable
     });
     let height = section.response.rect.height();
@@ -127,9 +128,9 @@ pub(crate) fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
                     let mut tooltip = egui::Tooltip::for_enabled(&response);
                     let frame = egui::Frame::popup(ui.style()).corner_radius(CornerRadius::ZERO).fill(t.bg).stroke(t.hairline());
                     tooltip.popup = tooltip.popup.align(egui::emath::RectAlign::TOP).frame(frame);
-                    tooltip.show(|ui| ui.label(name));
+                    tooltip.show(|ui| ui.caption(name));
                 } else {
-                    ui.label(RichText::new(name).size(14.0).color(t.ink_strong));
+                    ui.caption(RichText::new(name).size(14.0).color(t.ink_strong));
                 }
             }
         });
@@ -472,7 +473,7 @@ impl LauncherUi {
         let releases = match self.version_lists.get(id) {
             Some(Ok(releases)) if !releases.is_empty() => releases.as_slice(),
             Some(Err(error)) => {
-                ui.label(error);
+                ui.caption(error);
                 return;
             }
             _ => entry.release().map(std::slice::from_ref).unwrap_or_default(),
@@ -482,7 +483,7 @@ impl LauncherUi {
         let separate = entry.app.has_separate_nightly_channel();
         let shown: Vec<_> = releases.iter().filter(|r| !(separate && artcraft_launcher_core::release::separate_channel_nightly(r))).collect();
         if shown.is_empty() {
-            ui.label(tl!("No release published yet"));
+            ui.caption(tl!("No release published yet"));
             return;
         }
         let available_width = ui.available_width().max(0.0);
@@ -533,7 +534,7 @@ impl LauncherUi {
             self.wide_overview(ui, entry, details, t);
             ui.add_space(20.0);
             // A plain heading like the others on this layout, not the numbered eyebrow.
-            ui.label(widgets::heading(tl!("Features"), 16.0, t.ink));
+            ui.caption(widgets::heading(tl!("Features"), 16.0, t.ink));
             feature_boxes(ui, details, entry.app, t);
             return;
         }
@@ -550,7 +551,7 @@ impl LauncherUi {
                     ui.set_width(left_w);
                     ui.spacing_mut().item_spacing.y = 8.0;
                     for p in details.paragraphs() {
-                        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, p)).size(14.5).color(t.ink)).wrap());
+                        ui.add(crate::controls::Caption::new(RichText::new(tr_ctx(current(), details.id, p)).size(14.5).color(t.ink)).wrap());
                     }
                     ui.add_space(14.0);
                     features(ui, details, entry.app, t);
@@ -563,7 +564,7 @@ impl LauncherUi {
             });
         } else {
             for p in details.paragraphs() {
-                ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, p)).size(14.5).color(t.ink)).wrap());
+                ui.add(crate::controls::Caption::new(RichText::new(tr_ctx(current(), details.id, p)).size(14.5).color(t.ink)).wrap());
             }
             ui.add_space(14.0);
             features(ui, details, entry.app, t);
@@ -659,7 +660,7 @@ impl LauncherUi {
         ui.add_space(4.0);
         let Some(r) = entry.release() else {
             let msg = if self.is_nightly_only(entry) { tl!("Available in Developer Builds") } else { tl!("No release published yet") };
-            ui.label(RichText::new(msg).color(t.muted));
+            ui.caption(RichText::new(msg).color(t.muted));
             return;
         };
         let size = self
@@ -701,7 +702,7 @@ impl LauncherUi {
                                 if *platforms {
                                     platform_icons(ui, value, t);
                                 } else {
-                                    ui.add(egui::Label::new(RichText::new(*value).size(14.0).color(t.ink_strong)).wrap());
+                                    ui.add(crate::controls::Caption::new(RichText::new(*value).size(14.0).color(t.ink_strong)).wrap());
                                 }
                             })
                             .response
@@ -845,9 +846,9 @@ fn feature_boxes(ui: &mut Ui, details: &AppDetails, app: &CraftApp, t: &Tokens) 
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
                 widgets::hud(ui, &format!("{:02}", i + 1), t.app_ink(app));
-                ui.label(RichText::new(tr_ctx(current(), details.id, f.title)).size(15.0).family(theme::semibold()).color(t.ink_strong));
+                ui.caption(RichText::new(tr_ctx(current(), details.id, f.title)).size(15.0).family(theme::semibold()).color(t.ink_strong));
             });
-            ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, f.text)).size(13.5).color(t.muted)).wrap());
+            ui.add(crate::controls::Caption::new(RichText::new(tr_ctx(current(), details.id, f.text)).size(13.5).color(t.muted)).wrap());
         });
     }
 }

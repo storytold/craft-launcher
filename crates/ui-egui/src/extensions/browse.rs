@@ -1,6 +1,7 @@
 //! The Craft app tiles of the Extensions storefront: one per Craft app that listings work with.
 //! Pressing a tile sets that filter, as the Filters popover does, so a tile changes nothing it
 //! cannot.
+use crate::controls::Controls as _;
 use artcraft_launcher_core::extensions::Listing;
 use egui::Ui;
 
@@ -16,7 +17,7 @@ const MOST: usize = 8;
 /// The heading over a row of tiles.
 fn heading(ui: &mut Ui, t: &Tokens, text: &str) {
     ui.add_space(22.0);
-    ui.label(egui::RichText::new(text).size(16.0).strong().color(t.ink_strong));
+    ui.caption(egui::RichText::new(text).size(16.0).strong().color(t.ink_strong));
     ui.add_space(8.0);
 }
 

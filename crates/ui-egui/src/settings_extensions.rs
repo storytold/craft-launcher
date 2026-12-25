@@ -5,6 +5,7 @@
 //! disabled, with a help line that says so, until a feature exists behind it. Nothing on this page
 //! is saved. Do not enable a control before the thing it switches works.
 
+use crate::controls::Controls as _;
 use egui::Ui;
 
 use crate::app::LauncherUi;
@@ -45,7 +46,7 @@ impl LauncherUi {
                 self.set_page(crate::Page::Extensions);
             }
             ui.add_space(6.0);
-            if ui.link("craft.ing ↗").clicked() {
+            if ui.text_link("craft.ing ↗").clicked() {
                 widgets::open_external_link(ui.ctx(), "https://craft.ing");
             }
         });

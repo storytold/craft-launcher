@@ -18,6 +18,7 @@
 //! - Every move works without a pointer: the mark is a focus stop that takes the arrow keys, and
 //!   the card's menu has Move up and Move down.
 
+use crate::controls::Controls as _;
 use egui::{CornerRadius, Rect, Sense, Ui, vec2};
 
 use crate::app::LauncherUi;
@@ -292,7 +293,7 @@ impl LauncherUi {
         for (delta, label) in [(-1, tl!("Move up")), (1, tl!("Move down"))] {
             if self.order_neighbour(id, delta).is_some() {
                 drew = true;
-                if ui.button(label).clicked() {
+                if ui.action(label).clicked() {
                     self.step_card(id, delta);
                     ui.close();
                 }

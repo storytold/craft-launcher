@@ -6,6 +6,7 @@
 //! Invariants: colours come only from [`Tokens`]; a chip's accessible name is its text followed
 //! by " ×"; the stand-ins are centred in the page's column, under the same clear space.
 
+use crate::controls::Controls as _;
 use egui::{RichText, Ui};
 
 use crate::theme::Tokens;
@@ -19,14 +20,14 @@ const STAND_IN_TOP: f32 = 40.0;
 pub(crate) fn chip(ui: &mut Ui, text: &str) -> bool {
     ui.scope(|ui| {
         crate::theme::text_on_controls(ui);
-        ui.add(egui::Button::new(RichText::new(format!("{text} ×")).size(12.0)).corner_radius(2.0)).clicked()
+        ui.add(crate::controls::Action::new(RichText::new(format!("{text} ×")).size(12.0))).clicked()
     })
     .inner
 }
 
 /// The link after the chips that removes every filter. Returns whether it was pressed.
 pub(crate) fn clear_all(ui: &mut Ui) -> bool {
-    ui.link(tl!("Clear all")).clicked()
+    ui.text_link(tl!("Clear all")).clicked()
 }
 
 /// What a page shows when nothing matches: `text`, centred and muted.
@@ -53,7 +54,7 @@ pub(crate) fn error(ui: &mut Ui, message: Option<&str>) -> bool {
     ui.add_space(STAND_IN_TOP);
     ui.vertical_centered(|ui| {
         if let Some(message) = message {
-            ui.label(RichText::new(message).color(t.muted));
+            ui.caption(RichText::new(message).color(t.muted));
             ui.add_space(8.0);
         }
         widgets::button(ui, tl!("Retry"), widgets::Kind::Secondary, 0.0).clicked()

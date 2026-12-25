@@ -10779,3 +10779,30 @@ fn save_as_new_asks_for_the_themes_name() {
     appearance_page(&mut h, "Themes");
     assert!(h.query_by_label("Moss 2 · Theme").is_some(), "duplicate name should be numbered");
 }
+
+#[test]
+fn keyboard_selection_applies_the_language_and_closes_only_its_list() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::ComboBox, "Language").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(egui::Popup::is_any_open(&h.ctx), "open via Enter");
+    h.get_by_label("English").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en", "English selected");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "keyboard activation closes list");
+    h.get_by_role_and_label(Role::ComboBox, "Language").click();
+    h.run_steps(4);
+    assert!(egui::Popup::is_any_open(&h.ctx), "reopen via click");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "close via Escape");
+    h.get_by_role_and_label(Role::ComboBox, "Language");
+}

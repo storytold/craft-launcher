@@ -2,6 +2,7 @@
 //! This file reads the notes line by line (headings, bullets, quotes, code blocks, rules);
 //! `notes_inline.rs` reads the marks inside a line (bold, code, links).
 
+use crate::controls::Controls as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -211,7 +212,7 @@ fn parse(notes: &str) -> ParsedNotes {
 fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) -> bool {
     let t = Tokens::get(ui.ctx());
     if notes.trim().is_empty() {
-        ui.label(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
+        ui.caption(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
         return true;
     }
     let parsed = cached_parsed(ui.ctx(), notes);
@@ -241,7 +242,7 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) -
     }
     for url in &parsed.changelogs {
         ui.add_space(6.0);
-        ui.hyperlink_to(tl!("Full changelog"), url);
+        ui.web_link(tl!("Full changelog"), url);
     }
     stable
 }
@@ -387,17 +388,17 @@ fn draw(ui: &mut Ui, block: &ParsedBlock, t: &Tokens, scale: f32) {
     match block {
         ParsedBlock::Heading(h) => {
             ui.add_space(6.0);
-            ui.label(crate::widgets::heading(h, 16.0 * scale, t.ink_strong));
+            ui.caption(crate::widgets::heading(h, 16.0 * scale, t.ink_strong));
         }
         ParsedBlock::Bullet { spans, link } => {
             ui.horizontal_wrapped(|ui| {
                 // The runs carry their own spaces (notes_inline.rs), so none is added between them.
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new("•  ").color(t.faint));
+                ui.caption(RichText::new("•  ").color(t.faint));
                 crate::notes_inline::show_spans(ui, spans, t.ink, body, t);
                 if let Some(link) = link {
                     let short = link.short.as_deref().unwrap_or_else(|| tl!("link"));
-                    ui.label(" ");
+                    ui.caption(" ");
                     ui.hyperlink_to(RichText::new(short).size(12.0 * scale), &link.url);
                 }
             });
@@ -421,10 +422,10 @@ fn draw(ui: &mut Ui, block: &ParsedBlock, t: &Tokens, scale: f32) {
             ui.painter().vline(row.left() + 1.0, row.y_range(), egui::Stroke::new(2.0, t.line_strong));
         }
         ParsedBlock::Code(text) => {
-            ui.label(RichText::new(text).size(body).monospace().color(t.ink));
+            ui.caption(RichText::new(text).size(body).monospace().color(t.ink));
         }
         ParsedBlock::Rule => {
-            ui.separator();
+            ui.rule();
         }
     }
 }

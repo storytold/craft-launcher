@@ -6,6 +6,7 @@
 //! Invariants: every setting here belongs to the font store all Craft apps share, so it is read
 //! from the store and never kept by the launcher.
 
+use crate::controls::Controls as _;
 use egui::Ui;
 
 use crate::app::{Host, LauncherUi};
@@ -56,7 +57,7 @@ impl LauncherUi {
         context_card(ui, tl!("Shared fonts"), 0.0, |ui| {
             let families = |n: usize| tn(n as u64, "{n} family", "{n} families");
             fact(ui, tl!("Installed"), &format!("{} · {}", families(store.families), human_bytes(store.bytes)));
-            ui.separator();
+            ui.rule();
             let Some(path) = &store.folder else {
                 note(ui, tl!("This computer has no shared font folder."));
                 return;

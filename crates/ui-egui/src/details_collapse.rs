@@ -190,7 +190,7 @@ impl LauncherUi {
         let text = Rect::from_min_size(row.left_bottom() + vec2(0.0, 8.0), vec2(area.width(), 14.0));
         // A label, not painted text, so screen readers hear how the download is going.
         let mut status_line = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        status_line.add(egui::Label::new(RichText::new(line).size(12.0).color(t.muted)).truncate().selectable(false));
+        status_line.add(crate::controls::Caption::new(RichText::new(line).size(12.0).color(t.muted)).truncate());
         let track = Rect::from_min_size(text.left_bottom() + vec2(0.0, 6.0), vec2(area.width(), PROGRESS_H));
         ui.painter().rect_filled(track, CornerRadius::ZERO, t.line);
         if let Some(f) = fraction {

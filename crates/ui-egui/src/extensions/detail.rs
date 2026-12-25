@@ -2,6 +2,7 @@
 //! craft.ing's catalog gives them, under the header every large dialog shares. It only reads the
 //! listing; its actions open the project page on craft.ing or one of the publisher's own links
 //! in the browser (`Listing::links`).
+use crate::controls::Controls as _;
 use artcraft_launcher_core::extensions::{CatalogPage, Link, Listing};
 use egui::Ui;
 
@@ -64,7 +65,7 @@ pub(super) fn fact_pair(ui: &mut Ui, item: &Listing, t: &Tokens, pair: &[(&'stat
             widgets::hud(ui, label, t.table_heading());
             match value {
                 Value::Text(text) => {
-                    ui.add(egui::Label::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
+                    ui.add(crate::controls::Caption::new(egui::RichText::new(text).size(14.0).color(t.ink_strong)).wrap());
                 }
                 Value::Hosts => {
                     ui.horizontal_wrapped(|ui| {
@@ -121,15 +122,15 @@ impl Extensions {
             ui.set_width(ui.available_width());
             // The header shows a long name cut short; here it is whole.
             if parts::title(item) != item.name {
-                ui.add(egui::Label::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).wrap());
+                ui.add(crate::controls::Caption::new(egui::RichText::new(&item.name).strong().color(t.ink_strong)).wrap());
                 ui.add_space(14.0);
             }
             if !item.summary.is_empty() {
-                ui.add(egui::Label::new(egui::RichText::new(&item.summary).color(t.ink)).wrap());
+                ui.add(crate::controls::Caption::new(egui::RichText::new(&item.summary).color(t.ink)).wrap());
                 ui.add_space(14.0);
             }
             if let Some(description) = item.description() {
-                ui.add(egui::Label::new(egui::RichText::new(description).color(t.muted)).wrap());
+                ui.add(crate::controls::Caption::new(egui::RichText::new(description).color(t.muted)).wrap());
                 ui.add_space(14.0);
             }
             for pair in facts(item, false).chunks(2) {
@@ -138,7 +139,7 @@ impl Extensions {
             }
             tags_and_links(ui, item, t);
             if let (Some(count), Some(size)) = (&item.details.downloads_label, &item.details.size_label) {
-                ui.label(egui::RichText::new(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)])).small().color(t.muted));
+                ui.caption(egui::RichText::new(fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", size)])).small().color(t.muted));
             }
         });
     }

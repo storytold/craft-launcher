@@ -5,6 +5,7 @@
 //! thread; a number that is not known yet is not drawn, never guessed. The page shows nothing it
 //! cannot do: there is no row for a feature the launcher does not have.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::protocol::{Command, JobPhase};
 use egui::{RichText, Ui, vec2};
 
@@ -139,8 +140,8 @@ fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl F
     line.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = LOCATION_GAP;
         ui.add_space(lead);
-        ui.strong(name);
-        let shown = plate.show(ui, |ui| ui.add(egui::Label::new(RichText::new(path).font(path_font).color(t.ink)).truncate())).inner;
+        ui.caption(egui::RichText::from(name).strong());
+        let shown = plate.show(ui, |ui| ui.add(crate::controls::Caption::new(RichText::new(path).font(path_font).color(t.ink)).truncate())).inner;
         if !help.is_empty() {
             shown.on_hover_text(help);
         }
@@ -339,7 +340,7 @@ impl LauncherUi {
                 line.label(widgets::heading(&fmt(tl!("{size} in total"), &[("size", &total)]), crate::settings_dialog::scaled(ui, 15.0), t.ink));
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let count = fmt(tl!("{count} installed"), &[("count", &sizes.len().to_string())]);
-                    ui.label(RichText::new(count).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+                    ui.caption(RichText::new(count).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                 });
             }
             let height = fill_height(ui, APP_ROWS_SHOWN * crate::settings_dialog::row_scaled(ui, APP_ROW_H));
@@ -376,7 +377,7 @@ impl LauncherUi {
                             ui.add_space(8.0);
                         }
                         let size = if job == Some(JobPhase::Moving) { tl!("Moving…").to_owned() } else { human_bytes(*bytes) };
-                        ui.label(RichText::new(size).monospace().size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+                        ui.caption(RichText::new(size).monospace().size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
                     });
                     row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
                 }
@@ -400,15 +401,15 @@ impl LauncherUi {
                 let name = disk.name.as_ref().map_or_else(|| tl!("Disk").to_owned(), |name| fmt(tl!("Drive {name}"), &[("name", name)]));
                 let free = fmt(tl!("{size} free"), &[("size", &human_bytes(disk.free))]);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&name).size(crate::settings_dialog::scaled(ui, 13.0)).color(t.ink));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.strong(&free));
+                    ui.caption(RichText::new(&name).size(crate::settings_dialog::scaled(ui, 13.0)).color(t.ink));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.caption(egui::RichText::from(&free).strong()));
                 });
                 let used = disk.total.saturating_sub(disk.free);
                 let caption = fmt(tl!("{used} used of {total}"), &[("used", &human_bytes(used)), ("total", &human_bytes(disk.total))]);
                 disk_bar(ui, if disk.total == 0 { 0.0 } else { used as f32 / disk.total as f32 }, &format!("{name}: {caption}"));
                 ui.add_space(4.0);
                 note(ui, &caption);
-                ui.separator();
+                ui.rule();
             }
             if let Some(apps) = &apps_folder {
                 folder(ui, tl!("Installed apps"), apps);
@@ -419,7 +420,7 @@ impl LauncherUi {
                 ui.add_space(6.0);
                 folder(ui, tl!("Shared AI models"), models);
             }
-            ui.separator();
+            ui.rule();
             ui.horizontal(|ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor();
                 let apps = ui.add_enabled_ui(apps_folder.is_some(), |ui| widgets::button(ui, tl!("Open apps"), Kind::Secondary, width)).inner;

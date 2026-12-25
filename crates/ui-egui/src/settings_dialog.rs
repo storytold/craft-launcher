@@ -1,6 +1,7 @@
 //! The Settings dialog: a large card in the shape of the app page (see `sheet.rs`), with the
 //! groups of settings in boxes, two columns once the window is wide enough.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::PackageKind;
 use egui::{RichText, Ui, vec2};
 
@@ -95,7 +96,7 @@ fn text_block_height(ui: &Ui, label: &str, helper: &str, width: f32) -> f32 {
 /// A row's name and help, from the top of `ui`. Returns the name's id, for the control's label.
 fn row_text(ui: &mut Ui, label: &str, helper: &str) -> egui::Id {
     ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
-    let id = ui.strong(label).id;
+    let id = ui.caption(egui::RichText::from(label).strong()).id;
     if !helper.is_empty() {
         note(ui, helper);
     }
@@ -173,10 +174,10 @@ pub(crate) fn section_heading(ui: &mut Ui, title: &str, note: &str) {
     let t = Tokens::get(ui.ctx());
     ui.add_space(section_gap(ui));
     ui.horizontal(|ui| {
-        ui.label(widgets::heading(title, scaled(ui, 15.0), t.ink));
+        ui.caption(widgets::heading(title, scaled(ui, 15.0), t.ink));
         if !note.is_empty() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(note).size(scaled(ui, 12.0)).color(t.muted)).truncate());
+                ui.add(crate::controls::Caption::new(RichText::new(note).size(scaled(ui, 12.0)).color(t.muted)).truncate());
             });
         }
     });
@@ -205,26 +206,31 @@ pub(crate) fn picker<R>(
             crate::widgets::menu_rows(ui);
             choices(ui)
         };
-        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, list).response.labelled_by(label)
+        crate::controls::Picker::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, list).response.labelled_by(label)
     })
     .inner
 }
 
 pub(crate) fn note(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+    ui.caption(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
 }
 
 /// A card in the context column beside a Settings page, under its title. No gap follows it: after
 /// the column's last card, one made the column scroll with nothing more to show.
 pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
-    let title = egui::Label::new(widgets::heading(title, scaled(ui, 15.0), Tokens::get(ui.ctx()).ink));
+    let title = crate::controls::Caption::new(widgets::heading(title, scaled(ui, 15.0), Tokens::get(ui.ctx()).ink));
     context_card_under(ui, title, height, body);
 }
 
 /// [`context_card`], for a caller that marks the card: where it is, and a place over its fill
 /// and under its title and body, to paint into.
-pub(crate) fn context_card_under(ui: &mut Ui, title: egui::Label, height: f32, body: impl FnOnce(&mut Ui)) -> (egui::Rect, egui::layers::ShapeIdx) {
+pub(crate) fn context_card_under(
+    ui: &mut Ui,
+    title: impl egui::Widget,
+    height: f32,
+    body: impl FnOnce(&mut Ui),
+) -> (egui::Rect, egui::layers::ShapeIdx) {
     let t = Tokens::get(ui.ctx());
     let card = crate::boxes::context(&t).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
         let under = ui.painter().add(egui::Shape::Noop);
@@ -356,9 +362,9 @@ impl LauncherUi {
             return;
         }
         context_card(ui, tl!("ArtCraft Launcher"), 0.0, |ui| {
-            ui.label(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
+            ui.caption(format!("{} {}", tl!("Version"), env!("CARGO_PKG_VERSION")));
             if let Some(platform) = self.platform {
-                ui.label(platform.label());
+                ui.caption(platform.label());
             }
             if self.caps.manage_apps && widgets::button(ui, tl!("Quit ArtCraft Launcher"), Kind::Secondary, 0.0).clicked() {
                 host.quit();
@@ -531,7 +537,7 @@ impl LauncherUi {
                 let shown = choice.map_or_else(|| crate::i18n::t(PackageKind::Msi.label()), |kind| crate::i18n::t(kind.label()));
                 picker(ui, "windows-kind", shown, CONTROL_W, label, |ui| {
                     for kind in [PackageKind::Msi, PackageKind::PortableZip] {
-                        ui.selectable_value(&mut choice, Some(kind), crate::i18n::t(kind.label()));
+                        ui.choose(&mut choice, Some(kind), crate::i18n::t(kind.label()));
                     }
                 });
             });
@@ -561,14 +567,14 @@ impl LauncherUi {
                 let default_label = tl!("Auto");
                 let shown = choice.map_or(default_label, |k| crate::i18n::t(k.label()));
                 picker(ui, "kind", shown, CONTROL_W, label, |ui| {
-                    ui.selectable_value(&mut choice, None, default_label);
+                    ui.choose(&mut choice, None, default_label);
                     for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
-                        ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
+                        ui.choose(&mut choice, Some(k), crate::i18n::t(k.label()));
                     }
                     // The tarball is unpacked and run inside the launcher's own sandbox, so it
                     // is only ever on offer there (as the fallback when the host has no Flatpak).
                     if is_flatpak {
-                        ui.selectable_value(&mut choice, Some(PackageKind::TarGz), crate::i18n::t(PackageKind::TarGz.label()));
+                        ui.choose(&mut choice, Some(PackageKind::TarGz), crate::i18n::t(PackageKind::TarGz.label()));
                     }
                 });
             });
