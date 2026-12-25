@@ -80,8 +80,12 @@ fn events() -> Vec<Event> {
 }
 
 fn harness(view: ViewMode) -> Harness<'static, Option<LauncherUi>> {
+    harness_with_events(view, events())
+}
+
+fn harness_with_events(view: ViewMode, events: Vec<Event>) -> Harness<'static, Option<LauncherUi>> {
     artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
-    let mut backend = Some(Fake { events: events(), clock: Rc::new(Cell::new(NOW)) });
+    let mut backend = Some(Fake { events, clock: Rc::new(Cell::new(NOW)) });
     let settings =
         Settings { view, notify: false, language: "pt-BR".into(), theme: artcraft_launcher_ui_egui::theme::ThemeChoice::Dark, ..Settings::default() };
     Harness::builder()
@@ -127,7 +131,17 @@ fn portuguese_ui_translates_labels_dates_and_messages() {
 /// must show one whole, not cut to "29 de ago...".
 #[test]
 fn the_table_shows_the_longest_dates_whole() {
-    let mut h = harness(ViewMode::Table);
+    // App Details shows local dates. Fix the release at local noon so it shows the 29th in
+    // every time zone.
+    let zone = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
+    let at = jiff::civil::date(2026, 8, 29).at(12, 0, 0, 0).to_zoned(zone).unwrap().timestamp().as_second();
+    let mut events = events();
+    for event in &mut events {
+        if let Event::Latest { latest: LatestRelease::Found(release), .. } = event {
+            release.published_at = Some(at);
+        }
+    }
+    let mut h = harness_with_events(ViewMode::Table, events);
     h.run_steps(4);
     h.get_by_label("Detalhes de PhotoCraft").click();
     h.run_steps(8);
