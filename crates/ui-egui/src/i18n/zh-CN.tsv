@@ -329,7 +329,7 @@ boxcraft	Virtual machine manager	虚拟机管理器
 	RPM package (.rpm)	RPM 软件包 (.rpm)
 	Arch package (.pkg.tar.zst)	Arch 软件包 (.pkg.tar.zst)
 	Flatpak bundle	Flatpak 包
-	FreeBSD package (.pkg)	FreeBSD package (.pkg)
+	FreeBSD package (.pkg)	FreeBSD 软件包（.pkg）
 	Tarball (.tar.gz)	压缩包 (.tar.gz)
 	App details	应用详情
 	More actions for {name}	{name} 的更多操作
@@ -470,42 +470,42 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Set by {name} in the environment.	由环境变量 {name} 设置。
 	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	未安装的字体从此服务器显示预览，安装时也会先尝试此服务器。留空则使用默认服务器。
 
-# New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
-	Enable developer builds	Enable developer builds
-	Enable developer builds?	Enable developer builds?
-	Install developer build	Install developer build
-	New builds as the apps evolve. Stable copies stay separate.	New builds as the apps evolve. Stable copies stay separate.
-	No developer build is available yet.	No developer build is available yet.
-	Only this developer build will be removed. Stable copies and user data are kept.	Only this developer build will be removed. Stable copies and user data are kept.
-	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.
-	Open stable	Open stable
-	Developer Builds	Developer Builds
-	Developer Build	Developer Build
-	Developer builds are off. Installed copies and their data are kept.	Developer builds are off. Installed copies and their data are kept.
-	Developer build installation is unavailable on this platform.	Developer build installation is unavailable on this platform.
-	Show installed copy	Show installed copy
-	Stable	Stable
-	These are developer builds. They will have issues and may lose work.	These are developer builds. They will have issues and may lose work.
-	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.
-	Try nightly builds	Try nightly builds
-	Turn off developer builds	Turn off developer builds
-	Uninstall developer build	Uninstall developer build
-	Uninstall developer build?	Uninstall developer build?
-	Uninstall developer build…	Uninstall developer build…
+# New pre-release UI.
+	Enable developer builds	启用开发版
+	Enable developer builds?	启用开发版？
+	Install developer build	安装开发版
+	New builds as the apps evolve. Stable copies stay separate.	应用开发过程中会不断推出新版本。稳定版保持独立。
+	No developer build is available yet.	暂无可用的开发版。
+	Only this developer build will be removed. Stable copies and user data are kept.	仅卸载此开发版。稳定版和用户数据都会保留。
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	只能安装通过验证且独立运行的开发版。关闭此选项不会删除已安装的版本或其数据。
+	Open stable	打开稳定版
+	Developer Builds	开发版
+	Developer Build	开发版
+	Developer builds are off. Installed copies and their data are kept.	开发版已关闭。已安装的版本及其数据均已保留。
+	Developer build installation is unavailable on this platform.	此平台不支持安装开发版。
+	Show installed copy	显示已安装的版本
+	Stable	稳定版
+	These are developer builds. They will have issues and may lose work.	开发版存在问题，可能导致工作成果丢失。
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	开发版独立安装并使用单独的设置。请做好备份，用较新版本保存的文件可能无法在稳定版中打开。
+	Try nightly builds	试用每日构建版
+	Turn off developer builds	关闭开发版
+	Uninstall developer build	卸载开发版
+	Uninstall developer build?	卸载开发版？
+	Uninstall developer build…	卸载开发版…
 
-# Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
-	Developer builds are off.	Developer builds are off.
-	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.
-	Installed developer build	Installed developer build
-	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly builds use a separate install and settings. Stable updates stay unchanged.
+# Nightly UI clarification.
+	Developer builds are off.	开发版已关闭。
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	已安装的版本及其数据均已保留。要查找新版本，请在设置中启用开发版。
+	Installed developer build	已安装的开发版
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	每日构建版独立安装并使用单独的设置，不影响稳定版更新。
 
-# Availability-only Developer Builds destination. English fallback, except the channel paragraph:
-# its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
-	Could not check for developer builds.	Could not check for developer builds.
-	No developer builds are available yet.	No developer builds are available yet.
+# Availability-only Developer Builds destination.
+# The channel paragraph predates the rename to Developer Builds and awaits a craft-i18n update.
+	Could not check for developer builds.	无法检查开发版。
+	No developer builds are available yet.	暂无可用的开发版。
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	预发布渠道每晚会使用最新代码自动更新，可能存在错误、性能和稳定性问题，以及尚未完成的功能。重要工作请使用稳定版渠道。
-	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
-	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	开发版渠道每晚自动更新至最新代码。{warning} 重要工作请使用稳定版渠道。
+	It may have bugs, performance and stability issues, and unfinished work.	可能存在程序错误、性能和稳定性问题，以及尚未完成的功能。
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -517,62 +517,62 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	{month}/{day}/{year}	{year}/{month}/{day}
 
 # Distinct nightly discovery; ordinary beta/RC filtering remains unchanged.
-	Nightly builds	每夜构建
-	Discover nightly builds (Developer Builds page)	发现每夜构建（Developer Builds 页面）
+	Nightly builds	每日构建版
+	Discover nightly builds (Developer Builds page)	发现每日构建版（开发版页面）
 	Separate installs, settings and data. Turning this off keeps installed copies and their data.	安装、设置和数据均独立。关闭后仍会保留已安装的副本及其数据。
-	Developer builds aren't available on this platform yet.	Developer builds aren't available on this platform yet.
+	Developer builds aren't available on this platform yet.	此平台暂不支持开发版。
 	Betas and release candidates can replace your stable installation.	测试版和候选发布版可能会替换您的稳定版安装。
 
-# Nightly status (English fallback; localization is maintained upstream).
-	Previous verified result is stale. Check again before installing.	Previous verified result is stale. Check again before installing.
-	Last verified: {ago}	Last verified: {ago}
-	Last attempt: {ago}	Last attempt: {ago}
-	Retry available in {minutes} min	Retry available in {minutes} min
+# Nightly status.
+	Previous verified result is stale. Check again before installing.	上次验证结果已过期。请在安装前重新检查。
+	Last verified: {ago}	上次验证：{ago}
+	Last attempt: {ago}	上次尝试：{ago}
+	Retry available in {minutes} min	{minutes} 分钟后可重试
 	Announcements	公告
 	No announcements	暂无公告
 @plural	Announcements, {n} unread|Announcements, {n} unread	公告，{n} 条未读
-# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
-	Go back to {version}?	Go back to {version}?
-	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
-	Go back	Go back
-	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
-	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
-@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+# Going back from a copy whose version has no release of its own.
+	Go back to {version}?	回退到 {version}？
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} 没有对应的发布版本。如果回退到 {chosen} 失败，启动器将重新安装 {fallback}，这很可能就是您当前使用的版本。
+	Go back	回退
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} 已下架。如果回退到 {chosen} 失败，启动器将无法恢复原版本，{app} 也将处于未安装状态。届时您可以通过启动器重新安装。
+	Going back to an older version of {app} isn't available for this kind of install yet.	当前安装方式暂不支持将 {app} 回退到旧版本。
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	必须等到服务器指定的重试时间才能验证此开发版。刷新目录也无法缩短等待时间。
 
 # Developer Builds card and operation feedback
-	Available · {date}	Available · {date}
-	Available: {version}	Available: {version}
-	Build details	Build details
-	Build info is outdated.	Build info is outdated.
-	Check for updates.	Check for updates.
-	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
-	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
-	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
-	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
-	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
-	Couldn’t verify the latest build.	Couldn’t verify the latest build.
-	Installed · {date}	Installed · {date}
-	Installed: {version}	Installed: {version}
-	Last seen	Last seen
-	Last seen · {date}	Last seen · {date}
-	Last seen: {version}	Last seen: {version}
-	No verified build information.	No verified build information.
-	Not checked yet.	Not checked yet.
-	This build can’t be installed.	This build can’t be installed.
-	Update available · {date}	Update available · {date}
-	Wait for the next check.	Wait for the next check.
-	{app} developer build: {reason}	{app} developer build: {reason}
-	Check for updates to install.	Check for updates to install.
-	Show in folder	Show in folder
-	Check details	Check details
-	Couldn’t check for developer builds.	Couldn’t check for developer builds.
-	Developer builds need attention.	Developer builds need attention.
-	No developer builds available · checked {ago}	No developer builds available · checked {ago}
-	Some apps couldn’t be checked.	Some apps couldn’t be checked.
-	Some apps still need to be checked.	Some apps still need to be checked.
-	Try checking again.	Try checking again.
+	Available · {date}	可用 · {date}
+	Available: {version}	可用版本：{version}
+	Build details	构建详情
+	Build info is outdated.	构建信息已过期。
+	Check for updates.	请检查更新。
+	Couldn’t check {app} for updates: {reason}	无法检查 {app} 的更新：{reason}
+	Couldn’t finish installing the {app} developer build: {reason}	未能安装 {app} 开发版：{reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	未能卸载 {app} 开发版：{reason}
+	Couldn’t open the {app} developer build: {reason}	无法打开 {app} 开发版：{reason}
+	Couldn’t show the {app} developer build: {reason}	无法显示 {app} 开发版：{reason}
+	Couldn’t verify the latest build.	无法验证最新构建。
+	Installed · {date}	已安装 · {date}
+	Installed: {version}	已安装：{version}
+	Last seen	上次发现
+	Last seen · {date}	上次发现 · {date}
+	Last seen: {version}	上次发现：{version}
+	No verified build information.	没有经过验证的构建信息。
+	Not checked yet.	尚未检查。
+	This build can’t be installed.	无法安装此构建。
+	Update available · {date}	有可用更新 · {date}
+	Wait for the next check.	请等待下次检查。
+	{app} developer build: {reason}	{app} 开发版：{reason}
+	Check for updates to install.	请先检查更新再安装。
+	Show in folder	在文件夹中显示
+	Check details	检查详情
+	Couldn’t check for developer builds.	无法检查开发版。
+	Developer builds need attention.	开发版有问题需要处理。
+	No developer builds available · checked {ago}	暂无可用的开发版 · 上次检查：{ago}
+	Some apps couldn’t be checked.	无法检查部分应用。
+	Some apps still need to be checked.	部分应用仍需检查。
+	Try checking again.	请重新检查。
 	Nightly only	仅限每日构建版
-	Available in Developer Builds	可在 Developer Builds 中获取
+	Available in Developer Builds	可在“开发版”中获取
 stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光切割工作室
 	Icon size	图标大小
 	Small	小
@@ -591,7 +591,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	General	通用
 	Storage	存储
 	Overview	概览
-	Gallery	Gallery
+	Gallery	图库
 	Manage	管理
 	Discover	发现
 	View	视图
@@ -632,491 +632,491 @@ stencilcraft	Vinyl, stencil and laser cut studio	贴纸、镂空模板与激光�
 	{count} downloads · {size}	{count} 次下载 · {size}
 	All categories	所有类别
 	Close matches for “{query}”	与“{query}”相近的结果
-	Works with	Works with
-	Mode	Mode
-	Themes and presets	Themes and presets
-	Show less	Show less
-	View all	View all
+	Works with	适用应用
+	Mode	模式
+	Themes and presets	主题与预设
+	Show less	收起
+	View all	查看全部
 	Update all	全部更新
-	Sort available: {order}	Sort available: {order}
-	No stable release	No stable release
-	Featured	Featured
-	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
-	Logo	Logo
-	The ArtCraft logo in the header.	The ArtCraft logo in the header.
-	Wordmark	Wordmark
-	Wordmark, accent A	Wordmark, accent A
-	Accent wordmark	Accent wordmark
-	A mark	A mark
-	Accent A mark	Accent A mark
-	A mark on accent	A mark on accent
-	Comfortable gives controls more room.	Comfortable gives controls more room.
-	Scales interface text.	Scales interface text.
-	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
-	{count} styles	{count} styles
-	View details	View details
-	Catalog source	Catalog source
-	App access	App access
-	Reset filters	Reset filters
-	Script	Script
-	Any script	Any script
-	Any language	Any language
-	Source	Source
-	All sources	All sources
-	Catalog order	Catalog order
-	Styles	Styles
-	Category	Category
-	All types	All types
-	{count} extensions	{count} extensions
+	Sort available: {order}	可用项排序：{order}
+	No stable release	暂无稳定版
+	Featured	精选
+	Match suite follows the theme chosen in ThemeCraft.	选择“跟随套件”后，将使用在 ThemeCraft 中选定的主题。
+	Logo	标志
+	The ArtCraft logo in the header.	页眉中的 ArtCraft 标志。
+	Wordmark	文字标志
+	Wordmark, accent A	文字标志，A 使用强调色
+	Accent wordmark	强调色文字标志
+	A mark	字母 A 标志
+	Accent A mark	强调色字母 A 标志
+	A mark on accent	强调色背景上的字母 A
+	Comfortable gives controls more room.	“舒适”会为控件留出更多空间。
+	Scales interface text.	调整界面文字大小。
+	Sets the app icon size on catalog cards.	设置目录卡片上的应用图标大小。
+	{count} styles	{count} 种样式
+	View details	查看详情
+	Catalog source	目录来源
+	App access	应用访问权限
+	Reset filters	重置筛选条件
+	Script	文字系统
+	Any script	所有文字系统
+	Any language	所有语言
+	Source	来源
+	All sources	所有来源
+	Catalog order	目录顺序
+	Styles	样式
+	Category	类别
+	All types	所有类型
+	{count} extensions	{count} 个扩展
 	By {name}	由 {name} 提供
 	Current Version	已安装版本
-	Available Version	Available Version
-	Search apps, fonts	Search apps, fonts
-	AI connections	AI connections
-	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
-	Release	Release
-	App size	App size
-	Beta	Beta
-	Support	Support
-	Source code	Source code
-	App website	App website
-	Release history	Release history
-	What's new in {version}	What's new in {version}
-	Released {date} · {channel}	Released {date} · {channel}
-	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
-	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
-	Pause	Pause
-	Downloading {name} {version}	Downloading {name} {version}
-	Nightly settings	每夜构建设置
+	Available Version	可用版本
+	Search apps, fonts	搜索应用和字体
+	AI connections	AI 连接
+	AI provider connections are not configurable in this build yet.	此版本暂不支持配置 AI 服务提供商连接。
+	Release	发布渠道
+	App size	应用大小
+	Beta	测试版
+	Support	支持
+	Source code	源代码
+	App website	应用官网
+	Release history	版本历史
+	What's new in {version}	{version} 的新增内容
+	Released {date} · {channel}	发布于 {date} · {channel}
+	Installing {version} keeps it pinned.	安装后，版本将固定为 {version}。
+	Files saved by a newer version may not open in an older one.	用较新版本保存的文件可能无法在旧版本中打开。
+	Pause	暂停
+	Downloading {name} {version}	正在下载 {name} {version}
+	Nightly settings	每日构建版设置
 	Build {id}	构建 {id}
-	Custom	Custom
-	Lock card order	Lock card order
-	Unlock card order	Unlock card order
-	Back to top	Back to top
-	Installed with	Installed with
-	Pinned to {version}	Pinned to {version}
-	Location	Location
-	Copy path	Copy path
-	Launch options	Launch options
-	Keep running in the tray	Keep running in the tray
-	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
-	Open on the current desktop	Open on the current desktop
-	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
-	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
-	Start with Windows	Start with Windows
-	Start at login	Start at login
-	Only show apps made by the Craft team.	Only show apps made by the Craft team.
-	Open Discord	Open Discord
-	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
-	Automatic	Automatic
-	Runtime & folders	Runtime & folders
-	Tray status	Tray status
-	Active	Active
-	On	On
-	Off	Off
-	Install scope	Install scope
-	Per user	Per user
-	All users	All users
-	Program folder	Program folder
-	Config & logs	Config & logs
-	Open config	Open config
-	Open logs	Open logs
-	Couldn't open the folder: {e}	Couldn't open the folder: {e}
-	How often the launcher looks for new versions.	How often the launcher looks for new versions.
-	Install updates automatically	Install updates automatically
-	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
-	Notify me when an update is ready	Notify me when an update is ready
-	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
-	Ask for permission once	Ask for permission once
-	One prompt covers every app when you update them all.	One prompt covers every app when you update them all.
-	Release channel	Release channel
-	Beta gets features early and can replace your stable installation. Each app can override this.	Beta gets features early and can replace your stable installation. Each app can override this.
-	Default channel	Default channel
-	Check now	Check now
-	Stay on the newest version, or keep one you choose.	Stay on the newest version, or keep one you choose.
-	Version {version} is available	Version {version} is available
-	Up to date · checked {ago}	Up to date · checked {ago}
-	Full release notes	Full release notes
-	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Group apps not installed	Group apps not installed
-	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
-	Layout	Layout
-	App icons	App icons
-	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
-	Custom icon	Custom icon
-	Default icon	Default icon
-	Change	Change
-	Reset	Reset
-	Live preview	Live preview
-	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
-	Update app shortcuts	Update app shortcuts
-	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
-	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
-	Shortcut updated	Shortcut updated
-	Shortcut is shared by all users	Shortcut is shared by all users
-	No shortcut to update	No shortcut to update
-	Shortcut not updated	Shortcut not updated
-	Measuring…	Measuring…
-	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
-	Downloads cache	Downloads cache
-	Clear cache	Clear cache
-	Finish or cancel downloads before clearing the cache	Finish or cancel downloads before clearing the cache
-	Couldn't clear the cache: {e}	Couldn't clear the cache: {e}
-	Storage locations	Storage locations
-	Installed apps	Installed apps
-	Installer cache	Installer cache
-	Downloads cache cleared	Downloads cache cleared
-	Space used by apps	Space used by apps
-	{size} in total	{size} in total
-	{count} installed	{count} installed
-	Disk & folders	Disk & folders
-	Disk	Disk
-	Drive {name}	Drive {name}
-	{size} free	{size} free
-	{used} used of {total}	{used} used of {total}
-	Open apps	Open apps
-	Open cache	Open cache
-	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
-	Moving downloads…	Moving downloads…
-	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
-	Moving…	Moving…
-	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
-	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
-	Wait until this app's current job has finished.	Wait until this app's current job has finished.
-	Move {name}	Move {name}
-	Move	Move
-	Open {name}	Open {name}
-	Agent apps	Agent apps
-	MCP config preview	MCP config preview
-	Snippet copied by Copy JSON	Snippet copied by Copy JSON
-	No supported AI app was found on this computer.	No supported AI app was found on this computer.
-	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
-	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
-	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
-	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
-	Keep fonts in Craft apps only	Keep fonts in Craft apps only
-	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}
-	Empty uses the default server. Installs try it first.	Empty uses the default server. Installs try it first.
-	Default	Default
-	Shared fonts	Shared fonts
-	This computer has no shared font folder.	This computer has no shared font folder.
-	Shared folder	Shared folder
-	Every Craft app reads its fonts from this folder.	Every Craft app reads its fonts from this folder.
-	Open fonts folder	Open fonts folder
-	Font sources	Font sources
-	Built-in index	Built-in index
-	Remove {source}	Remove {source}
-	Not curated	Not curated
-	Changed since added	Changed since added
-	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
-	Add a source	Add a source
-	Index address	Index address
-	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
-	Downloading the sources…	Downloading the sources…
-	Update sources	Update sources
-	Allow downloads to update	Allow downloads to update
-	Added. It downloads once downloads are allowed.	Added. It downloads once downloads are allowed.
-	The source couldn't be added: {error}	The source couldn't be added: {error}
-	The source couldn't be removed: {error}	The source couldn't be removed: {error}
-	{families} across {sources}	{families} across {sources}
-	Update extensions automatically	Update extensions automatically
-	Coming later. The launcher does not install or update extensions yet.	Coming later. The launcher does not install or update extensions yet.
-	Extra plugin folder	Extra plugin folder
-	Coming later. The launcher does not load plugins from a folder yet.	Coming later. The launcher does not load plugins from a folder yet.
-	Safety	Safety
-	Extensions from other makers	Extensions from other makers
-	Coming later, once review and signing are in place.	Coming later, once review and signing are in place.
-	The launcher lists extensions from craft.ing. It does not install or track them yet.	The launcher lists extensions from craft.ing. It does not install or track them yet.
-	Network	Network
-	Proxy	Proxy
-	System	System
-	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
-	Reset the launcher	Reset the launcher
-	Reset…	Reset…
-	This cannot be undone.	This cannot be undone.
-	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
-	Settings were reset.	Settings were reset.
-	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
-	Diagnostics	Diagnostics
-	Platform	Platform
-	Unknown	Unknown
-	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
-	Copy diagnostics	Copy diagnostics
-	Diagnostics copied.	Diagnostics copied.
-	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
-	On this computer	On this computer
-	Online	Online
-	Key saved	Key saved
-	Manage {name}	Manage {name}
-	No AI connection is saved yet.	No AI connection is saved yet.
-	Add connection	Add connection
-	Which app uses which	Which app uses which
-	No app has chosen a connection of its own.	No app has chosen a connection of its own.
-	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
-	Credentials & routing	Credentials & routing
-	Saved keys	Saved keys
-	Local connections	Local connections
-	Feature flag	Feature flag
-	Flag key	Flag key
-	Hidden (off)	Hidden (off)
-	This page shows only while the flag is on.	This page shows only while the flag is on.
-	Test all connections	Test all connections
-	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
-	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
-	Apps agents can use	Apps agents can use
-	Change app access	Change app access
-	Changing this comes later.	Changing this comes later.
-	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
-	All installed apps	All installed apps
-	Includes apps you install later.	Includes apps you install later.
-	Only apps I choose	Only apps I choose
-	New apps stay off until you turn them on.	New apps stay off until you turn them on.
-	Search installed apps	Search installed apps
-	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
-	No app matches the search.	No app matches the search.
-	{count} of {total} apps	{count} of {total} apps
-	MCP connections	MCP connections
-	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
-	MCP clients	MCP clients
-	Apps MCP clients can use	Apps MCP clients can use
-	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
-	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
-	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
-	Nightly builds are on	Nightly builds are on
-	Nightly builds are off	Nightly builds are off
-	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
-	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
-	Turn off Nightly builds	Turn off Nightly builds
-	Enable Nightly builds…	Enable Nightly builds…
-	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
-	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
-	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
-	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
-	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
-	Diagnostics & backup	Diagnostics & backup
-	UI engine	UI engine
-	Config file	Config file
-	Before resetting	Before resetting
-	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
-	Export settings…	Export settings…
-	Settings exported.	Settings exported.
-	Couldn't export the settings: {e}	Couldn't export the settings: {e}
-	Enable Nightly builds?	Enable Nightly builds?
-	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
-	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
-	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
-	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
-	Enable Nightly builds	Enable Nightly builds
-	API & Local Models	API & Local Models
-	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
-	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
-	Works with app	Works with app
-	Publisher (craft.ing)	Publisher (craft.ing)
-	Official	Official
-	{count} matching on craft.ing	{count} matching on craft.ing
-	List	List
-	Font	Font
-	Styles & source	Styles & source
-	Clear all	Clear all
-	{matched} of {total} fonts	{matched} of {total} fonts
-	Shared AI models	Shared AI models
-	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
-	Open models	Open models
-	Browse by type	Browse by type
-	Type	Type
-	Not rated yet	Not rated yet
-	Rating	Rating
-	Sort by	Sort by
-	Listed	Listed
-	Tags	Tags
-	Links	Links
-	License	License
-	Wiki	Wiki
-	Partner	Partner
-	Games	Games
-	Plugins	Plugins
-	Mods	Mods
-	Themes	Themes
-	Show	Show
-	Hide	Hide
-	Match suite	Match suite
-	{name} copy	{name} copy
-	The copy could not be given an id.	The copy could not be given an id.
-	That change would make the theme invalid: {error}	That change would make the theme invalid: {error}
-	The theme shown has no file to edit. Choose another theme above.	The theme shown has no file to edit. Choose another theme above.
-	Colors	Colors
-	Header	Header
-	Buttons	Buttons
-	Tabs and fields	Tabs and fields
-	Selected	Selected
-	Menus	Menus
-	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.
-	{color}, locked	{color}, locked
-	Corners	Corners
-	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
-	Edges	Edges
-	Flat, or a fine bevel on controls and cards.	Flat, or a fine bevel on controls and cards.
-	Unsaved changes	Unsaved changes
-	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
-	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
-	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.
-	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
-	Discard	Discard
-	Saving…	Saving…
-	Accent	Accent
-	Base	Base
-	Success	Success
-	Warning	Warning
-	Error	Error
-	Info	Info
-	Square	Square
-	Rounded	Rounded
-	Flat	Flat
-	Bevel	Bevel
-	My theme	My theme
-	There is nothing to save.	There is nothing to save.
-	A save is still on its way.	A save is still on its way.
-	The theme was not saved: {error}	The theme was not saved: {error}
-	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
-	Exact colors	Exact colors
-	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.
-	Hard to read in dark mode, kept as picked: {colors}.	Hard to read in dark mode, kept as picked: {colors}.
-	Hard to read in light mode, kept as picked: {colors}.	Hard to read in light mode, kept as picked: {colors}.
-	Your themes	Your themes
-	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
-	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
-	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
-	Renamed in every Craft app.	Renamed in every Craft app.
-	New name for {name}	New name for {name}
-	Delete {name} from every Craft app? This cannot be undone.	Delete {name} from every Craft app? This cannot be undone.
-	Delete	Delete
-	Shown in every Craft app	Shown in every Craft app
-	Shown in the launcher	Shown in the launcher
-	Saved	Saved
-	Every Craft app shows this theme. Choose another in ThemeCraft first.	Every Craft app shows this theme. Choose another in ThemeCraft first.
-	Rename	Rename
-	A sample of this button style. It does nothing.	A sample of this button style. It does nothing.
-	Primary	Primary
-	Secondary	Secondary
-	Danger	Danger
-	Field	Field
-	Switch	Switch
-	A change is still on its way.	A change is still on its way.
-	A theme needs a name.	A theme needs a name.
-	That theme is no longer in your themes.	That theme is no longer in your themes.
-	The theme was not renamed: {error}	The theme was not renamed: {error}
-	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
-	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Headings	Headings
-	Body	Body
-	How round	How round
-	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
-	{size} pt	{size} pt
-	Outlined	Outlined
-	Solid	Solid
-	Update buttons	Update buttons
-	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.
-	Spacing	Spacing
-	Card style	Card style
-	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
-	Modern	Modern
+	Custom	自定义
+	Lock card order	锁定卡片顺序
+	Unlock card order	解锁卡片顺序
+	Back to top	返回顶部
+	Installed with	安装方式
+	Pinned to {version}	已固定为 {version}
+	Location	位置
+	Copy path	复制路径
+	Launch options	启动选项
+	Keep running in the tray	关闭窗口后继续在托盘中运行
+	When you close the window. Open or quit it from the tray icon.	可通过托盘图标重新打开窗口或退出。
+	Open on the current desktop	在当前桌面打开
+	Shows the window on the desktop you are using.	在您正在使用的桌面上显示窗口。
+	Opens ArtCraft Launcher when you sign in.	登录时打开 ArtCraft Launcher。
+	Start with Windows	随 Windows 启动
+	Start at login	登录时启动
+	Only show apps made by the Craft team.	仅显示 Craft 团队开发的应用。
+	Open Discord	打开 Discord
+	The launcher follows your system language unless you pick one.	未指定语言时，启动器将使用系统语言。
+	Automatic	自动
+	Runtime & folders	运行环境与文件夹
+	Tray status	托盘状态
+	Active	运行中
+	On	开
+	Off	关
+	Install scope	安装范围
+	Per user	仅当前用户
+	All users	所有用户
+	Program folder	程序文件夹
+	Config & logs	配置与日志
+	Open config	打开配置文件夹
+	Open logs	打开日志文件夹
+	Couldn't open the folder: {e}	无法打开文件夹：{e}
+	How often the launcher looks for new versions.	设置启动器检查新版本的频率。
+	Install updates automatically	自动安装更新
+	Downloads and installs app updates in the background.	在后台下载并安装应用更新。
+	Notify me when an update is ready	有可用更新时通知我
+	Shows a notification when an installed app has an update.	已安装的应用有更新时显示通知。
+	Ask for permission once	仅请求一次授权
+	One prompt covers every app when you update them all.	更新全部应用时，只需为所有应用授权一次。
+	Release channel	发布渠道
+	Beta gets features early and can replace your stable installation. Each app can override this.	测试版可提前体验新功能，可能会替换已安装的稳定版。您可以为每个应用单独设置渠道。
+	Default channel	默认渠道
+	Check now	立即检查
+	Stay on the newest version, or keep one you choose.	始终使用最新版本，或固定使用指定版本。
+	Version {version} is available	新版本 {version} 可用
+	Up to date · checked {ago}	已是最新版本 · 上次检查：{ago}
+	Full release notes	完整更新说明
+	Scales text only. Controls and icons stay the same size.	仅调整文字大小，控件和图标大小保持不变。
+	Group apps not installed	将未安装的应用单独分组
+	Lists apps you have not installed in their own section at the bottom of Apps.	在“应用”页面底部单独列出尚未安装的应用。
+	Layout	布局
+	App icons	应用图标
+	ArtCraft apps only · Community apps keep their own icons	仅适用于 ArtCraft 应用 · 社区应用保留原有图标
+	Custom icon	自定义图标
+	Default icon	默认图标
+	Change	更改
+	Reset	重置
+	Live preview	实时预览
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	更改模式、密度、文字大小或图标大小时，预览会随之更新。文字大小只影响文字，图标大小只影响应用图标。
+	Update app shortcuts	更新应用快捷方式
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	设置自定义应用图标时，同时更新桌面和“开始”菜单中的快捷方式图标
+	Also update the app's menu icon when you set a custom app icon	设置自定义应用图标时，同时更新应用在菜单中的图标
+	Shortcut updated	快捷方式已更新
+	Shortcut is shared by all users	此快捷方式由所有用户共享
+	No shortcut to update	没有需要更新的快捷方式
+	Shortcut not updated	快捷方式未更新
+	Measuring…	正在计算…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	已暂停和未完成的下载占用 {size}，将在 30 天后移除。
+	Downloads cache	下载缓存
+	Clear cache	清除缓存
+	Finish or cancel downloads before clearing the cache	请先完成或取消下载，再清除缓存
+	Couldn't clear the cache: {e}	无法清除缓存：{e}
+	Storage locations	存储位置
+	Installed apps	已安装的应用
+	Installer cache	安装程序缓存
+	Downloads cache cleared	下载缓存已清除
+	Space used by apps	应用占用空间
+	{size} in total	共 {size}
+	{count} installed	已安装 {count} 个
+	Disk & folders	磁盘与文件夹
+	Disk	磁盘
+	Drive {name}	驱动器 {name}
+	{size} free	可用空间 {size}
+	{used} used of {total}	已用 {used}，共 {total}
+	Open apps	打开应用文件夹
+	Open cache	打开缓存文件夹
+	Couldn't move the downloads: {e}	无法移动下载文件：{e}
+	Moving downloads…	正在移动下载文件…
+	Change moves the downloads there, into a folder of the launcher's own.	点击“更改”后，下载文件将移至所选位置的启动器专用文件夹中。
+	Moving…	正在移动…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	此应用已为所有用户安装。移动所需的启动器签名辅助程序暂不可用。
+	The system's installer keeps this copy, so the launcher can't move it.	此应用由系统安装程序管理，启动器无法移动它。
+	Wait until this app's current job has finished.	请等待此应用的当前任务完成。
+	Move {name}	移动 {name}
+	Move	移动
+	Open {name}	打开 {name}
+	Agent apps	智能体应用
+	MCP config preview	MCP 配置预览
+	Snippet copied by Copy JSON	点击“复制 JSON”将复制以下片段
+	No supported AI app was found on this computer.	此电脑上未找到支持的 AI 应用。
+	The configuration shows here while the Craft gateway is installed.	安装 Craft 网关后，此处会显示配置信息。
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	仅在安装字体时才从来源下载。所有 Craft 应用共用此设置。
+	Fonts you haven't installed show a preview from the font server.	未安装字体的预览来自字体服务器。
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	关闭后，安装字体时还会将其复制到系统字体文件夹，供所有应用使用。已安装字体的设置保持不变。
+	Keep fonts in Craft apps only	新字体仅供 Craft 应用使用
+	Couldn't change where new fonts go: {e}	无法更改新字体的安装位置：{e}
+	Empty uses the default server. Installs try it first.	留空则使用默认服务器。安装时会优先尝试此服务器。
+	Default	默认
+	Shared fonts	共享字体
+	This computer has no shared font folder.	此电脑上没有共享字体文件夹。
+	Shared folder	共享文件夹
+	Every Craft app reads its fonts from this folder.	所有 Craft 应用都从此文件夹读取字体。
+	Open fonts folder	打开字体文件夹
+	Font sources	字体来源
+	Built-in index	内置索引
+	Remove {source}	移除 {source}
+	Not curated	未经筛选
+	Changed since added	添加后有变更
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	此地址的索引与首次下载时不同。请在安装前核实来源。
+	Add a source	添加来源
+	Index address	索引地址
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	自行添加的来源未经审核，请仅添加您信任的索引。每款字体在使用前仍会对照索引进行校验。
+	Downloading the sources…	正在下载字体来源…
+	Update sources	更新来源
+	Allow downloads to update	允许下载以更新
+	Added. It downloads once downloads are allowed.	已添加。允许下载后将自动下载。
+	The source couldn't be added: {error}	无法添加来源：{error}
+	The source couldn't be removed: {error}	无法移除来源：{error}
+	{families} across {sources}	{families}，来自 {sources}
+	Update extensions automatically	自动更新扩展
+	Coming later. The launcher does not install or update extensions yet.	启动器暂不支持安装或更新扩展。
+	Extra plugin folder	额外的插件文件夹
+	Coming later. The launcher does not load plugins from a folder yet.	启动器暂不支持从文件夹加载插件。
+	Safety	安全
+	Extensions from other makers	其他开发者提供的扩展
+	Coming later, once review and signing are in place.	审核和签名机制就绪后将提供此功能。
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	启动器会列出 craft.ing 上的扩展，暂不支持安装或跟踪这些扩展。
+	Network	网络
+	Proxy	代理
+	System	系统
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	优先使用代理环境变量，其次使用系统代理。不支持自动配置。
+	Reset the launcher	重置启动器
+	Reset…	重置…
+	This cannot be undone.	此操作无法撤销。
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	将所有设置恢复为默认值并清除下载缓存。已安装的应用和您的文件都会保留。
+	Settings were reset.	设置已重置。
+	Settings were reset. The download cache was not cleared: {e}	设置已重置，但未能清除下载缓存：{e}
+	Diagnostics	诊断
+	Platform	平台
+	Unknown	未知
+	Before you reset, copy the settings file from the config folder.	重置前，请从配置文件夹中复制设置文件。
+	Copy diagnostics	复制诊断信息
+	Diagnostics copied.	诊断信息已复制。
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	启动器可显示为 Craft 应用保存的连接，暂不支持添加、更改或测试连接。
+	On this computer	此电脑上
+	Online	在线
+	Key saved	密钥已保存
+	Manage {name}	管理 {name}
+	No AI connection is saved yet.	尚未保存任何 AI 连接。
+	Add connection	添加连接
+	Which app uses which	各应用使用的连接
+	No app has chosen a connection of its own.	尚无应用单独指定连接。
+	Apps without a choice of their own use the default connection.	未单独指定连接的应用会使用默认连接。
+	Credentials & routing	凭据与路由
+	Saved keys	已保存的密钥
+	Local connections	本地连接
+	Feature flag	功能开关
+	Flag key	功能开关标识
+	Hidden (off)	已隐藏（关闭）
+	This page shows only while the flag is on.	仅在启用此功能时显示本页。
+	Test all connections	测试所有连接
+	All {count} installed apps. An app you install later is included.	已允许全部 {count} 个已安装的应用。今后安装的应用也会自动加入。
+	{count} of {total} installed apps. New apps stay off until you turn them on.	已启用 {count} 个，共 {total} 个已安装的应用。新应用需要手动启用。
+	Apps agents can use	智能体可用的应用
+	Change app access	更改应用访问权限
+	Changing this comes later.	暂不支持更改此设置。
+	Choose which Craft apps AI agents can use.	选择允许 AI 智能体使用的 Craft 应用。
+	All installed apps	所有已安装的应用
+	Includes apps you install later.	包括今后安装的应用。
+	Only apps I choose	仅限我选择的应用
+	New apps stay off until you turn them on.	新应用需要手动启用。
+	Search installed apps	搜索已安装的应用
+	No installed Craft app works with agents yet.	已安装的 Craft 应用均不支持智能体。
+	No app matches the search.	没有符合搜索条件的应用。
+	{count} of {total} apps	{count} 个应用，共 {total} 个
+	MCP connections	MCP 连接
+	Allow MCP connections to Craft apps	允许通过 MCP 连接到 Craft 应用
+	MCP clients	MCP 客户端
+	Apps MCP clients can use	MCP 客户端可用的应用
+	Choose which Craft apps MCP clients can use.	选择允许 MCP 客户端使用的 Craft 应用。
+	No installed Craft app works with MCP yet.	已安装的 Craft 应用均不支持 MCP。
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	开启后，Claude、Cursor 或 LM Studio 等使用 MCP 的 AI 应用只需一个入口，即可使用所有已安装的 Craft 应用。关闭后，所有 MCP 客户端都将无法访问这些应用，在此添加的条目也会被移除。
+	Nightly builds are on	每日构建版已开启
+	Nightly builds are off	每日构建版已关闭
+	Experimental apps with separate installations, settings and data.	实验性应用，独立安装并使用单独的设置和数据。
+	Turning this off keeps installed Nightly copies and their data.	关闭后仍会保留已安装的每日构建版及其数据。
+	Turn off Nightly builds	关闭每日构建版
+	Enable Nightly builds…	启用每日构建版…
+	Nightly apps don't take MCP connections yet.	每日构建版应用暂不接受 MCP 连接。
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	请先启用每日构建版。即使启用了每日构建版，此选项也默认关闭。
+	Allow MCP connections for Nightly apps	允许通过 MCP 连接到每日构建版应用
+	Uses the Windows setting unless you set one.	未指定时使用 Windows 设置。
+	Clears settings and caches. Installed apps and your files stay.	清除设置和缓存。已安装的应用和您的文件都会保留。
+	Diagnostics & backup	诊断与备份
+	UI engine	界面引擎
+	Config file	配置文件
+	Before resetting	重置前
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	重置启动器状态前，请导出 app.ron 副本或获取诊断信息。
+	Export settings…	导出设置…
+	Settings exported.	设置已导出。
+	Couldn't export the settings: {e}	无法导出设置：{e}
+	Enable Nightly builds?	启用每日构建版？
+	Experimental builds may crash or lose unsaved work.	实验性版本可能会崩溃或导致未保存的工作丢失。
+	Each Nightly installs alongside its Stable app, with separate settings and data.	每日构建版与对应的稳定版并存，设置和数据相互独立。
+	Back up important files. Files saved in Nightly may not open in Stable.	请备份重要文件。用每日构建版保存的文件可能无法在稳定版中打开。
+	Enabling discovery does not install any apps.	启用版本发现功能不会安装任何应用。
+	Enable Nightly builds	启用每日构建版
+	API & Local Models	API 与本地模型
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	更改将在 AI 应用下次连接时生效。正在运行的 AI 应用仍可使用启动时获准访问的应用。
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows 会先卸载此应用，再将其重新安装到您选择的文件夹。此操作需要联网。
+	Works with app	适用应用
+	Publisher (craft.ing)	发布者（craft.ing）
+	Official	官方
+	{count} matching on craft.ing	craft.ing 上有 {count} 个匹配项
+	List	列表
+	Font	字体
+	Styles & source	样式与来源
+	Clear all	全部清除
+	{matched} of {total} fonts	匹配 {matched} 款字体，共 {total} 款
+	Shared AI models	共享 AI 模型
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Craft 应用共用的模型文件。可在应用的 AI 设置中更改文件夹。
+	Open models	打开模型文件夹
+	Browse by type	按类型浏览
+	Type	类型
+	Not rated yet	暂无评分
+	Rating	评分
+	Sort by	排序依据
+	Listed	上架日期
+	Tags	标签
+	Links	链接
+	License	许可证
+	Wiki	维基
+	Partner	合作伙伴
+	Games	游戏
+	Plugins	插件
+	Mods	模组
+	Themes	主题
+	Show	显示
+	Hide	隐藏
+	Match suite	跟随套件
+	{name} copy	{name} 副本
+	The copy could not be given an id.	无法为副本分配 ID。
+	That change would make the theme invalid: {error}	此更改会导致主题无效：{error}
+	The theme shown has no file to edit. Choose another theme above.	当前主题没有可编辑的文件。请在上方选择其他主题。
+	Colors	颜色
+	Header	页眉
+	Buttons	按钮
+	Tabs and fields	选项卡与输入框
+	Selected	选中项
+	Menus	菜单
+	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	各部分都已单独指定颜色，调整基础色不会生效。让任一部分跟随整体配色即可解锁基础色。
+	{color}, locked	{color}，已锁定
+	Corners	边角
+	Buttons, fields, menus and cards follow them.	适用于按钮、输入框、菜单和卡片。
+	Edges	边缘
+	Flat, or a fine bevel on controls and cards.	控件和卡片可使用平面效果或细微的斜面效果。
+	Unsaved changes	未保存的更改
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	已保存到“我的主题”，启动器已使用此主题。可在 ThemeCraft 中打开并编辑其余设置。
+	Saved to your themes and shown in every Craft app.	已保存到“我的主题”，所有 Craft 应用均已使用此主题。
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	已保存到“我的主题”。另一个 Craft 应用同时选择了其他主题，所有应用仍在使用该主题。要让所有应用使用刚保存的主题，请在 ThemeCraft 中选择它。
+	Saved to your themes, but not shown in every Craft app: {error}	已保存到“我的主题”，但未能应用到所有 Craft 应用：{error}
+	Discard	放弃
+	Saving…	正在保存…
+	Accent	强调色
+	Base	基础色
+	Success	成功
+	Warning	警告
+	Error	错误
+	Info	信息
+	Square	直角
+	Rounded	圆角
+	Flat	平面
+	Bevel	斜面
+	My theme	我的主题
+	There is nothing to save.	没有需要保存的内容。
+	A save is still on its way.	正在保存，请稍候。
+	The theme was not saved: {error}	未能保存主题：{error}
+	The suite folder did not answer the save. Try again.	套件文件夹未响应保存请求。请重试。
+	Exact colors	严格使用所选颜色
+	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	严格使用您选定的颜色，即使文字难以辨认。关闭后，主题会自动调整配色，使其与页面和文字协调。
+	Hard to read in dark mode, kept as picked: {colors}.	以下颜色在深色模式下难以辨认，仍按原样保留：{colors}。
+	Hard to read in light mode, kept as picked: {colors}.	以下颜色在浅色模式下难以辨认，仍按原样保留：{colors}。
+	Your themes	我的主题
+	Themes you save from the editor. Every Craft app lists them.	在编辑器中保存的主题。所有 Craft 应用都会列出这些主题。
+	None yet. Save as new makes a theme of your own here.	暂无主题。点击“另存为新主题”即可在此创建自己的主题。
+	Deleted from your themes in every Craft app.	已从所有 Craft 应用的“我的主题”中删除。
+	Renamed in every Craft app.	已在所有 Craft 应用中重命名。
+	New name for {name}	{name} 的新名称
+	Delete {name} from every Craft app? This cannot be undone.	从所有 Craft 应用中删除 {name}？此操作无法撤销。
+	Delete	删除
+	Shown in every Craft app	所有 Craft 应用正在使用
+	Shown in the launcher	启动器正在使用
+	Saved	已保存
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	所有 Craft 应用都在使用此主题。请先在 ThemeCraft 中选择其他主题。
+	Rename	重命名
+	A sample of this button style. It does nothing.	此按钮仅用于预览样式，点击无效。
+	Primary	主要
+	Secondary	次要
+	Danger	危险
+	Field	输入框
+	Switch	开关
+	A change is still on its way.	正在应用更改，请稍候。
+	A theme needs a name.	请输入主题名称。
+	That theme is no longer in your themes.	“我的主题”中已没有此主题。
+	The theme was not renamed: {error}	未能重命名主题：{error}
+	The suite folder did not answer. Try again.	套件文件夹未响应。请重试。
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	套件文件夹未响应。再次添加文件前，请先检查“我的主题”中是否已有此主题。
+	Headings	标题
+	Body	正文
+	How round	圆角程度
+	From slight rounding to pills. Every button, field, menu and card follows it.	从轻微圆角到胶囊形，适用于所有按钮、输入框、菜单和卡片。
+	{size} pt	{size} 磅
+	Outlined	描边
+	Solid	实心
+	Update buttons	更新按钮
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	选择“实心”后，安装更新的按钮将填充“更新”所设的颜色。若文字难以辨认，将自动改为黑色或白色。
+	Spacing	间距
+	Card style	卡片样式
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	使用“经典”样式时，“应用”和“每日构建版”页面的每张卡片顶部都会显示版本号和 GitHub 链接。
+	Modern	现代
 	GitHub: {name}	GitHub: {name}
-	Card height	Card height
-	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
-	Square cards (1:1).	Square cards (1:1).
-	In a window one column wide, a card keeps its own height.	In a window one column wide, a card keeps its own height.
-	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
-	Between the original shape and square.	Between the original shape and square.
-	Taller than square.	Taller than square.
-	Card gap	Card gap
-	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Room between cards in Apps and Nightly. At 0% the cards share their edges.
-	Color on hover	Color on hover
-	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
-	Compact cards	Compact cards
-	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
-	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.
-	Restore defaults	Restore defaults
-	Customize	Customize
-	Display	Display
-	Add a theme	Add a theme
-	Add theme from file	Add theme from file
-	Added to the themes of every Craft app.	Added to the themes of every Craft app.
-	Built-in	Built-in
-	Built-in. Customize it, then Save as new makes a theme of your own.	Built-in. Customize it, then Save as new makes a theme of your own.
-	Export	Export
-	Follow the system or choose a mode. The same for every theme.	Follow the system or choose a mode. The same for every theme.
-	In the whole launcher	In the whole launcher
-	Installed themes	Installed themes
-	It is checked, then added as a theme of its own in every Craft app.	It is checked, then added as a theme of its own in every Craft app.
-	None yet. Add a theme file someone shared with you.	None yet. Add a theme file someone shared with you.
-	Room between buttons, cells and sections.	Room between buttons, cells and sections.
-	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.
-	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.
-	That file is too large to be a theme.	That file is too large to be a theme.
-	The theme file was not saved: {error}	The theme file was not saved: {error}
-	Theme file saved.	Theme file saved.
-	Themes added from a file someone shared.	Themes added from a file someone shared.
-	The theme was not added: {error}	The theme was not added: {error}
-	The theme was not exported: {error}	The theme was not exported: {error}
-	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
-	In Apps and Nightly	In Apps and Nightly
-	Save as new	Save as new
-	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
-	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.
-	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
-	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
-	This theme was deleted in another Craft app. Save as new keeps your changes.	This theme was deleted in another Craft app. Save as new keeps your changes.
-	Saved to your themes and shown in the launcher.	Saved to your themes and shown in the launcher.
-	Save your theme changes?	Save your theme changes?
-	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
-	{name} has changes that are not saved. Leaving without saving drops them.	{name} has changes that are not saved. Leaving without saving drops them.
-	Cards	Cards
-	The theme was not deleted: {error}	The theme was not deleted: {error}
+	Card height	卡片高度
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	卡片保持原始比例。拖动可增加“应用”和“每日构建版”页面的卡片高度。
+	Square cards (1:1).	正方形卡片（1:1）。
+	In a window one column wide, a card keeps its own height.	窗口仅能容纳一列时，卡片保持自身高度。
+	Cards are as tall for their width as the original is wide for its height.	卡片的宽高比例与原来相反。
+	Between the original shape and square.	介于原始比例与正方形之间。
+	Taller than square.	高度大于宽度。
+	Card gap	卡片间距
+	Room between cards in Apps and Nightly. At 0% the cards share their edges.	“应用”和“每日构建版”页面上卡片之间的距离。设为 0% 时卡片边缘相接。
+	Color on hover	悬停着色
+	A card under the pointer takes its app's color in Apps and Nightly.	在“应用”和“每日构建版”页面，指针悬停时卡片会显示对应应用的颜色。
+	Compact cards	紧凑卡片
+	Cards in Apps and Nightly show only the icon, the name and the buttons.	“应用”和“每日构建版”页面的卡片仅显示图标、名称和按钮。
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	“应用”和“每日构建版”页面的卡片仅显示顶部栏、图标、名称和按钮。
+	Restore defaults	恢复默认设置
+	Customize	自定义
+	Display	显示
+	Add a theme	添加主题
+	Add theme from file	从文件添加主题
+	Added to the themes of every Craft app.	已添加到所有 Craft 应用的主题列表。
+	Built-in	内置
+	Built-in. Customize it, then Save as new makes a theme of your own.	内置主题。自定义后点击“另存为新主题”，即可创建自己的主题。
+	Export	导出
+	Follow the system or choose a mode. The same for every theme.	跟随系统或指定模式。此设置适用于所有主题。
+	In the whole launcher	整个启动器
+	Installed themes	已安装的主题
+	It is checked, then added as a theme of its own in every Craft app.	文件通过检查后，将作为独立主题添加到所有 Craft 应用。
+	None yet. Add a theme file someone shared with you.	暂无主题。您可以添加他人分享的主题文件。
+	Room between buttons, cells and sections.	按钮、单元格和各区域之间的距离。
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	将此主题保存为文件以便分享。卡片、间距和标志设置仅保留在启动器中。
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	设置“应用”和“每日构建版”页面的卡片图标大小。也可通过“应用”页面的“视图”按钮调整。
+	That file is too large to be a theme.	文件过大，无法用作主题。
+	The theme file was not saved: {error}	未能保存主题文件：{error}
+	Theme file saved.	主题文件已保存。
+	Themes added from a file someone shared.	从他人分享的文件添加的主题。
+	The theme was not added: {error}	未能添加主题：{error}
+	The theme was not exported: {error}	未能导出主题：{error}
+	This theme has unsaved changes. Save or discard them in Customize.	此主题有未保存的更改。请在“自定义”中保存或放弃更改。
+	In Apps and Nightly	“应用”和“每日构建版”页面
+	Save as new	另存为新主题
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	内置主题无法修改。点击“另存为新主题”可创建自己的主题。
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	之前保存的卡片、间距或标志设置仍然生效。点击“恢复默认设置”可移除这些更改。
+	Save changes this theme of yours. Save as new makes another.	点击“保存”会更新当前主题，点击“另存为新主题”会创建另一个主题。
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	此处保存的主题仅在本次使用期间保留，关闭或重新加载启动器后即会丢失。
+	This theme was deleted in another Craft app. Save as new keeps your changes.	此主题已在另一个 Craft 应用中删除。点击“另存为新主题”可保留您的更改。
+	Saved to your themes and shown in the launcher.	已保存到“我的主题”，启动器已使用此主题。
+	Save your theme changes?	保存对主题的更改？
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} 有未保存的更改。直接切换主题会丢失这些更改。
+	{name} has changes that are not saved. Leaving without saving drops them.	{name} 有未保存的更改。直接离开会丢失这些更改。
+	Cards	卡片
+	The theme was not deleted: {error}	未能删除主题：{error}
 
-# Empty Nightly page (English fallback until translated in craft-i18n).
-	Check again	Check again
-	Check for updates to find developer builds.	Check for updates to find developer builds.
-	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
-	Looking for developer builds…	Looking for developer builds…
-	No developer builds are available right now.	No developer builds are available right now.
+# Empty Nightly page.
+	Check again	重新检查
+	Check for updates to find developer builds.	请检查更新以查找开发版。
+	Couldn’t load developer builds. Check your connection and try again.	无法加载开发版。请检查网络连接后重试。
+	Looking for developer builds…	正在查找开发版…
+	No developer builds are available right now.	当前没有可用的开发版。
 
-# Switching an installed app to another format (English fallback until translated in craft-i18n).
-	Switch to Flatpak…	Switch to Flatpak…
-	Switch to AppImage…	Switch to AppImage…
-	Switch {name} to a Flatpak?	Switch {name} to a Flatpak?
-	Switch {name} to an AppImage?	Switch {name} to an AppImage?
-	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.
-	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.
-	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.
-	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.
-	Switch to Flatpak	Switch to Flatpak
-	Switch to AppImage	Switch to AppImage
-	Pick a color from the window	Pick a color from the window
-	Copy {hex}	Copy {hex}
-	Copied	Copied
-	Hue	Hue
-	Saturation and brightness	Saturation and brightness
-	The window's colors could not be read.	The window's colors could not be read.
-	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. Click or press Enter to pick it, Escape to cancel.
-	Borders	Borders
-	Parts	Parts
-	Messages	Messages
-	Hex value	Hex value
-	This theme has only a dark mode.	This theme has only a dark mode.
-	This theme has only a light mode.	This theme has only a light mode.
-	Light and dark have their own colors.	Light and dark have their own colors.
-	Overall look	Overall look
-	Two colors shape the whole theme.	Two colors shape the whole theme.
-	Fine-tune	Fine-tune
-	Marked colors are your picks. They stay when the overall look changes.	Marked colors are your picks. They stay when the overall look changes.
-	Background	Background
-	Follow overall look	Follow overall look
-	{color}, picked	{color}, picked
-	Lightened so text stays readable: {colors}.	Lightened so text stays readable: {colors}.
-	Darkened so text stays readable: {colors}.	Darkened so text stays readable: {colors}.
-	Name your theme	Name your theme
-	Theme name	Theme name
-	Red	Red
-	Green	Green
-	Blue	Blue
-	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%
+# Switching an installed app to another format.
+	Switch to Flatpak…	切换到 Flatpak…
+	Switch to AppImage…	切换到 AppImage…
+	Switch {name} to a Flatpak?	将 {name} 切换到 Flatpak 格式？
+	Switch {name} to an AppImage?	将 {name} 切换到 AppImage 格式？
+	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	启动器会先安装 {name} {version} 的 Flatpak 版，确认安装成功后才会移除 AppImage 及其菜单项。如果 Flatpak 安装失败，原有的 AppImage 将保持不变。
+	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	{name} 的 Flatpak 版将设置保存在 ~/.var/app/{id} 中。AppImage 版保存的设置不会迁移到该目录，因此 {name} 可能会以默认设置启动。
+	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	启动器会先安装 {name} {version} 的 AppImage 版，确认安装成功后才会移除 Flatpak 版。如果 AppImage 安装失败，原有的 Flatpak 版将保持不变。
+	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Flatpak 版保存的设置会保留在 ~/.var/app/{id} 中，不会迁移，因此 {name} 可能会以默认设置启动。
+	Switch to Flatpak	切换到 Flatpak
+	Switch to AppImage	切换到 AppImage
+	Pick a color from the window	从窗口中取色
+	Copy {hex}	复制 {hex}
+	Copied	已复制
+	Hue	色相
+	Saturation and brightness	饱和度与明度
+	The window's colors could not be read.	无法读取窗口中的颜色。
+	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}。点击或按 Enter 键取色，按 Esc 键取消。
+	Borders	边框
+	Parts	界面元素
+	Messages	消息
+	Hex value	十六进制色值
+	This theme has only a dark mode.	此主题仅支持深色模式。
+	This theme has only a light mode.	此主题仅支持浅色模式。
+	Light and dark have their own colors.	浅色模式和深色模式各有独立的配色。
+	Overall look	整体配色
+	Two colors shape the whole theme.	这两种颜色决定整个主题的配色。
+	Fine-tune	微调
+	Marked colors are your picks. They stay when the overall look changes.	带标记的颜色由您指定，更改整体配色时会保持不变。
+	Background	背景
+	Follow overall look	跟随整体配色
+	{color}, picked	{color}，已指定
+	Lightened so text stays readable: {colors}.	为确保文字清晰可读，已调亮以下颜色：{colors}。
+	Darkened so text stays readable: {colors}.	为确保文字清晰可读，已调暗以下颜色：{colors}。
+	Name your theme	为主题命名
+	Theme name	主题名称
+	Red	红
+	Green	绿
+	Blue	蓝
+	Saturation {saturation}%, brightness {brightness}%	饱和度 {saturation}%，明度 {brightness}%
