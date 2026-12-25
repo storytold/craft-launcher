@@ -575,11 +575,6 @@ impl NightlyState {
         enabled && self.available
     }
 
-    /// Whether Nightly runs background discovery checks that need periodic ticks.
-    pub(crate) fn has_scheduled_checks(&self, settings: &Settings) -> bool {
-        self.backend.is_some() && self.discovering(settings.nightly_enabled)
-    }
-
     pub(crate) fn available(&self) -> bool {
         self.available
     }
