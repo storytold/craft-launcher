@@ -1485,30 +1485,23 @@ impl LauncherUi {
             );
             meta.spacing_mut().interact_size.y = 0.0;
             meta.add(egui::Label::new(byline).selectable(false).truncate());
+            // The version text gets the room the publisher line leaves, less the lock's width
+            // where a pinned version shows one, and elides inside it: a nightly version string
+            // is wider than that room and used to draw over the publisher line (#2227).
+            let lock_room = if self.pinned_version(id).is_some() { 20.0 + meta.spacing().item_spacing.x } else { 0.0 };
             if entry.installed.is_some() {
                 meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let room = (ui.available_width() - lock_room).max(0.0);
                     if entry.installed_without_stable_release() {
-                        ui.small(tl!("No stable release"));
+                        ui.add(egui::Label::new(RichText::new(tl!("No stable release")).small()).truncate());
                     } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
+                        let version = version.to_string();
                         if let Some(newer) = self.out_of_reach(&entry) {
-                            let style = ui.style().clone();
-                            let mut job = egui::text::LayoutJob::default();
-                            RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
-                                &mut job,
-                                &style,
-                                egui::FontSelection::Default,
-                                egui::Align::Center,
-                            );
-                            RichText::new(format!(" · {}", fmt(tl!("latest {version}"), &[("version", &newer)])))
-                                .size(12.0)
-                                .color(t.muted)
-                                .append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
-                            let resp = ui.label(job);
-                            if let Some(tip) = out_of_reach_tip(Some(newer)) {
-                                resp.on_hover_text(tip);
-                            }
+                            let text = format!("{version} · {}", fmt(tl!("latest {version}"), &[("version", &newer)]));
+                            let job = crate::card_parts::two_tone(&text, 0..version.len(), version_ink, t.muted, egui::FontId::proportional(12.0));
+                            crate::card_parts::elided_label(ui, job, &text, out_of_reach_tip(Some(newer)), room);
                         } else {
-                            crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
+                            crate::card_parts::version_note(ui, tl!("Current Version"), &version, version_ink, t.muted, room);
                         }
                     }
                     self.version_lock(ui, id);
@@ -1521,7 +1514,7 @@ impl LauncherUi {
                 meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let spans: Vec<_> =
                         version.iter().map(|(text, highlighted)| (text.as_str(), if *highlighted { version_ink } else { t.muted })).collect();
-                    let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - 24.0).max(0.0));
+                    let r = widgets::hud_elided_spans(ui, &spans, (ui.available_width() - lock_room).max(0.0));
                     if let Some(tip) = out_of_reach_tip(self.out_of_reach(&entry)).or_else(|| crate::card_parts::last_updated(&entry)) {
                         r.on_hover_text(tip);
                     }
@@ -1531,7 +1524,8 @@ impl LauncherUi {
                 // Not installed: the version Install would fetch, written like an installed card's
                 // "Current Version" (Jeremy, 05/12). Nothing when no release is known.
                 meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted);
+                    let room = ui.available_width();
+                    crate::card_parts::version_note(ui, tl!("Available Version"), &latest, version_ink, t.muted, room);
                 });
             }
         }
@@ -1928,25 +1922,22 @@ impl LauncherUi {
                 (None, None) => (version_text("—".into(), t.faint), None),
             },
         };
-        // One label in two colours, so it reads as one piece of text ("0.4.1 → 0.5.0").
+        // One label in two colours, so it reads as one piece of text ("0.4.1 → 0.5.0"). It
+        // elides inside its column, less the lock's width where a pinned version shows one: a
+        // nightly version string is wider than the column (#2227).
+        let text = format!("{}{}", first.text(), second.as_ref().map_or("", |part| part.text()));
         let style = ui.style().clone();
         let mut job = egui::text::LayoutJob::default();
         for part in std::iter::once(first).chain(second) {
             part.append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
         }
-        if self.pinned_version(entry.app.id).is_some() {
-            job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 20.0 - ui.spacing().item_spacing.x).max(0.0));
-        }
-        let r = ui
-            .horizontal(|ui| {
-                let response = ui.label(job);
-                self.version_lock(ui, entry.app.id);
-                response
-            })
-            .inner;
-        if let Some(tip) = out_of_reach_tip(self.out_of_reach(entry)) {
-            r.on_hover_text(tip);
-        }
+        let lock_room = if self.pinned_version(entry.app.id).is_some() { 20.0 + ui.spacing().item_spacing.x } else { 0.0 };
+        let room = (ui.available_width() - lock_room).max(0.0);
+        let tip = out_of_reach_tip(self.out_of_reach(entry));
+        ui.horizontal(|ui| {
+            crate::card_parts::elided_label(ui, job, &text, tip, room);
+            self.version_lock(ui, entry.app.id);
+        });
     }
 
     // ---- actions -------------------------------------------------------------------------

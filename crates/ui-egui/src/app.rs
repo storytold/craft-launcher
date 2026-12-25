@@ -2169,6 +2169,102 @@ mod tests {
         assert_eq!(software_animation, 0.0);
     }
 
+    /// A nightly version string is far wider than the room a card's meta line leaves it, so it
+    /// elides there instead of drawing over the publisher line (#2227). The same holds for the
+    /// "Current Version" form and for the table's version column.
+    #[test]
+    fn a_nightly_version_on_a_card_stays_clear_of_the_publisher_line() {
+        use egui_kittest::kittest::Queryable;
+
+        const NIGHTLY: &str = "0.21.1-nightly.20261224.51521449151.1.g5a1dcee991cd";
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = Some(Recorder { sent });
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(egui::vec2(1180.0, 900.0))
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    if state.is_none()
+                        && let Some(backend) = backend.take()
+                    {
+                        *state = Some(LauncherUi::new(ui.ctx(), Box::new(backend), settings.clone()));
+                    }
+                    if let Some(launcher) = state.as_mut() {
+                        launcher.logic(&ui.ctx().clone(), &mut NoHost);
+                        launcher.ui(ui, &mut NoHost);
+                    }
+                },
+                None,
+            );
+        h.run_steps(2);
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            launcher.settings.hidden = launcher.entries.iter().map(|entry| entry.app.id.to_string()).filter(|id| id != "photocraft").collect();
+            let entry = launcher.entries.iter_mut().find(|entry| entry.app.id == "photocraft").expect("photocraft is in the catalog");
+            entry.detected = true;
+            entry.installable = Some(false);
+            entry.installed = Some(artcraft_launcher_core::Installed {
+                version: artcraft_launcher_core::version::parse(NIGHTLY),
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: "/apps/PhotoCraft".into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            });
+            entry.latest = Some(LatestRelease::Found(Release {
+                tag: "v0.21.1".into(),
+                version: artcraft_launcher_core::version::parse("0.21.1"),
+                ..Release::default()
+            }));
+        }
+        h.run_steps(5);
+        let clear_of_publisher = |h: &Harness<'static, Option<LauncherUi>>, text: &str| {
+            let publisher = h.get_by_label_contains("By ").rect();
+            // The focused label's tooltip repeats the full text; the card's own label is the
+            // one on the publisher line.
+            let version = h
+                .query_all_by_label(text)
+                .map(|node| node.rect())
+                .find(|rect| rect.y_range().intersects(publisher.y_range()))
+                .expect("the version is on the publisher line");
+            assert!(publisher.right() <= version.left(), "the version {version:?} is clear of the publisher line {publisher:?}");
+            version
+        };
+        // The newer stable release can't be installed over this copy, so the card notes it
+        // beside the installed nightly version.
+        let noted = format!("{NIGHTLY} \u{b7} latest 0.21.1");
+        clear_of_publisher(&h, &noted);
+        // Elided on the card, the full version is one Tab stop away.
+        h.get_by_label(&noted).focus();
+        h.run_steps(4);
+        assert!(h.query_all_by_label_contains(NIGHTLY).count() >= 2, "focus shows the full version");
+        // Where the newer release can be installed, the card shows the current version instead.
+        h.state_mut()
+            .as_mut()
+            .expect("harness state")
+            .entries
+            .iter_mut()
+            .find(|entry| entry.app.id == "photocraft")
+            .expect("photocraft")
+            .installable = Some(true);
+        h.run_steps(5);
+        clear_of_publisher(&h, &format!("Current Version \u{b7} {NIGHTLY}"));
+        // In the table the version stays inside its column, clear of the actions.
+        {
+            let launcher = h.state_mut().as_mut().expect("harness state");
+            launcher.settings.view = ViewMode::Table;
+            launcher.entries.iter_mut().find(|entry| entry.app.id == "photocraft").expect("photocraft").installable = Some(false);
+        }
+        h.run_steps(5);
+        let column = h.get_by_label("Version").rect();
+        let version =
+            h.query_all_by_label(&noted).map(|node| node.rect()).find(|rect| rect.top() > column.bottom()).expect("the version is in the row");
+        assert!(version.left() >= column.left() && version.right() <= column.right(), "the version {version:?} stays in its column {column:?}");
+    }
+
     #[test]
     fn a_layout_edit_while_saving_stays_unsaved() {
         use crate::theme_layout::ThemeLayout;
