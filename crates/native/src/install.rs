@@ -2109,7 +2109,16 @@ pub(crate) mod linux {
         if matches!(reason, "Could not connect: No such file or directory" | "Could not connect: Connection refused") {
             return true;
         }
-        let reason = reason.strip_prefix("Error calling StartServiceByName for org.freedesktop.PackageKit: ").unwrap_or(reason);
+        let activation = reason.strip_prefix("Error calling StartServiceByName for org.freedesktop.PackageKit: ");
+        let reason = activation.unwrap_or(reason);
+        let unit = reason.strip_prefix("GDBus.Error:org.freedesktop.systemd1.UnitMasked: ").unwrap_or(reason);
+        if matches!(unit, "Unit packagekit.service is masked" | "Unit packagekit.service is masked.") {
+            return true;
+        }
+        if activation == Some("GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed: Cannot launch daemon, file not found or permissions invalid")
+        {
+            return true;
+        }
         let reason = reason.strip_prefix("GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: ").unwrap_or(reason);
         reason == "The name org.freedesktop.PackageKit was not provided by any .service files"
     }
@@ -2122,6 +2131,10 @@ pub(crate) mod linux {
         let [_, action, targets @ ..] = args else { return Err("Missing PackageKit command".into()) };
         if code == Some(5) && *action == "remove" {
             return Err("PackageKit did not remove the package".into());
+        }
+        // pkcon_outcome validated the entire frame. An empty update has no per-package rows.
+        if code == Some(5) && *action == "update" && out.trim_end().ends_with(NO_UPDATES) {
+            return Ok(true);
         }
         // A shared exit status cannot vouch for a target absent from the result rows.
         if targets.len() > 1 {
@@ -2178,6 +2191,8 @@ pub(crate) mod linux {
         }
     }
 
+    const NO_UPDATES: &str = "There are no packages to update.";
+
     fn pkcon_noop(out: &str) -> bool {
         let mut lines = out.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
         while let Some(status) = lines.peek().and_then(|line| line.strip_prefix("Status:")) {
@@ -2205,7 +2220,7 @@ pub(crate) mod linux {
             lines.next();
         }
         lines.next_if_eq(&"Results:");
-        matches!(lines.next(), Some("There are no packages to update." | "The package is already installed.")) && lines.next().is_none()
+        matches!(lines.next(), Some(NO_UPDATES | "The package is already installed.")) && lines.next().is_none()
     }
 
     /// `pkcon`'s last line, which is where its failures put the reason. A long one would take
@@ -5974,6 +5989,48 @@ mod tests {
                 let full = format!("{partial}{state} filmcraft-1.amd64 (repo)\n");
                 assert_eq!(pkcon_completed(&args, Some(0), &full), Ok(true));
                 assert!(pkcon_completed(&args, Some(0), &format!("Package not found: filmcraft\n{full}")).is_err());
+            }
+        }
+
+        #[test]
+        fn only_a_clean_update_noop_can_omit_batch_results() {
+            let args = ["-y", "update", "photocraft", "filmcraft"].map(OsStr::new);
+            let noop = "Status: Finished\nResults:\nThere are no packages to update.\n";
+            assert_eq!(pkcon_completed(&args, Some(5), noop), Ok(true));
+            assert!(pkcon_completed(&args, Some(0), noop).is_err());
+            assert!(pkcon_completed(&args, Some(5), "The package is already installed.").is_err());
+            for action in ["install", "remove"] {
+                let other = ["-y", action, "photocraft", "filmcraft"].map(OsStr::new);
+                assert!(pkcon_completed(&other, Some(5), noop).is_err());
+            }
+            for extra in ["Package not found: filmcraft", "The transaction failed: repo-not-available", "Command failed: offline", "not-authorized"] {
+                assert!(pkcon_completed(&args, Some(5), &format!("{extra}\n{noop}")).is_err());
+                assert!(pkcon_completed(&args, Some(5), &format!("{noop}{extra}")).is_err());
+            }
+        }
+
+        #[test]
+        fn daemon_activation_must_have_definitively_failed_before_removal() {
+            let args = ["-y", "remove", "photocraft"].map(OsStr::new);
+            // PackageKit activation diagnostics: gTile/gTile#283, RainCat1998/Bli-PiKVM#10 and meefik/linuxdeploy#247.
+            let startup = "Failed to contact PackageKit: Error calling StartServiceByName for org.freedesktop.PackageKit: ";
+            for reason in [
+                "Unit packagekit.service is masked",
+                "Unit packagekit.service is masked.",
+                "GDBus.Error:org.freedesktop.systemd1.UnitMasked: Unit packagekit.service is masked.",
+                "GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed: Cannot launch daemon, file not found or permissions invalid",
+            ] {
+                let out = format!("{startup}{reason}");
+                assert_eq!(pkcon_completed(&args, Some(6), &out), Ok(false));
+                assert!(pkcon_completed(&args, Some(7), &out).is_err());
+                assert!(pkcon_completed(&args, Some(6), &out.replace("org.freedesktop.PackageKit", "org.example.Other")).is_err());
+                for extra in ["Status: Running", "The transaction failed: no-network", "not-authorized"] {
+                    assert!(pkcon_completed(&args, Some(6), &format!("{extra}\n{out}")).is_err());
+                    assert!(pkcon_completed(&args, Some(6), &format!("{out}\n{extra}")).is_err());
+                }
+            }
+            for reason in ["Unit other.service is masked.", "Failed to activate service 'org.freedesktop.PackageKit': timed out", "Access denied"] {
+                assert!(pkcon_completed(&args, Some(6), &format!("{startup}{reason}")).is_err());
             }
         }
 
