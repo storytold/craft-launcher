@@ -281,7 +281,6 @@ fn install_with_authentication(
     let (files, entries) = extract(file, &unpacked)?;
     check_layout(&files, &entries)?;
     let _held_verified_executables = authenticate.map(|verify| verify(&unpacked, &files)).transpose()?;
-    let empty_dirs = has_empty_dirs(&files, &entries);
     // Accept both a flat layout (files at the ZIP root) and a single wrapper-folder layout,
     // but never arbitrary nesting.
     let (unpacked, files) = flatten_zip_layout(app, &unpacked, files, &entries)?;
@@ -305,29 +304,14 @@ fn install_with_authentication(
         }
     }
     std::fs::create_dir_all(destination.parent().ok_or("no destination parent")?).map_err(|e| e.to_string())?;
-    // On a fresh install into a non-existent destination on the same volume, rename the unpacked
-    // tree directly instead of copying every file a second time. Skip when executables are held
-    // open for Authenticode pinning (Windows denies directory rename while handles inside it are
-    // open) or when explicit empty directories in the ZIP would not be tracked by rollback.
-    let renamed_tree = authenticate.is_none()
-        && old_files.is_empty()
-        && !empty_dirs
-        && std::fs::symlink_metadata(&destination).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        && std::fs::rename(&unpacked, &destination).is_ok();
-    // Only creating `destination` (via `rename` or `create_dir`) grants this transaction ownership
-    // of the directory itself. An existing empty folder still belongs to its owner, not to
-    // rollback housekeeping.
-    let created_destination = if renamed_tree {
-        true
-    } else {
-        match std::fs::create_dir(&destination) {
-            Ok(()) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                validate_owned_directory(&destination, &destination)?;
-                false
-            }
-            Err(error) => return Err(error.to_string()),
+    // Only an exclusive create gives rollback ownership of the destination.
+    let created_destination = match std::fs::create_dir(&destination) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            validate_owned_directory(&destination, &destination)?;
+            false
         }
+        Err(error) => return Err(error.to_string()),
     };
     let backup = staging.0.join("backup");
     let record = Record {
@@ -339,12 +323,10 @@ fn install_with_authentication(
         needs_root: false,
     };
     let mut moved = Vec::new();
-    let mut copied = if renamed_tree { files.clone() } else { Vec::new() };
+    let mut copied = Vec::new();
     let transaction = (|| {
-        if !renamed_tree {
-            backup_old_files(&destination, &backup, &old_files, &mut moved)?;
-            copy_new_files(&unpacked, &destination, &files, &mut copied)?;
-        }
+        backup_old_files(&destination, &backup, &old_files, &mut moved)?;
+        copy_new_files(&unpacked, &destination, &files, &mut copied, created_destination && authenticate.is_none())?;
         commit(&record)?;
         Ok::<(), String>(())
     })();
@@ -374,11 +356,6 @@ fn install_with_authentication(
     Ok(record)
 }
 
-fn has_empty_dirs(files: &[PathBuf], entries: &[PathBuf]) -> bool {
-    let ancestors: std::collections::HashSet<&Path> = files.iter().flat_map(|file| file.ancestors()).collect();
-    entries.iter().any(|entry| !ancestors.contains(entry.as_path()))
-}
-
 fn backup_old_files(destination: &Path, backup: &Path, old_files: &[PathBuf], moved: &mut Vec<PathBuf>) -> Result<(), String> {
     for relative in old_files {
         let old = destination.join(relative);
@@ -395,11 +372,17 @@ fn backup_old_files(destination: &Path, backup: &Path, old_files: &[PathBuf], mo
     Ok(())
 }
 
-fn copy_new_files(unpacked: &Path, destination: &Path, files: &[PathBuf], copied: &mut Vec<PathBuf>) -> Result<(), String> {
+fn copy_new_files(unpacked: &Path, destination: &Path, files: &[PathBuf], copied: &mut Vec<PathBuf>, link: bool) -> Result<(), String> {
     let mut buf = vec![0u8; IO_BUF_SIZE];
     for relative in files {
         let target = destination.join(relative);
         std::fs::create_dir_all(target.parent().ok_or("no destination folder")?).map_err(|e| e.to_string())?;
+        // A hard link creates only a missing name. Removing the private staging
+        // tree after commit leaves the installed file in place.
+        if link && std::fs::hard_link(unpacked.join(relative), &target).is_ok() {
+            copied.push(relative.clone());
+            continue;
+        }
         let mut input = std::fs::File::open(unpacked.join(relative)).map_err(|e| e.to_string())?;
         let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| e.to_string())?;
         copied.push(relative.clone());

@@ -118,11 +118,10 @@ impl GitHubBudget {
                     Some((known, window)) if window > now && reset < window => Some((known, window)),
                     _ => Some((remaining, reset)),
                 };
-                if next == state.github {
-                    return;
+                if next != state.github {
+                    state.github = next;
+                    state.generation += 1;
                 }
-                state.github = next;
-                state.generation += 1;
                 state.generation
             };
             self.persist(target);

@@ -680,10 +680,8 @@ impl Http {
                     return Err(e);
                 }
             };
-            let matches = match streamed_sha {
-                Some(hash) => hash.eq_ignore_ascii_case(sha256),
-                None => matches_published(&part, sha256),
-            };
+            // Reject bad transfers early, but verify the actual saved bytes before promotion.
+            let matches = streamed_sha.is_none_or(|hash| hash.eq_ignore_ascii_case(sha256)) && matches_published(&part, sha256);
             if matches {
                 if let Err(e) = rename_retrying(&part, dest, stop) {
                     if e == CANCELLED {
@@ -748,7 +746,7 @@ impl Http {
     }
 
     /// One request: appends to `part` from byte `have`. Returns `Some(sha256_hex)` when the
-    /// complete file was written from byte 0 in this attempt, avoiding a second read from disk.
+    /// complete file was written from byte 0 in this attempt, so invalid transfers can be rejected before reading back the file.
     fn attempt(
         &self,
         url: &str,
