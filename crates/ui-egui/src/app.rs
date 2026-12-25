@@ -359,8 +359,8 @@ pub struct LauncherUi {
     /// Focus moves into the enlarged screenshot on the frame it opens.
     pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
-    /// The details pictures the backend has sent (or been asked for), by app and picture key.
-    pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
+    /// The details pictures retained for the active/most-recently-viewed app.
+    pub(crate) pictures: crate::details::AppPictures,
     started: bool,
     /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
     /// is shown again once the person leaves the page.
@@ -551,7 +551,7 @@ impl LauncherUi {
             detail_zoom_from: None,
             detail_zoom_focus: false,
             detail_tab: Default::default(),
-            pictures: std::collections::HashMap::new(),
+            pictures: crate::details::AppPictures::default(),
             started: false,
             customize_mode: None,
             applied_theme: None,
@@ -1138,7 +1138,7 @@ impl LauncherUi {
                 true
             }
             Event::Screenshot { app, key, result } => {
-                self.pictures.insert((app, key), crate::details::Picture::from_result(result));
+                self.pictures.receive(&app, key, result);
                 true
             }
             Event::Detected { app, installed } => {
@@ -1850,11 +1850,11 @@ impl LauncherUi {
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// has both when it opens. The desktop shell calls this every frame with the seconds since
     /// launch; it does nothing in the first moments after launch and once the page has them.
-    /// Until the page has them it returns how long until the next call has work to do: the shell
-    /// asks for a frame then, because an idle window draws none.
+    /// Before warm-up starts it returns how long until the first warm-up frame; once started, the
+    /// background workers wake `ctx` directly when they finish.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn warm_up_fonts(&mut self, now: f64) -> Option<std::time::Duration> {
-        self.fonts.warm_up(now).map(std::time::Duration::from_secs_f64)
+    pub fn warm_up_fonts(&mut self, ctx: &egui::Context, now: f64) -> Option<std::time::Duration> {
+        self.fonts.warm_up(ctx, now).map(std::time::Duration::from_secs_f64)
     }
 
     /// Whether the Fonts page is still reading the font indexes or scanning the installed fonts
@@ -2093,7 +2093,8 @@ impl LauncherUi {
 
     /// Draws the toasts and dismisses a clicked one. Drains messages queued since the last drawing
     /// pass, starting each expiry on this pass, keeps at most four (dropping the oldest), removes
-    /// expired ones, and asks for another frame while any remain; call it once per visible frame.
+    /// expired ones, and schedules a redraw for the earliest expiry while any remain; call it once
+    /// per visible frame.
     fn draw_toasts(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         // Logic may have queued these while no UI ran, with an old input time. They start their
@@ -2108,9 +2109,9 @@ impl LauncherUi {
         if self.toasts.is_empty() {
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(250));
         let t = Tokens::get(ctx);
         let anchor = egui::vec2(-20.0, -(crate::views::FOOTER_H + 12.0));
+        let mut dismissed = false;
         egui::Area::new(egui::Id::unique("toasts"))
             .role(egui::Role::Alert)
             .anchor(egui::Align2::RIGHT_BOTTOM, anchor)
@@ -2139,8 +2140,16 @@ impl LauncherUi {
                 }
                 if let Some(i) = dismiss {
                     self.toasts.remove(i);
+                    dismissed = true;
                 }
             });
+        if dismissed {
+            ctx.request_repaint();
+        } else if let Some(wait) = self.toasts.iter().map(|t| (t.until - now).max(0.0)).reduce(f64::min)
+            && let Ok(delay) = Duration::try_from_secs_f64(wait)
+        {
+            ctx.request_repaint_after(delay);
+        }
     }
 }
 
@@ -2477,7 +2486,7 @@ mod tests {
             .map(|a| a.id)
             .collect();
         let kept_id = ui.nightly.entries[0].app.id;
-        ui.nightly.entries[0].detected = true;
+        std::sync::Arc::make_mut(&mut ui.nightly.entries[0]).detected = true;
 
         // First: catalog updates while a Nightly sweep is already in-flight.
         nightly_events.borrow_mut().push(Event::CheckStarted);
@@ -2779,6 +2788,36 @@ mod tests {
         // Past the stale (0 + 4.5) deadline this would already be gone; it is still fresh at 1000.
         frame(&mut launcher, &ctx, 1004.6);
         assert!(launcher.toasts.is_empty(), "the toast goes at its real expiry");
+    }
+
+    #[test]
+    /// An active toast wakes the window when it expires instead of polling every quarter-second.
+    fn active_toast_schedules_redraw_at_expiry_not_polling() {
+        let (mut launcher, _sent, ctx) = launcher();
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
+        launcher.started = true;
+        let run = |launcher: &mut LauncherUi, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, &mut NoHost));
+            output.textures_delta.clear();
+            output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay)
+        };
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4] {
+            run(&mut launcher, time);
+        }
+        launcher.toast("PhotoCraft updated", false);
+        let mut delay = Duration::MAX;
+        for time in [1.0, 1.1, 1.2, 1.3, 1.4, 1.5] {
+            delay = run(&mut launcher, time);
+        }
+        assert!(delay > Duration::from_secs(1), "active toast should wait until expiry, not poll every {delay:?}");
+        assert!(delay < Duration::from_secs(5), "active toast must still wake to expire: {delay:?}");
+        run(&mut launcher, 6.0);
+        assert!(launcher.toasts.is_empty(), "the toast should disappear once its expiry passes");
     }
 
     #[test]
