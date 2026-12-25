@@ -3887,9 +3887,12 @@ fn signed_feed_conditional(
     cached: Option<&CachedFeed>,
     get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
 ) -> Result<SignedFeedOutcome, FeedError> {
-    let etag = cached.and_then(|c| c.etag.as_deref());
+    // Only the canonical catalog has a stable URL. A staging override can
+    // change between runs while sharing the same on-disk cache.
+    let canonical = url == artcraft_launcher_core::hosted_catalog::CATALOG_URL;
+    let etag = cached.filter(|_| canonical).and_then(|c| c.etag.as_deref());
     match get(url, artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES, etag)? {
-        http::CatalogFetch::NotModified => match cached {
+        http::CatalogFetch::NotModified => match cached.filter(|_| etag.is_some()) {
             Some(cached) => Ok(SignedFeedOutcome::NotModified(cached.feed.clone())),
             None => Err(FeedError::failed("server returned HTTP 304 without a cached catalog")),
         },
@@ -3905,7 +3908,7 @@ fn signed_feed_conditional(
             let saved = SignedFeedCache {
                 catalog: String::from_utf8(catalog).map_err(|_| FeedError::failed("catalog is not UTF-8"))?,
                 signature: String::from_utf8(signature).map_err(|_| FeedError::failed("signature is not UTF-8"))?,
-                etag: http::valid_etag(etag.as_deref()),
+                etag: if canonical { http::valid_etag(etag.as_deref()) } else { None },
             };
             Ok(SignedFeedOutcome::Updated(feed, saved))
         }

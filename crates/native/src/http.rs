@@ -22,7 +22,10 @@ pub(crate) const MAX_ETAG_BYTES: usize = 256;
 
 /// Sanitizes an HTTP `ETag` value before caching or echoing it in `If-None-Match`.
 pub(crate) fn valid_etag(etag: Option<&str>) -> Option<String> {
-    etag.map(str::trim).filter(|s| !s.is_empty() && s.len() <= MAX_ETAG_BYTES && s.bytes().all(|b| (0x20..=0x7E).contains(&b))).map(str::to_owned)
+    let tag = etag?.trim();
+    let quoted = tag.strip_prefix("W/").unwrap_or(tag);
+    let opaque = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    (tag.len() <= MAX_ETAG_BYTES && opaque.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b))).then(|| tag.to_owned())
 }
 
 /// What a conditional GET of a catalog byte resource produced.
@@ -1682,6 +1685,9 @@ pub(crate) mod tests {
 
         assert_eq!(valid_etag(Some("  \"abc\"  ")), Some("\"abc\"".into()));
         assert_eq!(valid_etag(Some("")), None);
+        assert_eq!(valid_etag(Some("*")), None);
+        assert_eq!(valid_etag(Some(r#""a", "b""#)), None);
+        assert_eq!(valid_etag(Some(r#"W/"abc""#)).as_deref(), Some(r#"W/"abc""#));
         assert_eq!(valid_etag(Some("\"bad\"\r\nX-Injected: 1")), None);
         assert_eq!(valid_etag(Some(&"a".repeat(MAX_ETAG_BYTES + 1))), None);
     }

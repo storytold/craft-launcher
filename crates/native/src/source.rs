@@ -583,7 +583,7 @@ impl ReleaseSource for GitHubSource {
         let mut saved_gen = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
         let (generation, json) = {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if cache.generation == *saved_gen {
+            if cache.generation == *saved_gen && ((cache.entries.is_empty() && cache.versions.is_empty()) || self.cache_path.is_file()) {
                 return;
             }
             (cache.generation, serde_json::to_vec(&*cache))
