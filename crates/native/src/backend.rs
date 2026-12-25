@@ -10,7 +10,7 @@ use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused,
+    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused, run_reply_worker,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -4148,9 +4148,9 @@ impl Backend for NativeBackend {
         std::thread::Builder::new()
             .name("extension-catalog".into())
             .spawn(move || {
-                let _ = tx.send(http.extension_catalog(offset));
-                drop(tx);
-                (waker)();
+                run_reply_worker(tx, waker.as_ref(), |tx| {
+                    let _ = tx.send(http.extension_catalog(offset));
+                });
             })
             .map_err(|error| error.to_string())?;
         Ok(rx)
@@ -4161,15 +4161,15 @@ impl Backend for NativeBackend {
         let waker = self.shared.waker.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let fetch = move || {
-            // The covers are an extra: a list that cannot be had or read sends nothing, and the
-            // page shows its listings without them.
-            if let Ok(Some(bytes)) = http.extension_featured()
-                && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
-            {
-                let _ = tx.send(featured);
-            }
-            drop(tx);
-            (waker)();
+            run_reply_worker(tx, waker.as_ref(), |tx| {
+                // The covers are an extra: a list that cannot be had or read sends nothing, and the
+                // page shows its listings without them.
+                if let Ok(Some(bytes)) = http.extension_featured()
+                    && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
+                {
+                    let _ = tx.send(featured);
+                }
+            })
         };
         std::thread::Builder::new().name("extension-featured".into()).spawn(fetch).ok()?;
         Some(rx)
@@ -4199,13 +4199,13 @@ impl Backend for NativeBackend {
         crate::screenshots::share_thumbnails(&urls, WORKERS, &tx, |share, tx| {
             let (http, paths, waker) = (self.http.clone(), self.paths.clone(), self.shared.waker.clone());
             let worker = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
-                // The page that asked may have gone; the pictures are still kept for next time.
-                crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
-                    let _ = tx.send((url.to_owned(), result));
-                    (waker)();
+                run_reply_worker(tx, waker.as_ref(), |tx| {
+                    // The page that asked may have gone; the pictures are still kept for next time.
+                    crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
+                        let _ = tx.send((url.to_owned(), result));
+                        (waker)();
+                    });
                 });
-                drop(tx);
-                (waker)();
             });
             if worker.is_err() {
                 spawn_failed = true;

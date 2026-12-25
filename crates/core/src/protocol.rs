@@ -587,6 +587,19 @@ pub struct Capabilities {
     pub desktop_shortcuts: bool,
 }
 
+/// Run a reply worker and wake its receiver after the sender has been dropped, even on unwind.
+/// A receiver that polls only on repaint needs to see disconnection on that very frame.
+pub fn run_reply_worker<S>(sender: S, wake: impl Fn(), work: impl FnOnce(S)) {
+    struct Wake<F: Fn()>(F);
+    impl<F: Fn()> Drop for Wake<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+    let _wake = Wake(wake);
+    work(sender);
+}
+
 /// The UI's view of a backend.
 pub trait Backend {
     /// Fetch one read-only marketplace page when the user opens Extensions. Implementations that
