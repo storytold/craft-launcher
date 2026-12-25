@@ -56,7 +56,9 @@ pub(super) fn stage(ui: &mut Ui, picks: &[&Listing], t: &Tokens, thumbs: &Thumbs
     }
     let count = picks.len();
     let still = ui.style().animation_time <= 0.0;
-    let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.1)));
+    // Timed repaints make stable_dt predict a display frame. Use the elapsed
+    // interval for paced glides, bounded after long sleeps.
+    let (now, dt) = ui.input(|i| (i.time, i.unstable_dt.clamp(0.0, 0.25)));
     if !state.started {
         // The cards sweep in by one place when the page first shows them.
         state.started = true;
