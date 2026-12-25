@@ -1224,3 +1224,11 @@ notecraft	A command line and an MCP server let you and your AI read and write no
 	Green	초록
 	Blue	파랑
 	Saturation {saturation}%, brightness {brightness}%	채도 {saturation}%, 밝기 {brightness}%
+boxcraft	Create, install, run, and snapshot virtual machines on the hypervisor your computer already has.	컴퓨터에 있는 하이퍼바이저로 가상 머신을 만들고 설치·실행하며 스냅샷을 저장합니다.
+boxcraft	Build and run virtual machine labs from a native desktop app, a scriptable CLI, and a local MCP server, all on one engine. No account and no cloud service. Open source and yours.	같은 엔진을 사용하는 데스크톱 앱, 스크립트용 CLI, 로컬 MCP 서버로 가상 머신 실습 환경을 구성하고 실행합니다. 계정이나 클라우드 서비스가 필요 없는 오픈 소스 앱입니다.
+boxcraft	From ISO to desktop	ISO로 운영체제 설치
+boxcraft	Verified installer downloads, guided unattended setup for Ubuntu, Debian, Fedora, FreeBSD, and more, or boot any ISO.	검증된 설치 이미지를 내려받아 Ubuntu, Debian, Fedora, FreeBSD 등을 안내에 따라 자동으로 설치하거나 원하는 ISO로 부팅할 수 있습니다.
+boxcraft	Bring your machines	기존 가상 머신 가져오기
+boxcraft	Import single-disk VirtualBox and VMware machines, OVA appliances, and VDI, VHD, or VMDK disks, and export them back.	디스크가 하나인 VirtualBox·VMware 가상 머신, OVA 가상 어플라이언스, VDI·VHD·VMDK 디스크를 가져오고 내보낼 수 있습니다.
+boxcraft	Snapshots and automation	스냅샷 및 자동화
+boxcraft	Snapshots, clones, NAT and host-only networking, plus JSON CLI and MCP automation for agents and scripts.	스냅샷, 복제, NAT 및 호스트 전용 네트워크를 지원합니다. JSON CLI와 MCP로 스크립트와 에이전트에서 작업을 자동화할 수 있습니다.
