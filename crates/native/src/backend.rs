@@ -160,6 +160,10 @@ struct Shared {
     paused_switches: Mutex<HashMap<String, PackageKind>>,
     installed: Mutex<HashMap<String, Installed>>,
     jobs: Mutex<HashMap<String, Arc<Stop>>>,
+    /// The place of an app's job among the folders that others move or install into
+    /// ([`crate::relocate::reserve`]). Held until the job has reported where the app is now: no
+    /// record names a Windows Installer copy.
+    places: Mutex<HashMap<String, crate::relocate::Reserved>>,
     /// Process lifetime is shared; per-channel installed state and job views are not.
     lifecycle: Arc<ProcessLifecycle>,
     manifest: Mutex<Manifest>,
@@ -263,6 +267,10 @@ impl JobGuard {
 
 impl Drop for JobGuard {
     fn drop(&mut self) {
+        // Before the locks below: a new place is asked for while the running ones are locked, and
+        // that reads the jobs.
+        let place = self.shared.places.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.app_id);
+        drop(place);
         let _reporting = self.shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
         let mut process = self.shared.lifecycle.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut jobs = self.shared.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -309,6 +317,11 @@ impl Shared {
         jobs.insert(app.to_owned(), stop.clone());
         process.insert(key, stop);
         Admission::Reserved
+    }
+
+    /// Holds `place` for the running job of `app`, until that job is over ([`JobGuard`]).
+    fn hold(&self, app: &CraftApp, place: crate::relocate::Reserved) {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner).insert(app.id.to_string(), place);
     }
 
     fn store_latest(&self, app: &str, release: &Release) {
@@ -687,6 +700,7 @@ impl NativeBackend {
             paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            places: Mutex::new(HashMap::new()),
             lifecycle,
             manifest: Mutex::new(Manifest::load(&paths.manifest())),
             options: Mutex::new(BackendOptions::default()),
@@ -2541,6 +2555,15 @@ fn run_install(
     } else {
         previous.as_ref().zip(previous_asset.as_ref()).map(|(previous, asset)| install::Downgrade::Reinstall { previous, asset })
     };
+    // An update of a copy that is there puts no app anywhere new, so an app that ended up inside
+    // another's folder before still updates. A portable copy's program can be gone since the app was
+    // last looked for.
+    let gone = record.is_some_and(|record| kind == PackageKind::PortableZip && record.kind == kind && !record.path.is_file());
+    if (existing.is_none() || gone)
+        && let Some(place) = install_place(app, shared, paths, kind, record, options)?
+    {
+        shared.hold(app, place);
+    }
     let occupied = install::occupied(app, &asset, kind, existing, record, &options.install_locations, paths)?;
     let replace = match replace_consent(occupied.as_deref(), approved) {
         Consent::Free => false,
@@ -2734,6 +2757,75 @@ fn settle_guard(shared: &Shared, paths: &Paths, program: &std::path::Path, root:
     }
 }
 
+/// What the launcher's records say against `app` going into `folder` ([`crate::relocate::taken`]).
+fn held(app: &CraftApp, shared: &Shared, folder: &std::path::Path) -> Option<crate::relocate::Taken> {
+    let ask = |busy: &std::collections::HashSet<String>| {
+        let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner);
+        crate::relocate::taken(&manifest, app.id, folder, |id, record| record.path.is_file() || busy.contains(id))
+    };
+    // An update takes the old program away before it writes the new one, so a program that
+    // is missing is asked about twice, with the running jobs read in between: an update at
+    // work at the first look is either still running at the second, or has put a program
+    // back by then. The two locks are never held together.
+    ask(&Default::default()).or_else(|| {
+        let busy = shared.jobs.lock().unwrap_or_else(PoisonError::into_inner).keys().cloned().collect();
+        ask(&busy)
+    })
+}
+
+/// Why `app` can't go into the folder that is `taken`, for the person.
+fn taken_text(app: &CraftApp, taken: &crate::relocate::Taken) -> String {
+    let name = |id: &str| CraftApp::by_id(id.strip_prefix("nightly:").unwrap_or(id)).map_or("another app", |other| other.name);
+    match taken {
+        crate::relocate::Taken::Held(holder) => {
+            format!("That folder is inside {}'s own folder, which moves as a whole. Choose another folder.", name(holder))
+        }
+        crate::relocate::Taken::Holds(inner) => {
+            let inner = name(inner);
+            format!("{inner} is inside {}'s own folder, which moves as a whole. Move {inner} to another folder first.", app.name)
+        }
+        crate::relocate::Taken::Coming => {
+            "Another app is being installed in that folder, or moved into or out of it, right now. Try again when that has finished.".to_string()
+        }
+        // Not "remove it first": what that copy saved since its move is in that folder only, and
+        // the move's own notice says how to keep it. A copy an update left without its program
+        // is repaired in that folder.
+        crate::relocate::Taken::Kept => {
+            "That folder is inside one that still holds an app's files after a move or an update. Choose another folder.".to_string()
+        }
+    }
+}
+
+/// The place of an install among the running moves ([`crate::relocate::reserve`]), for an `app`
+/// with no copy that is there. A new copy must not land in another portable app's own folder. A
+/// portable one makes its folder its own, so no other app may be in it: the person can have moved
+/// one there while this app's record named a program that is gone, and that record held nothing.
+/// Either way the outer app's next move would carry the inner app off.
+fn install_place(
+    app: &CraftApp,
+    shared: &Shared,
+    paths: &Paths,
+    kind: PackageKind,
+    record: Option<&crate::manifest::Record>,
+    options: &BackendOptions,
+) -> Result<Option<crate::relocate::Reserved>, String> {
+    let Some(folder) = install::lands_in(app, kind, record, &options.install_locations, paths)? else { return Ok(None) };
+    let own = (kind == PackageKind::PortableZip).then(|| folder.clone());
+    // Looked for on this machine now: a Windows Installer copy has no record, and the last look can
+    // be older than a copy that came or went since.
+    let holds = || {
+        let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let snapshot = shared.host.snapshot();
+        let inside = |copy: Installed| crate::relocate::within(std::path::Path::new(&copy.location), &folder);
+        let mut others = artcraft_launcher_core::hosted_catalog::apps().iter().filter(|other| other.id != app.id);
+        others
+            .find(|other| shared.host.detect(other, &manifest, &snapshot).is_some_and(inside))
+            .map(|other| crate::relocate::Taken::Holds(other.id.into()))
+    };
+    let taken = || held(app, shared, &folder).or_else(|| own.as_ref().and_then(|_| holds()));
+    crate::relocate::reserve(&folder, own.clone(), None, taken).map(Some).map_err(|taken| taken_text(app, &taken))
+}
+
 /// One move: the folder the person picked and the job's stop. The rest is what a Windows
 /// Installer copy needs to fetch its own package; nothing else about a move uses the network.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -2768,41 +2860,15 @@ fn run_move(
         return Err("The launcher keeps its downloads with this app. Move the downloads to another folder first.".into());
     }
     // Another portable app's folder moves whole too, and would take this app with it. Held to
-    // the end of the move, so a move started meanwhile sees this one's folder before any record
-    // names it. The folder the app leaves is held with it: the old copy can be out of its place
-    // for a while, and may then stay there whole.
+    // the end of the job, so a move started meanwhile sees this one's folder before any record
+    // names it. The place the app leaves is held with it: the old copy can be out of it for a
+    // while, and may then stay there whole or be put back.
     let picked = std::path::Path::new(job.folder);
     let old = record.filter(|record| record.kind == PackageKind::PortableZip).and_then(|record| record.path.parent());
     let own = old.map(|_| picked.join(app.id));
-    let held = || {
-        let ask = |busy: &std::collections::HashSet<String>| {
-            let manifest = shared.manifest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            crate::relocate::taken(&manifest, app.id, picked, |id, record| record.path.is_file() || busy.contains(id))
-        };
-        // An update takes the old program away before it writes the new one, so a program that
-        // is missing is asked about twice, with the running jobs read in between: an update at
-        // work at the first look is either still running at the second, or has put a program
-        // back by then. The two locks are never held together.
-        ask(&Default::default()).or_else(|| {
-            let busy = shared.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().cloned().collect();
-            ask(&busy)
-        })
-    };
-    let _place = crate::relocate::reserve(picked, own, old.map(std::path::Path::to_path_buf), held).map_err(|taken| match taken {
-        crate::relocate::Taken::Held(holder) => {
-            let name = CraftApp::by_id(holder.strip_prefix("nightly:").unwrap_or(&holder)).map_or("another app", |other| other.name);
-            format!("That folder is inside {name}'s own folder, which moves as a whole. Choose another folder.")
-        }
-        crate::relocate::Taken::Coming => {
-            "Another app is being moved into or out of that folder right now. Try again when that move has finished.".to_string()
-        }
-        // Not "remove it first": what that copy saved since its move is in that folder only, and
-        // the move's own notice says how to keep it. A copy an update left without its program
-        // is repaired in that folder.
-        crate::relocate::Taken::Kept => {
-            "That folder is inside one that still holds an app's files after a move or an update. Choose another folder.".to_string()
-        }
-    })?;
+    let leaves = old.unwrap_or(std::path::Path::new(&installed.location));
+    let place = crate::relocate::reserve(picked, own, Some(leaves.to_path_buf()), || held(app, shared, picked));
+    shared.hold(app, place.map_err(|taken| taken_text(app, &taken))?);
     #[cfg(windows)]
     if crate::relocate::support(app, &installed.location, record) == crate::relocate::Support::PerUser {
         return move_msi::run(app, shared, paths, installed, record, job);
@@ -5035,6 +5101,7 @@ mod tests {
             paused_switches: Mutex::new(HashMap::new()),
             installed: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
+            places: Mutex::new(HashMap::new()),
             lifecycle: Arc::new(ProcessLifecycle::default()),
             manifest: Mutex::new(Manifest::default()),
             options: Mutex::new(BackendOptions::default()),
@@ -5875,6 +5942,107 @@ prerelease = true
         std::fs::create_dir(paths.manifest()).unwrap();
         assert!(guard_folder(shared, paths, Some(&record)).is_err());
         assert!(record.path.is_file());
+    }
+
+    /// #2002: a record whose program is gone holds no folder, so another app can have moved into
+    /// it. Installing the first app again would put the other one inside its own folder.
+    #[test]
+    fn an_app_is_not_installed_again_around_another_one() {
+        let root = tempfile::tempdir().unwrap();
+        let platform = Platform { os: Os::Windows, arch: Arch::X64 };
+        let backend = backend(root.path(), platform, None);
+        let (shared, paths) = (&backend.shared, &backend.paths);
+        let mut release = stable("0.5.0");
+        release.assets.iter_mut().for_each(|asset| asset.sha256 = Some("0".repeat(64)));
+        shared.latest.lock().unwrap().insert(APP.into(), release);
+        let own = root.path().join("apps").join(APP);
+        let record = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: own.join("photocraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        let film = crate::manifest::Record { path: own.join("FilmCraft").join("filmcraft.exe"), ..record.clone() };
+        std::fs::create_dir_all(film.path.parent().unwrap()).unwrap();
+        std::fs::write(&film.path, b"program").unwrap();
+        {
+            let mut manifest = shared.manifest.lock().unwrap();
+            manifest.apps.extend([(APP.to_string(), record.clone()), ("filmcraft".to_string(), film.clone())]);
+            // As an update that couldn't put the program back leaves it: that keeps other apps
+            // out, not the repair.
+            crate::relocate::keep(&mut manifest, &own);
+        }
+        // Found before its program went.
+        let found = copy_of("0.4.0", InstallSource::Launcher, record.path.to_str().unwrap());
+        // Cancelled beforehand, so an install that is let through stops before it downloads.
+        let stop = Stop::default();
+        stop.cancel();
+        let (app, options, http) = (CraftApp::by_id(APP).unwrap(), BackendOptions::default(), Http::new().unwrap());
+        let install = |existing| {
+            let (http, platform, record) = (Some(&http), Some(platform), Some(&record));
+            run_install(app, shared, paths, http, platform, &options, existing, record, &stop, None, None, None, None, None, None).unwrap_err()
+        };
+        // An update takes a format this machine installs, so only Windows has the second case.
+        let cases = if cfg!(windows) { 2 } else { 1 };
+        for existing in [None, Some(&found)].into_iter().take(cases) {
+            let refused = install(existing);
+            assert!(refused.contains("FilmCraft"), "{refused}");
+        }
+        std::fs::remove_file(&film.path).unwrap();
+        assert_eq!(install(None), artcraft_launcher_core::protocol::CANCELLED, "with the folder to itself the app is installed");
+    }
+
+    /// A new copy keeps out of another portable app's own folder, and an install and a move that run
+    /// together see each other's folder while no record names it yet.
+    #[test]
+    fn a_new_copy_and_a_move_keep_out_of_each_others_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = backend(root.path(), Platform { os: Os::Windows, arch: Arch::X64 }, None);
+        let app = CraftApp::by_id(APP).unwrap();
+        let film = root.path().join("filmcraft");
+        std::fs::create_dir(&film).unwrap();
+        let record = crate::manifest::Record {
+            version: "0.4.0".into(),
+            kind: PackageKind::PortableZip,
+            path: film.join("filmcraft.exe"),
+            installed_at: 1,
+            files: vec![],
+            needs_root: false,
+        };
+        std::fs::write(&record.path, b"program").unwrap();
+        backend.shared.manifest.lock().unwrap().apps.insert("filmcraft".into(), record);
+        let place = |folder: &std::path::Path, kind| {
+            let mut options = BackendOptions::default();
+            options.install_locations.per_app.insert(APP.into(), folder.display().to_string());
+            install_place(app, &backend.shared, &backend.paths, kind, None, &options)
+        };
+        for kind in [PackageKind::PortableZip, PackageKind::Msi] {
+            let refused = place(&film, kind).unwrap_err();
+            assert!(refused.contains("FilmCraft"), "{kind:?}: {refused}");
+        }
+        // Beside it is free, and the job holds that place to its end.
+        let job = JobGuard { shared: backend.shared.clone(), app_id: APP.into(), completion: None };
+        backend.shared.hold(app, place(root.path(), PackageKind::PortableZip).unwrap().unwrap());
+        let picked = root.path().join(APP);
+        assert_eq!(crate::relocate::reserve(&picked, None, None, || None).unwrap_err(), crate::relocate::Taken::Coming);
+        drop(job);
+        // The other way round: the app that goes in there was first.
+        let going_in = crate::relocate::reserve(&picked.join("FilmCraft"), None, None, || None).unwrap();
+        assert!(place(root.path(), PackageKind::PortableZip).is_err());
+        drop(going_in);
+        // An app that is moved out of there is put back if that fails, and until then no record and
+        // no registration names it.
+        let leaving = JobGuard { shared: backend.shared.clone(), app_id: "filmcraft".into(), completion: None };
+        let (elsewhere, stop, options) = (root.path().join("elsewhere"), Stop::default(), BackendOptions::default());
+        let job = MoveJob { folder: elsewhere.to_str().unwrap(), stop: &stop, http: None, platform: None, options: &options, source: None };
+        let copy = copy_of("0.4.0", InstallSource::Msi, picked.join("FilmCraft").join("filmcraft.exe").to_str().unwrap());
+        let film = CraftApp::by_id("filmcraft").unwrap();
+        run_move(film, &backend.shared, &backend.paths, Some(&copy), None, &job).unwrap_err();
+        assert!(place(root.path(), PackageKind::PortableZip).is_err());
+        drop(leaving);
+        assert!(place(root.path(), PackageKind::PortableZip).is_ok());
     }
 
     #[test]
