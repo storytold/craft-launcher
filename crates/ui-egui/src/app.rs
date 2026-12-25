@@ -359,8 +359,8 @@ pub struct LauncherUi {
     /// Focus moves into the enlarged screenshot on the frame it opens.
     pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
-    /// The details pictures the backend has sent (or been asked for), by app and picture key.
-    pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
+    /// The details pictures retained for the active/most-recently-viewed app.
+    pub(crate) pictures: crate::details::AppPictures,
     started: bool,
     /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
     /// is shown again once the person leaves the page.
@@ -545,7 +545,7 @@ impl LauncherUi {
             detail_zoom_from: None,
             detail_zoom_focus: false,
             detail_tab: Default::default(),
-            pictures: std::collections::HashMap::new(),
+            pictures: crate::details::AppPictures::default(),
             started: false,
             customize_mode: None,
             applied_theme: None,
@@ -1098,7 +1098,7 @@ impl LauncherUi {
                 true
             }
             Event::Screenshot { app, key, result } => {
-                self.pictures.insert((app, key), crate::details::Picture::from_result(result));
+                self.pictures.receive(&app, key, result);
                 true
             }
             Event::Detected { app, installed } => {
