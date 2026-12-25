@@ -233,6 +233,9 @@ pub struct Settings {
     pub hide_featured_extensions: bool,
     /// Catalog ids of apps hidden from the main lists (`photocraft`, …).
     pub hidden: std::collections::BTreeSet<String>,
+    /// Catalog ids of installed apps whose updates the user chose to ignore. Stable copies only:
+    /// Developer Builds don't read it.
+    pub ignored_updates: std::collections::BTreeSet<String>,
     /// The one-time notice that closing the window keeps the launcher in the tray has been shown.
     pub tray_hint_shown: bool,
     /// How many times each app was opened from the launcher (catalog id → count), for "Frequently used".
@@ -341,6 +344,21 @@ impl Settings {
     /// Remove `id` from the pinned list.
     pub fn unpin_app(&mut self, id: &str) {
         self.pinned.retain(|p| p != id);
+    }
+
+    /// Whether updates are ignored for `id`.
+    pub fn updates_ignored(&self, id: &str) -> bool {
+        self.ignored_updates.contains(id)
+    }
+
+    /// Ignore updates for `id`, or follow them again.
+    pub fn toggle_ignore_updates(&mut self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        if !self.ignored_updates.remove(id) {
+            self.ignored_updates.insert(id.to_string());
+        }
     }
 
     /// The index of the next pinned id above (`delta = -1`) or below (`delta = 1`) `id` that passes
@@ -481,6 +499,7 @@ impl Default for Settings {
             hide_community_apps: false,
             hide_featured_extensions: false,
             hidden: std::collections::BTreeSet::new(),
+            ignored_updates: std::collections::BTreeSet::new(),
             tray_hint_shown: false,
             launches: BTreeMap::new(),
             pinned: Vec::new(),
@@ -565,6 +584,20 @@ mod tests {
     fn old_settings_json_loads_with_empty_pinned() {
         let s: Settings = serde_json::from_str(r#"{"view":"Grid"}"#).expect("legacy settings");
         assert!(s.pinned.is_empty());
+        assert!(s.ignored_updates.is_empty());
+    }
+
+    #[test]
+    fn toggle_ignore_updates_adds_removes_and_ignores_empty_id() {
+        let mut s = Settings::default();
+        s.toggle_ignore_updates("");
+        assert!(s.ignored_updates.is_empty());
+        s.toggle_ignore_updates("photocraft");
+        assert!(s.updates_ignored("photocraft"));
+        let roundtrip: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(roundtrip.updates_ignored("photocraft"));
+        s.toggle_ignore_updates("photocraft");
+        assert!(!s.updates_ignored("photocraft"));
     }
 
     #[test]

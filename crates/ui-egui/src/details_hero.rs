@@ -34,7 +34,7 @@ impl LauncherUi {
         around: (Option<&str>, Option<&str>),
         wide: bool,
     ) {
-        let status = entry.status(self.platform, self.caps.manage_apps);
+        let status = self.entry_status(entry);
         if wide && ui.ctx().content_rect().width() >= 1200.0 {
             // One row: the icon and name at the left, the main button and the close button at the
             // right, all centred on the icon. Nothing is under the row, so the header is only as
@@ -177,6 +177,9 @@ impl LauncherUi {
                 if !version.trim().is_empty() {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(version).size(12.5).color(t.muted));
+                        if entry.installed.is_some() {
+                            self.updates_ignored_indicator(ui, app.id);
+                        }
                         self.version_lock(ui, app.id);
                     });
                 }

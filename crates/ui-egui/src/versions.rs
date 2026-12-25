@@ -31,6 +31,19 @@ impl LauncherUi {
         }
     }
 
+    /// A pause glyph beside an installed app's version while its updates are ignored; clicking it
+    /// follows updates again. Named per app so multiple cards never share one accessible label.
+    pub(crate) fn updates_ignored_indicator(&mut self, ui: &mut Ui, id: &str) {
+        if !self.settings.updates_ignored(id) {
+            return;
+        }
+        let name = CraftApp::by_id(id).map_or(id, |app| app.name);
+        let tip = crate::fmt(tl!("Updates ignored for {app}. Click to stop ignoring updates."), &[("app", name)]);
+        if widgets::inline_glyph_button(ui, widgets::Glyph::Pause, &tip).clicked() {
+            self.toggle_ignore_updates(id);
+        }
+    }
+
     /// Unlock only the choice the prompt showed: a newer choice made while it was open survives.
     fn unlock_version(&mut self, id: &str, tag: &str) {
         if self.pinned_version(id) != Some(tag) {
@@ -477,6 +490,9 @@ impl LauncherUi {
     /// ([`AppEntry::newer_out_of_reach`](crate::model::AppEntry::newer_out_of_reach)). It is never
     /// an update: no badge, Update all or notification counts it.
     pub(crate) fn behind_latest(&self, entry: &crate::model::AppEntry) -> Option<String> {
+        if self.settings.updates_ignored(entry.app.id) {
+            return None;
+        }
         self.kept_behind(entry).or_else(|| self.out_of_reach(entry))
     }
 
@@ -485,6 +501,9 @@ impl LauncherUi {
     /// is the old track's until the check finishes, and an install of it is refused for that
     /// reason alone, so the note would wrongly say it can't install.
     pub(crate) fn out_of_reach(&self, entry: &crate::model::AppEntry) -> Option<String> {
+        if self.settings.updates_ignored(entry.app.id) {
+            return None;
+        }
         (self.version_track(entry.app.id) == VersionTrack::Stable).then(|| entry.newer_out_of_reach(self.platform)).flatten()
     }
 

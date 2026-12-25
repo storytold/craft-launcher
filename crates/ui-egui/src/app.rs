@@ -400,6 +400,9 @@ pub struct LauncherUi {
     /// Versions of apps or the launcher already queued for auto-update during this session,
     /// preventing repeated install loops if an update fails or is in progress.
     pub(crate) auto_update_attempted: std::collections::BTreeSet<(String, String)>,
+    /// Update eligibility changed locally (e.g. stopping per-app ignore updates), so the next
+    /// [`Self::logic`] pass runs notifications and automatic updates even with no backend events.
+    updates_dirty: bool,
     /// The URL or deep link to open when Discord is clicked.
     pub(crate) discord_url: &'static str,
     pub(crate) page: Page,
@@ -564,6 +567,7 @@ impl LauncherUi {
             last_detect: 0,
             was_focused: true,
             auto_update_attempted: std::collections::BTreeSet::new(),
+            updates_dirty: false,
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
             drawn: Drawn::Nothing,
@@ -1037,7 +1041,7 @@ impl LauncherUi {
         {
             self.backend.send(Command::CheckForUpdates { force: false });
         }
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.updates_dirty);
         for event in self.backend.poll() {
             changed |= self.handle(event);
         }
@@ -1919,7 +1923,16 @@ impl LauncherUi {
                 }
                 SortKey::Publisher => dir(a.app.publisher.cmp(b.app.publisher)),
                 SortKey::Status => {
-                    dir(crate::model::status_rank(&a.status(platform, manage)).cmp(&crate::model::status_rank(&b.status(platform, manage))))
+                    let rank = |e: &AppEntry| {
+                        let status = e.status(platform, manage);
+                        let status = if status == AppStatus::UpdateAvailable && self.settings.updates_ignored(e.app.id) {
+                            AppStatus::Installed
+                        } else {
+                            status
+                        };
+                        crate::model::status_rank(&status)
+                    };
+                    dir(rank(a).cmp(&rank(b)))
                 }
                 SortKey::Installed => {
                     let (x, y) = (installed(a), installed(b));
@@ -2011,6 +2024,27 @@ impl LauncherUi {
         entry.is_nightly_only(self.platform, self.caps.manage_apps)
     }
 
+    /// Effective status of `entry` for the UI: an installed app whose updates the user chose to
+    /// ignore stays [`AppStatus::Installed`] instead of [`AppStatus::UpdateAvailable`], so no
+    /// Update button, Update all, automatic update or update notification fires for it.
+    pub(crate) fn entry_status(&self, entry: &AppEntry) -> AppStatus {
+        let status = entry.status(self.platform, self.caps.manage_apps);
+        if status == AppStatus::UpdateAvailable && self.settings.updates_ignored(entry.app.id) { AppStatus::Installed } else { status }
+    }
+
+    /// Toggles update ignoring for `id`'s Stable copy; a Developer Build is a copy of its own and
+    /// keeps following automatic updates. When re-enabling updates, clears the remembered
+    /// notification and marks update eligibility dirty so the next [`Self::logic`] pass offers any
+    /// pending release even while the backend is idle. Auto-update attempts are kept: an ignored
+    /// release was never attempted, and one that was may still be running or have been canceled.
+    pub(crate) fn toggle_ignore_updates(&mut self, id: &str) {
+        self.settings.toggle_ignore_updates(id);
+        if !self.settings.updates_ignored(id) {
+            self.settings.notified.remove(id);
+            self.updates_dirty = true;
+        }
+    }
+
     /// Whether `entry` belongs in `filter`. Hidden apps stay out of every list except Hidden,
     /// and Nightly-only apps stay out of the Stable lists even when Developer Builds are enabled.
     pub(crate) fn in_filter(&self, entry: &AppEntry, filter: Filter) -> bool {
@@ -2018,7 +2052,7 @@ impl LauncherUi {
         if !hidden && self.is_nightly_only(entry) {
             return false;
         }
-        let status = entry.status(self.platform, self.caps.manage_apps);
+        let status = self.entry_status(entry);
         match filter {
             Filter::Hidden => hidden,
             Filter::All => !hidden,
@@ -3218,5 +3252,110 @@ mod tests {
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
         assert_eq!(h.state().as_ref().expect("harness state").detail, third, "Enter in the next frame opens the third hit");
+    }
+
+    #[test]
+    /// Ignoring updates for an installed app keeps it out of update counts, OS update
+    /// notifications, and automatic installs, and stopping restores all three.
+    fn ignoring_updates_skips_notifications_and_auto_updates_until_resumed() {
+        struct NotifyHost(Vec<(String, String)>);
+        impl Host for NotifyHost {
+            fn notify(&mut self, title: &str, body: &str) {
+                self.0.push((title.to_string(), body.to_string()));
+            }
+        }
+        struct ManagedRecorder {
+            sent: Rc<RefCell<Vec<Command>>>,
+        }
+        impl Backend for ManagedRecorder {
+            fn send(&mut self, command: Command) {
+                self.sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: artcraft_launcher_core::Os::Windows, arch: artcraft_launcher_core::Arch::X64 })
+            }
+            fn now(&self) -> i64 {
+                0
+            }
+        }
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let settings = Settings { language: "en".into(), notify: true, auto_update: true, ..Settings::default() };
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let mut ui = LauncherUi::new(&ctx, Box::new(ManagedRecorder { sent: sent.clone() }), settings);
+        let id = "photocraft";
+        ui.handle(Event::Detected {
+            app: id.into(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: artcraft_launcher_core::version::parse("0.4.1"),
+                source: artcraft_launcher_core::InstallSource::Msi,
+                location: String::new(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        ui.handle(Event::Latest {
+            app: id.into(),
+            latest: LatestRelease::Found(Release {
+                tag: "v0.5.0".into(),
+                version: artcraft_launcher_core::version::parse("0.5.0"),
+                ..Default::default()
+            }),
+            from: artcraft_launcher_core::protocol::Origin::ArtCraftApi,
+        });
+        ui.handle(Event::Installable { app: id.into(), installable: true });
+
+        let requested_installs = |sent: &RefCell<Vec<Command>>| -> Vec<String> {
+            sent.borrow()
+                .iter()
+                .flat_map(|command| match command {
+                    Command::Install { app } => vec![app.clone()],
+                    Command::InstallAll { apps } => apps.clone(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        ui.started = true;
+        ui.last_detect = 1;
+        ui.settings.check_every = crate::settings::CheckEvery::Never;
+
+        assert_eq!(ui.update_count(), 1);
+        ui.toggle_ignore_updates(id);
+        assert_eq!(ui.update_count(), 0, "ignored app is excluded from update count");
+        assert_eq!(ui.entry_status(ui.entry(id).unwrap()), AppStatus::Installed);
+
+        let mut host = NotifyHost(Vec::new());
+        ui.announce_updates(&mut host);
+        assert!(host.0.is_empty(), "ignored app sends no update notification");
+        ui.trigger_auto_updates();
+        assert!(requested_installs(&sent).is_empty(), "ignored app is not auto-updated");
+
+        // Resuming updates marks eligibility dirty so the next idle `logic()` pass notifies and
+        // queues the update (as `Install` or Linux-batched `InstallAll`) without waiting for a
+        // new backend event.
+        ui.toggle_ignore_updates(id);
+        assert_eq!(ui.update_count(), 1, "un-ignoring restores update count");
+        ui.logic(&ctx, &mut host);
+        assert_eq!(host.0.len(), 1, "un-ignoring notifies on next logic pass");
+        assert_eq!(requested_installs(&sent), vec![id.to_string()], "un-ignoring queues auto-update on next logic pass");
+
+        // Ignoring and resuming while that download runs keeps its attempt record, so canceling
+        // it afterwards does not start the same version again.
+        ui.handle(Event::Progress { app: id.into(), phase: JobPhase::Queued });
+        ui.toggle_ignore_updates(id);
+        ui.toggle_ignore_updates(id);
+        ui.logic(&ctx, &mut host);
+        assert!(ui.handle(Event::JobFinished { app: id.into(), result: Err(CANCELLED.into()) }));
+        ui.trigger_auto_updates();
+        assert_eq!(requested_installs(&sent), vec![id.to_string()], "a canceled auto-update is not queued again");
+        assert_eq!(ui.update_count(), 1, "the update is still offered by hand");
     }
 }

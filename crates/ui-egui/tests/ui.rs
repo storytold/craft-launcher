@@ -10288,6 +10288,92 @@ fn a_built_in_theme_is_never_saved_over() {
     assert_eq!(copy_tile(&mut h), copy);
 }
 
+/// Per-app "Ignore updates" removes an app's Update button and its count from Update all, marks
+/// it in the card/table and Details Manage tab, and toggling it off restores updates.
+#[test]
+fn ignore_updates_per_app_hides_update_and_can_be_undone() {
+    use egui::accesskit::Role;
+    for view in [ViewMode::Grid, ViewMode::Table] {
+        let (mut h, _) = harness(view, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(1600.0, 900.0));
+        h.run_steps(8);
+        assert!(h.query_by_label("Update all (2)").is_some(), "{view:?}: starts with 2 updates");
+        assert!(h.query_by_label("Update to 0.5.0").is_some(), "{view:?}: PhotoCraft shows Update to 0.5.0");
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Button, "Ignore updates").click();
+        h.run_steps(6);
+
+        assert!(h.query_by_label("Update all (1)").is_some(), "{view:?}: ignored app leaves Update all while other app stays");
+        assert!(h.query_by_label("Update to 0.5.0").is_none(), "{view:?}: no Update button on ignored PhotoCraft");
+        assert!(
+            h.query_by_role_and_label(Role::Button, "Updates ignored for PhotoCraft. Click to stop ignoring updates.").is_some(),
+            "{view:?}: inline ignored indicator shows"
+        );
+        h.check_accessibility();
+
+        // Menu now offers the reverse action.
+        h.get_by_label("More actions for PhotoCraft").click();
+        h.run_steps(4);
+        assert!(h.query_by_role_and_label(Role::Button, "Ignore updates").is_none());
+        h.get_by_role_and_label(Role::Button, "Stop ignoring updates").click();
+        h.run_steps(6);
+        assert!(h.query_by_label("Update all (2)").is_some(), "{view:?}: stopping restores Update all");
+        assert!(h.query_by_label("Update to 0.5.0").is_some(), "{view:?}: stopping restores Update button");
+    }
+
+    // Details Manage tab also exposes Ignore updates, reflects the Ignored status, and the inline
+    // pause glyph toggles it back off.
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    h.get_by_label("Manage").click();
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::Button, "Ignore updates").click();
+    h.run_steps(6);
+    let dialog = h.get_by_role_and_label(Role::Dialog, "App details: PhotoCraft");
+    assert!(dialog.query_by_label("Ignored").is_some(), "Manage tab shows Ignored under Updates");
+    assert!(dialog.query_by_role_and_label(Role::Button, "Stop ignoring updates").is_some());
+    assert!(dialog.query_by_label("Update to 0.5.0").is_none(), "Details hero drops Update button when ignored");
+    h.check_accessibility();
+
+    h.get_by_role_and_label(Role::Dialog, "App details: PhotoCraft")
+        .get_by_role_and_label(Role::Button, "Updates ignored for PhotoCraft. Click to stop ignoring updates.")
+        .click();
+    h.run_steps(6);
+    let dialog = h.get_by_role_and_label(Role::Dialog, "App details: PhotoCraft");
+    assert!(dialog.query_by_label("Ignored").is_none(), "clicking inline indicator restores updates");
+    assert!(dialog.query_by_label("Update to 0.5.0").is_some(), "Details hero restores Update button");
+}
+
+/// A Classic card of an app whose updates are ignored has neither the Update button nor the
+/// "Update available" badge, and its strip has the indicator that brings both back.
+#[test]
+fn a_classic_card_shows_no_update_while_its_updates_are_ignored() {
+    use artcraft_launcher_ui_egui::card_style::CardLook;
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.state_mut().as_mut().unwrap().settings.card_look = CardLook::Classic;
+    h.set_size(egui::vec2(1600.0, 900.0));
+    h.run_steps(8);
+    let badges = |h: &Harness<'_, Option<LauncherUi>>| h.query_all_by_label("Update available").count();
+    let before = badges(&h);
+    assert!(before > 0 && h.query_by_label("Update to 0.5.0").is_some(), "PhotoCraft has an update");
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Ignore updates").click();
+    h.run_steps(6);
+    assert!(h.query_by_label("Update to 0.5.0").is_none(), "no Update button");
+    assert_eq!(badges(&h), before - 1, "no Update available badge");
+    h.check_accessibility();
+    h.get_by_role_and_label(Role::Button, "Updates ignored for PhotoCraft. Click to stop ignoring updates.").click();
+    h.run_steps(6);
+    assert!(h.query_by_label("Update to 0.5.0").is_some(), "the Update button is back");
+    assert_eq!(badges(&h), before, "so is the badge");
+}
+
 /// The solid Update buttons are Classic's, and a theme made from it keeps them: an edit to its
 /// shape or colours works on a copy, which used to draw them outlined. Outlined is a change to the
 /// draft like any other.

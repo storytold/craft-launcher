@@ -1409,7 +1409,7 @@ impl LauncherUi {
         let geometry = crate::card_parts::CardGeometry::shaped(rect, icon_size, true, own_h);
         let content = geometry.content;
         let t = Tokens::get(ui.ctx());
-        let status = entry.status(self.platform, self.caps.manage_apps);
+        let status = self.entry_status(&entry);
         // An app not installed is greyed out: its icon, name and version lose the app's colour.
         // Its Install button keeps its look (Jeremy, 15/12).
         let style = crate::card_style::CardStyle::get(ui.ctx());
@@ -1511,6 +1511,7 @@ impl LauncherUi {
                             crate::card_parts::version_note(ui, tl!("Current Version"), &version.to_string(), version_ink, t.muted);
                         }
                     }
+                    self.updates_ignored_indicator(ui, id);
                     self.version_lock(ui, id);
                 });
             } else if self.pinned_version(id).is_some() {
@@ -1750,7 +1751,7 @@ impl LauncherUi {
                                 let Some(entry) = self.entry(id).cloned() else {
                                     continue;
                                 };
-                                let status = entry.status(self.platform, self.caps.manage_apps);
+                                let status = self.entry_status(&entry);
                                 let action = self.primary_action(&entry, &status);
                                 let regular = entry.job.is_none()
                                     && entry.paused.is_none()
@@ -1909,9 +1910,23 @@ impl LauncherUi {
     /// The version column: what is installed, in the app's colour, with an arrow to the new one when an update waits, or a quiet note of the newer release for a version kept on
     /// purpose; the latest, for an app not installed yet.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
+        let glyphs = usize::from(self.pinned_version(entry.app.id).is_some())
+            + usize::from(entry.installed.is_some() && self.settings.updates_ignored(entry.app.id));
+        let reserve = glyphs as f32 * (20.0 + ui.spacing().item_spacing.x);
+        let text_width = (ui.available_width() - reserve).max(0.0);
         if entry.installed_without_stable_release() {
-            ui.small(tl!("No stable release"));
-            self.version_lock(ui, entry.app.id);
+            ui.horizontal(|ui| {
+                if glyphs > 0 {
+                    ui.scope(|ui| {
+                        ui.set_max_width(text_width);
+                        ui.add(egui::Label::new(RichText::new(tl!("No stable release")).small()).truncate());
+                    });
+                } else {
+                    ui.small(tl!("No stable release"));
+                }
+                self.updates_ignored_indicator(ui, entry.app.id);
+                self.version_lock(ui, entry.app.id);
+            });
             return;
         }
         let version_text = |text: String, color| RichText::new(text).color(color);
@@ -1934,12 +1949,20 @@ impl LauncherUi {
         for part in std::iter::once(first).chain(second) {
             part.append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
         }
-        if self.pinned_version(entry.app.id).is_some() {
-            job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 20.0 - ui.spacing().item_spacing.x).max(0.0));
-        }
         let r = ui
             .horizontal(|ui| {
-                let response = ui.label(job);
+                let response = if glyphs > 0 {
+                    ui.scope(|ui| {
+                        ui.set_max_width(text_width);
+                        ui.add(egui::Label::new(job).truncate())
+                    })
+                    .inner
+                } else {
+                    ui.label(job)
+                };
+                if entry.installed.is_some() {
+                    self.updates_ignored_indicator(ui, entry.app.id);
+                }
                 self.version_lock(ui, entry.app.id);
                 response
             })
