@@ -874,14 +874,11 @@ impl SystemKinds {
         Self::from_available(available_kinds())
     }
 
-    pub(crate) fn for_channel(channel: artcraft_launcher_core::nightly::InstallChannel) -> Self {
-        // Nightly installs downloaded artifacts and cannot use a distro package.
+    // Only download routes are independent of the app and version track.
+    pub(crate) fn for_download() -> Self {
         #[cfg(target_os = "linux")]
-        if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-            return Self::from_available(linux::available_kinds_with(|| false));
-        }
+        return Self::from_available(linux::available_kinds_with(|| false));
         #[cfg(not(target_os = "linux"))]
-        let _ = channel;
         Self::now()
     }
 
@@ -1600,6 +1597,8 @@ pub(crate) mod linux {
     /// `pkexec` to prepend and nothing here but the queue that keeps one installer call at a
     /// time.
     const PKCON: Root<'static> = Root { queue: &INSTALLER, run: &run_pkcon };
+    // Like CANCELLED, this queue result must reach every batched caller verbatim.
+    const PKCON_UNAVAILABLE: &str = "PackageKit is unavailable";
 
     /// Runs `command target` as root. Jobs waiting for the same command go into one call
     /// (`apt-get install a.deb b.deb`), so the password is asked for once; a job with a `batch`
@@ -1708,7 +1707,7 @@ pub(crate) mod linux {
     /// pinned on one of them, and trying each again by itself would ask for the password each time.
     pub fn shared_outcome(result: Result<(), String>, count: usize) -> Result<(), String> {
         match result {
-            Err(e) if count > 1 && e != CANCELLED => Err(format!("{e} while handling {count} {SHARED_CALL}")),
+            Err(e) if count > 1 && e != CANCELLED && e != PKCON_UNAVAILABLE => Err(format!("{e} while handling {count} {SHARED_CALL}")),
             other => other,
         }
     }
@@ -2008,8 +2007,20 @@ pub(crate) mod linux {
         // Other batch members may need the download slot before the shared prompt.
         drop(job.place.take());
         (job.phase)(JobPhase::Installing);
-        as_root(&PKCON, &command, OsStr::new(&name), batch.take(), stop, job.phase, JobPhase::Installing)?;
-        Ok(true)
+        let result = as_root(&PKCON, &command, OsStr::new(&name), batch.take(), stop, job.phase, JobPhase::Installing);
+        pkcon_installed(result, || pkexec().is_some(), cancelled(stop))
+    }
+
+    pub(super) fn pkcon_installed(
+        result: Result<(), String>,
+        download: impl FnOnce() -> bool,
+        cancelled: impl FnOnce() -> bool,
+    ) -> Result<bool, String> {
+        match result {
+            Err(e) if e == PKCON_UNAVAILABLE && cancelled() => Err(CANCELLED.into()),
+            Err(e) if e == PKCON_UNAVAILABLE && download() => Ok(false),
+            other => other.map(|()| true),
+        }
     }
 
     /// Keep the state column in English so updates can distinguish repository rows.
@@ -2076,7 +2087,11 @@ pub(crate) mod linux {
     /// with other apps so the password is asked for once. PackageKit authenticates the
     /// transaction itself, so nothing wraps this in `pkexec`.
     fn run_pkcon(args: &[&OsStr]) -> Result<(), String> {
-        if try_pkcon(args)? { Ok(()) } else { Err("PackageKit is unavailable".into()) }
+        pkcon_queue_result(try_pkcon(args))
+    }
+
+    pub(super) fn pkcon_queue_result(result: Result<bool, String>) -> Result<(), String> {
+        if result? { Ok(()) } else { Err(PKCON_UNAVAILABLE.into()) }
     }
 
     /// Only `Ok(false)` permits a native removal. Once spawned, even a wait error is ambiguous.
@@ -6006,6 +6021,25 @@ mod tests {
             for extra in ["Package not found: filmcraft", "The transaction failed: repo-not-available", "Command failed: offline", "not-authorized"] {
                 assert!(pkcon_completed(&args, Some(5), &format!("{extra}\n{noop}")).is_err());
                 assert!(pkcon_completed(&args, Some(5), &format!("{noop}{extra}")).is_err());
+            }
+        }
+
+        #[test]
+        fn only_a_failed_startup_can_retry_an_install_or_update_as_a_download() {
+            let masked = "Failed to contact PackageKit: Unit packagekit.service is masked.";
+            for action in ["install", "update"] {
+                let args = ["-y", action, "photocraft", "filmcraft"].map(OsStr::new);
+                let result = |code, text: &str, pkexec, stopped| {
+                    let queued = linux::pkcon_queue_result(pkcon_completed(&args, code, text));
+                    linux::pkcon_installed(linux::shared_outcome(queued, 2), || pkexec, || stopped)
+                };
+                assert_eq!(result(Some(6), masked, true, false), Ok(false));
+                assert!(result(Some(6), masked, false, false).is_err());
+                assert_eq!(result(Some(6), masked, true, true), Err(CANCELLED.into()));
+                assert_eq!(result(Some(1), "not-authorized", true, false), Err(CANCELLED.into()));
+                assert!(result(Some(6), &format!("Status: Installing\n{masked}"), true, false).is_err());
+                assert!(result(Some(0), "Results:\nInstalled photocraft-2.amd64", true, false).is_err());
+                assert!(result(None, masked, true, false).is_err());
             }
         }
 

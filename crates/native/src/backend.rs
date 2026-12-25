@@ -391,7 +391,7 @@ impl Shared {
         {
             return kinds.clone();
         }
-        let kinds = install::SystemKinds::for_channel(self.channel);
+        let kinds = install::SystemKinds::for_download();
         *self.system.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), kinds.clone()));
         kinds
     }
@@ -408,9 +408,28 @@ impl Shared {
             .map_or_else(|| install::SystemKinds { available: Vec::new(), can_pacman: false }, |(_, kinds)| kinds.clone())
     }
 
-    /// Whether some copy of `app` is installed (as last detected).
-    fn has_copy(&self, app: &CraftApp) -> bool {
-        self.installed.lock().unwrap_or_else(PoisonError::into_inner).contains_key(app.id)
+    fn update_candidate(&self, app: &CraftApp) -> Option<(Installed, PackageKind)> {
+        let existing = self.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
+        self.candidate_for(app, &existing)
+    }
+
+    /// Warm the download cache and check any app-specific route before taking `reporting`.
+    fn candidate_for(&self, app: &CraftApp, existing: &Installed) -> Option<(Installed, PackageKind)> {
+        if self.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+            return None;
+        }
+        let system = self.system_kinds();
+        let kind = match existing.source {
+            artcraft_launcher_core::InstallSource::Deb => PackageKind::Deb,
+            artcraft_launcher_core::InstallSource::Rpm => PackageKind::Rpm,
+            _ => return None,
+        };
+        if system.available.contains(&kind) {
+            return None;
+        }
+        let track = self.options.lock().unwrap_or_else(PoisonError::into_inner).versions.get(app.id).cloned().unwrap_or(VersionTrack::Stable);
+        (allow_packagekit(&track, false) && install::SystemKinds::for_install(app, Some(existing), true).available.contains(&kind))
+            .then(|| (existing.clone(), kind))
     }
 
     fn emit(&self, event: Event) {
@@ -2941,16 +2960,17 @@ fn planned_asset_on(
 /// [`install_plan`] an install makes, for the copy that is installed. Nothing is said until its
 /// release is known, or while nothing is installed (the UI only uses it for an installed copy).
 fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app)).then(|| shared.system_kinds());
+    if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+        shared.system_kinds();
+    }
+    let candidate = shared.update_candidate(app);
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-    shared.emit_all(installable_event(app, shared, platform, system));
+    shared.emit_all(installable_event(app, shared, platform, candidate));
 }
 
 /// [`report_installable`]'s answer from the shared state as it is, with the current settings:
-/// whether [`install_plan`] would let an install go ahead. `system` is what this system can
-/// install, asked before `reporting` was taken; when a copy appeared since, the view its detection
-/// asked for is used, so nothing is probed here. The caller holds `reporting`.
-fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<install::SystemKinds>) -> Option<Event> {
+/// whether [`install_plan`] would let an install go ahead. The caller holds `reporting`.
+fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, candidate: Option<(Installed, PackageKind)>) -> Option<Event> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         // UI eligibility uses signed catalog listings and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
@@ -2958,7 +2978,7 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         let fresh = platform.is_some_and(|platform| {
             nightly_offer_ready(app, shared, platform, &shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner), crate::now())
         });
-        let system = system.unwrap_or_else(|| shared.last_system_kinds());
+        let system = shared.last_system_kinds();
         let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
         return Some(Event::Installable { app: app.id.into(), installable });
     }
@@ -2970,8 +2990,14 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         // Updated with `flatpak update`: nothing is downloaded, so nothing to ask the system.
         Some(update) => update.is_ok(),
         None => {
-            // A copy appeared after the caller looked: what was asked moments ago, not a probe here.
-            let system = system.unwrap_or_else(|| shared.last_system_kinds());
+            let mut system = shared.last_system_kinds();
+            // Detection or the selected track may have changed during resolve.
+            if let Some((copy, kind)) = candidate
+                && copy == existing
+                && allow_packagekit(options.versions.get(app.id).unwrap_or(&VersionTrack::Stable), false)
+            {
+                system.available.push(kind);
+            }
             install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(&system)).is_ok()
         }
     };
@@ -3095,7 +3121,7 @@ fn nightly_installable(
 /// Records `app`'s latest release and tells the UI, with whether an install would go ahead with
 /// it, in one batch: the UI never sees the release without its answer.
 fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && shared.has_copy(app)).then(|| shared.system_kinds());
+    let candidate = shared.update_candidate(app);
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     if let LatestRelease::Found(r) = &latest {
         shared.store_latest(app.id, r);
@@ -3103,7 +3129,7 @@ fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &
         shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
         shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
     }
-    let installable = installable_event(app, shared, platform, system);
+    let installable = installable_event(app, shared, platform, candidate);
     shared.emit_all(installable.into_iter().chain([Event::Latest { app: app.id.to_string(), latest, from }]));
 }
 
@@ -3117,13 +3143,13 @@ fn publish_detected(app: &CraftApp, found: Option<Installed>, shared: &Shared, p
 /// `reporting`, the lock every report of an app takes, so the question and the report are one
 /// step: a job that changes the app after the question reports after this.
 fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, platform: Option<Platform>, stale: impl FnOnce() -> bool) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable && found.is_some()).then(|| shared.system_kinds());
+    let candidate = found.as_ref().and_then(|copy| shared.candidate_for(app, copy));
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
     if stale() {
         return;
     }
     shared.store_detected(app.id, found.as_ref());
-    let installable = installable_event(app, shared, platform, system);
+    let installable = installable_event(app, shared, platform, candidate);
     shared.emit_all(installable.into_iter().chain([Event::Detected { app: app.id.to_string(), installed: found }]));
 }
 
@@ -6231,6 +6257,36 @@ prerelease = true
     /// When a copy appears between a publisher looking and taking `reporting`, the answer uses
     /// the view of the system its detection asked for, however old: nothing is probed while
     /// `reporting` is held.
+    #[test]
+    fn packagekit_only_update_needs_a_matching_copy_and_an_unpinned_track() {
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let app = CraftApp::by_id(APP).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let backend = backend(dir.path(), platform, None);
+        let shared = &backend.shared;
+        for (source, kind, suffix) in [(InstallSource::Deb, PackageKind::Deb, ".deb"), (InstallSource::Rpm, PackageKind::Rpm, ".rpm")] {
+            let mut release = stable("0.6.0");
+            release.tag = "v0.6.0".into();
+            release.assets.retain(|asset| asset.name.ends_with(suffix));
+            shared.latest.lock().unwrap().insert(APP.into(), release);
+            let copy = copy_of("0.4.0", source, APP);
+            shared.installed.lock().unwrap().insert(APP.into(), copy.clone());
+            shared.options.lock().unwrap().versions.remove(APP);
+            system_installs(&backend, vec![PackageKind::AppImage]);
+            let answer = |candidate| installable_event(app, shared, Some(platform), candidate);
+            let event = |installable| Some(Event::Installable { app: APP.into(), installable });
+            assert_eq!(answer(None), event(false), "repository miss");
+            assert_eq!(answer(Some((copy.clone(), kind))), event(true));
+            let mut other = copy.clone();
+            other.package = Some("other".into());
+            assert_eq!(answer(Some((other, kind))), event(false));
+            shared.options.lock().unwrap().versions.insert(APP.into(), VersionTrack::Pinned("v0.6.0".into()));
+            assert_eq!(answer(Some((copy, kind))), event(false), "pinned during resolve");
+            system_installs(&backend, vec![kind]);
+            assert_eq!(answer(None), event(true), "pkexec permits the pinned download");
+        }
+    }
+
     #[test]
     fn an_answer_under_the_reporting_lock_never_probes_the_system() {
         let app = CraftApp::by_id(APP).unwrap();
