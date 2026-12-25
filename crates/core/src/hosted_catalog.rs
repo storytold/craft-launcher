@@ -5,11 +5,13 @@
 //! No repeated refresh can leak another snapshot or change a running install's identity.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::OnceLock;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signature, VerifyingKey, pkcs8::DecodePublicKey};
 use serde::Deserialize;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::{ARTCRAFT_TEAM_ID, AppKind, CraftApp, SUITE};
@@ -28,6 +30,7 @@ pub const MAX_ICON_BYTES: usize = 256 << 10;
 const MAX_APPS: usize = 64;
 
 static ACTIVE: OnceLock<Snapshot> = OnceLock::new();
+static PINNED_KEY: OnceLock<Result<VerifyingKey, &'static str>> = OnceLock::new();
 
 struct Snapshot {
     apps: Vec<CraftApp>,
@@ -47,10 +50,227 @@ pub struct Metadata {
 
 #[derive(Deserialize)]
 struct Document {
-    apps: Vec<toml::Value>,
+    apps: Vec<RecordSlot>,
 }
 
-#[derive(Deserialize)]
+/// One `[[apps]]` entry deserialized directly into known fields so large unknown subtables
+/// (such as `[apps.releases]`) are skipped via `IgnoredAny` without building a `toml::Value` DOM,
+/// while malformed or non-table entries are still rejected individually.
+enum RecordSlot {
+    Table(Box<RawRecord>),
+    Invalid,
+}
+
+impl RecordSlot {
+    fn into_record(self) -> Option<Record> {
+        match self {
+            Self::Table(raw) => raw.into_record(),
+            Self::Invalid => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RecordSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SlotVisitor;
+        impl<'de> Visitor<'de> for SlotVisitor {
+            type Value = RecordSlot;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a TOML value")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                RawRecord::deserialize(de::value::MapAccessDeserializer::new(map)).map(|r| RecordSlot::Table(Box::new(r)))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(RecordSlot::Invalid)
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(RecordSlot::Invalid)
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(RecordSlot::Invalid)
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(RecordSlot::Invalid)
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(RecordSlot::Invalid)
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(RecordSlot::Invalid)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(RecordSlot::Invalid)
+            }
+        }
+        deserializer.deserialize_any(SlotVisitor)
+    }
+}
+
+#[derive(Default)]
+enum Field<T> {
+    #[default]
+    Missing,
+    Valid(T),
+    Invalid,
+}
+
+impl<T> Field<T> {
+    fn required(self) -> Option<T> {
+        match self {
+            Self::Valid(v) => Some(v),
+            Self::Missing | Self::Invalid => None,
+        }
+    }
+
+    fn optional(self) -> Option<Option<T>> {
+        match self {
+            Self::Missing => Some(None),
+            Self::Valid(v) => Some(Some(v)),
+            Self::Invalid => None,
+        }
+    }
+
+    fn or_default(self) -> Option<T>
+    where
+        T: Default,
+    {
+        match self {
+            Self::Missing => Some(T::default()),
+            Self::Valid(v) => Some(v),
+            Self::Invalid => None,
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Present<T> {
+            Valid(T),
+            Invalid(IgnoredAny),
+        }
+        Ok(match Present::<T>::deserialize(deserializer)? {
+            Present::Valid(v) => Self::Valid(v),
+            Present::Invalid(_) => Self::Invalid,
+        })
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct RawRecord {
+    #[serde(default)]
+    id: Field<String>,
+    #[serde(default)]
+    name: Field<String>,
+    #[serde(default)]
+    tagline: Field<String>,
+    #[serde(default)]
+    color: Field<[u8; 3]>,
+    #[serde(default)]
+    ink_light: Field<[u8; 3]>,
+    #[serde(default)]
+    ink_dark: Field<[u8; 3]>,
+    #[serde(default)]
+    repo: Field<String>,
+    #[serde(default)]
+    former_ids: Field<Vec<String>>,
+    #[serde(default)]
+    former_names: Field<Vec<String>>,
+    #[serde(default)]
+    former_bundles: Field<Vec<String>>,
+    #[serde(default)]
+    kind: Field<String>,
+    #[serde(default)]
+    publisher: Field<String>,
+    #[serde(default)]
+    msi_publisher: Field<String>,
+    #[serde(default)]
+    bundle: Field<String>,
+    #[serde(default)]
+    site: Field<String>,
+    #[serde(default)]
+    mac_team: Field<String>,
+    #[serde(default)]
+    mac_bundle_name: Field<String>,
+    #[serde(default)]
+    icon_url: Field<String>,
+    #[serde(default)]
+    icon_sha256: Field<String>,
+    #[serde(default)]
+    nightly_icon_url: Field<String>,
+    #[serde(default)]
+    nightly_icon_sha256: Field<String>,
+    #[serde(default)]
+    desktop_categories: Field<Vec<String>>,
+    #[serde(default)]
+    startup_wm_class: Field<String>,
+    #[serde(default)]
+    details: Field<Page>,
+}
+
+struct RecordMeta {
+    msi_publisher: Option<String>,
+    bundle: Option<String>,
+    site: Option<String>,
+    mac_team: Option<String>,
+    mac_bundle_name: Option<String>,
+    icon_url: String,
+    icon_sha256: String,
+    nightly_icon_url: Option<String>,
+    nightly_icon_sha256: Option<String>,
+    desktop_categories: Vec<String>,
+    startup_wm_class: String,
+    details: Option<Page>,
+}
+
+impl RawRecord {
+    fn into_record(self) -> Option<Record> {
+        let meta = RecordMeta {
+            msi_publisher: self.msi_publisher.optional()?,
+            bundle: self.bundle.optional()?,
+            site: self.site.optional()?,
+            mac_team: self.mac_team.optional()?,
+            mac_bundle_name: self.mac_bundle_name.optional()?,
+            icon_url: self.icon_url.required()?,
+            icon_sha256: self.icon_sha256.required()?,
+            nightly_icon_url: self.nightly_icon_url.optional()?,
+            nightly_icon_sha256: self.nightly_icon_sha256.optional()?,
+            desktop_categories: self.desktop_categories.required()?,
+            startup_wm_class: self.startup_wm_class.required()?,
+            details: self.details.optional()?,
+        };
+        Some(Record {
+            id: self.id.required()?,
+            name: self.name.required()?,
+            tagline: self.tagline.required()?,
+            color: self.color.required()?,
+            ink_light: self.ink_light.required()?,
+            ink_dark: self.ink_dark.required()?,
+            repo: self.repo.required()?,
+            former_ids: self.former_ids.or_default()?,
+            former_names: self.former_names.or_default()?,
+            former_bundles: self.former_bundles.or_default()?,
+            kind: self.kind.required()?,
+            publisher: self.publisher.required()?,
+            msi_publisher: meta.msi_publisher,
+            bundle: meta.bundle,
+            site: meta.site,
+            mac_team: meta.mac_team,
+            mac_bundle_name: meta.mac_bundle_name,
+            icon_url: meta.icon_url,
+            icon_sha256: meta.icon_sha256,
+            nightly_icon_url: meta.nightly_icon_url,
+            nightly_icon_sha256: meta.nightly_icon_sha256,
+            desktop_categories: meta.desktop_categories,
+            startup_wm_class: meta.startup_wm_class,
+            details: meta.details,
+        })
+    }
+}
+
 struct Record {
     id: String,
     name: String,
@@ -59,11 +279,8 @@ struct Record {
     ink_light: [u8; 3],
     ink_dark: [u8; 3],
     repo: String,
-    #[serde(default)]
     former_ids: Vec<String>,
-    #[serde(default)]
     former_names: Vec<String>,
-    #[serde(default)]
     former_bundles: Vec<String>,
     kind: String,
     publisher: String,
@@ -131,13 +348,10 @@ impl VerifiedCatalog {
         let mut records = Vec::new();
         let mut seen = HashSet::new();
         let mut rejected_entries = 0;
-        for value in document.apps {
-            let record: Record = match value.try_into() {
-                Ok(record) => record,
-                Err(_) => {
-                    rejected_entries += 1;
-                    continue;
-                }
+        for slot in document.apps {
+            let Some(record) = slot.into_record() else {
+                rejected_entries += 1;
+                continue;
             };
             if !valid_record(&record) || !seen.insert(record.id.clone()) {
                 rejected_entries += 1;
@@ -284,7 +498,8 @@ pub fn valid_icon(bytes: &[u8], digest: &str) -> bool {
 
 /// The website's public key, compiled in. The notices file is signed with it too.
 pub(crate) fn pinned_key() -> Result<VerifyingKey, String> {
-    VerifyingKey::from_public_key_pem(PUBLIC_KEY_PEM).map_err(|_| "invalid compiled catalog key".into())
+    (*PINNED_KEY.get_or_init(|| VerifyingKey::from_public_key_pem(PUBLIC_KEY_PEM).map_err(|_| "invalid compiled catalog key")))
+        .map_err(str::to_string)
 }
 
 /// Checks a base64 Ed25519 `signature` over the exact `bytes`, before anything parses them.
@@ -409,7 +624,7 @@ mod tests {
 
     fn first_record() -> Record {
         let document: Document = toml::from_str(std::str::from_utf8(BUNDLED).unwrap()).unwrap();
-        document.apps.into_iter().next().unwrap().try_into().unwrap()
+        document.apps.into_iter().next().unwrap().into_record().unwrap()
     }
 
     #[test]
@@ -447,12 +662,20 @@ mod tests {
     #[test]
     fn malformed_entries_and_unknown_fields_do_not_spoil_valid_apps() {
         let text = std::str::from_utf8(BUNDLED).unwrap();
-        let text = format!("unknown_top_level = true\n{text}\n[[apps]]\nid = 42\n");
+        let text = format!("unknown_top_level = true\n{text}\n[[apps]]\nid = 42\n[[apps]]\nid = \"bad\"\nsite = 123\n");
         let verified = signed(text.as_bytes()).unwrap();
         assert_eq!(verified.records.len(), SUITE.len());
-        assert_eq!(verified.rejected_entries, 1);
+        assert_eq!(verified.rejected_entries, 2);
         assert!(signed(b"not = [valid").is_err());
         assert!(signed(b"apps = []").is_err());
+        assert!(signed(b"apps = [42]").is_err());
+    }
+
+    #[test]
+    fn pinned_key_is_cached_and_consistent() {
+        let first = pinned_key().unwrap();
+        let second = pinned_key().unwrap();
+        assert_eq!(first, second);
     }
 
     #[test]

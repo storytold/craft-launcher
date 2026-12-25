@@ -123,12 +123,6 @@ const VERSIONS_PAGE: usize = 100;
 /// [`VERSIONS_PAGE`] releases a page in both the lookup and the version list, so both reach as far.
 const ORDINARY_PAGES: usize = release::ORDINARY_PAGES;
 
-/// The number of entries GitHub returned on one list page, drafts included.
-fn page_len(text: &str) -> Result<usize, String> {
-    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
-    value.as_array().map(Vec::len).ok_or_else(|| "unexpected answer from GitHub".into())
-}
-
 pub struct GitHubSource {
     http: Http,
     cache: Mutex<CacheFile>,
@@ -218,7 +212,7 @@ impl GitHubSource {
             Fetched::Body { text, etag } => {
                 let mut multi_page = false;
                 let release = if prereleases {
-                    let mut release = release::parse_github_release_list(&text, repo, true)?;
+                    let (mut release, first_page_len) = release::parse_github_release_list_page(&text, repo, true)?;
                     // A Nightly is never an ordinary release for any app, so a page full of them
                     // proves nothing: look further, and report an incomplete answer rather than
                     // caching "no release" when the bounded search ends early.
@@ -226,7 +220,7 @@ impl GitHubSource {
                         // Page 1's ETag does not cover later pages: a 304 on it could replay an
                         // answer whose page has since changed, so a multi-page answer keeps none.
                         multi_page = true;
-                        let mut full = page_len(&text)? >= per_page;
+                        let mut full = first_page_len >= per_page;
                         let mut page = 2;
                         while release.is_none() && full {
                             if page > ORDINARY_PAGES {
@@ -236,8 +230,9 @@ impl GitHubSource {
                             }
                             match fetch(&format!("{url}&page={page}"), None)? {
                                 Fetched::Body { text, .. } => {
-                                    release = release::parse_github_release_list(&text, repo, true)?;
-                                    full = page_len(&text)? >= per_page;
+                                    let (found, len) = release::parse_github_release_list_page(&text, repo, true)?;
+                                    release = found;
+                                    full = len >= per_page;
                                 }
                                 Fetched::RateLimited { reset } => {
                                     *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
@@ -306,8 +301,9 @@ impl GitHubSource {
             let url = if page == 1 { base.clone() } else { format!("{base}&page={page}") };
             let full = match fetch(&url, None)? {
                 Fetched::Body { text, .. } => {
-                    list.extend(release::parse_github_versions(&text, repo)?);
-                    page_len(&text)? >= VERSIONS_PAGE
+                    let (releases, raw_len) = release::parse_github_versions_page(&text, repo)?;
+                    list.extend(releases);
+                    raw_len >= VERSIONS_PAGE
                 }
                 Fetched::NotFound if page == 1 => false,
                 Fetched::RateLimited { reset } => {
@@ -1156,6 +1152,41 @@ mod tests {
         let app = &app;
         let (_temp, source, release) = shared_selection_saved_source("UCS-Care-Group/mailcraft", "v0.15.0");
         assert_eq!(source.cached(&ReleaseQuery::for_app(app, app.repo), true), Some(LatestRelease::Found(release)));
+    }
+
+    #[test]
+    fn a_first_page_of_drafts_still_advances_to_the_next_page() {
+        let (_temp, source) = fresh_source();
+        let drafts = |count: usize| {
+            let items: Vec<_> = (0..count).map(|i| serde_json::json!({"tag_name": format!("v9.0.{i}"), "draft": true})).collect();
+            serde_json::to_string(&items).unwrap()
+        };
+        let mut asked = 0;
+        let answer = source
+            .ask_api_with(&q(REPO), true, |url, _| {
+                asked += 1;
+                Ok(Fetched::Body {
+                    text: if url.ends_with("&page=2") { r#"[{"tag_name":"v1.0.0","prerelease":false}]"#.into() } else { drafts(VERSIONS_PAGE) },
+                    etag: None,
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(tag_of(&answer), Some("v1.0.0"));
+        assert_eq!(asked, 2);
+
+        let mut versions_asked = 0;
+        let list = source
+            .versions_with(&q(REPO), |url, _| {
+                versions_asked += 1;
+                Ok(Fetched::Body {
+                    text: if url.ends_with("&page=2") { r#"[{"tag_name":"v1.0.0","prerelease":false}]"#.into() } else { drafts(VERSIONS_PAGE) },
+                    etag: None,
+                })
+            })
+            .unwrap();
+        assert_eq!(list.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["v1.0.0"]);
+        assert_eq!(versions_asked, 2);
     }
 
     #[test]

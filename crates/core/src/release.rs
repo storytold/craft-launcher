@@ -3,6 +3,11 @@
 //! Everything here is untrusted input. Sizes are bounded by the caller, download links must point
 //! at the app's own release downloads, and checksums must look like checksums.
 
+use std::borrow::Cow;
+use std::fmt;
+use std::marker::PhantomData;
+
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::version::{self, Version};
@@ -95,17 +100,16 @@ pub fn safe_release_html_url(repo: &str, url: &str) -> Option<String> {
     if !safe_web_link(url) {
         return None;
     }
-    let releases = format!("https://github.com/{repo}/releases");
-    if url == releases {
+    let rest = url.strip_prefix("https://github.com/")?.strip_prefix(repo)?.strip_prefix("/releases")?;
+    if rest.is_empty() {
         return Some(url.to_string());
     }
-    let rest = url.strip_prefix(&releases)?;
     let path = rest.strip_prefix('/')?;
     if path.is_empty() || path.contains(['?', '#', '\\']) {
         return None;
     }
     for seg in path.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." || seg.contains("%2f") || seg.contains("%2F") || seg.contains("%5c") || seg.contains("%5C") {
+        if seg.is_empty() || seg == "." || seg == ".." || contains_encoded_separator(seg) {
             return None;
         }
     }
@@ -162,9 +166,10 @@ fn contains_traversal(rest: &str) -> bool {
 /// Percent-encoded slash or backslash (`%2f`, `%5c`): a client could decode these back into
 /// separators after the check, so a confined URL must not contain them.
 fn contains_encoded_separator(rest: &str) -> bool {
-    let bytes = rest.as_bytes();
-    bytes.windows(3).any(|w| w[0] == b'%' && matches!(&w[1..].to_ascii_lowercase()[..], b"2f" | b"5c"))
+    rest.as_bytes().windows(3).any(|w| w[0] == b'%' && (w[1..].eq_ignore_ascii_case(b"2f") || w[1..].eq_ignore_ascii_case(b"5c")))
 }
+
+const MAX_VERSIONS: usize = 100;
 
 /// Reads `GET /repos/<repo>/releases/latest` (or one element of `/releases`).
 ///
@@ -172,8 +177,32 @@ fn contains_encoded_separator(rest: &str) -> bool {
 ///
 /// Returns an error if the JSON is malformed or does not describe a usable release.
 pub fn parse_github_release(json: &str, repo: &str) -> Result<Release, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
-    release_from_value(&v, repo)
+    let item: ObjectOrIgnore<RawRelease<'_>> = serde_json::from_str(json).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
+    let raw = item.0.ok_or("no release found")?;
+    release_from_raw(raw, &RepoUrls::new(repo))
+}
+
+/// Published releases offered for manual selection, in GitHub's order, along with the raw
+/// number of entries on the page (drafts and unparseable items included) so callers can decide
+/// whether another page may follow without re-parsing the JSON.
+///
+/// # Errors
+///
+/// Returns an error if the JSON is malformed or its top level is not an array.
+pub fn parse_github_versions_page(json: &str, repo: &str) -> Result<(Vec<Release>, usize), String> {
+    let urls = RepoUrls::new(repo);
+    let mut out = Vec::new();
+    let raw_len = parse_github_array(json, |mut raw| {
+        if !raw.draft.0
+            && raw.message.0.is_none()
+            && let Some(tag) = raw.tag_name.0.take().filter(|t| valid_tag(t))
+            && let Some(ver) = version::parse(&tag)
+        {
+            out.push(build_release(raw, tag.into_owned(), Some(ver), &urls));
+        }
+        out.len() < MAX_VERSIONS
+    })?;
+    Ok((out, raw_len))
 }
 
 /// Published releases offered for manual selection, in GitHub's order.
@@ -183,15 +212,7 @@ pub fn parse_github_release(json: &str, repo: &str) -> Result<Release, String> {
 ///
 /// Returns an error if the JSON is malformed or its top level is not an array.
 pub fn parse_github_versions(json: &str, repo: &str) -> Result<Vec<Release>, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
-    let list = v.as_array().ok_or("unexpected answer from GitHub")?;
-    Ok(list
-        .iter()
-        .filter(|item| !item["draft"].as_bool().unwrap_or(false))
-        .filter_map(|item| release_from_value(item, repo).ok())
-        .filter(|r| r.version.is_some())
-        .take(100)
-        .collect())
+    parse_github_versions_page(json, repo).map(|(releases, _)| releases)
 }
 
 /// A published, explicitly marked nightly build, not merely a beta or release candidate.
@@ -370,70 +391,444 @@ fn choose_version_with_policy(releases: &[Release], track: &crate::protocol::Ver
 }
 
 /// Reads `GET /repos/<repo>/releases` and returns the newest stable (or any, with
+/// `allow_prerelease`) published release along with the raw number of entries on the page
+/// (drafts and unparseable items included). Nightlies are never part of it.
+///
+/// # Errors
+///
+/// Returns an error if the JSON is malformed or its top level is not an array.
+pub fn parse_github_release_list_page(json: &str, repo: &str, allow_prerelease: bool) -> Result<(Option<Release>, usize), String> {
+    let urls = RepoUrls::new(repo);
+    let mut best: Option<Release> = None;
+    let raw_len = parse_github_array(json, |mut raw| {
+        if raw.draft.0 || raw.message.0.is_some() {
+            return true;
+        }
+        let Some(tag) = raw.tag_name.0.take().filter(|t| valid_tag(t)) else {
+            return true;
+        };
+        let Some(ver) = version::parse(&tag) else {
+            return true;
+        };
+        if nightly_version(&ver) || (!allow_prerelease && (raw.prerelease.0 || !version::is_stable(&ver))) {
+            return true;
+        }
+        let newer = best.as_ref().and_then(|b| b.version.as_ref()).is_none_or(|b| version::is_newer(&ver, b));
+        if newer {
+            best = Some(build_release(raw, tag.into_owned(), Some(ver), &urls));
+        }
+        true
+    })?;
+    Ok((best, raw_len))
+}
+
+/// Reads `GET /repos/<repo>/releases` and returns the newest stable (or any, with
 /// `allow_prerelease`) published release. Nightlies are never part of it.
 ///
 /// # Errors
 ///
 /// Returns an error if the JSON is malformed or its top level is not an array.
 pub fn parse_github_release_list(json: &str, repo: &str, allow_prerelease: bool) -> Result<Option<Release>, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
-    let list = v.as_array().ok_or("unexpected answer from GitHub")?;
-    let mut best: Option<Release> = None;
-    for item in list {
-        if item["draft"].as_bool().unwrap_or(false) {
-            continue;
-        }
-        let Ok(r) = release_from_value(item, repo) else {
-            continue;
-        };
-        let Some(ver) = r.version.as_ref() else {
-            continue;
-        };
-        if !ordinary_release_allowed(&r) || (!allow_prerelease && (r.prerelease || !version::is_stable(ver))) {
-            continue;
-        }
-        let newer = best.as_ref().and_then(|b| b.version.as_ref()).is_none_or(|b| version::is_newer(ver, b));
-        if newer {
-            best = Some(r);
-        }
-    }
-    Ok(best)
+    parse_github_release_list_page(json, repo, allow_prerelease).map(|(release, _)| release)
 }
 
-fn release_from_value(v: &serde_json::Value, repo: &str) -> Result<Release, String> {
-    if let Some(msg) = v["message"].as_str() {
+struct RepoUrls<'a> {
+    repo: &'a str,
+    releases: String,
+    download_prefix: String,
+}
+
+impl<'a> RepoUrls<'a> {
+    fn new(repo: &'a str) -> Self {
+        Self { repo, releases: format!("https://github.com/{repo}/releases"), download_prefix: download_prefix(repo) }
+    }
+}
+
+fn skip_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn skip_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+/// A JSON string, or `None` when the value is `null` or another JSON type.
+/// Borrows unescaped slices directly from the input buffer.
+#[derive(Default)]
+struct OptStr<'a>(Option<Cow<'a, str>>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for OptStr<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StrVisitor<'a>(PhantomData<&'a str>);
+        impl<'de: 'a, 'a> Visitor<'de> for StrVisitor<'a> {
+            type Value = OptStr<'a>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(OptStr(Some(Cow::Borrowed(v))))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptStr(Some(Cow::Owned(v.to_owned()))))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(OptStr(Some(Cow::Owned(v))))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptStr(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                skip_seq(seq)?;
+                Ok(OptStr(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                skip_map(map)?;
+                Ok(OptStr(None))
+            }
+        }
+        deserializer.deserialize_any(StrVisitor(PhantomData))
+    }
+}
+
+/// A JSON boolean, or `false` when `null` or another JSON type.
+#[derive(Default)]
+struct OptBool(bool);
+
+impl<'de> Deserialize<'de> for OptBool {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct BoolVisitor;
+        impl<'de> Visitor<'de> for BoolVisitor {
+            type Value = OptBool;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(OptBool(v))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptBool(false))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptBool(false))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptBool(false))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptBool(false))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptBool(false))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                skip_seq(seq)?;
+                Ok(OptBool(false))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                skip_map(map)?;
+                Ok(OptBool(false))
+            }
+        }
+        deserializer.deserialize_any(BoolVisitor)
+    }
+}
+
+/// A non-negative JSON integer, or `0` when `null`, negative, floating-point, or another type.
+#[derive(Default)]
+struct OptU64(u64);
+
+impl<'de> Deserialize<'de> for OptU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct U64Visitor;
+        impl<'de> Visitor<'de> for U64Visitor {
+            type Value = OptU64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptU64(v))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptU64(u64::try_from(v).unwrap_or(0)))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptU64(0))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptU64(0))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptU64(0))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptU64(0))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                skip_seq(seq)?;
+                Ok(OptU64(0))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                skip_map(map)?;
+                Ok(OptU64(0))
+            }
+        }
+        deserializer.deserialize_any(U64Visitor)
+    }
+}
+
+/// Deserializes a JSON object directly into `T` without buffering, or skips any non-object value.
+struct ObjectOrIgnore<T>(Option<T>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for ObjectOrIgnore<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+            type Value = ObjectOrIgnore<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Some).map(ObjectOrIgnore)
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ObjectOrIgnore(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ObjectOrIgnore(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ObjectOrIgnore(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ObjectOrIgnore(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ObjectOrIgnore(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(ObjectOrIgnore(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                skip_seq(seq)?;
+                Ok(ObjectOrIgnore(None))
+            }
+        }
+        deserializer.deserialize_any(ObjectVisitor(PhantomData))
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct RawAsset<'a> {
+    #[serde(default, borrow)]
+    name: OptStr<'a>,
+    #[serde(default, borrow)]
+    browser_download_url: OptStr<'a>,
+    #[serde(default, borrow)]
+    digest: OptStr<'a>,
+    #[serde(default)]
+    size: OptU64,
+}
+
+#[derive(Default)]
+struct OptAssets<'a>(Vec<RawAsset<'a>>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for OptAssets<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct AssetsVisitor<'a>(PhantomData<&'a str>);
+        impl<'de: 'a, 'a> Visitor<'de> for AssetsVisitor<'a> {
+            type Value = OptAssets<'a>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(item) = seq.next_element::<ObjectOrIgnore<RawAsset<'a>>>()? {
+                    if let Some(asset) = item.0
+                        && asset.name.0.is_some()
+                        && asset.browser_download_url.0.is_some()
+                    {
+                        out.push(asset);
+                    }
+                }
+                Ok(OptAssets(out))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptAssets(Vec::new()))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptAssets(Vec::new()))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptAssets(Vec::new()))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptAssets(Vec::new()))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptAssets(Vec::new()))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptAssets(Vec::new()))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                skip_map(map)?;
+                Ok(OptAssets(Vec::new()))
+            }
+        }
+        deserializer.deserialize_any(AssetsVisitor(PhantomData))
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct RawRelease<'a> {
+    #[serde(default, borrow)]
+    message: OptStr<'a>,
+    #[serde(default, borrow)]
+    tag_name: OptStr<'a>,
+    #[serde(default, borrow)]
+    html_url: OptStr<'a>,
+    #[serde(default, borrow)]
+    name: OptStr<'a>,
+    #[serde(default, borrow)]
+    published_at: OptStr<'a>,
+    #[serde(default, borrow)]
+    body: OptStr<'a>,
+    #[serde(default)]
+    prerelease: OptBool,
+    #[serde(default)]
+    draft: OptBool,
+    #[serde(default, borrow)]
+    assets: OptAssets<'a>,
+}
+
+/// Streams a top-level JSON array in a single pass, feeding each object element to `on_item`
+/// while it returns `true` and counting every remaining element with zero allocations.
+fn parse_github_array<'de, F>(json: &'de str, on_item: F) -> Result<usize, String>
+where
+    F: FnMut(RawRelease<'de>) -> bool,
+{
+    struct ArraySeed<F>(F);
+    impl<'de, F: FnMut(RawRelease<'de>) -> bool> DeserializeSeed<'de> for ArraySeed<F> {
+        type Value = Option<usize>;
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+            struct ArrayVisitor<F>(F);
+            impl<'de, F: FnMut(RawRelease<'de>) -> bool> Visitor<'de> for ArrayVisitor<F> {
+                type Value = Option<usize>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a JSON array")
+                }
+                fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<Self::Value, A::Error> {
+                    let mut count = 0usize;
+                    let mut keep_parsing = true;
+                    while keep_parsing {
+                        let Some(item) = seq.next_element::<ObjectOrIgnore<RawRelease<'de>>>()? else {
+                            return Ok(Some(count));
+                        };
+                        count += 1;
+                        if let Some(raw) = item.0 {
+                            keep_parsing = (self.0)(raw);
+                        }
+                    }
+                    while seq.next_element::<IgnoredAny>()?.is_some() {
+                        count += 1;
+                    }
+                    Ok(Some(count))
+                }
+                fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                    skip_map(map)?;
+                    Ok(None)
+                }
+            }
+            deserializer.deserialize_any(ArrayVisitor(self.0))
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_str(json);
+    let count =
+        ArraySeed(on_item).deserialize(&mut de).and_then(|res| de.end().map(|()| res)).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
+    count.ok_or_else(|| "unexpected answer from GitHub".into())
+}
+
+fn release_from_raw(mut raw: RawRelease<'_>, urls: &RepoUrls<'_>) -> Result<Release, String> {
+    if let Some(msg) = raw.message.0.as_deref() {
         return Err(if msg == "Not Found" { "no releases yet".into() } else { format!("GitHub says: {}", truncate(msg, 200)) });
     }
-    let tag = v["tag_name"].as_str().filter(|t| valid_tag(t)).ok_or("no release found")?.to_string();
-    let releases = format!("https://github.com/{repo}/releases");
-    let html_url = v["html_url"].as_str().and_then(|u| safe_release_html_url(repo, u)).unwrap_or_else(|| releases.clone());
-    let prefix = download_prefix(repo);
-    let assets = v["assets"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|a| {
-                    let name = a["name"].as_str().filter(|n| valid_file_name(n))?.to_string();
-                    let url = a["browser_download_url"]
-                        .as_str()
-                        .filter(|u| download_url_under(u, &prefix) && *u == format!("{prefix}{tag}/{name}"))?
-                        .to_string();
-                    let sha256 = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|h| is_hex64(h)).map(str::to_ascii_lowercase);
-                    Some(Asset { name, size: a["size"].as_u64().unwrap_or(0), url, sha256 })
-                })
-                .collect()
+    let tag = raw.tag_name.0.take().filter(|t| valid_tag(t)).ok_or("no release found")?.into_owned();
+    let version = version::parse(&tag);
+    Ok(build_release(raw, tag, version, urls))
+}
+
+fn build_release(raw: RawRelease<'_>, tag: String, version: Option<Version>, urls: &RepoUrls<'_>) -> Release {
+    let html_url = raw.html_url.0.as_deref().and_then(|u| safe_release_html_url(urls.repo, u)).unwrap_or_else(|| urls.releases.clone());
+    let prefix = urls.download_prefix.as_str();
+    let assets = raw
+        .assets
+        .0
+        .into_iter()
+        .filter_map(|a| {
+            let name = a.name.0.filter(|n| valid_file_name(n))?.into_owned();
+            let url = a
+                .browser_download_url
+                .0
+                .filter(|u| {
+                    download_url_under(u, prefix)
+                        && u.strip_prefix(prefix).and_then(|rest| rest.strip_prefix(tag.as_str())).and_then(|rest| rest.strip_prefix('/'))
+                            == Some(name.as_str())
+                })?
+                .into_owned();
+            let sha256 = a.digest.0.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|h| is_hex64(h)).map(str::to_ascii_lowercase);
+            Some(Asset { name, size: a.size.0, url, sha256 })
         })
-        .unwrap_or_default();
-    Ok(Release {
-        version: version::parse(&tag),
-        name: v["name"].as_str().map(|n| truncate(n, 120)).filter(|n| !n.is_empty()).unwrap_or_else(|| tag.clone()),
+        .collect();
+    Release {
+        version,
+        name: raw.name.0.filter(|n| !n.is_empty()).map_or_else(|| tag.clone(), |n| truncate_cow(n, 120)),
         tag,
-        published_at: v["published_at"].as_str().and_then(crate::time::parse_rfc3339),
+        published_at: raw.published_at.0.as_deref().and_then(crate::time::parse_rfc3339),
         html_url,
-        notes: v["body"].as_str().map(|b| truncate(b, MAX_NOTES)).unwrap_or_default(),
-        prerelease: v["prerelease"].as_bool().unwrap_or(false),
+        notes: raw.body.0.map_or_else(String::new, |b| truncate_cow(b, MAX_NOTES)),
+        prerelease: raw.prerelease.0,
         assets,
-    })
+    }
+}
+
+fn truncate_cow(s: Cow<'_, str>, max: usize) -> String {
+    if s.len() <= max {
+        return s.into_owned();
+    }
+    truncate(&s, max)
 }
 
 /// A release known only from its tag and `SHA256SUMS.txt` (the quota-free route: the
@@ -924,5 +1319,65 @@ mod tests {
         assert_eq!(parse_github_release_list(unflagged, app.repo, true).unwrap().unwrap().tag, "v1.0.0");
         // Any other repo leaves nightlies out of ordinary lookups too.
         assert_eq!(parse_github_release_list(flagged, "storytold/photocraft-studio", true).unwrap().unwrap().tag, "v1.0.0-beta.1");
+    }
+
+    #[test]
+    fn single_pass_page_parsers_count_drafts_and_invalid_entries_and_tolerate_nulls() {
+        let dl = format!("{}v1.0.0/app.dmg", download_prefix(REPO));
+        let json = format!(
+            r#"[
+                null,
+                42,
+                {{"message":"Not Found"}},
+                {{"tag_name":"v2.0.0","draft":true,"prerelease":false}},
+                {{"tag_name":"not-a-version","draft":false}},
+                {{"tag_name":"v1.0.0","name":null,"html_url":null,"published_at":null,"body":null,"prerelease":null,"draft":"yes","author":{{"login":"bot","nested":[1,2,3]}},"assets":[null,123,{{"name":"app.dmg","size":-5,"digest":null,"browser_download_url":"{dl}","uploader":{{"id":9}}}}]}},
+                {{"tag_name":"v3.0.0-nightly.20261120","prerelease":true,"draft":false}}
+            ]"#
+        );
+        let (versions, versions_len) = parse_github_versions_page(&json, REPO).unwrap();
+        assert_eq!(versions_len, 7, "raw page length counts every array element, filtered or not");
+        assert_eq!(versions.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["v1.0.0", "v3.0.0-nightly.20261120"]);
+        assert_eq!(versions[0].name, "v1.0.0");
+        assert_eq!(versions[0].notes, "");
+        assert_eq!(versions[0].assets.len(), 1);
+        assert_eq!(versions[0].assets[0].size, 0);
+        assert_eq!(versions[0].assets[0].sha256, None);
+
+        let (best, list_len) = parse_github_release_list_page(&json, REPO, true).unwrap();
+        assert_eq!(list_len, 7);
+        assert_eq!(best.unwrap().tag, "v1.0.0");
+
+        // Past the 100-item version cap, remaining elements are still counted and syntax-checked.
+        let many: Vec<_> = (0..105).map(|i| serde_json::json!({"tag_name": format!("v0.1.{i}")})).collect();
+        let (capped, total_len) = parse_github_versions_page(&serde_json::to_string(&many).unwrap(), REPO).unwrap();
+        assert_eq!(capped.len(), MAX_VERSIONS);
+        assert_eq!(total_len, 105);
+
+        // Non-array valid JSON reports unexpected answer; malformed JSON reports unreadable.
+        assert_eq!(parse_github_versions_page(r#"{"message":"Not Found"}"#, REPO).unwrap_err(), "unexpected answer from GitHub");
+        assert_eq!(parse_github_release_list_page("null", REPO, true).unwrap_err(), "unexpected answer from GitHub");
+        assert!(parse_github_versions_page(r#"{"message":"Not Found""#, REPO).unwrap_err().starts_with("unreadable answer from GitHub"));
+        assert_eq!(parse_github_release("null", REPO).unwrap_err(), "no release found");
+        assert_eq!(parse_github_release("[]", REPO).unwrap_err(), "no release found");
+    }
+
+    #[test]
+    fn contains_encoded_separator_matches_all_ascii_cases_without_false_positives() {
+        for bad in ["v1%2fapp.dmg", "v1%2Fapp.dmg", "v1%5capp.dmg", "v1%5Capp.dmg", "%2F", "%5c", "a%20b%5Cc"] {
+            assert!(contains_encoded_separator(bad), "should reject {bad:?}");
+        }
+        for ok in ["", "%", "%2", "%5", "v1/app.dmg", "v1%20app.dmg", "v1%2eapp.dmg", "100%2g%5d"] {
+            assert!(!contains_encoded_separator(ok), "should allow {ok:?}");
+        }
+        let mirror = "https://mirror.example/files/";
+        for bad in [
+            "https://mirror.example/files/v1%2Fapp.dmg",
+            "https://mirror.example/files/v1%2fapp.dmg",
+            "https://mirror.example/files/v1%5Capp.dmg",
+            "https://mirror.example/files/v1%5capp.dmg",
+        ] {
+            assert!(!download_url_under_mirror(bad, mirror), "{bad}");
+        }
     }
 }
