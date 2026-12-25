@@ -934,6 +934,11 @@ pub(crate) fn busy_spinner(ui: &mut Ui, size: Option<f32>, color: Option<Color32
     response
 }
 
+/// How often the bar with no percentage moves: about 30 times a second. Its segment crosses the
+/// track once every 1.25 s, so this looks the same as the display's rate, and it does not keep the
+/// whole window redrawing at 60 Hz or more while an install has no percentage to show.
+const INDETERMINATE_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
 /// A slim square progress bar with a caption above it.
 pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color32, width: f32) {
     let t = Tokens::get(ui.ctx());
@@ -956,7 +961,7 @@ pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color3
                     p.rect_filled(seg, CornerRadius::ZERO, color);
                 }
             }
-            ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), std::time::Duration::ZERO));
+            ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), INDETERMINATE_FRAME));
         }
     }
     p.text(egui::pos2(rect.left(), rect.top() + 9.0), egui::Align2::LEFT_CENTER, caption, egui::FontId::new(12.0, theme::medium()), t.muted);
@@ -1851,5 +1856,22 @@ mod tests {
         assert_eq!(super::upper_with("Update all (2)", false), "UPDATE ALL (2)");
         assert_eq!(super::upper_with("ყველას განახლება (2) · ArtCraft", false), "ყველას განახლება (2) · ARTCRAFT");
         assert_eq!(super::upper_with("ყველას განახლება · ArtCraft", true), "ᲧᲕᲔᲚᲐᲡ ᲒᲐᲜᲐᲮᲚᲔᲑᲐ · ARTCRAFT");
+    }
+
+    /// The bar with no percentage keeps moving without asking for a redraw on every frame: the next
+    /// redraw is due later than at once, and soon enough that the segment still moves. egui's first
+    /// frames ask for a redraw at once on their own, so only the last frame counts.
+    #[test]
+    fn the_bar_without_a_percentage_moves_without_redrawing_every_frame() {
+        let ctx = egui::Context::default();
+        let mut delay = std::time::Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4] {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| progress(ui, None, "Installing", Color32::WHITE, 200.0));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        assert!(!delay.is_zero(), "the bar asks for a redraw at once");
+        assert!(delay < std::time::Duration::from_secs(1), "the bar stops moving: next redraw in {delay:?}");
     }
 }
