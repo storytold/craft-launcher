@@ -1822,6 +1822,11 @@ impl NativeBackend {
 /// returns `true` if any Nightly app is recorded, a manifest is unreadable, or a recovery journal
 /// / staging entry is present so the Nightly backend opens to manage or recover it.
 fn has_retained_nightly_records(paths: &Paths) -> bool {
+    // Use the same boundary as nightly_context_with_paths before reading records.
+    // On refusal, let that path surface the reason without opening the store.
+    if crate::nightly_profile::validate_paths(paths).is_err() {
+        return true;
+    }
     match std::fs::symlink_metadata(&paths.data) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
         Err(_) => return true,
