@@ -85,7 +85,7 @@ pub trait ReleaseSource: Send + Sync {
     fn save(&self);
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     etag: Option<String>,
     /// `None`: the repo has no releases.
@@ -100,6 +100,10 @@ struct CacheFile {
     /// Each repo's version list and when it was fetched (Unix seconds).
     #[serde(default)]
     versions: BTreeMap<String, (i64, Vec<Release>)>,
+    /// Incremented whenever the cache changes in memory, so [`GitHubSource::save`] skips
+    /// serializing and fsyncing an unchanged `releases.json`.
+    #[serde(skip)]
+    generation: u64,
 }
 
 /// How long a version list stands in for asking GitHub again (#713).
@@ -142,7 +146,8 @@ pub struct GitHubSource {
     pages_quiet_until: Mutex<Option<i64>>,
     /// Held across taking a snapshot of `cache` and writing it, so writes from several worker
     /// threads land in the order they were taken and an older snapshot never replaces a newer one.
-    saving: Mutex<()>,
+    /// Stores the last `CacheFile::generation` persisted to disk.
+    saving: Mutex<u64>,
 }
 
 /// The cache key for `repo` under one pre-release setting. Stable keeps the repo as the key
@@ -161,7 +166,7 @@ impl GitHubSource {
             limited_until: Mutex::new(None),
             over_budget_until: Mutex::new(None),
             pages_quiet_until: Mutex::new(None),
-            saving: Mutex::new(()),
+            saving: Mutex::new(0),
         }
     }
 
@@ -176,17 +181,26 @@ impl GitHubSource {
     fn store(&self, repo: &str, entry: Entry) {
         let key = cache_key(repo, entry.prereleases);
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
         // An old file kept one row under `repo`. If that row is for the other setting, move it
         // to that setting's key so this write cannot evict it.
         if key == repo
             && let Some(old) = cache.entries.get(repo).cloned().filter(|old| old.prereleases != entry.prereleases)
         {
             cache.entries.insert(cache_key(repo, old.prereleases), old);
+            changed = true;
         }
         if key != repo && cache.entries.get(repo).is_some_and(|old| old.prereleases == entry.prereleases) {
             cache.entries.remove(repo);
+            changed = true;
         }
-        cache.entries.insert(key, entry);
+        if cache.entries.get(&key) != Some(&entry) {
+            cache.entries.insert(key, entry);
+            changed = true;
+        }
+        if changed {
+            cache.generation = cache.generation.wrapping_add(1);
+        }
     }
 
     fn limited(&self) -> bool {
@@ -477,7 +491,14 @@ impl GitHubSource {
             return Err("GitHub's request limit was reached. Try again later.".into());
         }
         let list = self.versions_with(query, |url, etag| self.http.get_api_as(url, etag, query.priority))?;
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner).versions.insert(query.repo.clone(), (crate::now(), list.clone()));
+        {
+            let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+            let value = (crate::now(), list.clone());
+            if cache.versions.get(&query.repo) != Some(&value) {
+                cache.versions.insert(query.repo.clone(), value);
+                cache.generation = cache.generation.wrapping_add(1);
+            }
+        }
         // Kept on disk at once: a restart shouldn't ask for the list again within the hour.
         self.save();
         Ok(list)
@@ -559,15 +580,20 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn save(&self) {
-        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let json = {
+        let mut saved_gen = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let (generation, json) = {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            serde_json::to_vec(&*cache)
+            if cache.generation == *saved_gen {
+                return;
+            }
+            (cache.generation, serde_json::to_vec(&*cache))
         };
         match json {
             Ok(bytes) => {
                 if let Err(e) = crate::paths::write_atomic(&self.cache_path, &bytes) {
                     log::warn!("release cache: {e}");
+                } else {
+                    *saved_gen = generation;
                 }
             }
             Err(e) => log::warn!("release cache: {e}"),
@@ -1173,5 +1199,49 @@ mod tests {
         );
         assert!(matches!(answer.latest, LatestRelease::Failed(_)));
         assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn save_skips_rewriting_releases_cache_when_unchanged() {
+        use std::time::{Duration, SystemTime};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("releases.json");
+        let source = GitHubSource::new(Http::new().unwrap(), path.clone());
+
+        // Nothing mutated since load: save skips creating or fsyncing releases.json.
+        source.save();
+        assert!(!path.exists(), "unchanged empty cache should not write releases.json");
+
+        // Storing an entry marks the cache dirty and writes releases.json once.
+        let v1 = Entry { etag: Some("\"e1\"".into()), release: None, prereleases: false, fetched_at: 10 };
+        source.store(REPO, v1.clone());
+        source.save();
+        assert!(path.is_file());
+
+        // Rewind mtime well into the past so any rewrite visibly advances it.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        // Repeated save and identical store skip rewriting disk.
+        source.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+        source.store(REPO, v1);
+        source.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+
+        // Reloading from disk starts clean: save without mutations does not rewrite disk.
+        let reloaded = GitHubSource::new(Http::new().unwrap(), path.clone());
+        reloaded.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+
+        // A real change rewrites releases.json and persists on disk.
+        let v2 = Entry { etag: Some("\"e2\"".into()), release: None, prereleases: false, fetched_at: 20 };
+        reloaded.store(REPO, v2);
+        reloaded.save();
+        assert_ne!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+        let verified = GitHubSource::new(Http::new().unwrap(), path);
+        assert_eq!(verified.cache.lock().unwrap().entries.get(REPO).and_then(|e| e.etag.as_deref()), Some("\"e2\""));
     }
 }

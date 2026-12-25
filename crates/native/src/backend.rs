@@ -199,6 +199,9 @@ struct Shared {
     feed_ok_at: Mutex<Option<i64>>,
     /// How often ArtCraft's API may be called.
     feed_throttle: Mutex<FeedThrottle>,
+    /// Last verified `feed.json` parsed from disk, keyed by its SHA-256 so repeated checks
+    /// against an unchanged cache skip JSON parsing, Ed25519 verification, and TOML parsing.
+    cached_feed: FeedCacheMemo,
     /// Apps whose details pictures are on their way (a second request meanwhile does nothing).
     pictures_busy: Mutex<std::collections::HashSet<&'static str>>,
 }
@@ -703,6 +706,7 @@ impl NativeBackend {
             feed_failures: Mutex::new(0),
             feed_ok_at: Mutex::new(None),
             feed_throttle: Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now())),
+            cached_feed: Mutex::new(None),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
@@ -1343,14 +1347,17 @@ impl NativeBackend {
         std::thread::spawn(move || {
             let busy = busy;
             shared.emit(Event::CheckStarted);
-            if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
-                crate::hosted_catalog::load_once(Some(&http), &paths);
+            let prefetched = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
+                let payload = crate::hosted_catalog::load_once_with_payload(Some(&http), &paths);
                 shared.emit(Event::CatalogUpdated);
-            }
+                payload
+            } else {
+                None
+            };
             let (feed, fallback) = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                 (None, Fallback { trust_feed: false, github_every: EARLY_GITHUB_EVERY })
             } else {
-                check_plan(&http, mirror.as_ref(), pre, &paths, &shared)
+                check_plan(&http, mirror.as_ref(), pre, &paths, &shared, prefetched.as_ref())
             };
             // Notices on their own thread: a slow notices file must never hold up release checks.
             // Stable only: the Pre-Release context has its own storage and never loads notices.
@@ -3373,7 +3380,14 @@ fn planned_download_with(
 
 /// What one check asks: which feed to poll (a local mirror trumps everything), and how much to
 /// lean on GitHub.
-fn check_plan(http: &Http, mirror: Option<&String>, pre: bool, paths: &Paths, shared: &Arc<Shared>) -> (Option<Feed>, Fallback) {
+fn check_plan(
+    http: &Http,
+    mirror: Option<&String>,
+    pre: bool,
+    paths: &Paths,
+    shared: &Arc<Shared>,
+    prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
+) -> (Option<Feed>, Fallback) {
     // Backend harnesses use a stub release source; do not let current production releases
     // supersede the fixture. The signed catalog paths have their own deterministic tests.
     #[cfg(test)]
@@ -3384,7 +3398,7 @@ fn check_plan(http: &Http, mirror: Option<&String>, pre: bool, paths: &Paths, sh
         // A local mirror answers for everything: GitHub is never asked.
         (local_feed(http, base), Fallback { trust_feed: true, github_every: GITHUB_FALLBACK_EVERY })
     } else {
-        remote_plan(pre, feed_and_fallback(http, paths, shared))
+        remote_plan(pre, feed_and_fallback(http, paths, shared, prefetched))
     }
 }
 
@@ -3532,12 +3546,65 @@ struct Fallback {
 /// - After that: the feed's last answer stands in while it fails, and GitHub is asked only for
 ///   apps the feed doesn't list or hasn't refreshed in a day, or once the feed has seriously
 ///   failed (several checks in a row and an hour without an answer); then hourly per app.
-fn feed_and_fallback(http: &Http, paths: &Paths, shared: &Shared) -> (Option<Feed>, Fallback) {
-    let saved = load_feed(paths);
+fn feed_and_fallback(
+    http: &Http,
+    paths: &Paths,
+    shared: &Shared,
+    prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
+) -> (Option<Feed>, Fallback) {
+    let url = feed_url();
+    feed_and_fallback_with(http, paths, &url, shared, prefetched, |url, max, etag| http.get_catalog_feed_bytes_conditional(url, max, etag))
+}
+
+fn feed_and_fallback_with(
+    http: &Http,
+    paths: &Paths,
+    url: &str,
+    shared: &Shared,
+    prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
+) -> (Option<Feed>, Fallback) {
     let loaded = shared.loaded.load(Ordering::SeqCst);
-    let first_time = !loaded && saved.is_none();
-    let attempts = if first_time { 1 } else { FEED_ATTEMPTS };
-    let fetched = fetch_feed(http, paths, &feed_url(), &shared.feed_throttle, attempts);
+    let (saved, first_time, fetched) = if let Some(payload) = prefetched.filter(|_| url == artcraft_launcher_core::hosted_catalog::CATALOG_URL) {
+        let now = crate::now();
+        match Feed::parse_catalog_toml(payload.catalog()) {
+            Ok(feed) => {
+                let cache_entry = SignedFeedCache {
+                    catalog: payload.catalog().to_owned(),
+                    signature: payload.signature().to_owned(),
+                    etag: http::valid_etag(payload.etag()),
+                };
+                if let Some(digest) = write_feed_cache_if_changed(paths, &cache_entry) {
+                    *shared.cached_feed.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some((digest, CachedFeed { feed: feed.clone(), etag: cache_entry.etag, signed: true }));
+                }
+                {
+                    let mut throttle = shared.feed_throttle.lock().unwrap_or_else(PoisonError::into_inner);
+                    throttle.sending(now);
+                    throttle.finished(Outcome::Answered, now, 0.0);
+                }
+                (None, false, FeedFetch::Answered(feed))
+            }
+            Err(why) => {
+                log::info!("signed release catalog unavailable: {why}");
+                {
+                    let mut throttle = shared.feed_throttle.lock().unwrap_or_else(PoisonError::into_inner);
+                    throttle.sending(now);
+                    throttle.finished(Outcome::Failed { retry_after: None }, now, feed_throttle::jitter());
+                }
+                let saved = load_cached_feed(paths, Some(shared));
+                let first_time = !loaded && saved.is_none();
+                (saved, first_time, FeedFetch::Failed)
+            }
+        }
+    } else {
+        let saved = load_cached_feed(paths, Some(shared));
+        let first_time = !loaded && saved.is_none();
+        let attempts = if first_time { 1 } else { FEED_ATTEMPTS };
+        let ctx = FeedFetchContext { paths, throttle: &shared.feed_throttle, cached: saved.as_ref(), memo: Some(&shared.cached_feed) };
+        let fetched = fetch_feed_with_catalog(http, ctx, url, attempts, get);
+        (saved, first_time, fetched)
+    };
     let now = crate::now();
     let (fresh, answered, failures) = {
         let mut failures = shared.feed_failures.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3557,7 +3624,7 @@ fn feed_and_fallback(http: &Http, paths: &Paths, shared: &Shared) -> (Option<Fee
     };
     let ok_at = *shared.feed_ok_at.lock().unwrap_or_else(PoisonError::into_inner);
     let fallback = decide_fallback(answered, loaded, first_time, failures, ok_at, now);
-    (fresh.or(saved), fallback)
+    (fresh.or_else(|| saved.map(|c| c.feed)), fallback)
 }
 
 /// The policy in [`feed_and_fallback`], on its own so it can be tested.
@@ -3759,45 +3826,122 @@ enum FeedFetch {
     Held,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
+struct CachedFeed {
+    feed: Feed,
+    etag: Option<String>,
+    signed: bool,
+}
+
+type FeedCacheMemo = Mutex<Option<([u8; 32], CachedFeed)>>;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct SignedFeedCache {
     catalog: String,
     signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
 }
 
-/// Fetch and verify both parts of a signed feed using the caller's catalog transport.
-fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
-    let sig_url = format!("{url}.sig");
-    let catalog =
-        get(url, artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES)?.ok_or_else(|| FeedError::failed("hosted catalog is not published"))?;
-    let signature = get(&sig_url, artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES)?
-        .ok_or_else(|| FeedError::failed("catalog signature is not published"))?;
-    let feed = Feed::parse_signed_catalog(&catalog, &signature).map_err(FeedError::failed)?;
-    let saved = SignedFeedCache {
-        catalog: String::from_utf8(catalog).map_err(|_| FeedError::failed("catalog is not UTF-8"))?,
-        signature: String::from_utf8(signature).map_err(|_| FeedError::failed("signature is not UTF-8"))?,
+enum SignedFeedOutcome {
+    Updated(Feed, SignedFeedCache),
+    NotModified(Feed),
+}
+
+struct FeedFetchContext<'a> {
+    paths: &'a Paths,
+    throttle: &'a Mutex<FeedThrottle>,
+    cached: Option<&'a CachedFeed>,
+    memo: Option<&'a FeedCacheMemo>,
+}
+
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
+
+fn read_feed_cache_bytes(paths: &Paths) -> Option<Vec<u8>> {
+    crate::hosted_catalog::read_capped(&paths.feed_cache(), crate::hosted_catalog::MAX_SIGNED_CATALOG_CACHE_BYTES)
+}
+
+fn write_feed_cache_if_changed(paths: &Paths, saved: &SignedFeedCache) -> Option<[u8; 32]> {
+    let bytes = match serde_json::to_vec(saved) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            log::warn!("couldn't serialize the release catalog: {e}");
+            return None;
+        }
     };
-    Ok((feed, saved))
+    let digest = sha256_bytes(&bytes);
+    let unchanged = read_feed_cache_bytes(paths).is_some_and(|existing| existing == bytes);
+    if !unchanged && let Err(e) = crate::paths::write_atomic(&paths.feed_cache(), &bytes) {
+        log::warn!("couldn't save the release catalog: {e}");
+        return None;
+    }
+    Some(digest)
+}
+
+/// Fetch and verify a signed feed using the caller's conditional catalog transport.
+fn signed_feed_conditional(
+    url: &str,
+    cached: Option<&CachedFeed>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
+) -> Result<SignedFeedOutcome, FeedError> {
+    let etag = cached.and_then(|c| c.etag.as_deref());
+    match get(url, artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES, etag)? {
+        http::CatalogFetch::NotModified => match cached {
+            Some(cached) => Ok(SignedFeedOutcome::NotModified(cached.feed.clone())),
+            None => Err(FeedError::failed("server returned HTTP 304 without a cached catalog")),
+        },
+        http::CatalogFetch::NotFound => Err(FeedError::failed("hosted catalog is not published")),
+        http::CatalogFetch::Body { bytes: catalog, etag } => {
+            let sig_url = format!("{url}.sig");
+            let signature = match get(&sig_url, artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES, None)? {
+                http::CatalogFetch::Body { bytes, .. } => bytes,
+                http::CatalogFetch::NotFound => return Err(FeedError::failed("catalog signature is not published")),
+                http::CatalogFetch::NotModified => return Err(FeedError::failed("unexpected HTTP 304 for catalog signature")),
+            };
+            let feed = Feed::parse_signed_catalog(&catalog, &signature).map_err(FeedError::failed)?;
+            let saved = SignedFeedCache {
+                catalog: String::from_utf8(catalog).map_err(|_| FeedError::failed("catalog is not UTF-8"))?,
+                signature: String::from_utf8(signature).map_err(|_| FeedError::failed("signature is not UTF-8"))?,
+                etag: http::valid_etag(etag.as_deref()),
+            };
+            Ok(SignedFeedOutcome::Updated(feed, saved))
+        }
+    }
+}
+
+#[cfg(test)]
+fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
+    match signed_feed_conditional(url, None, |u, max, _| match get(u, max)? {
+        Some(bytes) => Ok(http::CatalogFetch::Body { bytes, etag: None }),
+        None => Ok(http::CatalogFetch::NotFound),
+    })? {
+        SignedFeedOutcome::Updated(feed, saved) => Ok((feed, saved)),
+        SignedFeedOutcome::NotModified(_) => Err(FeedError::failed("unexpected HTTP 304 without a cached catalog")),
+    }
 }
 
 /// Asks ArtCraft's signed catalog (or a local-mirror JSON feed) up to `attempts` times, as often
 /// as `throttle` allows (waiting at most [`MAX_THROTTLE_WAIT`] for it), saving a good answer.
+#[cfg(test)]
 fn fetch_feed(http: &Http, paths: &Paths, url: &str, throttle: &Mutex<FeedThrottle>, attempts: usize) -> FeedFetch {
-    fetch_feed_with_catalog(http, paths, url, throttle, attempts, |url, max| http.get_catalog_feed_bytes(url, max))
+    let ctx = FeedFetchContext { paths, throttle, cached: None, memo: None };
+    fetch_feed_with_catalog(http, ctx, url, attempts, |url, max, etag| http.get_catalog_feed_bytes_conditional(url, max, etag))
 }
 
 fn fetch_feed_with_catalog(
     http: &Http,
-    paths: &Paths,
+    ctx: FeedFetchContext<'_>,
     url: &str,
-    throttle: &Mutex<FeedThrottle>,
     attempts: usize,
-    get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
 ) -> FeedFetch {
     let mut asked = false;
     let is_signed_catalog = url.ends_with(".toml");
     for attempt in 0..attempts.max(1) {
-        let wait = throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(crate::now());
+        let wait = ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(crate::now());
         if wait > MAX_THROTTLE_WAIT {
             if !asked {
                 log::info!("holding off the release catalog for {wait} s");
@@ -3808,7 +3952,7 @@ fn fetch_feed_with_catalog(
             std::thread::sleep(Duration::from_secs(wait.unsigned_abs()));
         }
         {
-            let mut throttle = throttle.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut throttle = ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner);
             let now = crate::now();
             if throttle.wait(now) > 0 {
                 break;
@@ -3817,15 +3961,19 @@ fn fetch_feed_with_catalog(
         }
         asked = true;
         let outcome = if is_signed_catalog {
-            let fetched = signed_feed(url, &get);
-            match fetched {
-                Ok((feed, saved)) => {
-                    if let Ok(bytes) = serde_json::to_vec(&saved)
-                        && let Err(e) = crate::paths::write_atomic(&paths.feed_cache(), &bytes)
+            match signed_feed_conditional(url, ctx.cached, &get) {
+                Ok(SignedFeedOutcome::NotModified(feed)) => {
+                    ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
+                    return FeedFetch::Answered(feed);
+                }
+                Ok(SignedFeedOutcome::Updated(feed, saved)) => {
+                    if let Some(digest) = write_feed_cache_if_changed(ctx.paths, &saved)
+                        && let Some(memo) = ctx.memo
                     {
-                        log::warn!("couldn't save the release catalog: {e}");
+                        *memo.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some((digest, CachedFeed { feed: feed.clone(), etag: saved.etag, signed: true }));
                     }
-                    throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
+                    ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
                     return FeedFetch::Answered(feed);
                 }
                 Err(e) if e.throttled => {
@@ -3841,10 +3989,14 @@ fn fetch_feed_with_catalog(
             match http.get_feed(url) {
                 Ok(body) => match Feed::parse(&body) {
                     Some(feed) => {
-                        if let Err(e) = crate::paths::write_atomic(&paths.feed_cache(), body.as_bytes()) {
+                        let bytes = body.as_bytes();
+                        if let Err(e) = crate::paths::write_atomic(&ctx.paths.feed_cache(), bytes) {
                             log::warn!("couldn't save the release feed: {e}");
+                        } else if let Some(memo) = ctx.memo {
+                            *memo.lock().unwrap_or_else(PoisonError::into_inner) =
+                                Some((sha256_bytes(bytes), CachedFeed { feed: feed.clone(), etag: None, signed: false }));
                         }
-                        throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
+                        ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
                         return FeedFetch::Answered(feed);
                     }
                     None => {
@@ -3862,7 +4014,7 @@ fn fetch_feed_with_catalog(
                 }
             }
         };
-        throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(outcome, crate::now(), feed_throttle::jitter());
+        ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(outcome, crate::now(), feed_throttle::jitter());
         if matches!(outcome, Outcome::Throttled { .. }) {
             break;
         }
@@ -3882,9 +4034,9 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64,
     if !http.has_test_transport() {
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
-    nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
+    nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, Some(&shared.cached_feed), |url, max, etag| {
         shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
-        http.get_catalog_feed_bytes(url, max)
+        http.get_catalog_feed_bytes_conditional(url, max, etag)
     })
 }
 
@@ -3896,7 +4048,11 @@ fn nightly_catalog_with_fetch(
     enabled: &impl Fn() -> bool,
     get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
 ) -> Option<Feed> {
-    nightly_catalog_fetch(http, paths, throttle, enabled, get).0
+    nightly_catalog_fetch(http, paths, throttle, enabled, None, |url, max, _| match get(url, max)? {
+        Some(bytes) => Ok(http::CatalogFetch::Body { bytes, etag: None }),
+        None => Ok(http::CatalogFetch::NotFound),
+    })
+    .0
 }
 
 fn nightly_catalog_fetch(
@@ -3904,40 +4060,52 @@ fn nightly_catalog_fetch(
     paths: &Paths,
     throttle: &Mutex<FeedThrottle>,
     enabled: &impl Fn() -> bool,
-    get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
+    memo: Option<&FeedCacheMemo>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
 ) -> (Option<Feed>, bool, Option<i64>) {
     if !enabled() || crate::nightly_profile::validate_paths(paths).is_err() || crate::nightly_profile::validate_file(&paths.feed_cache()).is_err() {
         return (None, false, None);
     }
-    match fetch_feed_with_catalog(http, paths, artcraft_launcher_core::feed::FEED_URL, throttle, 1, |url, max| {
+    let cached = load_signed_nightly_feed_cached(paths, memo);
+    let ctx = FeedFetchContext { paths, throttle, cached: cached.as_ref(), memo };
+    match fetch_feed_with_catalog(http, ctx, artcraft_launcher_core::feed::FEED_URL, 1, |url, max, etag| {
         if !enabled() {
             return Err(FeedError::failed("Developer build discovery was turned off."));
         }
-        get(url, max)
+        get(url, max, etag)
     }) {
         FeedFetch::Answered(feed) => (Some(feed), false, None),
         result @ (FeedFetch::Failed | FeedFetch::Held) => {
             let now = crate::now();
             let until = now.saturating_add(throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(now));
-            (load_signed_nightly_feed(paths), matches!(result, FeedFetch::Held), (until > now).then_some(until))
+            (cached.map(|c| c.feed), matches!(result, FeedFetch::Held), (until > now).then_some(until))
         }
     }
 }
 
 fn load_signed_nightly_feed(paths: &Paths) -> Option<Feed> {
+    load_signed_nightly_feed_cached(paths, None).map(|c| c.feed)
+}
+
+fn load_signed_nightly_feed_cached(paths: &Paths, memo: Option<&FeedCacheMemo>) -> Option<CachedFeed> {
     crate::nightly_profile::validate_paths(paths).ok()?;
     crate::nightly_profile::validate_file(&paths.feed_cache()).ok()?;
-    use std::io::Read as _;
-    const MAX: usize =
-        artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES * 6 + artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES + 128;
-    let mut file = std::fs::File::open(paths.feed_cache()).ok()?;
-    let mut body = Vec::new();
-    file.by_ref().take(MAX as u64 + 1).read_to_end(&mut body).ok()?;
-    if body.len() > MAX {
-        return None;
+    let body = read_feed_cache_bytes(paths)?;
+    let digest = sha256_bytes(&body);
+    if let Some(memo) = memo
+        && let Some((cached_digest, cached)) = memo.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        && *cached_digest == digest
+        && cached.signed
+    {
+        return Some(cached.clone());
     }
     let saved: SignedFeedCache = serde_json::from_slice(&body).ok()?;
-    Feed::parse_signed_catalog(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()
+    let feed = Feed::parse_signed_catalog(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()?;
+    let cached = CachedFeed { feed, etag: http::valid_etag(saved.etag.as_deref()), signed: true };
+    if let Some(memo) = memo {
+        *memo.lock().unwrap_or_else(PoisonError::into_inner) = Some((digest, cached.clone()));
+    }
+    Some(cached)
 }
 
 /// The feed's address. `ARTCRAFT_LAUNCHER_FEED_URL` points at a staging server or a local copy
@@ -4022,11 +4190,29 @@ fn mirror_chosen(app: &CraftApp, feed: Option<&Feed>, now: i64, track: &VersionT
 /// The last saved feed answer, if any. Signed catalog caches are always reverified against the
 /// pinned Ed25519 key before parsing.
 fn load_feed(paths: &Paths) -> Option<Feed> {
-    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
-    if let Ok(signed) = serde_json::from_str::<SignedFeedCache>(&body) {
-        return Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok();
+    load_cached_feed(paths, None).map(|c| c.feed)
+}
+
+fn load_cached_feed(paths: &Paths, shared: Option<&Shared>) -> Option<CachedFeed> {
+    let body = read_feed_cache_bytes(paths)?;
+    let digest = sha256_bytes(&body);
+    if let Some(shared) = shared
+        && let Some((cached_digest, cached)) = shared.cached_feed.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        && *cached_digest == digest
+    {
+        return Some(cached.clone());
     }
-    Feed::parse(&body)
+    let cached = if let Ok(signed) = serde_json::from_slice::<SignedFeedCache>(&body) {
+        let feed = Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok()?;
+        CachedFeed { feed, etag: http::valid_etag(signed.etag.as_deref()), signed: true }
+    } else {
+        let text = std::str::from_utf8(&body).ok()?;
+        CachedFeed { feed: Feed::parse(text)?, etag: None, signed: false }
+    };
+    if let Some(shared) = shared {
+        *shared.cached_feed.lock().unwrap_or_else(PoisonError::into_inner) = Some((digest, cached.clone()));
+    }
+    Some(cached)
 }
 
 /// The machine's real architecture: an x64 launcher on Windows on ARM should still pick ARM64
@@ -5104,6 +5290,7 @@ mod tests {
             feed_failures: Mutex::new(0),
             feed_ok_at: Mutex::new(None),
             feed_throttle: Mutex::new(FeedThrottle::new()),
+            cached_feed: Mutex::new(None),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
         }
     }
@@ -5184,21 +5371,155 @@ mod tests {
             let http = Http::new().unwrap();
             let throttle = Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now()));
             let hits = AtomicUsize::new(0);
-            let get = |url: &str, _| {
+            let get = |url: &str, _: usize, _: Option<&str>| {
                 hits.fetch_add(1, Ordering::SeqCst);
                 if throttle_signature && url == CATALOG_URL {
-                    return Ok(Some(BUILD_CATALOG_TOML.to_vec()));
+                    return Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None });
                 }
                 Err(FeedError { why: "HTTP 429".into(), throttled: true, retry_after: Some(3600) })
             };
-            assert!(matches!(fetch_feed_with_catalog(&http, &paths, CATALOG_URL, &throttle, FEED_ATTEMPTS, get), FeedFetch::Failed));
+            let ctx = FeedFetchContext { paths: &paths, throttle: &throttle, cached: None, memo: None };
+            assert!(matches!(fetch_feed_with_catalog(&http, ctx, CATALOG_URL, FEED_ATTEMPTS, get), FeedFetch::Failed));
             let expected = if throttle_signature { 2 } else { 1 };
             assert_eq!(hits.load(Ordering::SeqCst), expected);
             let restarted = Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now()));
             assert!(restarted.lock().unwrap().wait(crate::now()) >= 3599);
-            assert!(matches!(fetch_feed_with_catalog(&http, &paths, CATALOG_URL, &restarted, FEED_ATTEMPTS, get), FeedFetch::Held));
+            let ctx = FeedFetchContext { paths: &paths, throttle: &restarted, cached: None, memo: None };
+            assert!(matches!(fetch_feed_with_catalog(&http, ctx, CATALOG_URL, FEED_ATTEMPTS, get), FeedFetch::Held));
             assert_eq!(hits.load(Ordering::SeqCst), expected);
         }
+    }
+
+    #[test]
+    fn feed_check_reuses_prefetched_hosted_catalog_without_duplicate_download() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML, CATALOG_URL, SIGNATURE_URL};
+        use std::time::SystemTime;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let shared = shared();
+        let catalog_text = std::str::from_utf8(BUILD_CATALOG_TOML).unwrap();
+        let sig_text = std::str::from_utf8(BUILD_CATALOG_SIG).unwrap();
+        let payload =
+            crate::hosted_catalog::VerifiedCatalogPayload::from_verified_for_test(catalog_text, sig_text, Some("\"cat-v1\"".into()), false).unwrap();
+
+        let hits = AtomicUsize::new(0);
+        let (feed, fallback) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
+            hits.fetch_add(1, Ordering::SeqCst);
+            Err(FeedError::failed("prefetched catalog must not trigger a duplicate download"))
+        });
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "matching CATALOG_URL reuses prefetched payload");
+        let feed = feed.unwrap();
+        assert!(!feed.apps.is_empty());
+        assert!(fallback.trust_feed);
+        assert!(paths.feed_cache().is_file());
+
+        // Reusing an identical payload when feed.json already matches skips rewriting disk.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(paths.feed_cache()).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap();
+        let (again, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
+            hits.fetch_add(1, Ordering::SeqCst);
+            Err(FeedError::failed("unexpected fetch"))
+        });
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert_eq!(again, Some(feed.clone()));
+        assert_eq!(std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap(), before_mtime, "unchanged feed.json must not rewrite disk");
+
+        // When FEED_URL differs from CATALOG_URL, the prefetched payload is not reused.
+        let staging_shared = self::shared();
+        let staging_hits = AtomicUsize::new(0);
+        let staging_url = "https://staging.example/launcher-catalog.toml";
+        let (staging_feed, _) = feed_and_fallback_with(&http, &paths, staging_url, &staging_shared, Some(&payload), |url, _, _| {
+            staging_hits.fetch_add(1, Ordering::SeqCst);
+            if url == staging_url {
+                Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None })
+            } else {
+                Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None })
+            }
+        });
+        assert_eq!(staging_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(staging_feed, Some(feed.clone()));
+
+        // When load_once did not produce a payload (failed or skipped on subsequent checks),
+        // the feed check fetches normally.
+        let later_shared = self::shared();
+        let later_hits = AtomicUsize::new(0);
+        let (later_feed, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &later_shared, None, |url, _, _| {
+            later_hits.fetch_add(1, Ordering::SeqCst);
+            match url {
+                CATALOG_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None }),
+                SIGNATURE_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None }),
+                other => Err(FeedError::failed(format!("unexpected {other}"))),
+            }
+        });
+        assert_eq!(later_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(later_feed, Some(feed));
+    }
+
+    #[test]
+    fn signed_feed_reuses_verified_cache_on_not_modified_and_reads_legacy_cache_without_etag() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML, CATALOG_URL, SIGNATURE_URL};
+        use std::cell::RefCell;
+        use std::time::SystemTime;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let shared = shared();
+        let catalog_text = std::str::from_utf8(BUILD_CATALOG_TOML).unwrap();
+        let sig_text = std::str::from_utf8(BUILD_CATALOG_SIG).unwrap();
+
+        // Backward compatibility: legacy feed.json without `etag` deserializes and verifies.
+        let legacy_json = serde_json::json!({ "catalog": catalog_text, "signature": sig_text });
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&legacy_json).unwrap()).unwrap();
+        let legacy = load_cached_feed(&paths, Some(&shared)).unwrap();
+        assert_eq!(legacy.etag, None);
+
+        // First conditional fetch: no ETag yet -> 200 OK + ETag -> persisted to feed.json.
+        let seen = RefCell::new(Vec::<(String, Option<String>)>::new());
+        let throttle = Mutex::new(FeedThrottle::new());
+        let ctx = FeedFetchContext { paths: &paths, throttle: &throttle, cached: Some(&legacy), memo: Some(&shared.cached_feed) };
+        let fetched = fetch_feed_with_catalog(&http, ctx, CATALOG_URL, 1, |url, _, etag| {
+            seen.borrow_mut().push((url.to_owned(), etag.map(str::to_owned)));
+            match url {
+                CATALOG_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: Some("\"feed-v1\"".into()) }),
+                SIGNATURE_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None }),
+                other => Err(FeedError::failed(format!("unexpected {other}"))),
+            }
+        });
+        let FeedFetch::Answered(expected_feed) = fetched else {
+            panic!("expected fresh feed");
+        };
+        assert_eq!(*seen.borrow(), vec![(CATALOG_URL.to_owned(), None), (SIGNATURE_URL.to_owned(), None)]);
+
+        // Rewind mtime so any disk rewrite would be detected.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(paths.feed_cache()).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap();
+
+        // Next check: loads memoized verified cache with ETag, sends If-None-Match, handles 304
+        // without downloading .sig or rewriting feed.json.
+        seen.borrow_mut().clear();
+        let cached = load_cached_feed(&paths, Some(&shared)).unwrap();
+        assert_eq!(cached.etag.as_deref(), Some("\"feed-v1\""));
+        let throttle = Mutex::new(FeedThrottle::new());
+        let ctx = FeedFetchContext { paths: &paths, throttle: &throttle, cached: Some(&cached), memo: Some(&shared.cached_feed) };
+        let fetched = fetch_feed_with_catalog(&http, ctx, CATALOG_URL, 1, |url, _, etag| {
+            seen.borrow_mut().push((url.to_owned(), etag.map(str::to_owned)));
+            assert_eq!(url, CATALOG_URL, "304 Not Modified must not request .sig");
+            assert_eq!(etag, Some("\"feed-v1\""));
+            Ok(http::CatalogFetch::NotModified)
+        });
+        assert!(matches!(fetched, FeedFetch::Answered(feed) if feed == expected_feed));
+        assert_eq!(seen.borrow().len(), 1);
+        assert_eq!(std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap(), before_mtime, "304 must not rewrite feed.json");
+
+        // Tampered feed.json with an intact ETag must fail verification and never revalidate.
+        let tampered = SignedFeedCache { catalog: format!("{catalog_text}\n"), signature: sig_text.into(), etag: Some("\"feed-v1\"".into()) };
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&tampered).unwrap()).unwrap();
+        assert!(load_cached_feed(&paths, Some(&shared)).is_none());
     }
 
     #[test]
@@ -5786,7 +6107,7 @@ prerelease = true
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::under(dir.path());
         let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
-        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG) };
+        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG), etag: None };
         crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&saved).unwrap()).unwrap();
         let feed = load_feed(&paths).unwrap();
         let now = feed.last_fetched.unwrap();

@@ -17,6 +17,26 @@ const USER_AGENT: &str = concat!("ArtCraftLauncher/", env!("CARGO_PKG_VERSION"))
 const MAX_SMALL: u64 = 4 << 20;
 /// Largest GitHub API answer we read: 100 releases of an app with 49 assets are about 10 MB.
 const MAX_API: u64 = 16 << 20;
+/// Largest HTTP `ETag` header cached or sent back in `If-None-Match`.
+pub(crate) const MAX_ETAG_BYTES: usize = 256;
+
+/// Sanitizes an HTTP `ETag` value before caching or echoing it in `If-None-Match`.
+pub(crate) fn valid_etag(etag: Option<&str>) -> Option<String> {
+    etag.map(str::trim).filter(|s| !s.is_empty() && s.len() <= MAX_ETAG_BYTES && s.bytes().all(|b| (0x20..=0x7E).contains(&b))).map(str::to_owned)
+}
+
+/// What a conditional GET of a catalog byte resource produced.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CatalogFetch {
+    Body {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
+    /// `If-None-Match` matched (HTTP 304): the saved verified copy is current.
+    NotModified,
+    /// HTTP 404.
+    NotFound,
+}
 
 /// What a GET of a small resource produced.
 #[derive(Debug, PartialEq, Eq)]
@@ -588,15 +608,28 @@ impl Http {
     }
 
     pub(crate) fn get_catalog_feed_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
+        match self.get_catalog_feed_bytes_conditional(url, max, None)? {
+            CatalogFetch::Body { bytes, .. } => Ok(Some(bytes)),
+            CatalogFetch::NotFound => Ok(None),
+            CatalogFetch::NotModified => Err(FeedError::failed(format!("{} answered HTTP 304", host(url)))),
+        }
+    }
+
+    /// Conditional GET for a catalog resource on the pinned HTTPS website, revalidating with
+    /// `etag` (`If-None-Match`) when given. Redirect responses are refused.
+    pub(crate) fn get_catalog_feed_bytes_conditional(&self, url: &str, max: usize, etag: Option<&str>) -> Result<CatalogFetch, FeedError> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
-            return (transport.get)(url, max);
+            return match (transport.get)(url, max)? {
+                Some(bytes) => Ok(CatalogFetch::Body { bytes, etag: None }),
+                None => Ok(CatalogFetch::NotFound),
+            };
         }
         if !url.starts_with("https://getartcraft.com/") {
             return Err(FeedError::failed("catalog resources must use the pinned HTTPS website"));
         }
-        Self::get_bytes_with(&self.no_redirect, url, max)
+        Self::get_bytes_conditional(&self.no_redirect, url, max, etag).map_err(|(error, _)| error)
     }
 
     fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
@@ -609,7 +642,20 @@ impl Http {
     /// "timed out" (408) and "too many requests" (429). Anything else is the network's or the
     /// server's failure.
     fn get_bytes_scoped(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, (FeedError, bool)> {
-        let mut resp = agent.get(url).call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
+        match Self::get_bytes_conditional(agent, url, max, None)? {
+            CatalogFetch::Body { bytes, .. } => Ok(Some(bytes)),
+            CatalogFetch::NotFound => Ok(None),
+            CatalogFetch::NotModified => Err((FeedError::failed(format!("{} answered HTTP 304", host(url))), true)),
+        }
+    }
+
+    fn get_bytes_conditional(agent: &ureq::Agent, url: &str, max: usize, etag: Option<&str>) -> Result<CatalogFetch, (FeedError, bool)> {
+        let etag = valid_etag(etag);
+        let mut req = agent.get(url);
+        if let Some(tag) = etag.as_deref() {
+            req = req.header("If-None-Match", tag);
+        }
+        let mut resp = req.call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
@@ -617,12 +663,14 @@ impl Http {
                 if announced.is_some_and(|n| n > max as u64) {
                     return Err(too_big());
                 }
+                let response_etag = valid_etag(resp.headers().get("etag").and_then(|v| v.to_str().ok()));
                 let body = read_bytes_capped(&mut resp, max).map_err(|e| {
                     if e.contains("larger than") { too_big() } else { (FeedError::failed(format!("unreadable answer ({e})")), false) }
                 })?;
-                Ok(Some(body))
+                Ok(CatalogFetch::Body { bytes: body, etag: response_etag })
             }
-            404 => Ok(None),
+            304 if etag.is_some() => Ok(CatalogFetch::NotModified),
+            404 => Ok(CatalogFetch::NotFound),
             s => Err((
                 FeedError {
                     why: format!("{} answered HTTP {s}", host(url)),
@@ -1607,6 +1655,35 @@ pub(crate) mod tests {
         worker.join().unwrap();
         // Test transport never changes the production catalog's pinned origin policy.
         assert!(http.get_catalog_feed_bytes(&base, 1024).is_err());
+    }
+
+    #[test]
+    fn conditional_catalog_get_sends_etag_and_handles_not_modified() {
+        let (base, seen, worker) = nightly_fixture(vec![
+            (Duration::ZERO, nightly_response("200 OK", "ETag: \"cat-v1\"\r\nContent-Length: 5\r\n", b"hello")),
+            (Duration::ZERO, nightly_response("304 Not Modified", "ETag: \"cat-v1\"\r\nContent-Length: 0\r\n", b"")),
+            (Duration::ZERO, nightly_response("304 Not Modified", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let first = Http::get_bytes_conditional(&http.direct, &base, 1024, None).unwrap();
+        assert_eq!(first, CatalogFetch::Body { bytes: b"hello".to_vec(), etag: Some("\"cat-v1\"".into()) });
+        let req1 = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(!req1.contains("if-none-match:"));
+
+        let second = Http::get_bytes_conditional(&http.direct, &base, 1024, Some("\"cat-v1\"")).unwrap();
+        assert_eq!(second, CatalogFetch::NotModified);
+        let req2 = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(req2.contains("if-none-match: \"cat-v1\""), "{req2}");
+
+        let unexpected = Http::get_bytes_conditional(&http.direct, &base, 1024, None).unwrap_err();
+        assert!(unexpected.0.why.contains("HTTP 304"), "{}", unexpected.0.why);
+        seen.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+
+        assert_eq!(valid_etag(Some("  \"abc\"  ")), Some("\"abc\"".into()));
+        assert_eq!(valid_etag(Some("")), None);
+        assert_eq!(valid_etag(Some("\"bad\"\r\nX-Injected: 1")), None);
+        assert_eq!(valid_etag(Some(&"a".repeat(MAX_ETAG_BYTES + 1))), None);
     }
 
     #[test]
