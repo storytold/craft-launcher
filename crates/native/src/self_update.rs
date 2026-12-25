@@ -104,16 +104,7 @@ pub fn update(
     let update_platform = to_update_platform(platform);
     let update_paths = to_update_paths(paths);
     let update_http = craft_update::Http::new("ArtCraft-Launcher/SelfUpdate")?;
-    let mut update_phase = |p: craft_update::JobPhase| {
-        phase(match p {
-            craft_update::JobPhase::Downloading { done, total } => JobPhase::Downloading { done, total },
-            craft_update::JobPhase::Reconnecting { done, total } => JobPhase::Reconnecting { done, total },
-            craft_update::JobPhase::Waiting => JobPhase::Waiting,
-            craft_update::JobPhase::Verifying => JobPhase::Verifying,
-            craft_update::JobPhase::Installing => JobPhase::Installing,
-            craft_update::JobPhase::Removing => JobPhase::Removing,
-        });
-    };
+    let mut update_phase = |p: craft_update::JobPhase| phase(from_update_phase(p));
     craft_update::self_update::update(
         &craft_update::suite::LAUNCHER,
         install,
@@ -126,6 +117,18 @@ pub fn update(
         last,
         Some(env!("CARGO_PKG_VERSION")),
     )
+}
+
+/// A `craft_update` job phase as the launcher names it.
+pub(crate) fn from_update_phase(phase: craft_update::JobPhase) -> JobPhase {
+    match phase {
+        craft_update::JobPhase::Downloading { done, total } => JobPhase::Downloading { done, total },
+        craft_update::JobPhase::Reconnecting { done, total } => JobPhase::Reconnecting { done, total },
+        craft_update::JobPhase::Waiting => JobPhase::Waiting,
+        craft_update::JobPhase::Verifying => JobPhase::Verifying,
+        craft_update::JobPhase::Installing => JobPhase::Installing,
+        craft_update::JobPhase::Removing => JobPhase::Removing,
+    }
 }
 
 /// The package format updating `install` downloads: the one it was installed from. Mirrors the

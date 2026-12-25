@@ -1866,7 +1866,14 @@ fn downgrade_previous(
 /// update can't run. [`run_install`] and the UI's [`Event::Installable`] both ask this.
 fn repository_update<'a>(app: &CraftApp, existing: Option<&'a Installed>, options: &BackendOptions) -> Option<Result<&'a Installed, String>> {
     let inst = existing.filter(|i| i.source == artcraft_launcher_core::InstallSource::Flatpak && i.externally_managed)?;
-    Some(if !matches!(options.versions.get(app.id), None | Some(VersionTrack::Stable)) {
+    let stable = matches!(options.versions.get(app.id), None | Some(VersionTrack::Stable));
+    // An app the launcher moved onto the ArtCraft remote and that is now pinned goes back to its
+    // release bundle, as before the move: a bundle origin gets no updates behind the pin's back.
+    // Back on stable, its next update moves it onto the remote again.
+    if !stable && inst.origin.as_deref() == Some(craft_update::repo::FLATPAK_REMOTE) {
+        return None;
+    }
+    Some(if !stable {
         Err(install::managed_elsewhere(app, inst, false).unwrap_or_else(|| "Update this app through its Flatpak repository".into()))
     } else if !cfg!(target_os = "linux") {
         Err(flatpak_unsupported(app))
@@ -6400,6 +6407,25 @@ prerelease = true
         backend.shared.options.lock().unwrap().versions.insert(APP.to_string(), VersionTrack::Pinned("v0.4.0".into()));
         publish_detected(app, Some(flatpark), &backend.shared, Some(platform));
         assert_eq!(told(backend.poll()), ["installable false", "detected"], "flatpak update can't follow a pinned version");
+    }
+
+    /// An app the launcher moved onto the ArtCraft remote follows the remote while it is on
+    /// stable; pinned, it is left to the ordinary install, which puts the pinned release's bundle
+    /// back. Another repository's copy (FlatPark) still says no when pinned.
+    #[test]
+    fn a_pinned_app_on_the_artcraft_remote_goes_back_to_its_bundle() {
+        let app = CraftApp::by_id(APP).unwrap();
+        let moved = Installed {
+            externally_managed: true,
+            origin: Some(craft_update::repo::FLATPAK_REMOTE.into()),
+            ..copy_of("0.5.0", InstallSource::Flatpak, "ai.storyteller.photocraft")
+        };
+        let mut options = BackendOptions::default();
+        assert_eq!(repository_update(app, Some(&moved), &options).map(|u| u.is_ok()), Some(cfg!(target_os = "linux")));
+        options.versions.insert(APP.to_string(), VersionTrack::Pinned("v0.4.0".into()));
+        assert!(repository_update(app, Some(&moved), &options).is_none(), "the install plan takes it");
+        let flatpark = Installed { origin: Some("flatpark".into()), ..moved };
+        assert!(repository_update(app, Some(&flatpark), &options).is_some_and(|u| u.is_err()));
     }
 
     /// A copy installed outside the launcher (FreeBSD's `/usr/local/bin/<app>`, a system binary)

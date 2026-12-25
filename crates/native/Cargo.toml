@@ -28,6 +28,8 @@ craft-ai-agents = { workspace = true }
 craft-ai-core = { workspace = true }
 craft-update = { workspace = true }
 serde = { workspace = true }
+# Reads the signed catalog's repository switch (hosted_catalog::apply_repository_switch); the same pin as core's.
+toml = { version = "=1.1.8", default-features = false, features = ["parse", "serde", "std"] }
 serde_json = { workspace = true }
 log = { workspace = true }
 dirs = "6"
