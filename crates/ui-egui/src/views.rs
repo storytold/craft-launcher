@@ -4,7 +4,7 @@
 use artcraft_launcher_core::catalog::AppKind;
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
-use artcraft_launcher_core::protocol::{Command, JobPhase};
+use artcraft_launcher_core::protocol::{Command, JobPhase, VersionTrack};
 use artcraft_launcher_core::status::AppStatus;
 use artcraft_launcher_core::{PackageKind, time};
 use egui::{Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, vec2};
@@ -1490,7 +1490,11 @@ impl LauncherUi {
                     if entry.installed_without_stable_release() {
                         ui.small(tl!("No stable release"));
                     } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
-                        if let Some(newer) = self.out_of_reach(&entry) {
+                        // A newer release this copy can't take, or the latest release a copy
+                        // ahead of it (a withdrawn pre-release) differs from: name it either
+                        // way, but only the first earns the can't-install hover.
+                        let out_of_reach = self.out_of_reach(&entry);
+                        if let Some(newer) = out_of_reach.clone().or_else(|| self.ahead_of_latest(&entry)) {
                             let style = ui.style().clone();
                             let mut job = egui::text::LayoutJob::default();
                             RichText::new(version.to_string()).size(12.0).color(version_ink).append_to(
@@ -1504,7 +1508,7 @@ impl LauncherUi {
                                 .color(t.muted)
                                 .append_to(&mut job, &style, egui::FontSelection::Default, egui::Align::Center);
                             let resp = ui.label(job);
-                            if let Some(tip) = out_of_reach_tip(Some(newer)) {
+                            if let Some(tip) = out_of_reach_tip(out_of_reach) {
                                 resp.on_hover_text(tip);
                             }
                         } else {
@@ -2654,11 +2658,19 @@ fn grid_sort_label((key, descending): (SortKey, bool)) -> String {
     }
 }
 
-/// "0.4.1 installed → 0.5.0 released · Oct 8, 2026" and friends.
-pub(crate) fn version_line(e: &AppEntry, status: &AppStatus) -> String {
+/// "0.4.1 installed → 0.5.0 released · Oct 8, 2026" and friends. A copy ahead of the latest
+/// release names it only when following the latest release (and not repository-managed):
+/// pinned, nightly and repository-managed copies are ahead on purpose and keep the plain
+/// version text, matching the card note.
+pub(crate) fn version_line(e: &AppEntry, status: &AppStatus, track: &VersionTrack) -> String {
     let released = e.release().and_then(|r| r.published_at).map(|at| format!(" · {}", date_text(at))).unwrap_or_default();
     let inst_ver = e.installed.as_ref().and_then(|i| i.version.as_ref().map(ToString::to_string));
-    let latest = e.latest_label();
+    let ahead_unnamed = *track != VersionTrack::Stable || e.installed.as_ref().is_some_and(|i| i.externally_managed);
+    let ahead = match (e.installed.as_ref().and_then(|i| i.version.as_ref()), e.release().and_then(|r| r.version.as_ref())) {
+        (Some(i), Some(l)) => artcraft_launcher_core::version::is_ahead(i, l),
+        _ => false,
+    };
+    let latest = if ahead && ahead_unnamed { None } else { e.latest_label() };
     match (status, inst_ver.as_deref(), latest.as_deref()) {
         (AppStatus::UpdateAvailable, Some(i), Some(l)) => {
             format!("{}{released}", fmt(tl!("{version} installed → {latest} released"), &[("version", i), ("latest", l)]))

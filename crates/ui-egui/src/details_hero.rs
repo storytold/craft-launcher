@@ -173,7 +173,7 @@ impl LauncherUi {
                 widgets::wordmark(ui, app, theme::PAGE_TITLE);
                 ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
                 // "Version 0.5.0 · Oct 8, 2026", or the installed-versus-latest line.
-                let version = crate::views::version_line(entry, status);
+                let version = crate::views::version_line(entry, status, &self.version_track(app.id));
                 if !version.trim().is_empty() {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(version).size(12.5).color(t.muted));

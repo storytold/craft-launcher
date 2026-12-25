@@ -95,8 +95,9 @@ pub enum AppStatus {
     /// Installed, and a newer version is out.
     UpdateAvailable,
     /// Installed, but the launcher has no update to offer: the latest release couldn't be checked
-    /// (offline, rate-limited), a version is unknown, the copy is updated by its own repository, or
-    /// an install of the newer release wouldn't go ahead here.
+    /// (offline, rate-limited), a version is unknown, the copy is updated by its own repository,
+    /// an install of the newer release wouldn't go ahead here, or the copy is ahead of the latest
+    /// release (a local build, or a withdrawn pre-release the official release renumbered below).
     Installed,
     /// Not installed and nothing is published for this platform.
     Unavailable,
@@ -139,6 +140,11 @@ pub fn status(installed: Option<&Installed>, latest: Latest<'_>) -> AppStatus {
             // what installed it) is no update: installing it would fail.
             (Some(l), Some(i)) if version::is_update(l, i) && !has_asset => AppStatus::Installed,
             (Some(l), Some(i)) if version::is_update(l, i) => AppStatus::UpdateAvailable,
+            // Ahead of the latest release is not "up to date": the official release is a
+            // different build, and the card must say so (and name it) instead of stranding
+            // the copy on a withdrawn or renumbered pre-release with no way back in sight.
+            // It is still no update, and nothing replaces it without a by-name choice.
+            (Some(l), Some(i)) if version::is_ahead(i, l) => AppStatus::Installed,
             (Some(_), Some(_)) => AppStatus::UpToDate,
             // Version unknown on one side: we can't promise "up to date".
             _ => AppStatus::Installed,
@@ -172,8 +178,14 @@ mod tests {
         assert_eq!(status(None, Latest::NoRelease), AppStatus::NoRelease);
         assert_eq!(status(Some(&inst("0.4.0")), found(true)), AppStatus::UpdateAvailable);
         assert_eq!(status(Some(&inst("0.5.0")), found(true)), AppStatus::UpToDate);
-        // Newer than the latest release (a local build): not an update, still current.
-        assert_eq!(status(Some(&inst("0.6.0")), found(true)), AppStatus::UpToDate);
+        // Newer than the latest release (a local build, or a withdrawn 0.27.1 RC after 0.27.0
+        // shipped): not an update, but not "up to date" either.
+        assert_eq!(status(Some(&inst("0.6.0")), found(true)), AppStatus::Installed);
+        assert_eq!(status(Some(&inst("0.5.0+abc")), found(true)), AppStatus::UpToDate);
+        // A copy whose platform dropped the pre-release suffix is that pre-release, not ahead.
+        let rc = Version::parse("0.5.0-rc.1").unwrap();
+        let found_rc = Latest::Found { version: Some(&rc), has_asset: true };
+        assert_eq!(status(Some(&inst("0.5.0")), found_rc), AppStatus::UpToDate);
         assert_eq!(status(Some(&inst("0.4.0")), Latest::Failed), AppStatus::Installed);
         assert_eq!(status(Some(&inst("garbage")), found(true)), AppStatus::Installed);
         let repo = Installed { externally_managed: true, ..inst("0.4.0") };
