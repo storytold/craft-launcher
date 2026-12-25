@@ -16,6 +16,7 @@ macro_rules! tl {
     };
 }
 
+mod about_dialog;
 mod app;
 mod back_to_top;
 mod bar;
@@ -34,6 +35,7 @@ mod cjk_font;
 mod color_columns;
 mod color_dropper;
 mod color_picker;
+mod credits;
 pub mod density;
 mod details;
 mod details_collapse;
