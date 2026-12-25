@@ -23,7 +23,7 @@ use crate::app::LauncherUi;
 use crate::color_columns::columns;
 use crate::settings_dialog::{ROW_PAD, scaled, setting_row, stacked_row};
 use crate::theme::{ThemeChoice, Tokens};
-use crate::theme_draft::{Part, Swatch};
+use crate::theme_draft::{Part, ResolvedCustomize, Swatch};
 use crate::theme_layout::ThemeLayout;
 use crate::widgets::{self, Cell};
 
@@ -60,12 +60,12 @@ enum GridColor {
 
 impl GridColor {
     /// What this colour does in the mode of `t`.
-    fn standing(self, shown: &ThemeDef, layout: ThemeLayout, t: &Tokens) -> Standing {
+    fn standing(self, resolved: &ResolvedCustomize, layout: ThemeLayout, t: &Tokens) -> Standing {
         let of_pick = |picked| if picked { Standing::Picked } else { Standing::Follows };
         match self {
-            Self::Theme(Swatch::Seed(Seed::Neutral)) if crate::theme_draft::base_is_covered(shown, mode_of(t)) => Standing::Locked,
+            Self::Theme(Swatch::Seed(Seed::Neutral)) if resolved.base_is_covered() => Standing::Locked,
             Self::Theme(Swatch::Seed(_)) => Standing::Seed,
-            Self::Theme(Swatch::Part(part)) => of_pick(crate::theme_draft::is_picked(shown, mode_of(t), part)),
+            Self::Theme(Swatch::Part(part)) => of_pick(resolved.is_picked(part)),
             Self::Update => of_pick(layout.update_fill_is_picked(t.dark)),
         }
     }
@@ -240,13 +240,16 @@ fn same_to_the_eye(a: Color32, b: Color32) -> bool {
 
 /// What to say of the colours picked in the mode of `t` that are not drawn as picked, or `None`
 /// where all are: text is moved until it reads (`theme_map`), and high contrast moves more.
-fn moved_text(shown: &ThemeDef, t: &Tokens) -> Option<String> {
-    let mode = mode_of(t);
+fn moved_text(resolved: &ResolvedCustomize, t: &Tokens) -> Option<String> {
     let (mut lighter, mut darker) = (Vec::new(), Vec::new());
-    for part in Part::ALL.into_iter().filter(|&part| crate::theme_draft::is_picked(shown, mode, part)) {
-        let Some(pick) = Swatch::Part(part).color(shown, mode).filter(|&pick| !same_to_the_eye(color32(pick), drawn(part, t))) else { continue };
+    for part in Part::ALL.into_iter().filter(|&part| resolved.is_picked(part)) {
+        let pick = resolved.part_color(part);
+        let actual = drawn(part, t);
+        if same_to_the_eye(color32(pick), actual) {
+            continue;
+        }
         let from_black = |color: Rgba| craft_theme::contrast_ratio(color, Rgba::from(Color32::BLACK));
-        let moved = if from_black(drawn(part, t).into()) >= from_black(pick) { &mut lighter } else { &mut darker };
+        let moved = if from_black(actual.into()) >= from_black(pick) { &mut lighter } else { &mut darker };
         moved.push(part.label());
     }
     let lines = [(tl!("Lightened so text stays readable: {colors}."), lighter), (tl!("Darkened so text stays readable: {colors}."), darker)];
@@ -308,7 +311,7 @@ fn names_beside(room: f32) -> bool {
 
 impl LauncherUi {
     /// The Colors rows: the mode switch, the overall look, and the colours to fine-tune.
-    pub(crate) fn theme_colors(&mut self, ui: &mut Ui, shown: &ThemeDef, t: &Tokens) {
+    pub(crate) fn theme_colors(&mut self, ui: &mut Ui, shown: &ThemeDef, resolved: &ResolvedCustomize, t: &Tokens) {
         self.color_mode_row(ui, shown);
         let layout = self.theme_layout_shown();
         let update_fill = Rgba::from(layout.update_look_in(t.dark).fill_when_solid(t));
@@ -319,11 +322,10 @@ impl LauncherUi {
         let mut changed = None;
         let mut well = |ui: &mut Ui, color: GridColor, width: f32, side: f32| {
             let current = match color {
-                GridColor::Theme(swatch) => swatch.color(shown, mode_of(t)),
-                GridColor::Update => Some(update_fill),
+                GridColor::Theme(swatch) => resolved.swatch_color(swatch, shown, mode_of(t)),
+                GridColor::Update => update_fill,
             };
-            let Some(current) = current else { return };
-            if let Some(change) = colour_well(ui, label(color), current, color.standing(shown, layout, t), width, side, t) {
+            if let Some(change) = colour_well(ui, label(color), current, color.standing(resolved, layout, t), width, side, t) {
                 changed = Some((color, change));
             }
         };
@@ -354,7 +356,7 @@ impl LauncherUi {
                     }
                     fine_group(ui, group, &colors, beside, &widths, t, &mut well);
                 }
-                if let Some(text) = moved_text(shown, t) {
+                if let Some(text) = moved_text(resolved, t) {
                     ui.add_space(4.0);
                     note(ui, text);
                 }
@@ -362,7 +364,7 @@ impl LauncherUi {
         });
         match changed {
             Some((GridColor::Theme(swatch), Change::Pick(color))) => {
-                let exact = crate::theme_draft::is_exact(shown);
+                let exact = resolved.is_exact;
                 self.edit_theme(ui, shown, |theme| swatch.set(theme, mode_of(t), color, exact));
             }
             // A colour picked for buttons that are outlined is a wish for solid ones.
@@ -407,12 +409,12 @@ impl LauncherUi {
 
     /// Under Exact colors: the picked text colours that are hard to read somewhere, by mode.
     /// Nothing is drawn while they all read.
-    pub(crate) fn hard_to_read_note(&self, ui: &mut Ui, shown: &ThemeDef) {
+    pub(crate) fn hard_to_read_note(&self, ui: &mut Ui, resolved: &ResolvedCustomize) {
         let look = self.suite.look();
         // A theme of one variant draws the same in both modes, which is one line.
         let modes = [Some(look.tokens(true)), Some(look.tokens(false)).filter(|light| light.dark != look.tokens(true).dark)];
         for t in modes.into_iter().flatten() {
-            let kept = crate::theme_draft::kept_text(shown, mode_of(&t));
+            let kept = resolved.kept_text(mode_of(&t));
             let hard = [(kept.text, Part::Text, t.ink), (kept.muted, Part::Muted, t.muted)]
                 .into_iter()
                 .filter(|&(kept, _, color)| kept && !crate::theme_map::reads_everywhere(color, &t))

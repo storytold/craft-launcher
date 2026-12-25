@@ -27,6 +27,7 @@ pub(crate) fn is_picked(theme: &ThemeDef, mode: Mode, part: Part) -> bool {
 }
 
 /// Whether every part that follows Base has a pick in `mode`, so that a new Base would show nowhere.
+#[cfg(test)]
 pub(crate) fn base_is_covered(theme: &ThemeDef, mode: Mode) -> bool {
     Part::ALL.into_iter().all(|part| is_picked(theme, mode, part))
 }

@@ -37,6 +37,7 @@ pub enum Part {
 }
 
 impl Part {
+    // Keep declaration order so `index` addresses the corresponding cached value.
     pub const ALL: [Self; 10] = [
         Self::Background,
         Self::Header,
@@ -66,6 +67,11 @@ impl Part {
             Self::Text => crate::i18n::t("Headings"),
             Self::Muted => crate::i18n::t("Body"),
         }
+    }
+
+    /// The part's position in [`Self::ALL`], for dense fixed-size caches.
+    pub(super) const fn index(self) -> usize {
+        self as usize
     }
 
     /// The token this colour is read from, and those pinned with it.

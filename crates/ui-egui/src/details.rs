@@ -3,8 +3,10 @@
 //! and screenshots come from `core::details`; the live facts (version, date, download size, release
 //! notes) from the app's latest GitHub release.
 
-use artcraft_launcher_core::CraftApp;
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use artcraft_launcher_core::CraftApp;
 
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
@@ -132,56 +134,147 @@ pub(crate) fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
 pub(crate) enum Picture {
     /// Asked for, not here yet.
     Loading,
-    Ready(Arc<[u8]>),
+    Ready {
+        /// Pre-formatted `bytes://screenshots/{app}/{key}.jpg` URI passed to egui and forgotten on eviction.
+        uri: String,
+        bytes: Arc<[u8]>,
+    },
     /// Why it couldn't be had (offline, not published…).
     Failed(String),
 }
 
 impl Picture {
-    pub(crate) fn from_result(result: Result<Vec<u8>, String>) -> Self {
+    pub(crate) fn from_result(app: &str, key: &str, result: Result<Vec<u8>, String>) -> Self {
         match result {
             // The backend already enforces the pixel budget; re-check here so bytes can never
             // reach egui's image loader (which allocates from the JPEG header) unvalidated.
-            Ok(bytes) if artcraft_launcher_core::details::screenshot_within_budget(&bytes) => Self::Ready(bytes.into()),
+            Ok(bytes) if artcraft_launcher_core::details::screenshot_within_budget(&bytes) => {
+                Self::Ready { uri: format!("bytes://screenshots/{app}/{key}.jpg"), bytes: bytes.into() }
+            }
             Ok(_) => Self::Failed("the picture's dimensions are too large".into()),
             Err(why) => Self::Failed(why),
         }
     }
 }
 
-impl LauncherUi {
-    /// Asks the backend for the pictures of `app`'s page that we don't have. Pictures that failed
-    /// earlier are asked for again: opening the page is the "try again".
-    fn request_pictures(&mut self, app: &str) {
-        let Some(details) = AppDetails::by_id(app) else { return };
+/// Cache a single completed Details gallery and preserve partial replies until their batch ends.
+///
+/// Forgetting egui's loaded images when Details closes or switches apps frees decoded RGBA buffers
+/// and GPU textures while keeping the single most-recently-viewed app's compressed bytes so
+/// immediately reopening the same page does not re-fetch them.
+#[derive(Default)]
+pub(crate) struct AppPictures {
+    app: Option<String>,
+    shots: HashMap<String, Picture>,
+    // Both backends coalesce duplicate requests. Keep in-flight bytes until every key has
+    // answered so returning to an app mid-fetch can still display the shots already sent.
+    pending: HashMap<String, HashMap<String, Picture>>,
+}
+
+impl AppPictures {
+    /// Forgets every uploaded screenshot in `ctx` while keeping the compressed bytes here.
+    pub(crate) fn forget_textures(&self, ctx: &egui::Context) {
+        for picture in self.shots.values() {
+            if let Picture::Ready { uri, .. } = picture {
+                ctx.forget_image(uri);
+            }
+        }
+    }
+
+    /// Evicts any cached screenshots belonging to another app, forgetting their egui images first.
+    pub(crate) fn keep_only(&mut self, ctx: &egui::Context, app: Option<&str>) {
+        if self.app.as_deref() == app {
+            return;
+        }
+        self.forget_textures(ctx);
+        if let Some(previous) = self.app.take()
+            && self.shots.values().any(|shot| matches!(shot, Picture::Loading))
+        {
+            self.pending.insert(previous, std::mem::take(&mut self.shots));
+        }
+        self.shots = app.and_then(|id| self.pending.remove(id)).unwrap_or_default();
+        self.app = app.map(str::to_owned);
+    }
+
+    /// Clears every cached screenshot and forgets its egui image.
+    pub(crate) fn clear(&mut self, ctx: &egui::Context) {
+        self.keep_only(ctx, None);
+    }
+
+    /// Stores an arriving screenshot if it still belongs to the active/retained app.
+    pub(crate) fn receive(&mut self, app: &str, key: String, result: Result<Vec<u8>, String>) {
+        let active = self.app.as_deref() == Some(app);
+        let shots = if active {
+            &mut self.shots
+        } else if let Some(shots) = self.pending.get_mut(app) {
+            shots
+        } else {
+            return;
+        };
+        // Retrying a failed picture fetches every key. Keep already loaded pictures and
+        // their URI ownership even if a repeat download fails.
+        if let Some(slot @ Picture::Loading) = shots.get_mut(&key) {
+            *slot = Picture::from_result(app, &key, result);
+        }
+        if !active && !shots.values().any(|shot| matches!(shot, Picture::Loading)) {
+            self.pending.remove(app);
+        }
+    }
+
+    fn get(&self, app: &str, key: &str) -> Option<&Picture> {
+        (self.app.as_deref() == Some(app)).then(|| self.shots.get(key)).flatten()
+    }
+
+    /// Evicts any other app, marks missing or failed shots of `details` as loading, and returns
+    /// whether the backend needs to fetch them.
+    fn prepare(&mut self, ctx: &egui::Context, details: &AppDetails) -> bool {
+        if details.shots.is_empty() {
+            self.clear(ctx);
+            return false;
+        }
+        self.keep_only(ctx, Some(details.id));
+        if self.shots.values().any(|shot| matches!(shot, Picture::Loading)) {
+            return false;
+        }
         let mut missing = false;
         for shot in details.shots {
-            let key = (details.id.to_string(), shot.key.to_string());
-            if !matches!(self.pictures.get(&key), Some(Picture::Ready(_) | Picture::Loading)) {
-                self.pictures.insert(key, Picture::Loading);
+            if !matches!(self.shots.get(shot.key), Some(Picture::Ready { .. } | Picture::Loading)) {
+                self.shots.insert(shot.key.to_string(), Picture::Loading);
                 missing = true;
             }
         }
-        if missing {
+        missing
+    }
+}
+
+impl LauncherUi {
+    /// Asks the backend for the pictures of `app`'s page that we don't have, evicting any previous
+    /// app's screenshots first. Pictures that failed earlier are asked for again: opening the page
+    /// is the "try again".
+    fn request_pictures(&mut self, ctx: &egui::Context, app: &str) {
+        let Some(details) = AppDetails::by_id(app) else {
+            self.pictures.clear(ctx);
+            return;
+        };
+        if self.pictures.prepare(ctx, details) {
             self.act_command(Command::FetchScreenshots { app: details.id.to_string() });
         }
     }
 
     /// Why the picture couldn't be had, if that is what happened to it.
-    pub(crate) fn failure(&self, app: &str, key: &str) -> Option<String> {
-        match self.pictures.get(&(app.to_string(), key.to_string())) {
-            Some(Picture::Failed(why)) => Some(why.clone()),
+    pub(crate) fn failure(&self, app: &str, key: &str) -> Option<&str> {
+        match self.pictures.get(app, key) {
+            Some(Picture::Failed(why)) => Some(why.as_str()),
             _ => None,
         }
     }
 
     /// The picture to draw, once it has arrived.
     pub(crate) fn picture_source(&self, app: &str, key: &str) -> Option<egui::ImageSource<'static>> {
-        match self.pictures.get(&(app.to_string(), key.to_string())) {
-            Some(Picture::Ready(bytes)) => Some(egui::ImageSource::Bytes {
-                uri: format!("bytes://screenshots/{app}/{key}.jpg").into(),
-                bytes: egui::load::Bytes::Shared(bytes.clone()),
-            }),
+        match self.pictures.get(app, key) {
+            Some(Picture::Ready { uri, bytes }) => {
+                Some(egui::ImageSource::Bytes { uri: uri.clone().into(), bytes: egui::load::Bytes::Shared(bytes.clone()) })
+            }
             _ => None,
         }
     }
@@ -198,7 +291,7 @@ impl LauncherUi {
             self.detail_tab = DetailTab::Overview;
             self.detail_zoom = false;
             let app = id.clone();
-            self.request_pictures(&app);
+            self.request_pictures(ctx, &app);
         }
         // Asked every frame, even while closed, so the first opening starts from 0 and slides.
         let open = self.detail.is_some();
@@ -209,10 +302,12 @@ impl LauncherUi {
             self.detail = None;
             self.detail_catalog_navigation = false;
             self.detail_shown = None;
+            self.pictures.clear(ctx);
             return;
         };
         if k <= 0.0 && !open {
             self.detail_shown = None;
+            self.pictures.forget_textures(ctx);
             return;
         }
         if self.entry(&id).is_none() {
@@ -628,8 +723,6 @@ impl LauncherUi {
             self.detail_zoom = false;
             return;
         };
-        let src = self.picture_source(details.id, shot.key);
-        let failed = self.failure(details.id, shot.key);
         let full = crate::sheet::content_rect(ctx);
         egui::Area::new(Id::unique("details-lightbox"))
             .order(Order::Tooltip)
@@ -646,10 +739,10 @@ impl LauncherUi {
                 let room = rect.shrink2(vec2(112.0, 96.0));
                 let w = room.width().min(room.height() / SHOT_ASPECT).clamp(1.0, 1400.0);
                 let pic = Rect::from_center_size(rect.center(), vec2(w, w * SHOT_ASPECT));
-                match src {
+                match self.picture_source(details.id, shot.key) {
                     Some(src) => egui::Image::new(src).paint_at(ui, pic),
                     // Flipped to a picture that hasn't arrived: the same frame, saying so.
-                    None => placeholder(ui, pic, Id::unique("lightbox-placeholder"), failed.as_deref(), t, true),
+                    None => placeholder(ui, pic, Id::unique("lightbox-placeholder"), self.failure(details.id, shot.key), t, true),
                 }
                 ui.painter().rect_stroke(pic, CornerRadius::ZERO, Stroke::new(1.0, theme::backdrop_ink(40)), egui::StrokeKind::Outside);
                 let caption = if count > 1 { format!("{} · {}/{count}", shot.caption, at + 1) } else { shot.caption.to_string() };
@@ -952,5 +1045,88 @@ mod tests {
         h.run_steps(4);
         let after_scale = ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("text scale change");
         assert_ne!(after_scale.key, after_zoom.key, "the font adjustments must invalidate the measured heights");
+    }
+
+
+    /// Handwritten test JPEG header within the screenshot pixel budget (2×2 SOF0).
+    fn valid_jpeg() -> Vec<u8> {
+        vec![
+            0xFF, 0xD8, // SOI
+            0xFF, 0xC0, 0x00, 0x11, 0x08, // SOF0, len 17, 8-bit
+            0x00, 0x02, // height = 2
+            0x00, 0x02, // width = 2
+            0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, // components
+            0xFF, 0xD9, // EOI
+        ]
+    }
+
+    #[test]
+    fn returning_to_an_inflight_gallery_reuses_completed_shots_and_releases_finished_batches() {
+        let ctx = egui::Context::default();
+        let photo = AppDetails::by_id("photocraft").unwrap();
+        let lead = photo.shots[0].key;
+        assert!(photo.shots.len() > 1);
+        let mut pictures = AppPictures::default();
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, lead.into(), Ok(valid_jpeg()));
+        pictures.clear(&ctx);
+        assert!(!pictures.prepare(&ctx, photo));
+        assert!(matches!(pictures.get(photo.id, lead), Some(Picture::Ready { .. })));
+        for shot in &photo.shots[1..] {
+            pictures.receive(photo.id, shot.key.into(), Err("offline".into()));
+        }
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, lead.into(), Err("offline".into()));
+        assert!(matches!(pictures.get(photo.id, lead), Some(Picture::Ready { .. })));
+        pictures.clear(&ctx);
+        for shot in &photo.shots[1..] {
+            pictures.receive(photo.id, shot.key.into(), Ok(valid_jpeg()));
+        }
+        assert!(pictures.pending.is_empty());
+        assert!(pictures.prepare(&ctx, photo));
+    }
+
+    #[test]
+    fn switching_apps_evicts_previous_screenshots_and_forgets_their_uris() {
+        let ctx = egui::Context::default();
+        let photo = AppDetails::by_id("photocraft").unwrap();
+        let vector = AppDetails::by_id("vectorcraft").unwrap();
+        let empty = AppDetails { id: "empty", shots: &[], ..*photo };
+        let photo_key = photo.shots[0].key;
+        let vector_key = vector.shots[0].key;
+
+        let mut pictures = AppPictures::default();
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, photo_key.into(), Ok(valid_jpeg()));
+
+        let Picture::Ready { uri: photo_uri, bytes } = pictures.get(photo.id, photo_key).unwrap() else {
+            panic!("expected photo screenshot to be ready");
+        };
+        let photo_uri = photo_uri.clone();
+        assert_eq!(photo_uri, format!("bytes://screenshots/{}/{photo_key}.jpg", photo.id));
+        ctx.include_bytes(photo_uri.clone(), egui::load::Bytes::Shared(bytes.clone()));
+        assert!(ctx.try_load_bytes(&photo_uri).is_ok(), "bytes should be registered before eviction");
+
+        // Closing forgets egui's cached image/texture while keeping compressed bytes for quick reopen.
+        pictures.forget_textures(&ctx);
+        assert!(ctx.try_load_bytes(&photo_uri).is_err(), "closing must forget the screenshot URI in egui");
+        assert!(pictures.get(photo.id, photo_key).is_some(), "reopening the same app reuses compressed bytes");
+
+        // Re-registering as if reopened, then switching to another app evicts the first app completely.
+        ctx.include_bytes(photo_uri.clone(), egui::load::Bytes::Shared(valid_jpeg().into()));
+        assert!(ctx.try_load_bytes(&photo_uri).is_ok());
+        assert!(pictures.prepare(&ctx, vector));
+        assert!(ctx.try_load_bytes(&photo_uri).is_err(), "switching apps must forget previous app URIs in egui");
+        assert!(pictures.get(photo.id, photo_key).is_none(), "previous app entries must be evicted");
+
+        // Late arrivals for an evicted app must be ignored so memory stays bounded.
+        pictures.receive(photo.id, photo_key.into(), Ok(valid_jpeg()));
+        assert!(pictures.get(photo.id, photo_key).is_none());
+
+        // Switching to an app with no screenshots evicts the previous app cleanly without requesting any.
+        pictures.receive(vector.id, vector_key.into(), Ok(valid_jpeg()));
+        assert!(pictures.get(vector.id, vector_key).is_some());
+        assert!(!pictures.prepare(&ctx, &empty));
+        assert!(pictures.get(vector.id, vector_key).is_none());
     }
 }

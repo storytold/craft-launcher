@@ -125,10 +125,8 @@ impl LauncherUi {
     /// Appearance > Customize: the builder's sections in order. Its save bar is under the Live
     /// preview (`settings_context_cards`).
     pub(crate) fn settings_appearance_customize(&mut self, ui: &mut Ui) {
-        // The theme the editor and the saves work on, as it is before this frame's edits.
-        let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
         // No heading above the first card, as on every Settings page.
-        self.settings_theme_editor(ui, shown.as_ref());
+        self.settings_theme_editor(ui);
         section_heading(ui, tl!("Cards"), tl!("In Apps and Nightly"));
         self.theme_cards(ui);
         section_heading(ui, tl!("Spacing"), tl!("In the whole launcher"));
