@@ -934,6 +934,48 @@ fn claim_notification_identity() -> &'static Result<(), String> {
 /// A default-folder question (format and architecture) with the host's answer.
 type DefaultFolderAnswer = ((artcraft_launcher_core::PackageKind, Option<artcraft_launcher_core::Arch>), Option<String>);
 
+/// How long the OS login-item status is reused before re-reading the OS startup entry.
+const LOGIN_ITEM_FRESH_FOR: Duration = Duration::from_secs(2);
+
+/// Caches the OS login-item query across frames (`Settings > General` asks twice per frame) and
+/// updates or invalidates immediately when the user toggles it.
+#[derive(Default)]
+struct LoginItemCache(std::cell::Cell<Option<(std::time::Instant, bool)>>);
+
+impl LoginItemCache {
+    fn get(&self) -> bool {
+        self.get_with(std::time::Instant::now(), login::is_enabled)
+    }
+
+    fn get_with(&self, now: std::time::Instant, read: impl FnOnce() -> bool) -> bool {
+        if let Some((at, enabled)) = self.0.get()
+            && now.saturating_duration_since(at) <= LOGIN_ITEM_FRESH_FOR
+        {
+            return enabled;
+        }
+        let enabled = read();
+        self.0.set(Some((now, enabled)));
+        enabled
+    }
+
+    fn set(&self, on: bool) -> Result<(), String> {
+        self.set_with(on, std::time::Instant::now(), login::set_enabled)
+    }
+
+    fn set_with(&self, on: bool, now: std::time::Instant, write: impl FnOnce(bool) -> Result<(), String>) -> Result<(), String> {
+        match write(on) {
+            Ok(()) => {
+                self.0.set(Some((now, on)));
+                Ok(())
+            }
+            Err(err) => {
+                self.0.set(None);
+                Err(err)
+            }
+        }
+    }
+}
+
 struct DesktopHost {
     software: bool,
     tray: bool,
@@ -945,6 +987,8 @@ struct DesktopHost {
     /// The folders Settings › General shows, worked out once: Settings asks on every frame.
     runtime: Option<artcraft_launcher_ui_egui::Runtime>,
     storage: storage_info::StorageInfo,
+    /// The OS login-item state and when it was read: Settings › General asks twice per frame.
+    login_item: LoginItemCache,
     /// The saved AI connections and when they were read: Settings asks on every frame.
     ai_connections: Option<(std::time::Instant, artcraft_launcher_core::ai_connections::AiConnections)>,
 }
@@ -988,11 +1032,11 @@ impl Host for DesktopHost {
     }
 
     fn login_item(&self) -> Option<bool> {
-        Some(login::is_enabled())
+        Some(self.login_item.get())
     }
 
     fn set_login_item(&mut self, on: bool) -> Result<(), String> {
-        login::set_enabled(on)
+        self.login_item.set(on)
     }
 
     fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
@@ -1143,6 +1187,7 @@ impl Launcher {
                 default_folders: Vec::new(),
                 runtime: runtime_info::runtime(),
                 storage: storage_info::StorageInfo::default(),
+                login_item: LoginItemCache::default(),
                 ai_connections: None,
             },
             starts,
@@ -2231,5 +2276,55 @@ mod tests {
         // egui would ask for the discrete GPU: on a PRIME laptop that's not the desktop's (issue #69).
         let expected = PowerPreference::from_env().unwrap_or(PowerPreference::None);
         assert_eq!(setup.power_preference, expected);
+    }
+
+    #[test]
+    fn login_item_cache_reuses_reads_within_ttl_and_updates_or_invalidates_on_set() {
+        let cache = LoginItemCache::default();
+        let t0 = std::time::Instant::now();
+        let mut reads = 0usize;
+        let mut os_enabled = false;
+
+        // First read populates the cache; repeated reads within TTL avoid OS queries.
+        assert!(!cache.get_with(t0, || {
+            reads += 1;
+            os_enabled
+        }));
+        assert!(!cache.get_with(t0 + Duration::from_secs(1), || {
+            reads += 1;
+            true
+        }));
+        assert_eq!(reads, 1);
+
+        // After the TTL expires, the OS is queried again.
+        os_enabled = true;
+        let t1 = t0 + LOGIN_ITEM_FRESH_FOR + Duration::from_secs(1);
+        assert!(cache.get_with(t1, || {
+            reads += 1;
+            os_enabled
+        }));
+        assert_eq!(reads, 2);
+
+        // A successful set updates the cached state immediately without another OS read.
+        cache
+            .set_with(false, t1, |on| {
+                os_enabled = on;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!cache.get_with(t1, || {
+            reads += 1;
+            true
+        }));
+        assert_eq!(reads, 2);
+
+        // A failed set invalidates the cache so the next read checks actual OS state.
+        os_enabled = true;
+        assert!(cache.set_with(false, t1, |_| Err("denied".into())).is_err());
+        assert!(cache.get_with(t1, || {
+            reads += 1;
+            os_enabled
+        }));
+        assert_eq!(reads, 3);
     }
 }

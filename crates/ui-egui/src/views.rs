@@ -1033,7 +1033,7 @@ impl LauncherUi {
         match selected {
             Some(Hit::App(id)) => {
                 self.set_page(Page::Apps);
-                self.detail_catalog_navigation = !self.visible_ids().contains(&id);
+                self.detail_catalog_navigation = !self.cached_visible_ids().contains(&id);
                 // An app outside the page's filters would leave the query hiding every card.
                 if self.detail_catalog_navigation {
                     self.search.clear();
@@ -1568,20 +1568,21 @@ impl LauncherUi {
     /// free after the button, for what a card draws there (a Classic card's Pin and menu).
     fn info_then_primary(&mut self, actions: &mut Ui, entry: &AppEntry, id: &str, status: &AppStatus, action_h: f32, keep: f32) {
         let t = Tokens::get(actions.ctx());
+        // Compute the primary action and download size once per card and pass them to the info
+        // label, least-width calculation, and primary button.
+        let action = self.primary_action(entry, status);
         // The lifetime total helps someone choose an app, so it sits with the download
         // size on cards not yet installed, and stands alone when no size is known.
         // "Available to install" is gone: the Install button already says it
         // (Jeremy, 05/12).
-        let size = self.card_size(entry, status);
+        let (size, size_tip) = self.card_size_and_tip(entry, &action);
         let total = entry.downloads.map(crate::card_parts::downloads_text);
         let icon = (size.is_some() || total.is_some()).then(|| crate::icons::glyph("download")).flatten();
         let (text, tip) = match (total, size) {
             (Some(total), Some((size, tip))) => (format!("{total} · {size}"), Some(tip)),
             (None, Some((size, tip))) => (size, Some(tip)),
             (Some(total), None) => (total, None),
-            (None, None) if *status == AppStatus::Unavailable && matches!(self.primary_action(entry, status), Primary::Download(_)) => {
-                (String::new(), None)
-            }
+            (None, None) if *status == AppStatus::Unavailable && matches!(action, Primary::Download(_)) => (String::new(), None),
             (None, None) if *status != AppStatus::Available => (model::entry_status_text(entry, status, self.caps.manage_apps).0, None),
             (None, None) => (String::new(), None),
         };
@@ -1592,7 +1593,7 @@ impl LauncherUi {
             let gap = actions.spacing().item_spacing.x;
             let icon_w = if icon.is_some() { 12.0 + gap } else { 0.0 };
             let text_w = actions.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), t.muted).size().x.ceil();
-            let least = self.primary_least_width(actions, entry, status);
+            let least = self.primary_least_width(actions, &action);
             let info = vec2((icon_w + text_w).min((actions.available_width() - keep - gap - least).floor().max(0.0)), action_h);
             actions.allocate_ui_with_layout(info, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_size(info);
@@ -1606,7 +1607,7 @@ impl LauncherUi {
             });
         }
         let width = (actions.available_width() - keep).max(0.0);
-        self.primary_button(actions, entry, id, status, width, Place::Card);
+        self.primary_button_with(actions, entry, id, status, action, size_tip.as_deref(), width, Place::Card);
     }
 
     fn transfer_edge(painter: &egui::Painter, rect: Rect, entry: &AppEntry, t: &Tokens) {
@@ -1625,27 +1626,31 @@ impl LauncherUi {
         }
     }
 
-    fn card_size(&self, entry: &AppEntry, status: &AppStatus) -> Option<(String, String)> {
-        (entry.job.is_none()
-            && entry.paused.is_none()
-            && matches!(self.primary_action(entry, status), Primary::Install | Primary::Update(_) | Primary::Download(_)))
-        .then(|| {
-            let sizes = self.download_sizes(entry);
-            if sizes.iter().any(|(_, size)| *size == 0) {
-                return None;
-            }
-            let (_, bytes) = sizes.first()?;
-            let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
-            let size =
-                if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
-            let size = if let Some(count) = &entry.downloads_label {
-                fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", &size)])
-            } else {
-                size
-            };
-            Some((size, Self::sizes_text(&sizes)))
-        })
-        .flatten()
+    /// Download size label + tooltip for a card, plus the button hover tooltip (`sizes_text`)
+    /// derived from the same `download_sizes` lookup so callers never scan release assets twice.
+    pub(super) fn card_size_and_tip(&self, entry: &AppEntry, action: &Primary) -> (Option<(String, String)>, Option<String>) {
+        if !(entry.job.is_none() && entry.paused.is_none() && matches!(action, Primary::Install | Primary::Update(_) | Primary::Download(_))) {
+            return (None, None);
+        }
+        let sizes = self.download_sizes(entry);
+        let tip = Self::sizes_text(&sizes);
+        let card = Self::format_card_size(entry, &sizes, &tip);
+        (card, Some(tip))
+    }
+
+    fn format_card_size(entry: &AppEntry, sizes: &[(PackageKind, u64)], tip: &str) -> Option<(String, String)> {
+        if sizes.iter().any(|(_, size)| *size == 0) {
+            return None;
+        }
+        let (_, bytes) = sizes.first()?;
+        let (min, max) = sizes.iter().fold((*bytes, *bytes), |(min, max), (_, size)| (min.min(*size), max.max(*size)));
+        let size = if min == max { widgets::human_bytes(min) } else { format!("{} – {}", widgets::human_bytes(min), widgets::human_bytes(max)) };
+        let size = if let Some(count) = &entry.downloads_label {
+            fmt(tl!("{count} downloads · {size}"), &[("count", count), ("size", &size)])
+        } else {
+            size
+        };
+        Some((size, tip.to_owned()))
     }
 
     // ---- table ---------------------------------------------------------------------------
@@ -1752,6 +1757,8 @@ impl LauncherUi {
                                 };
                                 let status = entry.status(self.platform, self.caps.manage_apps);
                                 let action = self.primary_action(&entry, &status);
+                                let (card_size, size_tip) =
+                                    if status.is_installed() { (None, None) } else { self.card_size_and_tip(&entry, &action) };
                                 let regular = entry.job.is_none()
                                     && entry.paused.is_none()
                                     && matches!(action, Primary::Open | Primary::Install | Primary::Update(_) | Primary::Unavailable(_));
@@ -1813,7 +1820,7 @@ impl LauncherUi {
                                         // An app not installed shows its download size here.
                                         if status.is_installed() {
                                             self.table_version_cell(ui, &entry, &status, &t);
-                                        } else if let Some((size, tip)) = self.card_size(&entry, &status) {
+                                        } else if let Some((size, tip)) = card_size {
                                             ui.small(size).on_hover_text(tip);
                                         }
                                     });
@@ -1869,7 +1876,7 @@ impl LauncherUi {
                                                 );
                                                 let button = if open_hint.is_some() { button.on_hover_text(full) } else { button };
                                                 if install {
-                                                    if self.size_hint(button, &entry).clicked() {
+                                                    if self.size_hint_with(button, &entry, size_tip.as_deref()).clicked() {
                                                         self.install_app(id);
                                                     }
                                                 } else if button.clicked() {
@@ -1981,7 +1988,15 @@ impl LauncherUi {
         if text.is_empty() { response } else { response.on_hover_text(text) }
     }
 
-    fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+    fn size_hint_with(&self, response: egui::Response, entry: &AppEntry, tip: Option<&str>) -> egui::Response {
+        match tip {
+            Some("") => response,
+            Some(text) => response.on_hover_text(text),
+            None => self.size_hint(response, entry),
+        }
+    }
+
+    pub(super) fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
         if entry.app.has_separate_nightly_channel() && *status == AppStatus::NoRelease {
             return Primary::Unavailable(tl!("Nightly only"));
         }
@@ -2092,7 +2107,7 @@ impl LauncherUi {
             }
             return;
         }
-        self.primary_button(ui, entry, id, status, 117.0, Place::Details);
+        self.primary_button_with(ui, entry, id, status, primary, None, 117.0, Place::Details);
     }
 
     /// Cancel an in-progress pin reorder (Escape), restoring the pinned order from drag start
@@ -2280,12 +2295,12 @@ impl LauncherUi {
     /// The least width of the main button [`Self::primary_button`] draws on a card not yet
     /// installed: the width of the label it will show, which is often longer than "Install". The
     /// card's download text is cut short to leave this much, so the button stays inside the card.
-    fn primary_least_width(&self, ui: &Ui, entry: &AppEntry, status: &AppStatus) -> f32 {
-        let label = match self.primary_action(entry, status) {
-            Primary::SelectedVersion { tag, .. } => fmt(tl!("Install version {version}"), &[("version", &tag)]),
+    fn primary_least_width(&self, ui: &Ui, action: &Primary) -> f32 {
+        let label = match action {
+            Primary::SelectedVersion { tag, .. } => fmt(tl!("Install version {version}"), &[("version", tag)]),
             Primary::Download(_) => self.download_label(),
-            Primary::Unavailable(label) => label.to_string(),
-            Primary::Retry(label, _) | Primary::Update(label) => label,
+            Primary::Unavailable(label) => (*label).to_string(),
+            Primary::Retry(label, _) | Primary::Update(label) => label.clone(),
             Primary::Install | Primary::Open => tl!("Install").to_string(),
         };
         widgets::button_width(ui, &label, 80.0)
@@ -2293,15 +2308,32 @@ impl LauncherUi {
 
     /// What the main button does: open, install/update, retry, plain download, or nothing.
     fn primary_button(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, status: &AppStatus, main_w: f32, place: Place) {
-        match self.primary_action(entry, status) {
+        let action = self.primary_action(entry, status);
+        self.primary_button_with(ui, entry, id, status, action, None, main_w, place);
+    }
+
+    /// [`Self::primary_button`] using a caller-computed [`Primary`] action and optional cached
+    /// size hover text (`Some("")` skips the hover text without rescanning assets).
+    pub(super) fn primary_button_with(
+        &mut self,
+        ui: &mut Ui,
+        entry: &AppEntry,
+        id: &str,
+        status: &AppStatus,
+        action: Primary,
+        size_tip: Option<&str>,
+        main_w: f32,
+        place: Place,
+    ) {
+        match action {
             Primary::Install => {
-                if self.size_hint(widgets::button(ui, tl!("Install"), Kind::Primary, main_w), entry).clicked() {
+                if self.size_hint_with(widgets::button(ui, tl!("Install"), Kind::Primary, main_w), entry, size_tip).clicked() {
                     self.install_app(id);
                 }
             }
             update @ (Primary::Retry(..) | Primary::Update(_)) => {
                 if let Some(labels) = UpdateLabels::of(update) {
-                    self.update_button(ui, entry, status, &labels, main_w, place);
+                    self.update_button(ui, entry, status, &labels, size_tip, main_w, place);
                 }
             }
             Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => self.chosen_beside_open(ui, entry, &tag, checked, main_w),
@@ -2312,7 +2344,7 @@ impl LauncherUi {
                     Some(why) => resp.on_disabled_hover_text(why),
                     None => resp,
                 };
-                let resp = if checked { self.size_hint(resp, entry) } else { resp };
+                let resp = if checked { self.size_hint_with(resp, entry, size_tip) } else { resp };
                 if resp.clicked() {
                     self.install_app(id);
                 }
@@ -2324,7 +2356,7 @@ impl LauncherUi {
             }
             Primary::Download(url) => {
                 let label = self.download_label();
-                if self.size_hint(widgets::button(ui, &label, Kind::Primary, main_w), entry).clicked() {
+                if self.size_hint_with(widgets::button(ui, &label, Kind::Primary, main_w), entry, size_tip).clicked() {
                     widgets::open_external_link(ui.ctx(), &url);
                 }
             }
@@ -2376,7 +2408,16 @@ impl LauncherUi {
     /// can still be opened as it is: an Open half, naming its version where there's room, sits
     /// before the update half, or above it in a table row too narrow for both side by side. Where
     /// they don't fit at all, the update button shows alone and Open stays in the `⋯` menu.
-    fn update_button(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, update: &UpdateLabels, main_w: f32, place: Place) {
+    fn update_button(
+        &mut self,
+        ui: &mut Ui,
+        entry: &AppEntry,
+        status: &AppStatus,
+        update: &UpdateLabels,
+        size_tip: Option<&str>,
+        main_w: f32,
+        place: Place,
+    ) {
         let id = entry.app.id;
         if let Some((open, about)) = open_labels(entry, status)
             && let Some(split) = update_split(ui, place, main_w, &open, update)
@@ -2394,7 +2435,7 @@ impl LauncherUi {
                 Some(tip) => install.on_hover_text(tip),
                 None => install,
             };
-            if self.size_hint(install, entry).clicked() {
+            if self.size_hint_with(install, entry, size_tip).clicked() {
                 self.install_app(id);
             }
             return;
@@ -2405,7 +2446,7 @@ impl LauncherUi {
             Some(tip) => resp.on_hover_text(tip),
             None => resp,
         };
-        if self.size_hint(resp, entry).clicked() {
+        if self.size_hint_with(resp, entry, size_tip).clicked() {
             self.install_app(id);
         }
     }
@@ -2487,7 +2528,7 @@ impl LauncherUi {
             if allow_reorder && !self.order_held() {
                 // Neighbors must be on screen under the current search/filter — catalog presence alone
                 // would let Move skip over a filtered pin with no visible change.
-                let visible: std::collections::HashSet<&str> = self.visible_ids().into_iter().collect();
+                let visible: std::collections::HashSet<&str> = self.cached_visible_ids().iter().copied().collect();
                 let known = |pid: &str| visible.contains(pid);
                 // Up: into the slot before the neighbour above; down: into the slot after the one below.
                 let up = self.settings.pinned_neighbor(id, -1, known);
@@ -2738,5 +2779,78 @@ mod tests {
     fn a_plain_linux_copy_still_gets_the_appimage() {
         let url = launcher_download(&release(), platform(), false).unwrap();
         assert_eq!(url, format!("https://dl.example/{LAUNCHER_ID}-0.4.1-linux-x86_64.AppImage"));
+    }
+
+    #[test]
+    fn card_size_and_tip_handles_single_pass_sizes_including_partial_zero_assets() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event, LatestRelease};
+        use artcraft_launcher_core::{CraftApp, Os};
+
+        struct CountingBackend {
+            size_calls: Rc<Cell<usize>>,
+            size: Option<(PackageKind, u64)>,
+            manage: bool,
+        }
+        impl Backend for CountingBackend {
+            fn send(&mut self, _command: Command) {}
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: self.manage, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                Some(Platform { os: Os::Linux, arch: Arch::X64 })
+            }
+            fn download_size(&self, _app: &str) -> Option<(PackageKind, u64)> {
+                self.size_calls.set(self.size_calls.get() + 1);
+                self.size
+            }
+            fn now(&self) -> i64 {
+                0
+            }
+        }
+
+        // Managed desktop path: single lookup yields both card label and button hover text.
+        let calls = Rc::new(Cell::new(0));
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let ui = LauncherUi::new(
+            &ctx,
+            Box::new(CountingBackend { size_calls: calls.clone(), size: Some((PackageKind::AppImage, 40_000_000)), manage: true }),
+            crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() },
+        );
+        let mut entry = AppEntry::new(CraftApp::by_id("photocraft").unwrap());
+        let (card, tip) = ui.card_size_and_tip(&entry, &Primary::Install);
+        assert_eq!(calls.get(), 1);
+        assert!(card.is_some());
+        assert_eq!(card.as_ref().map(|(_, t)| t.as_str()), tip.as_deref());
+
+        // Non-installable action skips `download_sizes` completely.
+        let (none_card, none_tip) = ui.card_size_and_tip(&entry, &Primary::Unavailable("Offline"));
+        assert_eq!(calls.get(), 1);
+        assert!(none_card.is_none() && none_tip.is_none());
+
+        // Unmanaged web path with one unknown-size (0) format and one known-size format:
+        // card hides incomplete size range while button tooltip keeps the known format.
+        let web_ui = LauncherUi::new(
+            &ctx,
+            Box::new(CountingBackend { size_calls: Rc::new(Cell::new(0)), size: None, manage: false }),
+            crate::settings::Settings { language: "en".into(), notify: false, ..Default::default() },
+        );
+        entry.latest = Some(LatestRelease::Found(Release {
+            tag: "v1.0.0".into(),
+            assets: vec![
+                Asset { name: "photocraft-1.0.0-linux-x86_64.AppImage".into(), size: 25_000_000, url: "https://dl.example/a".into(), sha256: None },
+                Asset { name: "photocraft-1.0.0-linux-amd64.deb".into(), size: 0, url: "https://dl.example/b".into(), sha256: None },
+            ],
+            ..Default::default()
+        }));
+        let (mixed_card, mixed_tip) = web_ui.card_size_and_tip(&entry, &Primary::Download("https://dl.example/a".into()));
+        assert!(mixed_card.is_none(), "incomplete format sizes should not show a misleading range on the card");
+        assert!(mixed_tip.as_deref().is_some_and(|t| t.contains("AppImage")), "known format tooltip must be preserved: {mixed_tip:?}");
     }
 }

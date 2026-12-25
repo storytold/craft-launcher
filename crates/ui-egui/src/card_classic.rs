@@ -93,10 +93,13 @@ impl LauncherUi {
             pos2(content.left(), icon_rect.bottom().max(beside.bottom()) + CLASSIC_TEXTS_TOP),
             pos2(content.right(), footer.top() - CLASSIC_TEXTS_CLEAR),
         );
+        let mut action_and_tip = None;
         if !style.minimal && under.is_positive() {
             let mut texts = part(ui, "classic-texts", under, top_down);
             texts.set_clip_rect(under.intersect(ui.clip_rect()));
-            self.classic_texts(&mut texts, entry, status, under);
+            let action = self.primary_action(entry, status);
+            let size_tip = self.classic_texts(&mut texts, entry, status, &action, under);
+            action_and_tip = Some((action, size_tip));
         }
 
         // One row of actions: the main button, then Pin and the menu, each as wide as the row is tall.
@@ -117,7 +120,10 @@ impl LauncherUi {
             self.info_then_primary(&mut actions, entry, id, status, action_h, keep);
         } else {
             let main = (footer.width() - keep).max(0.0);
-            self.primary_button(&mut actions, entry, id, status, main, Place::Card);
+            match action_and_tip {
+                Some((action, size_tip)) => self.primary_button_with(&mut actions, entry, id, status, action, size_tip.as_deref(), main, Place::Card),
+                None => self.primary_button(&mut actions, entry, id, status, main, Place::Card),
+            }
         }
         // A hidden app is not pinned, as on a Modern card: its place stays empty so the row keeps its widths.
         if self.settings.hidden.contains(id) {
@@ -132,8 +138,9 @@ impl LauncherUi {
 
     /// The texts of a Classic card, inside `under`: a badge where the app needs attention, what is
     /// known of the download, the details page's headline in the lines there is room for, and the
-    /// date of the last release.
-    fn classic_texts(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, under: Rect) {
+    /// date of the last release. Returns any computed size hover text so the card's primary button
+    /// can reuse it without rescanning release assets.
+    fn classic_texts(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, action: &Primary, under: Rect) -> Option<String> {
         let t = Tokens::get(ui.ctx());
         let small = egui::FontId::new(card_type::SMALL, card_type::body(ui));
         ui.spacing_mut().item_spacing.y = CLASSIC_TEXT_GAP;
@@ -141,7 +148,7 @@ impl LauncherUi {
         // Up to date needs no badge, and Install says that an app is there to install
         // (Jeremy, 05/12). An app that only has a download page says so with its button.
         let plain = matches!(status, AppStatus::UpToDate | AppStatus::Installed | AppStatus::Available)
-            || (*status == AppStatus::Unavailable && matches!(self.primary_action(entry, status), Primary::Download(_)));
+            || (*status == AppStatus::Unavailable && matches!(action, Primary::Download(_)));
         // A job says what it is doing in the row of actions. The badge names only a download, which
         // has words of its own there; in any other phase it would still say what the app was before,
         // such as "Available to install" over "Installing…".
@@ -159,7 +166,8 @@ impl LauncherUi {
         }
         // The lifetime total is for choosing an app, so it is on cards not installed only.
         let total = entry.downloads.filter(|_| !status.is_installed()).map(crate::card_parts::downloads_text);
-        let (size, tip) = self.card_size(entry, status).map_or((None, None), |(size, tip)| (Some(size), Some(tip)));
+        let (card_size, size_tip) = self.card_size_and_tip(entry, action);
+        let (size, tip) = card_size.map_or((None, None), |(size, tip)| (Some(size), Some(tip)));
         // With a download count of its own the size says what it is already ("48k downloads · 120 MB").
         let size = size.map(|size| if entry.downloads_label.is_some() { size } else { fmt(tl!("Download size: {size}"), &[("size", &size)]) });
         let download = total.into_iter().chain(size).collect::<Vec<_>>().join(" · ");
@@ -179,6 +187,7 @@ impl LauncherUi {
         if let Some(updated) = updated {
             ui.add(egui::Label::new(RichText::new(updated).font(small).color(t.faint)).selectable(false).truncate());
         }
+        size_tip
     }
 }
 

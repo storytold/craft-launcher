@@ -16,9 +16,21 @@ use artcraft_launcher_ui_egui::{Disk, MoveSupport, Storage, StorageApp, StorageF
 
 /// A measurement is taken again after this long while the page is shown.
 const FRESH_FOR: Duration = Duration::from_secs(60);
+/// How long an assembled snapshot's disk-space and downloads-path lookup is reused before
+/// re-querying the OS. Invalidated immediately on state changes (`clear_cache`, `move_cache`,
+/// worker completion, or a different `apps` / `apps_folder` input).
+const SNAPSHOT_FRESH_FOR: Duration = Duration::from_secs(2);
 /// How many apps are measured at once. Each is a folder walk and a registry read, which wait on
 /// the disk and not on each other, so a few together finish sooner than one after another.
 const MEASURERS: usize = 4;
+
+struct CachedSnapshot {
+    at: Instant,
+    apps: Vec<StorageApp>,
+    apps_folder: Option<String>,
+    /// Assembled snapshot with `cache_failure: None` (a move failure is reported once).
+    storage: Storage,
+}
 
 #[derive(Default)]
 struct Measured {
@@ -37,6 +49,8 @@ struct Measured {
     /// Counts each clear and move of the downloads. A worker that started measuring before one
     /// holds sizes from before it, and must not report them as fresh.
     invalidated: u64,
+    /// Last assembled UI snapshot, reused across frames until it ages out or state changes.
+    snapshot: Option<CachedSnapshot>,
 }
 
 impl Measured {
@@ -44,6 +58,7 @@ impl Measured {
     fn invalidate(&mut self) {
         self.finished = None;
         self.invalidated += 1;
+        self.snapshot = None;
     }
 }
 
@@ -100,49 +115,119 @@ impl StorageInfo {
     /// The current answer for `apps`. `apps_folder` is where new apps are installed; its disk is
     /// the one reported.
     pub fn snapshot(&self, apps: &[StorageApp], apps_folder: Option<&str>) -> Option<Storage> {
-        let paths = Paths::new().ok()?;
-        let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if due(measured.running, measured.apps == apps, measured.finished.map(|at| at.elapsed())) {
-            measured.running = true;
-            let started = measured.invalidated;
-            let (shared, apps, paths) = (self.0.clone(), apps.to_vec(), paths.clone());
-            std::thread::spawn(move || {
-                let cache_bytes = storage::tree_size(&paths.downloads());
-                let own_apps = paths.apps();
-                // Read from the record on disk and the registry, so it is asked here, not per frame.
-                let manifest = artcraft_launcher_native::manifest::Manifest::load(&paths.manifest());
-                let each = measured_together(&apps, |app| {
-                    let bytes = measure_app_bytes(app, &own_apps);
-                    let support = artcraft_launcher_core::CraftApp::by_id(&app.id)
-                        .map(|craft| move_support(relocate::support(craft, &app.location, manifest.apps.get(&app.id))));
-                    (bytes, support)
-                });
-                let app_bytes = apps.iter().zip(&each).map(|(app, (bytes, _))| (app.id.clone(), *bytes)).collect();
-                let app_moves = apps.iter().zip(&each).filter_map(|(app, (_, support))| Some((app.id.clone(), (*support)?))).collect();
-                let models_folder = artcraft_launcher_native::ai_models::shared_folder();
-                let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                // A move may have started or failed meanwhile: its state is not this worker's.
-                let (moving, move_failure, invalidated) = (measured.moving, measured.move_failure.take(), measured.invalidated);
-                // The downloads were cleared or moved while this was measuring: shown, not fresh.
-                let finished = (invalidated == started).then(Instant::now);
-                *measured =
-                    Measured { apps, cache_bytes, app_bytes, app_moves, models_folder, finished, running: false, moving, move_failure, invalidated };
-            });
-        }
+        self.snapshot_with(
+            apps,
+            apps_folder,
+            Instant::now(),
+            || Paths::new().ok(),
+            |disk_of| storage::disk_space(disk_of).map(|(free, total)| Disk { name: drive_name(disk_of), free, total }),
+            |work| {
+                std::thread::spawn(work);
+            },
+        )
+    }
+
+    fn snapshot_with(
+        &self,
+        apps: &[StorageApp],
+        apps_folder: Option<&str>,
+        now: Instant,
+        resolve_paths: impl FnOnce() -> Option<Paths>,
+        query_disk: impl FnOnce(&Path) -> Option<Disk>,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>),
+    ) -> Option<Storage> {
+        let generation = {
+            let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let measure_due = due(measured.running, measured.apps == apps, measured.finished.map(|at| now.saturating_duration_since(at)));
+            if !measure_due
+                && let Some(cached) = &measured.snapshot
+                && now.saturating_duration_since(cached.at) <= SNAPSHOT_FRESH_FOR
+                && cached.apps == apps
+                && cached.apps_folder.as_deref() == apps_folder
+            {
+                let mut storage = cached.storage.clone();
+                storage.cache_failure = measured.move_failure.take();
+                return Some(storage);
+            }
+            measured.invalidated
+        };
+
+        // Run filesystem/OS lookups outside the mutex so slow mounts cannot stall workers.
+        let paths = resolve_paths()?;
+        let downloads = paths.downloads();
+        let cache_folder = crate::runtime_info::shorten_known(&downloads);
+        let cache_custom = downloads != paths.default_downloads();
         let disk_of = apps_folder.map(PathBuf::from).unwrap_or_else(|| paths.cache.clone());
-        let disk = storage::disk_space(&disk_of).map(|(free, total)| Disk { name: drive_name(&disk_of), free, total });
-        Some(Storage {
-            cache_folder: crate::runtime_info::shorten_known(&paths.downloads()),
-            cache_bytes: measured.cache_bytes,
-            cache_custom: paths.downloads() != paths.default_downloads(),
-            cache_moving: measured.moving,
-            cache_failure: measured.move_failure.take(),
-            disk,
-            app_bytes: measured.app_bytes.clone(),
-            app_moves: measured.app_moves.clone(),
-            models_folder: measured.models_folder.as_deref().map(crate::runtime_info::shorten_known),
-            measuring: measured.finished.is_none(),
-        })
+        let disk = query_disk(&disk_of);
+
+        let (work, out) = {
+            let mut measured = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let work: Option<Box<dyn FnOnce() + Send>> =
+                if due(measured.running, measured.apps == apps, measured.finished.map(|at| now.saturating_duration_since(at))) {
+                    measured.running = true;
+                    let started = measured.invalidated;
+                    let (shared, apps, paths) = (self.0.clone(), apps.to_vec(), paths.clone());
+                    Some(Box::new(move || {
+                        let cache_bytes = storage::tree_size(&paths.downloads());
+                        let own_apps = paths.apps();
+                        // Read from the record on disk and the registry, so it is asked here, not per frame.
+                        let manifest = artcraft_launcher_native::manifest::Manifest::load(&paths.manifest());
+                        let each = measured_together(&apps, |app| {
+                            let bytes = measure_app_bytes(app, &own_apps);
+                            let support = artcraft_launcher_core::CraftApp::by_id(&app.id)
+                                .map(|craft| move_support(relocate::support(craft, &app.location, manifest.apps.get(&app.id))));
+                            (bytes, support)
+                        });
+                        let app_bytes = apps.iter().zip(&each).map(|(app, (bytes, _))| (app.id.clone(), *bytes)).collect();
+                        let app_moves = apps.iter().zip(&each).filter_map(|(app, (_, support))| Some((app.id.clone(), (*support)?))).collect();
+                        let models_folder = artcraft_launcher_native::ai_models::shared_folder();
+                        let mut measured = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        // A move may have started or failed meanwhile: its state is not this worker's.
+                        let (moving, move_failure, invalidated) = (measured.moving, measured.move_failure.take(), measured.invalidated);
+                        // The downloads were cleared or moved while this was measuring: shown, not fresh.
+                        let finished = (invalidated == started).then(Instant::now);
+                        *measured = Measured {
+                            apps,
+                            cache_bytes,
+                            app_bytes,
+                            app_moves,
+                            models_folder,
+                            finished,
+                            running: false,
+                            moving,
+                            move_failure,
+                            invalidated,
+                            snapshot: None,
+                        };
+                    }))
+                } else {
+                    None
+                };
+            let base = Storage {
+                cache_folder,
+                cache_bytes: measured.cache_bytes,
+                cache_custom,
+                cache_moving: measured.moving,
+                cache_failure: None,
+                disk,
+                app_bytes: measured.app_bytes.clone(),
+                app_moves: measured.app_moves.clone(),
+                models_folder: measured.models_folder.as_deref().map(crate::runtime_info::shorten_known),
+                measuring: measured.finished.is_none(),
+            };
+            // Only cache when no clear/move invalidated the downloads folder mid-lookup.
+            if measured.invalidated == generation {
+                measured.snapshot =
+                    Some(CachedSnapshot { at: now, apps: apps.to_vec(), apps_folder: apps_folder.map(str::to_owned), storage: base.clone() });
+            }
+            let mut out = base;
+            out.cache_failure = measured.move_failure.take();
+            (work, out)
+        };
+        if let Some(work) = work {
+            spawn(work);
+        }
+        Some(out)
     }
 
     /// Empties the downloads cache, then has the sizes measured again.
@@ -224,6 +309,7 @@ impl StorageInfo {
         // runs, while files are copied, the launcher is switched and the originals are removed.
         let change = cache_gate::change(&paths)?;
         measured.moving = true;
+        measured.snapshot = None;
         let shared = self.0.clone();
         drop(measured);
         spawn(Box::new(move || {
@@ -604,5 +690,109 @@ mod tests {
         let resolved = resolve_open_target(StorageFolder::Fonts, None, || Err("unused".into()), || None, || Some(fonts.clone())).unwrap();
         assert_eq!(resolved, fonts);
         assert!(fonts.is_dir(), "Open fonts folder must create the shared font store folder when absent");
+    }
+
+    #[test]
+    fn snapshot_caches_os_lookups_within_ttl_and_invalidates_on_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::under(&root.path().join("launcher"));
+        std::fs::create_dir_all(paths.default_downloads()).unwrap();
+        std::fs::write(paths.default_downloads().join("app.msi"), b"installer").unwrap();
+        let info = StorageInfo::default();
+        let apps: Vec<StorageApp> = Vec::new();
+        let t0 = Instant::now();
+        let mut path_lookups = 0usize;
+        let mut disk_lookups = 0usize;
+        let mut pending_worker: Option<Box<dyn FnOnce() + Send>> = None;
+
+        let mut take = |apps: &[StorageApp], folder: Option<&str>, at: Instant| {
+            info.snapshot_with(
+                apps,
+                folder,
+                at,
+                || {
+                    path_lookups += 1;
+                    Some(paths.clone())
+                },
+                |_| {
+                    disk_lookups += 1;
+                    Some(Disk { name: None, free: 100, total: 200 })
+                },
+                |work| pending_worker = Some(work),
+            )
+            .unwrap()
+        };
+
+        // First snapshot starts measurement and caches disk/path lookups.
+        let first = take(&apps, Some("/apps-a"), t0);
+        assert!(first.measuring);
+        assert_eq!((path_lookups, disk_lookups), (1, 1));
+
+        // Repeated frame within TTL while worker runs hits cache with zero OS lookups.
+        let second = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(1));
+        assert!(second.measuring);
+        assert_eq!((path_lookups, disk_lookups), (1, 1));
+
+        // Finishing the measurement worker invalidates the snapshot immediately.
+        pending_worker.take().unwrap()();
+        let after_measure = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(1));
+        assert!(!after_measure.measuring);
+        assert_eq!(after_measure.cache_bytes, b"installer".len() as u64);
+        assert_eq!((path_lookups, disk_lookups), (2, 2));
+
+        // Subsequent frames within TTL hit cache again.
+        let cached = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(2));
+        assert!(!cached.measuring);
+        assert_eq!((path_lookups, disk_lookups), (2, 2));
+
+        // Changing apps_folder invalidates immediately.
+        let _ = take(&apps, Some("/apps-b"), t0 + Duration::from_secs(2));
+        assert_eq!((path_lookups, disk_lookups), (3, 3));
+
+        // TTL expiry triggers a fresh lookup.
+        let t_expired = t0 + Duration::from_secs(2) + SNAPSHOT_FRESH_FOR + Duration::from_secs(1);
+        let _ = take(&apps, Some("/apps-b"), t_expired);
+        assert_eq!((path_lookups, disk_lookups), (4, 4));
+
+        // Clearing the cache invalidates immediately.
+        info.clear_cache_in(&paths).unwrap();
+        let after_clear = take(&apps, Some("/apps-b"), t_expired);
+        assert!(after_clear.measuring);
+        assert_eq!((path_lookups, disk_lookups), (5, 5));
+        pending_worker.take().unwrap()();
+        let _ = take(&apps, Some("/apps-b"), t_expired);
+        assert_eq!((path_lookups, disk_lookups), (6, 6));
+
+        // Starting a failed move invalidates immediately; finishing it delivers the error ONCE.
+        let mut move_worker = None;
+        info.move_cache_with(paths.clone(), Some(root.path().join("missing")), |work| move_worker = Some(work)).unwrap();
+        let moving = take(&apps, Some("/apps-b"), t_expired);
+        assert!(moving.cache_moving);
+        assert_eq!((path_lookups, disk_lookups), (7, 7));
+
+        move_worker.take().unwrap()();
+        let failed = take(&apps, Some("/apps-b"), t_expired);
+        assert!(!failed.cache_moving);
+        assert!(failed.cache_failure.is_some(), "move failure must be reported once");
+        assert_eq!((path_lookups, disk_lookups), (8, 8));
+
+        // Next frame within TTL hits cache and MUST NOT replay the one-shot move failure.
+        let after_failure = take(&apps, Some("/apps-b"), t_expired);
+        assert_eq!(after_failure.cache_failure, None);
+        assert_eq!((path_lookups, disk_lookups), (8, 8));
+
+        // Changing the installed apps list invalidates immediately and schedules measurement.
+        pending_worker.take().unwrap()();
+        let _ = take(&apps, Some("/apps-b"), t_expired);
+        let lookups_before_app_change = (path_lookups, disk_lookups);
+        let with_app = vec![StorageApp {
+            id: "photocraft".into(),
+            location: root.path().join("photocraft").display().to_string(),
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            installation: None,
+        }];
+        let _ = take(&with_app, Some("/apps-b"), t_expired);
+        assert!(pending_worker.is_some(), "changing apps should schedule a new measurement");
+        assert_eq!((path_lookups, disk_lookups), (lookups_before_app_change.0 + 1, lookups_before_app_change.1 + 1));
     }
 }

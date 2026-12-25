@@ -177,7 +177,9 @@ impl LauncherUi {
     fn details_page(&mut self, ctx: &egui::Context, details: &AppDetails, id: &str, panel: Rect, k: f32, t: &Tokens) {
         let Some(entry) = self.entry_arc(id) else { return };
         let wide = panel.width() >= theme::PAGE_COLUMNS_FROM;
-        let (previous, next) = self.neighbour_apps(id);
+        // Wide mockup layout discards previous/next arrows (`hero_top_row`, `wide_compact_bar`),
+        // so skip computing neighbours there.
+        let (previous, next) = if crate::details_wide::mockup_layout(ctx) { (None, None) } else { self.neighbour_apps(id) };
         egui::Area::new(Id::unique("details-drawer"))
             .order(Order::Foreground)
             .fixed_pos(panel.min)
@@ -374,33 +376,31 @@ impl LauncherUi {
 
     /// The apps before and after `id` in the order the grid shows them (wrapping round), among
     /// those that have a page.
-    fn neighbour_apps(&self, id: &str) -> (Option<String>, Option<String>) {
-        let ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
-        if self.detail_catalog_navigation || !ids.contains(&id) {
-            // The open app keeps its place in the catalog even when a filter now hides it (Hide
-            // App while the drawer is open); only the apps offered as neighbours must be searchable.
-            let catalog: Vec<&AppEntry> = self.entries.iter().map(std::sync::Arc::as_ref).filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
-            let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
-            let n = catalog.len();
-            let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));
-            if eligible < 2 {
-                return (None, None);
+    fn neighbour_apps(&mut self, id: &str) -> (Option<String>, Option<String>) {
+        if !self.detail_catalog_navigation {
+            let ids: Vec<&str> = self.cached_visible_ids().iter().copied().filter(|i| AppDetails::by_id(i).is_some()).collect();
+            if let Some(at) = ids.iter().position(|i| *i == id) {
+                if ids.len() < 2 {
+                    return (None, None);
+                }
+                let n = ids.len();
+                let around = |i: usize| ids.get(i % n).map(|s| (*s).to_string());
+                return (around(at + n - 1), around(at + 1));
             }
-            let step = |forward: bool| {
-                (1..n)
-                    .map(|k| catalog[if forward { (at + k) % n } else { (at + n - k) % n }])
-                    .find(|e| self.searchable(e))
-                    .map(|e| e.app.id.to_string())
-            };
-            return (step(false), step(true));
         }
-        let Some(at) = ids.iter().position(|i| *i == id) else { return (None, None) };
-        if ids.len() < 2 {
+        // The open app keeps its place in the catalog even when a filter now hides it (Hide
+        // App while the drawer is open); only the apps offered as neighbours must be searchable.
+        let catalog: Vec<&AppEntry> = self.entries.iter().map(std::sync::Arc::as_ref).filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
+        let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
+        let n = catalog.len();
+        let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));
+        if eligible < 2 {
             return (None, None);
         }
-        let n = ids.len();
-        let around = |i: usize| ids.get(i % n).map(|s| (*s).to_string());
-        (around(at + n - 1), around(at + 1))
+        let step = |forward: bool| {
+            (1..n).map(|k| catalog[if forward { (at + k) % n } else { (at + n - k) % n }]).find(|e| self.searchable(e)).map(|e| e.app.id.to_string())
+        };
+        (step(false), step(true))
     }
 
     /// Esc closes the enlarged picture first, then the drawer; ← and → flip through the pictures.

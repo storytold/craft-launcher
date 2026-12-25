@@ -26,6 +26,14 @@ impl LauncherUi {
         self.announcements.iter().filter(move |n| n.current(now) && !self.settings.dismissed_notices.contains(&n.id))
     }
 
+    /// Listed announcements ordered newest first, with undated announcements last.
+    fn sorted_announcements(&self) -> Vec<Notice> {
+        let mut list: Vec<Notice> = self.listed().cloned().collect();
+        // Newest first; an undated announcement (`None`) sorts last.
+        list.sort_by_key(|n| std::cmp::Reverse(n.created_at));
+        list
+    }
+
     /// The bell's header cell, its unread count, and the panel it opens.
     pub(crate) fn bell(&mut self, ui: &mut Ui, height: f32) {
         let unread = self.unread_announcements();
@@ -46,9 +54,6 @@ impl LauncherUi {
             }
         }
         let was_open = self.bell_open;
-        let mut list: Vec<Notice> = self.listed().cloned().collect();
-        // Newest first; an undated announcement (`None`) sorts last.
-        list.sort_by_key(|n| std::cmp::Reverse(n.created_at));
         let t = Tokens::get(ui.ctx());
         let mut open = self.bell_open;
         let popup_w = PANEL_W.min((ui.ctx().content_rect().width() - 8.0).max(240.0));
@@ -68,7 +73,10 @@ impl LauncherUi {
                     .corner_radius(crate::theme_shape::radius(t.shape.surface))
                     .inner_margin(egui::Margin::symmetric(19, 12)),
             )
-            .show(|ui| self.announcements_panel(ui, &list, popup_w - 38.0, &mut close))
+            .show(|ui| {
+                let list = self.sorted_announcements();
+                self.announcements_panel(ui, &list, popup_w - 38.0, &mut close)
+            })
             .and_then(|r| r.inner);
         self.bell_open = open && !close;
         if let Some(id) = dismissed {
@@ -159,4 +167,84 @@ fn unread_mark(ui: &Ui, cell: Rect) {
     let p = ui.painter();
     p.circle_filled(center, 6.5, t.top_bar);
     p.circle_filled(center, 4.5, t.accent);
+}
+
+#[cfg(test)]
+mod tests {
+    use artcraft_launcher_core::notices::Notice;
+    use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::app::LauncherUi;
+    use crate::settings::Settings;
+
+    struct StaticBackend(i64);
+    impl Backend for StaticBackend {
+        fn send(&mut self, _command: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            self.0
+        }
+    }
+
+    fn notice(id: &str, title: &str, created_at: Option<i64>, expires_at: Option<i64>) -> Notice {
+        Notice {
+            id: id.into(),
+            title: title.into(),
+            body: format!("Body of {id}"),
+            link: None,
+            kind: Default::default(),
+            created_at,
+            expires_at,
+            min_version: None,
+            max_version: None,
+        }
+    }
+
+    #[test]
+    fn bell_counts_unread_without_opening_and_sorts_newest_first_when_open() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+        let mut launcher = LauncherUi::new(&ctx, Box::new(StaticBackend(1_000)), settings);
+        launcher.announcements = vec![
+            notice("undated", "Undated release", None, None),
+            notice("older", "Older release", Some(100), None),
+            notice("newest", "Newest release", Some(500), None),
+            notice("expired", "Expired release", Some(900), Some(500)),
+        ];
+        launcher.settings.read_notices.insert("older".into());
+
+        // Unread count reflects current non-read announcements while closed.
+        assert_eq!(launcher.unread_announcements(), 2);
+        assert_eq!(launcher.sorted_announcements().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), vec!["newest", "older", "undated"]);
+
+        let mut harness = Harness::builder().with_size(egui::vec2(600.0, 500.0)).build_ui_state(
+            |ui, state: &mut LauncherUi| {
+                state.bell(ui, 36.0);
+            },
+            launcher,
+        );
+        harness.run();
+        // Closed bell shows unread count in its accessible name and renders no popup content.
+        assert!(harness.query_by_label("Announcements, 2 unread").is_some());
+        assert!(harness.query_by_label("Newest release").is_none());
+
+        // Clicking opens the popup with announcements sorted newest-first and undated last.
+        harness.get_by_label("Announcements, 2 unread").click();
+        harness.run();
+        assert!(harness.state().bell_open);
+        assert!(harness.query_by_label("Newest release").is_some());
+        assert!(harness.query_by_label("Undated release").is_some());
+        assert!(harness.query_by_label("Expired release").is_none());
+    }
 }

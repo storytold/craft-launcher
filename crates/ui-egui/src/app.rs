@@ -393,6 +393,12 @@ pub struct LauncherUi {
     sent_options: Option<BackendOptions>,
     /// The apps on screen in their order, as last told to the backend (queued downloads go in it).
     sent_order: Vec<&'static str>,
+    /// Incremented whenever `entries` or any entry inside it is mutated, so `visible_ids_cache`
+    /// invalidates without cloning or hashing entries every frame.
+    entries_rev: u64,
+    /// Last computed `visible_ids()` and the inputs it depended on, reused across `configure()`,
+    /// `apps_page()`, and `neighbour_apps()`.
+    visible_ids_cache: Option<VisibleIdsCache>,
     /// Unix seconds of the last look at what's installed (startup counts).
     last_detect: i64,
     /// Whether the window had focus last frame, to re-check when the user comes back to it.
@@ -429,6 +435,82 @@ pub struct LauncherUi {
     pub(crate) order_moved_at: f64,
     /// The cards the page on screen shows, in order: what a card may trade places with.
     pub(crate) cards_on_screen: Vec<&'static str>,
+}
+
+/// Cached inputs and result of [`LauncherUi::visible_ids`], compared in place without allocation
+/// so steady-state frames do not re-filter and re-sort the app catalog multiple times per frame.
+struct VisibleIdsCache {
+    entries_rev: u64,
+    entries_len: usize,
+    search: String,
+    search_open: bool,
+    filter: Filter,
+    hide_community_apps: bool,
+    origin_filter: Option<artcraft_launcher_core::catalog::AppKind>,
+    view: ViewMode,
+    sort: SortKey,
+    sort_descending: bool,
+    group_not_installed: bool,
+    pinned: Vec<String>,
+    hidden: std::collections::BTreeSet<String>,
+    card_order: Vec<String>,
+    launches: std::collections::BTreeMap<String, u32>,
+    lang: crate::i18n::Lang,
+    manage_apps: bool,
+    platform: Option<Platform>,
+    extensions: bool,
+    ids: Vec<&'static str>,
+}
+
+impl VisibleIdsCache {
+    fn capture(ui: &LauncherUi, ids: Vec<&'static str>) -> Self {
+        let (sort, sort_descending) = crate::views::effective_sort(&ui.settings);
+        Self {
+            entries_rev: ui.entries_rev,
+            entries_len: ui.entries.len(),
+            search: ui.search.clone(),
+            search_open: ui.search_open,
+            filter: ui.settings.filter,
+            hide_community_apps: ui.settings.hide_community_apps,
+            origin_filter: ui.origin_filter,
+            view: ui.settings.view,
+            sort,
+            sort_descending,
+            group_not_installed: ui.settings.group_not_installed,
+            pinned: ui.settings.pinned.clone(),
+            hidden: ui.settings.hidden.clone(),
+            card_order: ui.settings.card_order.clone(),
+            launches: ui.settings.launches.clone(),
+            lang: crate::i18n::current(),
+            manage_apps: ui.caps.manage_apps,
+            platform: ui.platform,
+            extensions: ui.flags.extensions,
+            ids,
+        }
+    }
+
+    fn matches(&self, ui: &LauncherUi) -> bool {
+        let (sort, sort_descending) = crate::views::effective_sort(&ui.settings);
+        self.entries_rev == ui.entries_rev
+            && self.entries_len == ui.entries.len()
+            && self.search == ui.search
+            && self.search_open == ui.search_open
+            && self.filter == ui.settings.filter
+            && self.hide_community_apps == ui.settings.hide_community_apps
+            && self.origin_filter == ui.origin_filter
+            && self.view == ui.settings.view
+            && self.sort == sort
+            && self.sort_descending == sort_descending
+            && self.group_not_installed == ui.settings.group_not_installed
+            && self.manage_apps == ui.caps.manage_apps
+            && self.platform == ui.platform
+            && self.extensions == ui.flags.extensions
+            && self.pinned == ui.settings.pinned
+            && self.hidden == ui.settings.hidden
+            && (sort != SortKey::Custom || self.card_order == ui.settings.card_order)
+            && (sort != SortKey::Frequent || self.launches == ui.settings.launches)
+            && (sort != SortKey::Description || self.lang == crate::i18n::current())
+    }
 }
 
 /// The language to draw in: the preference, or English where it needs a CJK font the system
@@ -561,6 +643,8 @@ impl LauncherUi {
             cjk_font,
             sent_options: None,
             sent_order: Vec::new(),
+            entries_rev: 0,
+            visible_ids_cache: None,
             last_detect: 0,
             was_focused: true,
             auto_update_attempted: std::collections::BTreeSet::new(),
@@ -594,6 +678,7 @@ impl LauncherUi {
         use std::sync::Arc;
         self.entries.retain(|e| ids.iter().any(|id| id == e.app.id));
         self.entries.sort_by_key(|e| ids.iter().position(|id| id == e.app.id));
+        self.entries_rev = self.entries_rev.wrapping_add(1);
         let catalog = Catalog::new(FontEnv { os: Os::None, ..Default::default() }).with_font_service(false);
         let index = craft_font_manager::index::bundled().map_err(|error| error.to_string());
         self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
@@ -604,6 +689,7 @@ impl LauncherUi {
         for entry in &mut self.entries {
             std::sync::Arc::make_mut(entry).downloads_label = labels.get(entry.app.id).cloned();
         }
+        self.entries_rev = self.entries_rev.wrapping_add(1);
     }
 
     /// Select a documented visual-regression route in an isolated preview launcher.
@@ -907,7 +993,11 @@ impl LauncherUi {
     }
 
     fn entry_mut(&mut self, id: &str) -> Option<&mut AppEntry> {
-        self.entries.iter_mut().find(|e| e.app.id == id).map(std::sync::Arc::make_mut)
+        let entry = self.entries.iter_mut().find(|e| e.app.id == id).map(std::sync::Arc::make_mut);
+        if entry.is_some() {
+            self.entries_rev = self.entries_rev.wrapping_add(1);
+        }
+        entry
     }
 
     /// Sends the backend the settings it needs and, when it changed, the order of the apps on
@@ -927,10 +1017,13 @@ impl LauncherUi {
             self.sent_options = Some(options);
         }
         // Only the apps on screen: the backend puts any other app after them, in suite order.
-        let order = self.visible_ids();
-        if order != self.sent_order {
-            self.backend.send(Command::DownloadOrder(order.iter().map(|id| id.to_string()).collect()));
-            self.sent_order = order;
+        self.refresh_visible_ids();
+        if let Some(cache) = &self.visible_ids_cache
+            && cache.ids != self.sent_order
+        {
+            let order = cache.ids.iter().map(|id| (*id).to_string()).collect();
+            self.sent_order.clone_from(&cache.ids);
+            self.backend.send(Command::DownloadOrder(order));
         }
     }
 
@@ -1078,6 +1171,7 @@ impl LauncherUi {
                     }
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
+                self.entries_rev = self.entries_rev.wrapping_add(1);
                 self.backend.send(Command::Detect);
                 self.nightly.sync_catalog(self.platform, &self.settings);
                 true
@@ -1621,7 +1715,7 @@ impl LauncherUi {
 
     /// The Craft App Suite as cards or a table, below the toolbar.
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
-        let ids = self.visible_ids();
+        let ids = self.cached_visible_ids().to_vec();
         self.cards_on_screen.clone_from(&ids);
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
@@ -1868,6 +1962,22 @@ impl LauncherUi {
     /// Test hook: set the toolbar search string without driving the text field.
     pub fn set_search_for_test(&mut self, needle: &str) {
         self.search = needle.to_string();
+    }
+
+    /// Ensures `visible_ids_cache` is up to date for the current entries, filter, search, and sort.
+    fn refresh_visible_ids(&mut self) {
+        if self.visible_ids_cache.as_ref().is_some_and(|cache| cache.matches(self)) {
+            return;
+        }
+        let ids = self.visible_ids();
+        self.visible_ids_cache = Some(VisibleIdsCache::capture(self, ids));
+    }
+
+    /// Cached [`Self::visible_ids`], reused across `configure()`, `apps_page()`, and details
+    /// navigation while none of its inputs changed.
+    pub(crate) fn cached_visible_ids(&mut self) -> &[&'static str] {
+        self.refresh_visible_ids();
+        self.visible_ids_cache.as_ref().map_or(&[], |cache| cache.ids.as_slice())
     }
 
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
@@ -2565,6 +2675,50 @@ mod tests {
         launcher.configure();
         assert_eq!(last_order(&sent).expect("an order is sent"), launcher.visible_ids());
         assert_eq!(launcher.visible_ids().len(), launcher.entries.len());
+    }
+
+    #[test]
+    /// Cached visible ids stay equal to fresh `visible_ids()` across search, sort, pin, hide, and
+    /// entry-mutation changes while reusing the cached slice when inputs are unchanged.
+    fn cached_visible_ids_tracks_filter_sort_and_entry_changes() {
+        let (mut launcher, _sent, _ctx) = launcher();
+        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+
+        // Pinning and sorting invalidate the cache immediately.
+        launcher.settings.pin_app("wordcraft");
+        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids().first().copied(), Some("wordcraft"));
+
+        launcher.settings.sort = SortKey::Name;
+        launcher.settings.sort_descending = true;
+        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+
+        // Search and hiding invalidate the cache.
+        launcher.search = "photo".into();
+        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        launcher.search.clear();
+        launcher.settings.hidden.insert("photocraft".into());
+        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert!(!launcher.cached_visible_ids().contains(&"photocraft"));
+
+        // Entry mutations via backend events invalidate the cache (`entries_rev`).
+        launcher.settings.hidden.clear();
+        launcher.settings.filter = Filter::Installed;
+        assert!(launcher.cached_visible_ids().is_empty());
+        launcher.handle(Event::Detected {
+            app: "photocraft".into(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: artcraft_launcher_core::version::parse("1.0.0"),
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: "/apps/photocraft".into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        assert_eq!(launcher.cached_visible_ids(), launcher.visible_ids().as_slice());
+        assert_eq!(launcher.cached_visible_ids(), &["photocraft"]);
     }
 
     #[test]
