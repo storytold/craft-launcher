@@ -50,9 +50,13 @@ pub async fn refresh_once() {
             log::warn!("ignored {} invalid catalog entries", catalog.rejected_entries);
         }
         let mut icons = HashMap::new();
+        let mut network_available = true;
         for (id, url, digest) in catalog.icons() {
             if artcraft_launcher_core::catalog::app_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
                 continue;
+            }
+            if !network_available {
+                break;
             }
             // The browser's HTTP cache keeps content-addressed icons; hashes are checked every time.
             match fetch_bytes(url, MAX_ICON_BYTES).await {
@@ -60,10 +64,26 @@ pub async fn refresh_once() {
                     icons.insert(id.to_string(), bytes);
                 }
                 Ok(_) => {}
-                Err(_) => break, // An offline browser must not wait one timeout for every icon.
+                Err(_) => network_available = false, // An offline browser must not wait one timeout for every icon.
             }
         }
-        catalog.activate(icons);
+        let mut nightly_icons = HashMap::new();
+        for (id, url, digest) in catalog.nightly_icons() {
+            if artcraft_launcher_core::catalog::nightly_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
+                continue;
+            }
+            if !network_available {
+                break;
+            }
+            match fetch_bytes(url, MAX_ICON_BYTES).await {
+                Ok(bytes) if valid_icon(&bytes, digest) => {
+                    nightly_icons.insert(id.to_string(), bytes);
+                }
+                Ok(_) => {}
+                Err(_) => network_available = false,
+            }
+        }
+        catalog.activate_with_nightly_icons(icons, nightly_icons);
     }
 }
 

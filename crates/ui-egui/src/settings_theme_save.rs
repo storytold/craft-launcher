@@ -108,7 +108,13 @@ impl LauncherUi {
                 self.discard_theme_changes();
                 Ok(())
             }
-            Some(Act::Save { as_new }) => shown.map_or(Ok(()), |shown| self.save_theme(shown, as_new)),
+            Some(Act::Save { as_new: true }) => {
+                if let Some(shown) = shown {
+                    self.ask_theme_name(ui, shown);
+                }
+                Ok(())
+            }
+            Some(Act::Save { as_new: false }) => shown.map_or(Ok(()), |shown| self.save_theme(shown, false)),
         };
         note_error(ui, done);
     }
@@ -180,7 +186,23 @@ impl LauncherUi {
     /// or stay.
     pub(crate) fn theme_ask(&mut self, ui: &mut Ui) {
         let opened = egui::Id::unique("theme-ask-opened");
-        let Some(next) = self.theme_build.asking.clone() else {
+        let was_naming = self.theme_build.naming.is_some();
+        if let Some(done) = self.theme_name_ask(ui) {
+            note_error(ui, done);
+        }
+        if was_naming {
+            // Wait for the next frame before showing the unsaved-changes question again so an
+            // outside click that closed the name pop-up cannot dismiss the question too, and keep
+            // `opened` so any save refusal from the name pop-up is not cleared on return.
+            if self.theme_build.naming.is_none() && self.theme_build.asking.is_some() {
+                ui.ctx().request_repaint();
+            } else if self.theme_build.asking.is_none() {
+                ui.data_mut(|d| d.remove::<bool>(opened));
+            }
+            return;
+        }
+        // The name is asked for in this question's place, and Cancel there comes back to it.
+        let Some(next) = self.theme_build.asking.clone().filter(|_| self.theme_build.naming.is_none()) else {
             ui.data_mut(|d| d.remove::<bool>(opened));
             return;
         };
@@ -247,8 +269,10 @@ impl LauncherUi {
         if answer.is_none() && (escaped || response.should_close()) {
             answer = Some(Answer::Cancel);
         }
-        ui.data_mut(|d| d.insert_temp(opened, answer.is_none()));
-        if let Some(answer) = answer {
+        ui.data_mut(|d| d.insert_temp(opened, answer.is_none() || matches!(answer, Some(Answer::SaveAsNew))));
+        if let (Some(Answer::SaveAsNew), Some(shown)) = (answer, shown) {
+            self.ask_theme_name(ui, shown);
+        } else if let Some(answer) = answer {
             let done = self.answer_theme_ask(answer, shown);
             note_error(ui, done);
         }

@@ -167,6 +167,12 @@ pub fn accent_shapes(t: &Tokens, rect: Rect, colour: Color32, wash: f32, rule: f
     vec![egui::Shape::rect_filled(inside, corner, crate::theme::tint(colour, WASH * wash)), egui::Shape::rect_filled(rule, 0.0, colour)]
 }
 
+/// The darkest and the lightest a card's `surface` gets under the pointer, whatever the app's
+/// colour: what reads on both reads on the card at rest and at any point of its colour hover.
+pub(crate) fn washed_surfaces(surface: Color32) -> [Color32; 2] {
+    [Color32::BLACK, Color32::WHITE].map(|colour| surface.blend(crate::theme::tint(colour, WASH)))
+}
+
 fn id() -> egui::Id {
     egui::Id::unique("launcher-card-style")
 }

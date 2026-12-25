@@ -405,7 +405,7 @@ impl Extensions {
         });
         if self.pending.is_some() {
             ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.spinner());
+            ui.vertical_centered(|ui| crate::widgets::busy_spinner(ui, None, None));
         }
         // A later page failed: the listings above stay, and Retry asks for that page again.
         let retry = self.failure.is_some() && crate::page_parts::error(ui, self.failure.as_deref());

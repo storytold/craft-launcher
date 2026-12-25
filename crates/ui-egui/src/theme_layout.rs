@@ -1,5 +1,5 @@
 //! What a theme carries besides its colours and shape: the card layout (Card height, Card gap,
-//! Color on hover, Compact cards), the header's logo style, and the launcher's own Spacing
+//! Color on hover, Compact cards), the look of the Update buttons, the header's logo style, and the launcher's own Spacing
 //! (Jeremy, 18/12/2026: it read as a theme choice, so it is the theme's). Icon size is not here:
 //! the Apps toolbar's View button sets it with one click, so it is the person's view, the same
 //! for every theme. They are one group
@@ -16,7 +16,7 @@
 //!
 //! Invariants:
 //! - The live values in `Settings` (`card_shape_pct`, `card_gap_pct`, `card_colour_hover`,
-//!   `card_minimal`, `logo`, `spacing_pct`) are the saved group of the theme that is showing. Nothing writes them
+//!   `card_minimal`, `update_look`, `logo`, `spacing_pct`) are the saved group of the theme that is showing. Nothing writes them
 //!   as a control is touched: an unsaved change lives in the builder's draft.
 //! - A built-in theme (Match suite and the launcher's own) is never given a new entry in the map.
 //!   An entry a launcher before the builder saved for one still applies, until Restore defaults
@@ -34,6 +34,7 @@ use crate::brand::LogoStyle;
 use crate::card_style::CardLook;
 use crate::settings::Settings;
 use crate::theme_suite::ThemeSource;
+use crate::update_look::UpdateLook;
 
 /// One theme's card layout and logo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +47,13 @@ pub struct ThemeLayout {
     pub card_colour_hover: bool,
     /// Compact cards. Absent in entries saved before it joined the group: off.
     pub card_minimal: bool,
+    /// The Update buttons. Absent in entries saved before it joined the group: outlined, until
+    /// the first sync gives an entry with Classic cards solid ones.
+    pub update_look: UpdateLook,
+    /// The solid Update buttons of the light mode, where they have a colour of their own there. A
+    /// field and not another kind of [`UpdateLook`]: launcher 0.21.1 reads the same settings file,
+    /// skips a field it does not know, and would drop every setting over a kind it does not know.
+    pub update_light: Option<UpdateLook>,
     pub logo: LogoStyle,
     /// Spacing (`density::SPACING`). Absent in entries saved before it joined the group: 100.
     pub spacing_pct: u16,
@@ -65,14 +73,22 @@ impl ThemeLayout {
         card_gap_pct: 100,
         card_colour_hover: false,
         card_minimal: false,
+        update_look: UpdateLook::Outlined,
+        update_light: None,
         logo: LogoStyle::AccentA,
         spacing_pct: 100,
     };
-    /// Joined, square (1:1) Classic cards: the grid the launcher had before the design system.
-    /// In a window of one column a card keeps its own height (`card_parts::card_row_height`),
-    /// so the first card still fits with its buttons.
-    pub const CLASSIC: Self =
-        Self { card_look: CardLook::Classic, card_shape_pct: crate::card_style::SQUARE, card_gap_pct: 0, card_colour_hover: true, ..Self::MODERN };
+    /// Joined Classic cards at their own height: the grid the launcher had before the design
+    /// system, whose cards were one height at every width (`card_parts::card_row_height`). Its
+    /// Update buttons are solid, as they were then (Jeremy, 19/12/2026).
+    pub const CLASSIC: Self = Self {
+        card_look: CardLook::Classic,
+        card_shape_pct: 0,
+        card_gap_pct: 0,
+        card_colour_hover: true,
+        update_look: UpdateLook::Solid(None),
+        ..Self::MODERN
+    };
 
     /// The layout of a built-in choice of the Theme page. `None` for a theme of the person's own.
     pub fn built_in(source: ThemeSource) -> Option<Self> {
@@ -91,9 +107,41 @@ impl ThemeLayout {
             card_gap_pct: settings.card_gap_pct,
             card_colour_hover: settings.card_colour_hover,
             card_minimal: settings.card_minimal,
+            update_look: settings.update_look,
+            update_light: settings.update_light,
             logo: settings.logo,
             spacing_pct: settings.spacing_pct,
         }
+    }
+
+    /// The Update buttons in the dark or the light mode. Both are outlined, or both solid.
+    pub fn update_look_in(self, dark: bool) -> UpdateLook {
+        self.update_light.filter(|_| !dark && self.update_look.is_solid()).unwrap_or(self.update_look)
+    }
+
+    /// Solid Update buttons filled with `color` in the dark or the light mode, and as they were in
+    /// the other: outlined ones get the theme's own fill there.
+    pub(crate) fn with_update_fill(self, dark: bool, color: [u8; 3]) -> Self {
+        let picked = UpdateLook::Solid(Some(color));
+        let other = Some(self.update_look_in(!dark)).filter(|look| look.is_solid()).unwrap_or(UpdateLook::Solid(None));
+        let (in_dark, in_light) = if dark { (picked, other) } else { (other, picked) };
+        Self { update_look: in_dark, update_light: Some(in_light).filter(|look| *look != in_dark), ..self }
+    }
+
+    /// Whether the Update colour of the dark or the light mode was picked.
+    pub(crate) fn update_fill_is_picked(self, dark: bool) -> bool {
+        matches!(self.update_look_in(dark), UpdateLook::Solid(Some(_)))
+    }
+
+    /// The picked Update colour of the dark or the light mode let go: the buttons stay solid, in the
+    /// theme's own fill. The other mode stays as it is.
+    pub(crate) fn without_update_fill(self, dark: bool) -> Self {
+        if !self.update_fill_is_picked(dark) {
+            return self;
+        }
+        let (own, other) = (UpdateLook::Solid(None), self.update_look_in(!dark));
+        let (in_dark, in_light) = if dark { (own, other) } else { (other, own) };
+        Self { update_look: in_dark, update_light: Some(in_light).filter(|look| *look != in_dark), ..self }
     }
 
     fn apply(self, settings: &mut Settings) {
@@ -102,6 +150,8 @@ impl ThemeLayout {
         settings.card_gap_pct = self.card_gap_pct;
         settings.card_colour_hover = self.card_colour_hover;
         settings.card_minimal = self.card_minimal;
+        settings.update_look = self.update_look;
+        settings.update_light = self.update_light;
         settings.logo = self.logo;
         settings.spacing_pct = self.spacing_pct;
     }
@@ -163,14 +213,14 @@ impl Settings {
     /// settings from an older launcher, whose values are kept as their theme's.
     /// `follows_suite`: the ThemeCraft sync flag ([`Self::layout_key`]).
     pub fn sync_theme_layout(&mut self, follows_suite: bool) {
-        // The 0.21.1 candidates gave the built-in Classic theme content-sized cards and stored
-        // that height in the active fields. The theme is square again, so only that untouched
-        // built-in value follows it. Never touch a saved override or the layout of a personal theme.
+        // The 0.21.1 candidates gave the built-in Classic theme square cards and stored that
+        // height in the active fields. The cards have their own height again, as in v0.20.9, so
+        // only that untouched built-in value follows it. Never touch a saved override or the layout of a personal theme.
         if self.theme_source == ThemeSource::Legacy
             && self.layout_theme.as_deref() == Some("legacy")
             && !self.theme_layouts.contains_key("legacy")
             && (!self.card_look_by_theme || self.card_look == CardLook::Classic)
-            && self.card_shape_pct == 0
+            && self.card_shape_pct == crate::card_style::SQUARE
             && self.card_gap_pct == 0
             && self.card_colour_hover
         {
@@ -205,6 +255,19 @@ impl Settings {
             }
             self.card_look_by_theme = true;
         }
+        if !self.update_look_by_theme {
+            // Solid Update buttons were the built-in Classic theme's alone, and a copy of it lost
+            // them. A theme with Classic cards was made from it, so it has them back.
+            let of = |look| if look == CardLook::Classic { ThemeLayout::CLASSIC } else { ThemeLayout::MODERN }.update_look;
+            if self.layout_theme.is_some() {
+                self.update_look = of(self.built_in_theme_layout().map_or(self.card_look, |own| own.card_look));
+            }
+            for (key, saved) in &mut self.theme_layouts {
+                let built_in = ThemeSource::ALL.into_iter().find(|source| key_of(*source, None) == *key).and_then(ThemeLayout::built_in);
+                saved.update_look = of(built_in.map_or(saved.card_look, |own| own.card_look));
+            }
+            self.update_look_by_theme = true;
+        }
         if !self.spacing_by_theme {
             // Spacing was one choice for every theme. A choice the person made stays, for each
             // theme known, and for a theme of the person's own that has no entry yet.
@@ -235,8 +298,9 @@ impl Settings {
         // They are the layout of the theme the settings hold, whatever shows in its place:
         // Match suite's stay Match suite's while it shows as Modern.
         let kept = chosen_before.then(|| {
-            // Card style did not exist then, so it is the theme's own.
-            self.card_look = self.built_in_theme_layout().unwrap_or_default().card_look;
+            // Card style and solid Update buttons did not exist then, so they are the theme's own.
+            let own = self.built_in_theme_layout().unwrap_or_default();
+            (self.card_look, self.update_look) = (own.card_look, own.update_look);
             let kept = self.layout_key(true);
             // With no layout saved for that theme yet, the values were one choice for the whole
             // launcher (0.21.0 had no theme choice), so the theme that shows in its place has
@@ -244,8 +308,8 @@ impl Settings {
             // is that theme's alone.
             if kept != key && !self.theme_layouts.contains_key(&kept) {
                 let shown = self.theme_source.shown_for(self.own_theme.is_some(), follows_suite);
-                let card_look = ThemeLayout::built_in(shown).unwrap_or_default().card_look;
-                let layout = ThemeLayout { card_look, ..ThemeLayout::of(self) };
+                let own = ThemeLayout::built_in(shown).unwrap_or_default();
+                let layout = ThemeLayout { card_look: own.card_look, update_look: own.update_look, ..ThemeLayout::of(self) };
                 self.theme_layouts.entry(key.clone()).or_insert(layout);
             }
             self.theme_layouts.insert(kept.clone(), ThemeLayout::of(self));
@@ -339,9 +403,8 @@ mod tests {
     }
 
     #[test]
-    fn the_classic_theme_has_square_cards() {
-        assert_eq!(ThemeLayout::CLASSIC.card_shape_pct, crate::card_style::SQUARE);
-        assert_eq!(on(ThemeSource::Legacy).card_shape_pct, crate::card_style::SQUARE);
+    fn the_classic_themes_cards_have_their_own_height() {
+        assert_eq!(on(ThemeSource::Legacy).card_shape_pct, *crate::card_style::SHAPE.start());
     }
 
     /// Without the ThemeCraft sync flag Match suite shows as Modern, so it has Modern's layout:
@@ -395,19 +458,19 @@ mod tests {
         assert_eq!(again.logo, chosen, "with the flag on");
     }
 
-    /// The 0.21.1 candidates stored a content-sized height for the built-in Classic theme. That
-    /// value becomes square again; a height the person saved for the theme stays.
+    /// The 0.21.1 candidates stored a square height for the built-in Classic theme. That value
+    /// becomes the cards' own again; a height the person saved for the theme stays.
     #[test]
-    fn only_the_unsaved_classic_default_gets_its_square_height_back() {
+    fn only_the_unsaved_classic_default_gets_its_own_height_back() {
         for saved in [false, true] {
             let mut settings = on(ThemeSource::Legacy);
-            settings.card_shape_pct = 0;
+            settings.card_shape_pct = crate::card_style::SQUARE;
             if saved {
                 let layout = ThemeLayout::of(&settings);
                 settings.theme_layouts.insert("legacy".into(), layout);
             }
             settings.sync_theme_layout(true);
-            assert_eq!(settings.card_shape_pct, if saved { 0 } else { crate::card_style::SQUARE });
+            assert_eq!(settings.card_shape_pct, if saved { crate::card_style::SQUARE } else { 0 });
         }
     }
 
@@ -511,6 +574,23 @@ mod tests {
         s.own_theme = Some("user.mine".to_owned());
         pick(&mut s, ThemeSource::Mine);
         assert_eq!(s.card_look, CardLook::Modern, "a theme of the person's own was not changed");
+    }
+
+    /// A copy of Classic saved while only the built-in theme had solid Update buttons has them
+    /// again, once: Outlined chosen after that stays. A theme with Modern cards stays outlined.
+    #[test]
+    fn a_copy_of_classic_from_before_gets_its_solid_update_buttons_back() {
+        let old = r#"{"theme_source":"Mine","own_theme":"user.classic-copy","layout_theme":"user.classic-copy","card_look":"Classic",
+            "card_look_by_theme":true,"card_minimal_by_theme":true,"spacing_by_theme":true,
+            "theme_layouts":{"user.classic-copy":{"card_look":"Classic"},"user.other":{"card_look":"Modern"}}}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        s.sync_theme_layout(true);
+        assert!(s.update_look.is_solid());
+        assert!(!s.theme_layout_of(ThemeSource::Mine, Some("user.other")).update_look.is_solid());
+        s.save_theme_layout("user.classic-copy", ThemeLayout { update_look: UpdateLook::Outlined, ..ThemeLayout::of(&s) });
+        let mut again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        again.sync_theme_layout(true);
+        assert_eq!(again.update_look, UpdateLook::Outlined);
     }
 
     /// Spacing was one choice for every theme before it joined the group. A choice the person

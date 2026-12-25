@@ -246,7 +246,11 @@ impl LauncherUi {
     }
 
     pub(crate) fn version_combo(&mut self, ui: &mut Ui, id: &str, app: &CraftApp, width: f32, label: egui::Id) -> bool {
-        self.version_combo_in(ui, id, app, Some(width), label)
+        ui.scope(|ui| {
+            crate::theme::text_on_controls(ui);
+            self.version_combo_in(ui, id, app, Some(width), label)
+        })
+        .inner
     }
 
     /// The details page's version dropdown (Jeremy's mockup, 03/12): as wide as its version, about
@@ -257,7 +261,7 @@ impl LauncherUi {
         ui.scope(|ui| {
             let widgets = &mut ui.visuals_mut().widgets;
             for (state, fill) in
-                [(&mut widgets.inactive, egui::Color32::TRANSPARENT), (&mut widgets.hovered, t.hover), (&mut widgets.active, t.pressed)]
+                [(&mut widgets.inactive, egui::Color32::TRANSPARENT), (&mut widgets.hovered, t.hover_on(t.surface)), (&mut widgets.active, t.pressed)]
             {
                 state.weak_bg_fill = fill;
                 state.bg_fill = fill;
@@ -313,7 +317,7 @@ impl LauncherUi {
             }
             match &list {
                 None => {
-                    ui.spinner();
+                    crate::widgets::busy_spinner(ui, None, None);
                     ui.label(tl!("Checking…"));
                 }
                 Some(Err(why)) => {
@@ -347,7 +351,10 @@ impl LauncherUi {
                 .selected_text(summary)
                 .width(width)
                 .height(390.0)
-                .show_ui(ui, &mut list)
+                .show_ui(ui, |ui| {
+                    crate::widgets::menu_rows(ui);
+                    list(ui);
+                })
                 .response
                 .labelled_by(label);
         } else {

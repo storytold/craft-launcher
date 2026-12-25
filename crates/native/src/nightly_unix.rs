@@ -191,8 +191,76 @@ pub(crate) fn validate_namespaces(adapter: Adapter, paths: &Paths) -> Result<(),
 }
 
 fn notice(text: &str) -> bool {
-    ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "NOTICE", "ATTRIBUTION.md", "ASSETS.md"].contains(&text)
+    ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "SECURITY.md"].contains(&text)
         || (text.starts_with("OFL-") && text.ends_with(".txt") && !text.contains('/') && text.len() > "OFL-.txt".len())
+}
+
+/// BoxCraft's reviewed macOS Virtualization.framework helper inside `Contents/MacOS/`.
+fn boxcraft_mac_helper(adapter: Adapter) -> Option<PathBuf> {
+    (adapter.app() == "boxcraft" && adapter.os() == Os::MacOs)
+        .then(|| adapter.bundle().map(|(folder, _)| PathBuf::from(format!("{folder}/Contents/MacOS/boxcraft-vz"))))
+        .flatten()
+}
+
+fn is_qemu_executable_rel(rel: &str) -> bool {
+    rel == "qemu/bin/qemu-img" || rel.strip_prefix("qemu/bin/qemu-system-").is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+fn is_qemu_library_rel(os: Os, rel: &str) -> bool {
+    match os {
+        Os::MacOs => rel.strip_prefix("qemu/lib/").is_some_and(|name| !name.contains('/') && name.ends_with(".dylib")),
+        Os::Linux => rel.strip_prefix("qemu/lib/").is_some_and(|rest| {
+            let file = rest.strip_prefix("qemu/").unwrap_or(rest);
+            !file.contains('/') && (file.ends_with(".so") || file.contains(".so."))
+        }),
+        _ => false,
+    }
+}
+
+/// BoxCraft's reviewed runtime payload directories (`osinfo-db`, `virtio-win`, and optional
+/// bundled `qemu` with only `qemu/bin/{qemu-img,qemu-system-*}`, platform-expected `qemu/lib/`
+/// shared libraries, and `qemu/share/**`), relative to the payload root (archive root on Linux,
+/// `Contents/Resources/` inside the `.app` bundle on macOS). No other app admits subdirectories.
+fn boxcraft_payload_relative(adapter: Adapter, path: &Path) -> Option<&str> {
+    if adapter.app() != "boxcraft" {
+        return None;
+    }
+    let text = path.to_str()?;
+    let relative = match adapter.os() {
+        Os::Linux => text,
+        Os::MacOs => {
+            let (folder, _) = adapter.bundle()?;
+            text.strip_prefix(folder.as_str())?.strip_prefix("/Contents/Resources/")?
+        }
+        _ => return None,
+    };
+    let admitted = matches!(relative, "osinfo-db" | "virtio-win" | "qemu" | "qemu/bin" | "qemu/lib" | "qemu/share")
+        || (adapter.os() == Os::Linux && relative == "qemu/lib/qemu")
+        || relative.starts_with("osinfo-db/")
+        || relative.starts_with("virtio-win/")
+        || relative.starts_with("qemu/share/")
+        || is_qemu_executable_rel(relative)
+        || is_qemu_library_rel(adapter.os(), relative);
+    admitted.then_some(relative)
+}
+
+/// Bundled QEMU executables BoxCraft may ship under `qemu/bin/`.
+fn boxcraft_qemu_executable(adapter: Adapter, path: &Path) -> bool {
+    boxcraft_payload_relative(adapter, path).is_some_and(is_qemu_executable_rel)
+}
+
+/// Bundled QEMU shared libraries BoxCraft may ship under `qemu/lib/`.
+fn boxcraft_qemu_library(adapter: Adapter, path: &Path) -> bool {
+    boxcraft_payload_relative(adapter, path).is_some_and(|rel| is_qemu_library_rel(adapter.os(), rel))
+}
+
+/// Non-executable BoxCraft runtime data files (`osinfo-db/**`, `virtio-win/**`, and `qemu/share/**`).
+/// Upstream `virtio-win` ISO files carry mode 0o755; stripping `+x` on extract keeps guest Windows
+/// binaries non-executable on the Unix host while preserving macOS code signing and Gatekeeper.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn boxcraft_data_payload(adapter: Adapter, path: &Path) -> bool {
+    boxcraft_payload_relative(adapter, path)
+        .is_some_and(|rel| rel.starts_with("osinfo-db/") || rel.starts_with("virtio-win/") || rel.starts_with("qemu/share/"))
 }
 
 // No arbitrary executable/resource tree is admitted. If the real signed package needs a
@@ -202,6 +270,9 @@ fn mac_entry(adapter: Adapter, path: &Path) -> bool {
     let contents = format!("{folder}/Contents");
     let Some(text) = path.to_str() else { return false };
     if text == folder || text == contents {
+        return true;
+    }
+    if boxcraft_mac_helper(adapter).is_some_and(|helper| path == helper) || boxcraft_payload_relative(adapter, path).is_some() {
         return true;
     }
     let Some(relative) = text.strip_prefix(contents.as_str()).and_then(|rest| rest.strip_prefix('/')) else { return false };
@@ -253,17 +324,24 @@ fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<()
         }
         let allowed = match adapter.os() {
             Os::Linux => {
-                entry.components().count() == 1
+                (entry.components().count() == 1
                     && (entry == &executable
                         || adapter.binary().is_some_and(|binary| entry == &binary)
                         || adapter.badge().is_some_and(|badge| entry == &badge)
-                        || notice(text))
+                        || notice(text)))
+                    || boxcraft_payload_relative(adapter, entry).is_some()
             }
             _ => mac_entry(adapter, entry),
         };
         if !allowed {
             return Err("The nightly archive contains content outside its dedicated GUI flavor.".into());
         }
+    }
+    if adapter.app() == "boxcraft"
+        && entries.iter().any(|entry| boxcraft_payload_relative(adapter, entry).is_some_and(|rel| rel == "qemu" || rel.starts_with("qemu/")))
+        && !files.iter().any(|file| boxcraft_payload_relative(adapter, file) == Some("qemu/share/doc/boxcraft-qemu/SOURCE-OFFER"))
+    {
+        return Err("The bundled QEMU payload is missing its SOURCE-OFFER notice.".into());
     }
     Ok(())
 }
@@ -310,7 +388,7 @@ fn write_entry(
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn extract_tar(file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
+fn extract_tar(adapter: Adapter, file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
     let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(input));
     let mut inventory = Inventory::new();
@@ -327,6 +405,7 @@ fn extract_tar(file: &Path, preparation: &mut crate::nightly_transaction::Prepar
         if kind.is_dir() {
             preparation.directories(&Path::new("unpacked").join(path))?;
         } else {
+            let mode = if boxcraft_data_payload(adapter, &path) { 0o644 } else { mode };
             write_entry(&mut entry, size, &path, preparation, mode)?;
         }
     }
@@ -334,7 +413,7 @@ fn extract_tar(file: &Path, preparation: &mut crate::nightly_transaction::Prepar
 }
 
 #[cfg(target_os = "macos")]
-fn extract_zip(file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
+fn extract_zip(adapter: Adapter, file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
     let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(input).map_err(|e| e.to_string())?;
     if archive.len() > MAX_FILES {
@@ -356,6 +435,7 @@ fn extract_zip(file: &Path, preparation: &mut crate::nightly_transaction::Prepar
         if is_dir {
             preparation.directories(&Path::new("unpacked").join(path))?;
         } else {
+            let mode = if boxcraft_data_payload(adapter, &path) { 0o644 } else { mode };
             write_entry(&mut entry, size, &path, preparation, mode)?;
         }
     }
@@ -406,31 +486,49 @@ fn verify_mac_metadata(adapter: Adapter, root: &Path, version: &str) -> Result<(
 }
 
 #[cfg(target_os = "macos")]
-fn verify_mac(adapter: Adapter, root: &Path, version: &str) -> Result<(), String> {
+fn verify_mac(adapter: Adapter, root: &Path, version: &str, files: &[PathBuf]) -> Result<(), String> {
     verify_mac_metadata(adapter, root, version)?;
     let (folder, _) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
     let bundle = root.join(folder);
     let executable = root.join(adapter.executable());
     let cli = root.join(adapter.cli());
-    for binary in std::iter::once(&executable).chain(cli.is_file().then_some(&cli)) {
+    let helper = boxcraft_mac_helper(adapter).map(|rel| root.join(rel));
+    let mut signed_binaries: Vec<PathBuf> = Vec::new();
+    if cli.is_file() {
+        signed_binaries.push(cli.clone());
+    }
+    if let Some(helper) = helper
+        && helper.is_file()
+    {
+        signed_binaries.push(helper);
+    }
+    for file in files {
+        if boxcraft_qemu_executable(adapter, file) || boxcraft_qemu_library(adapter, file) {
+            signed_binaries.push(root.join(file));
+        }
+    }
+    let expected = if adapter.arch_str() == "aarch64" { "arm64" } else { adapter.arch_str() };
+    for binary in std::iter::once(&executable).chain(signed_binaries.iter()) {
         let path = binary.to_str().ok_or("The nightly executable path cannot be checked losslessly.")?;
         let architecture = crate::process::run_with_output("/usr/bin/lipo", &["-archs", path], std::time::Duration::from_secs(60))?;
-        let expected = if adapter.arch_str() == "aarch64" { "arm64" } else { adapter.arch_str() };
         if !architecture.success || architecture.stdout.trim() != expected {
             return Err(format!("The nightly bundle must contain exactly the {expected} target."));
         }
     }
-    if cli.is_file() {
+    if !signed_binaries.is_empty() {
         let team = crate::nightly_profile::mac_team(adapter.app())?;
         let requirement = crate::install::macos_verify::developer_id_requirement(team)?;
-        let path = cli.to_str().ok_or("The nightly CLI path cannot be checked losslessly.")?;
-        let checked = crate::process::run_with_output(
-            "/usr/bin/codesign",
-            &["--verify", "--strict", "-R", &requirement, path],
-            std::time::Duration::from_secs(60),
-        )?;
-        if !checked.success {
-            return Err("The nightly CLI does not have the expected Developer ID signature.".into());
+        for binary in &signed_binaries {
+            let path = binary.to_str().ok_or("The nightly binary path cannot be checked losslessly.")?;
+            let checked = crate::process::run_with_output(
+                "/usr/bin/codesign",
+                &["--verify", "--strict", "-R", &requirement, path],
+                std::time::Duration::from_secs(60),
+            )?;
+            if !checked.success {
+                let label = if binary == &cli { "The nightly CLI" } else { "A nightly helper binary" };
+                return Err(format!("{label} does not have the expected Developer ID signature."));
+            }
         }
     }
     verify_mac_signature(adapter, &bundle, crate::process::run_with_output)
@@ -454,6 +552,7 @@ fn verify_mac_signature(
 /// Check every executable role and keep notices and resources non-executable.
 fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<(), String> {
     let executable = adapter.executable();
+    let mac_helper = boxcraft_mac_helper(adapter);
     for file in files {
         if file == &adapter.cli() {
             let path = root.join(file);
@@ -462,6 +561,29 @@ fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<()
             }
             #[cfg(target_os = "linux")]
             elf_x86_64_for(&path, "CLI")?;
+            continue;
+        }
+        if mac_helper.as_ref() == Some(file) {
+            let path = root.join(file);
+            if regular(&path)?.permissions().mode() & 0o111 == 0 {
+                return Err("The nightly helper binary is not executable.".into());
+            }
+            continue;
+        }
+        if boxcraft_qemu_executable(adapter, file) {
+            let path = root.join(file);
+            if regular(&path)?.permissions().mode() & 0o111 == 0 {
+                return Err("The bundled QEMU executable is not executable.".into());
+            }
+            #[cfg(target_os = "linux")]
+            elf_x86_64_for(&path, "QEMU")?;
+            continue;
+        }
+        if boxcraft_qemu_library(adapter, file) {
+            let path = root.join(file);
+            regular(&path)?;
+            #[cfg(target_os = "linux")]
+            elf_x86_64_for(&path, "QEMU library")?;
             continue;
         }
         if file != &executable
@@ -570,11 +692,12 @@ pub(crate) fn validate_record(adapter: Adapter, paths: &Paths, record: &Record) 
     Ok(())
 }
 
-fn verify_program(adapter: Adapter, root: &Path, version: &str) -> Result<(), String> {
+fn verify_program(adapter: Adapter, root: &Path, version: &str, files: &[PathBuf]) -> Result<(), String> {
+    let _ = files;
     verify_structure(adapter, root, version)?;
     #[cfg(target_os = "macos")]
     if adapter.os() == Os::MacOs {
-        verify_mac(adapter, root, version)?;
+        verify_mac(adapter, root, version, files)?;
     }
     Ok(())
 }
@@ -589,7 +712,13 @@ pub(crate) fn approve(adapter: Adapter, paths: &Paths, record: &Record) -> Resul
         elf_x86_64(&record.path)?;
         return Ok(());
     }
-    verify_program(adapter, &paths.apps().join(adapter.app()), &record.version)
+    let root = paths.apps().join(adapter.app());
+    let relative = record
+        .files
+        .iter()
+        .map(|file| file.strip_prefix(&root).map(Path::to_path_buf).map_err(|_| "The nightly record escapes its program folder.".to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    verify_program(adapter, &root, &record.version, &relative)
 }
 
 pub(crate) fn validate_layout_for_kind(adapter: Adapter, kind: artcraft_launcher_core::PackageKind, files: &[PathBuf]) -> Result<(), String> {
@@ -659,15 +788,15 @@ pub(crate) fn install_with_checkpoints(
         // preparation-abort path as an extraction error on Linux or macOS.
         let inventory: Inventory = match adapter.os() {
             #[cfg(target_os = "linux")]
-            Os::Linux => extract_tar(file, &mut preparation),
+            Os::Linux => extract_tar(adapter, file, &mut preparation),
             #[cfg(target_os = "macos")]
-            Os::MacOs => extract_zip(file, &mut preparation),
+            Os::MacOs => extract_zip(adapter, file, &mut preparation),
             _ => Err(String::from("The Nightly archive format is unsupported on this platform.")),
         }?;
         let unpacked = preparation.path().join("unpacked");
         layout(adapter, &inventory.files, &inventory.entries)?;
         verify_content(adapter, &unpacked, &inventory.files)?;
-        verify_program(adapter, &unpacked, version)?;
+        verify_program(adapter, &unpacked, version, &inventory.files)?;
         checkpoint(Checkpoint::ArchiveExtracted)?;
         verify_archive_digest(file, &archive_sha256)?;
         let record = Record {

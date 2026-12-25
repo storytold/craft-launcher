@@ -132,6 +132,10 @@ pub struct Settings {
     pub card_colour_hover: bool,
     /// Cards show only the icon, the name and the buttons (`CardStyle::minimal`).
     pub card_minimal: bool,
+    /// How the buttons that install an update are drawn (`update_look`).
+    pub update_look: crate::update_look::UpdateLook,
+    /// The light mode's own, where it has one (`ThemeLayout::update_light`).
+    pub update_light: Option<crate::update_look::UpdateLook>,
     /// How the ArtCraft logo is drawn in the header.
     pub logo: crate::brand::LogoStyle,
     pub text_scale_pct: Option<u16>,
@@ -152,7 +156,7 @@ pub struct Settings {
     /// Theme page's editor with Use in launcher. Its id in the suite library.
     pub own_theme: Option<String>,
     /// The card layout and logo of each theme that does not have its theme's built-in ones, by
-    /// theme (`theme_layout`). The five settings above hold those of the theme that is showing.
+    /// theme (`theme_layout`). The settings above hold those of the theme that is showing.
     pub theme_layouts: BTreeMap<String, crate::theme_layout::ThemeLayout>,
     /// The theme the card layout and logo above belong to. `None` in settings saved before
     /// themes carried them.
@@ -166,6 +170,9 @@ pub struct Settings {
     /// Card style is kept by theme (`theme_layout`). False in settings saved before it existed,
     /// until the first sync has given the built-in themes their own.
     pub card_look_by_theme: bool,
+    /// The look of the Update buttons is kept by theme (`theme_layout`). False in settings saved
+    /// while only the built-in Classic theme had solid ones, until the first sync.
+    pub update_look_by_theme: bool,
     /// The library themes this launcher added from a theme file (Themes > Installed), by id. The
     /// suite library does not record where a theme came from, so one added in another Craft app
     /// is not here.
@@ -431,6 +438,8 @@ impl Default for Settings {
             card_colour_hover: false,
             card_minimal: false,
             card_look: crate::card_style::CardLook::Modern,
+            update_look: crate::update_look::UpdateLook::Outlined,
+            update_light: None,
             logo: crate::brand::LogoStyle::AccentA,
             text_scale_pct: None,
             update_app_shortcuts: false,
@@ -446,6 +455,7 @@ impl Default for Settings {
             card_minimal_by_theme: false,
             spacing_by_theme: false,
             card_look_by_theme: false,
+            update_look_by_theme: false,
             installed_themes: std::collections::BTreeSet::new(),
             card_minimal_before_themes: false,
             spacing_before_themes: None,

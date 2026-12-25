@@ -143,7 +143,7 @@ ArtCraft Launcher keeps itself current too: when a new version is out, **Update 
 downloads it, verifies it, puts it where this copy is installed (the `.app`, the Windows Installer
 package or portable folder, the AppImage, or the `.deb`/`.rpm`) and reopens it.
 
-On FreeBSD, the launcher also upgrades its tarball installs to native packages when a release offers one. Other platforms keep the installed format. Every download is checked against the
+On FreeBSD, the launcher also upgrades its tarball installs to native packages when a release offers one. Other platforms keep the installed format. On Linux, an app the launcher installed as an AppImage or a Flatpak bundle can move to the format chosen under Settings > **Install new apps as** once its latest release offers that format: **Switch to Flatpak…** (or **Switch to AppImage…**) in the app's menu installs the new format, checks it is there, and only then removes the old copy. The app's settings are not moved: a Flatpak keeps its own under `~/.var/app/<id>`. Every download is checked against the
 release's published SHA-256 before it is installed, and a running app is never replaced.
 
 The launcher writes its log to `logs/artcraft-launcher.log` in its data folder
@@ -229,6 +229,13 @@ cd craft-launcher
 cargo run --release -p artcraft-launcher   # the desktop app
 cargo xtask ci                             # fmt, clippy, tests and the wasm check
 ```
+
+On Windows, the launcher tries hardware Direct3D 12, then hardware OpenGL, then Microsoft's
+CPU-based WARP renderer, and finally software OpenGL. A missing adapter or a renderer/surface
+initialization failure advances to the next attempt, so broken legacy drivers still fall back
+to software without forcing working GPUs onto CPU rendering. `WGPU_BACKEND` overrides this
+selection, and the launcher's log records failures and the selected graphics adapter. macOS,
+Linux, FreeBSD and web retain their existing renderers.
 
 The web version builds with [trunk](https://trunk-rs.github.io/trunk/):
 

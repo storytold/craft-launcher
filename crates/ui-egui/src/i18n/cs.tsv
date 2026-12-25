@@ -193,6 +193,7 @@ cadcraft	Computer-aided design and drafting	Počítačem podporované navrhován
 soundcraft	Recording, editing and mixing audio	Nahrávání, úpravy a mixování zvuku
 loopcraft	Pattern-based music workstation	Hudební pracovní stanice pro tvorbu pomocí patternů
 figcraft	Interface design and prototyping	Návrh rozhraní a prototypování
+boxcraft	Virtual machine manager	Správce virtuálních počítačů
 month	Jan	1.
 month	Feb	2.
 month	Mar	3.
@@ -946,6 +947,11 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Colors	Colors
 	Header	Header
 	Buttons	Buttons
+	Tabs and fields	Tabs and fields
+	Selected	Selected
+	Menus	Menus
+	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.
+	{color}, locked	{color}, locked
 	Corners	Corners
 	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
 	Edges	Edges
@@ -973,7 +979,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	The theme was not saved: {error}	The theme was not saved: {error}
 	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
 	Exact colors	Exact colors
-	Use each color exactly as picked. Off, the theme tunes them into its pages and text.	Use each color exactly as picked. Off, the theme tunes them into its pages and text.
+	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.
+	Hard to read in dark mode, kept as picked: {colors}.	Hard to read in dark mode, kept as picked: {colors}.
+	Hard to read in light mode, kept as picked: {colors}.	Hard to read in light mode, kept as picked: {colors}.
 	Your themes	Your themes
 	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
 	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
@@ -999,10 +1007,15 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	The theme was not renamed: {error}	The theme was not renamed: {error}
 	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
 	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.	Accent and Base shape the whole theme. Header, Buttons and Cards show as picked, until a new Base resets them. Success, Warning, Error and Info mark messages.
+	Headings	Headings
+	Body	Body
 	How round	How round
 	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
 	{size} pt	{size} pt
+	Outlined	Outlined
+	Solid	Solid
+	Update buttons	Update buttons
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.
 	Spacing	Spacing
 	Card style	Card style
 	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
@@ -1066,3 +1079,44 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
 	Looking for developer builds…	Looking for developer builds…
 	No developer builds are available right now.	No developer builds are available right now.
+
+# Switching an installed app to another format (English fallback until translated in craft-i18n).
+	Switch to Flatpak…	Switch to Flatpak…
+	Switch to AppImage…	Switch to AppImage…
+	Switch {name} to a Flatpak?	Switch {name} to a Flatpak?
+	Switch {name} to an AppImage?	Switch {name} to an AppImage?
+	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.
+	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.
+	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.
+	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.
+	Switch to Flatpak	Switch to Flatpak
+	Switch to AppImage	Switch to AppImage
+	Pick a color from the window	Pick a color from the window
+	Copy {hex}	Copy {hex}
+	Copied	Copied
+	Hue	Hue
+	Saturation and brightness	Saturation and brightness
+	The window's colors could not be read.	The window's colors could not be read.
+	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. Click or press Enter to pick it, Escape to cancel.
+	Borders	Borders
+	Parts	Parts
+	Messages	Messages
+	Hex value	Hex value
+	This theme has only a dark mode.	This theme has only a dark mode.
+	This theme has only a light mode.	This theme has only a light mode.
+	Light and dark have their own colors.	Light and dark have their own colors.
+	Overall look	Overall look
+	Two colors shape the whole theme.	Two colors shape the whole theme.
+	Fine-tune	Fine-tune
+	Marked colors are your picks. They stay when the overall look changes.	Marked colors are your picks. They stay when the overall look changes.
+	Background	Background
+	Follow overall look	Follow overall look
+	{color}, picked	{color}, picked
+	Lightened so text stays readable: {colors}.	Lightened so text stays readable: {colors}.
+	Darkened so text stays readable: {colors}.	Darkened so text stays readable: {colors}.
+	Name your theme	Name your theme
+	Theme name	Theme name
+	Red	Red
+	Green	Green
+	Blue	Blue
+	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%

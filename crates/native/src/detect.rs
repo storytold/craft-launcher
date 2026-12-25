@@ -22,6 +22,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The package of `app` this snapshot found under the first manager in `order` that has one.
+    pub(crate) fn package(&self, app: &CraftApp, order: &[InstallSource]) -> Option<&crate::packages::Package> {
+        crate::packages::find(app, &self.packages, order)
+    }
+
     pub fn take() -> Self {
         #[cfg(target_os = "linux")]
         {
