@@ -91,7 +91,7 @@ impl Picture {
     }
 }
 
-/// Screenshots retained for at most one app (the active or most-recently-viewed Details page).
+/// Cache a single completed Details gallery and preserve partial replies until their batch ends.
 ///
 /// Forgetting egui's loaded images when Details closes or switches apps frees decoded RGBA buffers
 /// and GPU textures while keeping the single most-recently-viewed app's compressed bytes so
@@ -100,6 +100,9 @@ impl Picture {
 pub(crate) struct AppPictures {
     app: Option<String>,
     shots: HashMap<String, Picture>,
+    // Both backends coalesce duplicate requests. Keep in-flight bytes until every key has
+    // answered so returning to an app mid-fetch can still display the shots already sent.
+    pending: HashMap<String, HashMap<String, Picture>>,
 }
 
 impl AppPictures {
@@ -118,7 +121,12 @@ impl AppPictures {
             return;
         }
         self.forget_textures(ctx);
-        self.shots.clear();
+        if let Some(previous) = self.app.take()
+            && self.shots.values().any(|shot| matches!(shot, Picture::Loading))
+        {
+            self.pending.insert(previous, std::mem::take(&mut self.shots));
+        }
+        self.shots = app.and_then(|id| self.pending.remove(id)).unwrap_or_default();
         self.app = app.map(str::to_owned);
     }
 
@@ -129,11 +137,22 @@ impl AppPictures {
 
     /// Stores an arriving screenshot if it still belongs to the active/retained app.
     pub(crate) fn receive(&mut self, app: &str, key: String, result: Result<Vec<u8>, String>) {
-        if self.app.as_deref() != Some(app) || !self.shots.contains_key(&key) {
+        let active = self.app.as_deref() == Some(app);
+        let shots = if active {
+            &mut self.shots
+        } else if let Some(shots) = self.pending.get_mut(app) {
+            shots
+        } else {
             return;
+        };
+        // Retrying a failed picture fetches every key. Keep already loaded pictures and
+        // their URI ownership even if a repeat download fails.
+        if let Some(slot @ Picture::Loading) = shots.get_mut(&key) {
+            *slot = Picture::from_result(app, &key, result);
         }
-        let picture = Picture::from_result(app, &key, result);
-        self.shots.insert(key, picture);
+        if !active && !shots.values().any(|shot| matches!(shot, Picture::Loading)) {
+            self.pending.remove(app);
+        }
     }
 
     fn get(&self, app: &str, key: &str) -> Option<&Picture> {
@@ -148,6 +167,9 @@ impl AppPictures {
             return false;
         }
         self.keep_only(ctx, Some(details.id));
+        if self.shots.values().any(|shot| matches!(shot, Picture::Loading)) {
+            return false;
+        }
         let mut missing = false;
         for shot in details.shots {
             if !matches!(self.shots.get(shot.key), Some(Picture::Ready { .. } | Picture::Loading)) {
@@ -759,6 +781,32 @@ mod tests {
             0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, // components
             0xFF, 0xD9, // EOI
         ]
+    }
+
+    #[test]
+    fn returning_to_an_inflight_gallery_reuses_completed_shots_and_releases_finished_batches() {
+        let ctx = egui::Context::default();
+        let photo = AppDetails::by_id("photocraft").unwrap();
+        let lead = photo.shots[0].key;
+        assert!(photo.shots.len() > 1);
+        let mut pictures = AppPictures::default();
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, lead.into(), Ok(valid_jpeg()));
+        pictures.clear(&ctx);
+        assert!(!pictures.prepare(&ctx, photo));
+        assert!(matches!(pictures.get(photo.id, lead), Some(Picture::Ready { .. })));
+        for shot in &photo.shots[1..] {
+            pictures.receive(photo.id, shot.key.into(), Err("offline".into()));
+        }
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, lead.into(), Err("offline".into()));
+        assert!(matches!(pictures.get(photo.id, lead), Some(Picture::Ready { .. })));
+        pictures.clear(&ctx);
+        for shot in &photo.shots[1..] {
+            pictures.receive(photo.id, shot.key.into(), Ok(valid_jpeg()));
+        }
+        assert!(pictures.pending.is_empty());
+        assert!(pictures.prepare(&ctx, photo));
     }
 
     #[test]
