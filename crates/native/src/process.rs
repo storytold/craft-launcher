@@ -174,12 +174,15 @@ pub(crate) fn run_command_bounded(mut cmd: Command, program: &str, timeout: Dura
     Ok(RunOutput { success: status.success(), code: status.code(), status: status.to_string(), stdout: out, stderr: err })
 }
 
+/// The most of a helper's output [`run`] keeps.
+const OUTPUT_LIMIT: usize = 8 << 20;
+
 /// Captures at most 8 MB of a child's pipe and drains the rest on its own thread.
 fn read_all<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut out = Vec::new();
         if let Some(mut pipe) = pipe {
-            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut pipe, 8 << 20), &mut out);
+            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut pipe, OUTPUT_LIMIT as u64), &mut out);
             // Keep reading without retaining more output: closing a full pipe early can make a
             // successful helper fail with a broken pipe (SIGPIPE on Unix).
             let _ = std::io::copy(&mut pipe, &mut std::io::sink());
@@ -1084,21 +1087,62 @@ mod desktop_shortcut_tests {
 }
 
 /// Whether a process started from inside `path` (an exe, an AppImage, or a `.app`) is running.
+/// On macOS and Linux the app's command-line tool doesn't count (see [`runs_from`]).
 pub fn is_running(path: &Path) -> bool {
-    asked_running(path, false).unwrap_or(false)
+    if cfg!(windows) {
+        is_running_checked(path).unwrap_or(false)
+    } else {
+        let Some(p) = path.to_str() else { return false };
+        // `ps` escapes the bytes its locale can't decode; a UTF-8 locale keeps a non-ASCII path as it is.
+        let ps = ["env", "LC_ALL=C.UTF-8", "ps", "-A", "-ww", "-o", "command="];
+        let commands = if in_sandbox() {
+            capture("flatpak-spawn", &[&["--host"][..], &ps].concat(), Duration::from_secs(5))
+        } else {
+            capture(ps[0], &ps[1..], Duration::from_secs(5))
+        };
+        // A listing cut at the output limit may have lost the app's line, so it counts as running.
+        commands.is_some_and(|commands| commands.len() >= OUTPUT_LIMIT || commands.lines().any(|command| runs_from(command.trim_start(), p)))
+    }
 }
 
-/// [`is_running`], with `None` when the system gave no answer: the list of processes could not
+/// Whether the command line `command` runs a program from `path`: `path` itself, or one inside it.
+/// A process that only names `path` among its arguments (an AI app's wrapper around an MCP
+/// server) doesn't run from it. Nor does the app's command-line tool (`…-cli`): AI apps keep it
+/// running as their MCP server for as long as they are open, and a running program keeps its own
+/// copy while the app is replaced, so it needn't hold an update back (craft-launcher#1511). The
+/// same goes for an app extension (`….appex`, such as a Finder thumbnailer), which macOS starts on
+/// its own whether the app is open or not.
+fn runs_from(command: &str, path: &str) -> bool {
+    let Some(rest) = command.strip_prefix(path) else { return false };
+    if !(rest.is_empty() || rest.starts_with(['/', ' '])) {
+        return false;
+    }
+    // `ps` joins the program and its arguments with spaces, so the program is the longest cut at a
+    // space that names a file. When none does (the bundle was swapped since), only the cuts before
+    // the first option or absolute path can be the program, so an argument (`--cli` later on, a path
+    // ending in `-cli` or inside an `.appex`) never makes a running app look like its CLI.
+    // Borrow prefixes. Copying one per space takes quadratic memory on long command lines.
+    let cuts = rest.match_indices(' ').map(|(at, _)| &command[..path.len() + at]).chain([command]);
+    // The app binary started as `… --cli` (what a `-cli` wrapper may exec) is the CLI too.
+    let tool = |program: &str| {
+        let args = command[program.len()..].split_whitespace().next();
+        let program = Path::new(program);
+        args == Some("--cli")
+            // Only folders inside the app count: the app itself may sit in a folder named `….appex`.
+            || program.strip_prefix(path).is_ok_and(|inside| inside.components().any(|c| c.as_os_str().to_str().is_some_and(|name| name.ends_with(".appex"))))
+            || program.file_stem().and_then(OsStr::to_str).is_some_and(|stem| stem.ends_with("-cli"))
+    };
+    match cuts.clone().rfind(|cut| Path::new(cut).is_file()) {
+        Some(program) => !tool(program),
+        None => !cuts.take_while(|cut| !cut[path.len()..].contains(" -") && !cut[path.len()..].contains(" /")).any(tool),
+    }
+}
+
+/// Before removing files, count even a CLI or extension using the old copy.
+/// Returns `None` when the system gave no answer: the list of processes could not
 /// be asked for, or did not come in time. A caller about to remove a program's files must not
 /// read that as "not running".
 pub fn is_running_checked(path: &Path) -> Option<bool> {
-    asked_running(path, true)
-}
-
-/// Asks the system whether a process started from inside `path` is running. Inside a Flatpak
-/// sandbox `sure` asks the host's `pgrep` for a count, which tells "none found" from a host that
-/// was not reached; [`is_running`] reads both as "not running" and asks as it always did.
-fn asked_running(path: &Path, sure: bool) -> Option<bool> {
     if cfg!(windows) {
         let name = path.file_name().and_then(OsStr::to_str)?;
         let filter = format!("IMAGENAME eq {name}");
@@ -1112,14 +1156,9 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
         // pgrep exits 0 when something matches. It never matches itself, and the pattern
         // doesn't match the command line that carries it (flatpak-spawn's).
         if in_sandbox() {
-            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
-            if sure {
-                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
-                // found". The count is in the same call's output, and only `pgrep` writes one.
-                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
-            } else {
-                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
-            }
+            // A failed host query and zero matches both exit 1. Only pgrep prints a count.
+            let host = run_with_output("flatpak-spawn", &["--host", "pgrep", "-c", "-f", "--", &pattern], Duration::from_secs(5)).ok()?;
+            pgrep_count(&host.stdout)
         } else {
             pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
         }
@@ -1235,12 +1274,16 @@ mod tests {
         assert_eq!(which_in(&path, Some(dir.path()), "missing"), None);
     }
 
+    /// A process whose command line starts with `program` (its `argv[0]`), with `args` at its end.
     struct RunningProbe(Child);
 
     impl RunningProbe {
-        fn start(path: &str) -> Self {
+        fn start(program: &str, args: &[&str]) -> Self {
+            use std::os::unix::process::CommandExt as _;
             let child = command("/bin/sh")
-                .args(["-c", "printf 'ready\\n'; read line", path])
+                .arg0(program)
+                .args(["-c", "printf 'ready\\n'; read line", "sh"])
+                .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -1274,19 +1317,103 @@ mod tests {
         ] {
             let actual = format!("{root}/{actual}");
             let requested = format!("{root}/{requested}");
-            let _probe = RunningProbe::start(&actual);
+            let _probe = RunningProbe::start(&format!("{actual}/Contents/MacOS/PhotoCraft"), &[]);
             assert_eq!(is_running(Path::new(&requested)), expected, "{requested}");
         }
+    }
+
+    /// craft-launcher#1511: AI apps keep the app's CLI running as their MCP server, some through a
+    /// wrapper that names it; neither is the app, and neither holds its update back.
+    #[test]
+    fn the_apps_cli_and_a_wrapper_naming_it_are_not_the_app_running() {
+        let root = format!("/tmp/artcraft-launcher-cli-{}", std::process::id());
+        let app = format!("{root}/SolidCraft.app");
+        let cli = format!("{app}/Contents/MacOS/solidcraft-cli");
+        {
+            let _server = RunningProbe::start(&cli, &["mcp"]);
+            let _wrapper = RunningProbe::start(&format!("{root}/wrapper"), &["--", &cli, "mcp"]);
+            assert!(!is_running(Path::new(&app)), "only the CLI and a wrapper naming it run");
+            assert_eq!(is_running_checked(Path::new(&app)), Some(true), "keep the old files during a move");
+        }
+        let _app = RunningProbe::start(&format!("{app}/Contents/MacOS/SolidCraft"), &[]);
+        assert!(is_running(Path::new(&app)), "the app itself runs");
+    }
+
+    /// The system runs an app's extensions without the app, so they don't hold its update back.
+    #[test]
+    fn an_app_extension_is_not_the_app_running() {
+        let app = format!("/tmp/artcraft-launcher-appex-{}/SolidCraft.app", std::process::id());
+        let thumbnailer = format!("{app}/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension");
+        assert!(!runs_from(&thumbnailer, &app));
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft"), &app), "the app itself runs");
+        let kept = "/tmp/artcraft-launcher-kept.appex/SolidCraft.app";
+        assert!(runs_from(&format!("{kept}/Contents/MacOS/SolidCraft"), kept), "an app in a folder named .appex runs");
+    }
+
+    /// The app binary started in CLI mode (`SolidCraft --cli mcp`, what an AI app keeps open) is not the app.
+    #[test]
+    fn the_app_binary_in_cli_mode_is_not_the_app_running() {
+        let root = std::env::temp_dir().join(format!("artcraft-launcher-climode-{}", std::process::id()));
+        let app = root.join("SolidCraft.app");
+        let exe = app.join("Contents/MacOS/SolidCraft");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let (app, exe) = (app.to_str().unwrap(), exe.to_str().unwrap());
+        let cli_mode = runs_from(&format!("{exe} --cli mcp"), app);
+        let many_args = runs_from(&format!("{exe} --open {}", "file ".repeat(1024)), app);
+        let app_runs = runs_from(&format!("{exe} --client-file a"), app);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!runs_from(&format!("{exe} --cli mcp"), app), "swapped-out bundle, CLI mode");
+        assert!(many_args, "many arguments still belong to the app");
+        assert!(!cli_mode, "the app binary in CLI mode");
+        assert!(app_runs, "a flag that only starts with --cli is still the app");
+    }
+
+    #[test]
+    fn a_swapped_out_app_with_cli_looking_arguments_is_still_running() {
+        let app = "/tmp/artcraft-launcher-gone/SolidCraft.app";
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a --cli"), app), "a later --cli is an argument");
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft /tmp/notes-cli"), app), "a path ending in -cli is an argument");
+        assert!(runs_from(&format!("{app}/Contents/MacOS/SolidCraft /tmp/x.appex/y"), app), "an .appex path is an argument");
+        assert!(!runs_from(&format!("{app}/Contents/MacOS/SolidCraft --cli mcp"), app), "the binary in CLI mode is the CLI");
+    }
+
+    #[test]
+    fn a_cli_in_a_folder_with_a_space_is_not_the_app_running() {
+        let root = std::env::temp_dir().join(format!("artcraft-launcher-space-{}", std::process::id()));
+        let app = root.join("SolidCraft.app");
+        let cli = app.join("Contents/Command Line/solidcraft-cli");
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::fs::write(&cli, "").unwrap();
+        let (app, cli) = (app.to_str().unwrap(), cli.to_str().unwrap());
+        let cli_runs = runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app);
+        let app_runs = runs_from(&format!("{app}/Contents/MacOS/SolidCraft --open a b"), app);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!runs_from(&format!("{cli} mcp --automation-read-root /tmp"), app), "a CLI swapped out with its bundle is still the CLI");
+        assert!(!cli_runs, "the CLI under a folder with a space");
+        assert!(app_runs, "the app itself runs");
     }
 
     /// In the Flatpak sandbox the pattern sits on `flatpak-spawn`'s own command line while
     /// the host's pgrep runs, so a process carrying the pattern must not count as the app.
     #[test]
     fn a_process_carrying_the_pattern_is_not_the_app() {
+        let root = format!("/tmp/artcraft-launcher-process-pattern-match-{}", std::process::id());
+        for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
+            let path = format!("{root}/{path}");
+            let _spawner = RunningProbe::start("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pgrep_pattern(&path)]);
+            assert_eq!(is_running_checked(Path::new(&path)), Some(false), "{path}");
+        }
+    }
+
+    /// In the Flatpak sandbox the listing comes from the host, where `flatpak-spawn` (and any other
+    /// process) may carry the app's path as an argument: that process is not the app (#1980).
+    #[test]
+    fn a_process_carrying_the_path_is_not_the_app() {
         let root = format!("/tmp/artcraft-launcher-process-self-match-{}", std::process::id());
         for path in ["dotless/WordCraft", "dotted/WordCraft.AppImage"] {
             let path = format!("{root}/{path}");
-            let _spawner = RunningProbe::start(&pgrep_pattern(&path));
+            let _spawner = RunningProbe::start("flatpak-spawn", &["--host", "pgrep", "-f", "--", &path]);
             assert!(!is_running(Path::new(&path)), "{path}");
         }
     }
