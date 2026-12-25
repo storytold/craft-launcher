@@ -3,10 +3,16 @@
 //! `notes_inline.rs` reads the marks inside a line (bold, code, links).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use egui::{RichText, Ui};
 
+use crate::notes_inline::OwnedSpan;
 use crate::theme::Tokens;
+
+/// Maximum number of unique release-notes documents retained in the per-context parse cache.
+const MAX_CACHED_NOTES: usize = 256;
 
 /// One line of notes, classified.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +87,118 @@ fn fold_chevron(ui: &mut Ui, openness: f32, response: &egui::Response) {
     egui::Image::new(icon).tint(ink).rotate(turn, egui::Vec2::splat(0.5)).paint_at(ui, at);
 }
 
+#[derive(Debug, PartialEq, Eq, Clone)]
+struct BulletLink {
+    /// Short label (`#123`) extracted from the trailing path segment, if any.
+    short: Option<String>,
+    /// Validated safe web link.
+    url: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+enum ParsedBlock {
+    Heading(String),
+    /// A bullet with any trailing ` by @author` stripped, inline spans pre-parsed, and optional
+    /// validated PR link.
+    Bullet {
+        spans: Vec<OwnedSpan>,
+        link: Option<BulletLink>,
+    },
+    Text(Vec<OwnedSpan>),
+    Quote(Vec<OwnedSpan>),
+    Code(String),
+    Rule,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+struct ParsedNotes {
+    /// Non-blank, non-changelog blocks in display order.
+    blocks: Vec<ParsedBlock>,
+    /// Whether `blocks[0]` is a `"What's Changed"` heading (case-insensitive), skipped when the
+    /// caller already drew that section heading.
+    starts_with_whats_changed: bool,
+    /// Total bullet count across `blocks`.
+    bullets: usize,
+    /// Index in `blocks` where the folded tail begins, if `bullets > SHOWN + 1`.
+    fold_at: Option<usize>,
+    /// Validated `**Full Changelog**: …` URLs in appearance order.
+    changelogs: Vec<String>,
+}
+
+#[derive(Clone)]
+struct CacheEntry {
+    parsed: Arc<ParsedNotes>,
+    last_used: u64,
+}
+
+#[derive(Clone, Default)]
+struct NotesCache {
+    entries: HashMap<Arc<str>, CacheEntry>,
+    tick: u64,
+}
+
+impl NotesCache {
+    fn get_or_parse(&mut self, notes: &str) -> Arc<ParsedNotes> {
+        self.tick = self.tick.wrapping_add(1);
+        if let Some(entry) = self.entries.get_mut(notes) {
+            entry.last_used = self.tick;
+            return Arc::clone(&entry.parsed);
+        }
+        let parsed = Arc::new(parse(notes));
+        if self.entries.len() >= MAX_CACHED_NOTES {
+            self.evict_oldest();
+        }
+        self.entries.insert(Arc::from(notes), CacheEntry { parsed: Arc::clone(&parsed), last_used: self.tick });
+        parsed
+    }
+
+    fn evict_oldest(&mut self) {
+        let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| Arc::clone(key));
+        if let Some(key) = oldest {
+            self.entries.remove(&key);
+        }
+    }
+}
+
+fn notes_cache_id() -> egui::Id {
+    egui::Id::unique("parsed-release-notes-cache")
+}
+
+fn cached_parsed(ctx: &egui::Context, notes: &str) -> Arc<ParsedNotes> {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<NotesCache>(notes_cache_id()).get_or_parse(notes))
+}
+
+fn parse(notes: &str) -> ParsedNotes {
+    let rows = rows(notes);
+    let (changelog_lines, lines): (Vec<Line<'_>>, Vec<Line<'_>>) =
+        blocks(&rows).into_iter().filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
+    let starts_with_whats_changed = matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed"));
+    let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
+    let fold_at = fold_at(&lines);
+    let blocks = lines
+        .into_iter()
+        .filter_map(|line| match line {
+            Line::Heading(h) => Some(ParsedBlock::Heading(h.to_owned())),
+            Line::Bullet(text, link) => {
+                // The author's handle is noise in a list of what changed.
+                let text = text.rsplit_once(" by @").map_or(text, |(change, _)| change);
+                let link = link.filter(|u| artcraft_launcher_core::release::safe_web_link(u)).map(|url| {
+                    let short = url.rsplit('/').next().map(|n| format!("#{n}"));
+                    BulletLink { short, url: url.to_owned() }
+                });
+                Some(ParsedBlock::Bullet { spans: crate::notes_inline::parse_owned(text), link })
+            }
+            Line::Text(text) => Some(ParsedBlock::Text(crate::notes_inline::parse_owned(text))),
+            Line::Quote(text) => Some(ParsedBlock::Quote(crate::notes_inline::parse_owned(text))),
+            Line::Code(text) => Some(ParsedBlock::Code(text.to_owned())),
+            Line::Rule => Some(ParsedBlock::Rule),
+            Line::Blank => None,
+        })
+        .collect();
+    let changelogs = changelog_lines.into_iter().filter_map(|line| full_changelog(&line).map(str::to_owned)).collect();
+    ParsedNotes { blocks, starts_with_whats_changed, bullets, fold_at, changelogs }
+}
+
 /// The notes, short: the first few changes in full, the rest behind "Show N more changes", and the
 /// link to the full changelog always in view.
 fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
@@ -89,33 +207,28 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
         ui.label(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
         return;
     }
-    let rows = rows(notes);
-    let (changelog, mut lines): (Vec<Line<'_>>, Vec<Line<'_>>) =
-        blocks(&rows).into_iter().filter(|line| *line != Line::Blank).partition(|l| full_changelog(l).is_some());
-    if has_section_heading && matches!(lines.first(), Some(Line::Heading(title)) if title.eq_ignore_ascii_case("What's Changed")) {
-        lines.remove(0);
-    }
-    let bullets = lines.iter().filter(|l| matches!(l, Line::Bullet(..))).count();
-    let (head, rest) = lines.split_at(fold_at(&lines).unwrap_or(lines.len()));
-    for line in head {
-        draw(ui, line, &t, scale);
+    let parsed = cached_parsed(ui.ctx(), notes);
+    let skip_heading = has_section_heading && parsed.starts_with_whats_changed;
+    let visible = if skip_heading { parsed.blocks.get(1..).unwrap_or(&[]) } else { &parsed.blocks };
+    let split = parsed.fold_at.map_or(visible.len(), |i| i.saturating_sub(usize::from(skip_heading)).min(visible.len()));
+    let (head, rest) = visible.split_at(split);
+    for block in head {
+        draw(ui, block, &t, scale);
     }
     if !rest.is_empty() {
-        let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &bullets.saturating_sub(SHOWN).to_string())]);
+        let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &parsed.bullets.saturating_sub(SHOWN).to_string())]);
         // egui's collapsing header, for its keyboard and expanded state, with the house chevron
         // in place of egui's triangle. Unindented: the rest are more of the same list, so they
         // line up with the changes above.
         egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).icon(fold_chevron).show_unindented(ui, |ui| {
-            for line in rest {
-                draw(ui, line, &t, scale);
+            for block in rest {
+                draw(ui, block, &t, scale);
             }
         });
     }
-    for line in &changelog {
-        if let Some(url) = full_changelog(line) {
-            ui.add_space(6.0);
-            ui.hyperlink_to(tl!("Full changelog"), url);
-        }
+    for url in &parsed.changelogs {
+        ui.add_space(6.0);
+        ui.hyperlink_to(tl!("Full changelog"), url);
     }
 }
 
@@ -254,54 +367,51 @@ fn full_changelog<'a>(line: &Line<'a>) -> Option<&'a str> {
     text.strip_prefix("**Full Changelog**: ").map(str::trim).filter(|url| artcraft_launcher_core::release::safe_web_link(url))
 }
 
-fn draw(ui: &mut Ui, line: &Line<'_>, t: &Tokens, scale: f32) {
+fn draw(ui: &mut Ui, block: &ParsedBlock, t: &Tokens, scale: f32) {
     // The body size the caller's style already holds (the notes dialog scales it).
     let body = egui::TextStyle::Body.resolve(ui.style()).size;
-    match line {
-        Line::Heading(h) => {
+    match block {
+        ParsedBlock::Heading(h) => {
             ui.add_space(6.0);
             ui.label(crate::widgets::heading(h, 16.0 * scale, t.ink_strong));
         }
-        Line::Bullet(text, link) => {
-            // The author's handle is noise in a list of what changed.
-            let text = text.rsplit_once(" by @").map_or(*text, |(change, _)| change);
+        ParsedBlock::Bullet { spans, link } => {
             ui.horizontal_wrapped(|ui| {
                 // The runs carry their own spaces (notes_inline.rs), so none is added between them.
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.label(RichText::new("•  ").color(t.faint));
-                crate::notes_inline::show(ui, text, t.ink, body, t);
-                if let Some(url) = link.filter(|u| artcraft_launcher_core::release::safe_web_link(u)) {
-                    let short = url.rsplit('/').next().map_or_else(|| tl!("link").to_string(), |n| format!("#{n}"));
+                crate::notes_inline::show_spans(ui, spans, t.ink, body, t);
+                if let Some(link) = link {
+                    let short = link.short.as_deref().unwrap_or_else(|| tl!("link"));
                     ui.label(" ");
-                    ui.hyperlink_to(RichText::new(short).size(12.0 * scale), url);
+                    ui.hyperlink_to(RichText::new(short).size(12.0 * scale), &link.url);
                 }
             });
         }
-        Line::Text(text) => {
+        ParsedBlock::Text(spans) => {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                crate::notes_inline::show(ui, text, t.muted, body, t);
+                crate::notes_inline::show_spans(ui, spans, t.muted, body, t);
             });
         }
-        Line::Quote(text) => {
+        ParsedBlock::Quote(spans) => {
             // Set in from a rule at the left, so a quote reads as one without the ">" mark.
             let row = ui
                 .horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(12.0);
-                    crate::notes_inline::show(ui, text, t.ink, body, t);
+                    crate::notes_inline::show_spans(ui, spans, t.ink, body, t);
                 })
                 .response
                 .rect;
             ui.painter().vline(row.left() + 1.0, row.y_range(), egui::Stroke::new(2.0, t.line_strong));
         }
-        Line::Code(text) => {
-            ui.label(RichText::new(*text).size(body).monospace().color(t.ink));
+        ParsedBlock::Code(text) => {
+            ui.label(RichText::new(text).size(body).monospace().color(t.ink));
         }
-        Line::Rule => {
+        ParsedBlock::Rule => {
             ui.separator();
         }
-        Line::Blank => {}
     }
 }
 
@@ -386,5 +496,74 @@ mod tests {
         let few: Vec<Line> = (0..7).map(|_| Line::Bullet("change", None)).collect();
         assert_eq!(fold_at(&few), None);
         assert_eq!(fold_at(&[]), None);
+    }
+
+    #[test]
+    fn parsed_notes_cache_reuses_identical_structure_across_repeated_frames() {
+        let sample = "## What's Changed\n\
+<!-- draft note -->\n\
+* Fix **bold** `code` by @dev in https://github.com/storytold/photocraft/pull/42\n\
+* Change 2\n\
+* Change 3\n\
+* Change 4\n\
+* Change 5\n\
+* Change 6\n\
+* Change 7\n\
+* Change 8\n\
+> Quoted [guide](https://example.org/guide)\n\
+```sh\n\
+# kept literal\n\
+```\n\
+---\n\
+**Full Changelog**: https://github.com/storytold/photocraft/compare/v0.4.0...v0.5.0";
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        for frame in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))),
+                time: Some(f64::from(frame) * 0.1),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    show_scaled(ui, sample, 1.0);
+                    show_in_details(ui, sample);
+                });
+            });
+        }
+        let first = cached_parsed(&ctx, sample);
+        let second = cached_parsed(&ctx, sample);
+        assert!(Arc::ptr_eq(&first, &second), "repeated lookups must reuse the cached ParsedNotes allocation");
+        assert_eq!(*first, parse(sample));
+        assert!(first.starts_with_whats_changed);
+        assert_eq!(first.bullets, 8);
+        assert_eq!(first.fold_at, Some(7));
+        assert_eq!(first.changelogs, vec!["https://github.com/storytold/photocraft/compare/v0.4.0...v0.5.0"]);
+        let entry_count = ctx.data(|d| d.get_temp::<NotesCache>(notes_cache_id()).map_or(0, |c| c.entries.len()));
+        assert_eq!(entry_count, 1, "one unique markdown string occupies one cache slot");
+    }
+
+    #[test]
+    fn parsed_notes_cache_stays_bounded_and_evicts_least_recently_used() {
+        let mut cache = NotesCache::default();
+        let kept_key = "## Release 0\n- **kept** change";
+        let kept = cache.get_or_parse(kept_key);
+        let victim_key = "## Release 1\n- `evicted` change";
+        let victim = cache.get_or_parse(victim_key);
+        for i in 2..MAX_CACHED_NOTES {
+            cache.get_or_parse(&format!("## Release {i}\n- item {i}"));
+        }
+        assert_eq!(cache.entries.len(), MAX_CACHED_NOTES);
+        // Touch `kept_key` so `victim_key` becomes the oldest entry.
+        assert!(Arc::ptr_eq(&cache.get_or_parse(kept_key), &kept));
+        for i in MAX_CACHED_NOTES..MAX_CACHED_NOTES + 32 {
+            cache.get_or_parse(&format!("## Release {i}\n- item {i}"));
+            assert!(cache.entries.len() <= MAX_CACHED_NOTES, "cache size {} exceeded cap {MAX_CACHED_NOTES}", cache.entries.len());
+        }
+        assert_eq!(cache.entries.len(), MAX_CACHED_NOTES);
+        assert!(Arc::ptr_eq(&cache.get_or_parse(kept_key), &kept), "recently used notes stay cached");
+        let reparsed = cache.get_or_parse(victim_key);
+        assert!(!Arc::ptr_eq(&reparsed, &victim), "least recently used notes must have been evicted");
+        assert_eq!(*reparsed, *victim, "re-parsing an evicted document yields identical blocks and spans");
     }
 }

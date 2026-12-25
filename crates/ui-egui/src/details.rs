@@ -27,6 +27,92 @@ const TABS_TOP: i8 = 12;
 const ARROW: f32 = 36.0;
 const SLIDE_SECS: f32 = 0.22;
 const PLATFORM_ICON_SIZE: f32 = 18.0;
+/// Extra vertical pixels kept laid out above and below `ui.clip_rect()` on the Release Notes tab
+/// so keyboard Tab navigation and wheel scrolling stay seamless while far-off-screen releases
+/// allocate space instead of laying out their Markdown every frame.
+const RELEASE_HISTORY_OVERSCAN_Y: f32 = 120.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReleaseHistoryLayoutKey {
+    width_q: i32,
+    body_size_q: i32,
+    heading_size_q: i32,
+    item_spacing_y_q: i32,
+    notes_zoom_q: i32,
+    zoom_factor_q: i32,
+    lang: &'static str,
+    releases_fingerprint: u64,
+}
+
+#[derive(Clone, Default)]
+struct ReleaseHistoryHeights {
+    key: Option<ReleaseHistoryLayoutKey>,
+    heights: Vec<Option<f32>>,
+}
+
+fn quantize(value: f32, scale: f32) -> i32 {
+    if value.is_finite() { (value * scale).round().clamp(i32::MIN as f32, i32::MAX as f32) as i32 } else { i32::MAX }
+}
+
+fn release_history_fingerprint(shown: &[&artcraft_launcher_core::release::Release]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    shown.len().hash(&mut hasher);
+    for release in shown {
+        release.tag.hash(&mut hasher);
+        release.published_at.hash(&mut hasher);
+        let bytes = release.notes.as_bytes();
+        bytes.len().hash(&mut hasher);
+        let edge = bytes.len().min(64);
+        if let Some(head) = bytes.get(..edge) {
+            head.hash(&mut hasher);
+        }
+        if bytes.len() > edge * 2 {
+            let mid_start = (bytes.len() - edge) / 2;
+            if let Some(mid) = bytes.get(mid_start..mid_start + edge) {
+                mid.hash(&mut hasher);
+            }
+        }
+        if bytes.len() > edge
+            && let Some(tail) = bytes.get(bytes.len() - edge..)
+        {
+            tail.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn release_history_layout_key(ui: &Ui, notes_zoom: f32, shown: &[&artcraft_launcher_core::release::Release]) -> ReleaseHistoryLayoutKey {
+    ReleaseHistoryLayoutKey {
+        width_q: quantize(ui.available_width().max(0.0), 2.0),
+        body_size_q: quantize(egui::TextStyle::Body.resolve(ui.style()).size, 10.0),
+        heading_size_q: quantize(egui::TextStyle::Heading.resolve(ui.style()).size, 10.0),
+        item_spacing_y_q: quantize(ui.spacing().item_spacing.y, 10.0),
+        notes_zoom_q: quantize(notes_zoom, 100.0),
+        zoom_factor_q: quantize(ui.ctx().zoom_factor(), 100.0),
+        lang: current().code(),
+        releases_fingerprint: release_history_fingerprint(shown),
+    }
+}
+
+fn release_history_heights_id(app_id: &str) -> Id {
+    Id::unique(("details-release-history-heights", app_id))
+}
+
+fn render_release_section(ui: &mut Ui, idx: usize, release: &artcraft_launcher_core::release::Release, width: f32) -> f32 {
+    ui.push_id((idx, &release.tag), |ui| {
+        ui.set_width(width);
+        ui.heading(&release.tag);
+        if let Some(at) = release.published_at {
+            ui.label(date_text(at));
+        }
+        crate::notes::show_scaled(ui, &release.notes, 1.0);
+        ui.separator();
+    })
+    .response
+    .rect
+    .height()
+}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DetailTab {
@@ -314,15 +400,45 @@ impl LauncherUi {
         let shown: Vec<_> = releases.iter().filter(|r| !(separate && artcraft_launcher_core::release::separate_channel_nightly(r))).collect();
         if shown.is_empty() {
             ui.label(tl!("No release published yet"));
+            return;
         }
-        for release in shown {
-            ui.heading(&release.tag);
-            if let Some(at) = release.published_at {
-                ui.label(date_text(at));
+        let available_width = ui.available_width().max(0.0);
+        let layout_key = release_history_layout_key(ui, self.notes_zoom, &shown);
+        let cache_id = release_history_heights_id(id);
+        let mut heights = ui.ctx().data_mut(|d| {
+            let state = d.get_temp_mut_or_default::<ReleaseHistoryHeights>(cache_id);
+            if state.key != Some(layout_key) || state.heights.len() != shown.len() {
+                state.key = Some(layout_key);
+                state.heights.clear();
+                state.heights.resize(shown.len(), None);
             }
-            crate::notes::show_scaled(ui, &release.notes, 1.0);
-            ui.separator();
+            std::mem::take(&mut state.heights)
+        });
+        let clip = ui.clip_rect();
+        let visible_min = clip.min.y - RELEASE_HISTORY_OVERSCAN_Y;
+        let visible_max = clip.max.y + RELEASE_HISTORY_OVERSCAN_Y;
+        for (idx, release) in shown.iter().enumerate() {
+            let y_min = ui.cursor().top();
+            if let Some(height) = heights.get(idx).copied().flatten()
+                && (y_min + height < visible_min || y_min > visible_max)
+            {
+                ui.allocate_space(vec2(available_width, height));
+                continue;
+            }
+            let measured = render_release_section(ui, idx, release, available_width);
+            if measured.is_finite()
+                && measured >= 0.0
+                && let Some(slot) = heights.get_mut(idx)
+            {
+                *slot = Some(measured);
+            }
         }
+        ui.ctx().data_mut(|d| {
+            let state = d.get_temp_mut_or_default::<ReleaseHistoryHeights>(cache_id);
+            if state.key == Some(layout_key) {
+                state.heights = heights;
+            }
+        });
     }
 
     /// The Overview tab: the story, features and release facts, in two columns when the card is
@@ -672,4 +788,142 @@ fn arrow_button(ui: &mut Ui, rect: Rect, id: Id, left: bool, tip: &str, t: &Toke
     widgets::paint_focus(ui, &resp, t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+    use artcraft_launcher_core::release::Release;
+    use artcraft_launcher_core::version;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::app::Host;
+    use crate::settings::Settings;
+
+    struct NoHost;
+    impl Host for NoHost {}
+
+    struct IdleBackend;
+    impl Backend for IdleBackend {
+        fn send(&mut self, _command: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            1_760_000_000
+        }
+    }
+
+    fn make_release(index: usize, extra_bullets: bool) -> Release {
+        let tag = format!("v0.{index}.0");
+        let mut notes = format!(
+            "## What's Changed\n\
+* Improve **rendering** for release `{index}` with [details](https://example.org/r/{index}) by @dev in https://github.com/storytold/photocraft/pull/{index}\n\
+* Second change with enough prose to wrap across narrower widths cleanly for release {index}\n"
+        );
+        if extra_bullets {
+            for b in 3..=10 {
+                notes.push_str(&format!("* Additional bullet {b} in release {index}\n"));
+            }
+        }
+        Release {
+            tag: tag.clone(),
+            version: version::parse(&tag),
+            published_at: Some(1_750_000_000 + index as i64 * 86_400),
+            notes,
+            ..Default::default()
+        }
+    }
+
+    fn release_history_harness(count: usize) -> egui_kittest::Harness<'static, Option<LauncherUi>> {
+        let releases: Vec<Release> = (1..=count).rev().map(|i| make_release(i, i == count)).collect();
+        let mut harness =
+            egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_size(vec2(1200.0, 800.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+                        let mut launcher = LauncherUi::new(ui.ctx(), Box::new(IdleBackend), settings);
+                        launcher.reduce_motion = true;
+                        launcher.version_lists.insert("photocraft".into(), Ok(releases.clone()));
+                        launcher.detail = Some("photocraft".into());
+                        launcher.detail_shown = Some("photocraft".into());
+                        launcher.detail_tab = DetailTab::Notes;
+                        launcher
+                    });
+                    launcher.ui(ui, &mut NoHost);
+                },
+                None,
+            );
+        harness.run_steps(6);
+        harness
+    }
+
+    #[test]
+    fn detail_release_history_virtualizes_offscreen_releases_and_handles_scroll_width_and_zoom() {
+        let count = 40;
+        let mut h = release_history_harness(count);
+        let cache_id = release_history_heights_id("photocraft");
+
+        // All 40 releases were measured on the first pass; after that, top releases are visible
+        // and far-off-screen bottom releases are skipped with `allocate_space`.
+        let initial = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("release heights cached");
+        assert_eq!(initial.heights.len(), count);
+        assert!(initial.heights.iter().all(Option::is_some), "every release height should be measured");
+        assert!(h.query_by_label("v0.40.0").is_some(), "top release must render");
+        assert!(h.query_by_label("v0.1.0").is_none(), "far-off-screen bottom release should be skipped");
+        h.check_accessibility();
+
+        // Expanding "Show N more changes" on a visible release keeps its stable ID and updates its
+        // cached section height immediately.
+        let before_expand = initial.heights[0].expect("top release height");
+        h.get_by_label("Show 4 more changes").click();
+        h.run_steps(4);
+        assert!(h.query_by_label_contains("Additional bullet 10 in release 40").is_some(), "expanded bullets must render");
+        let after_expand =
+            h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).and_then(|s| s.heights[0]).expect("expanded height recorded");
+        assert!(after_expand > before_expand + 20.0, "expanding folded notes must grow the cached height: {before_expand} -> {after_expand}");
+
+        // Scrolling down brings the bottom release into view and skips the far-off-screen top one.
+        let panel_center = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft").rect().center();
+        h.hover_at(panel_center);
+        for _ in 0..35 {
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                delta: vec2(0.0, -400.0),
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Unknown,
+            });
+            h.step();
+        }
+        h.run_steps(4);
+        assert!(h.query_by_label("v0.1.0").is_some(), "bottom release must render after scrolling down");
+        assert!(h.query_by_label("v0.40.0").is_none(), "far-off-screen top release should be skipped after scrolling down");
+        h.check_accessibility();
+
+        // Changing available width invalidates the layout key and re-measures every release cleanly.
+        let key_before_resize = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).and_then(|s| s.key).expect("key before resize");
+        h.set_size(vec2(720.0, 800.0));
+        h.run_steps(4);
+        let after_resize = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("state after resize");
+        assert_ne!(after_resize.key, Some(key_before_resize), "narrowing the drawer must invalidate cached layout key");
+        assert!(after_resize.heights.iter().all(Option::is_some), "all releases re-measure after width change");
+        assert!(h.query_by_label("v0.1.0").is_some(), "visible release stays rendered after width change");
+
+        // Changing notes_zoom also invalidates the cached layout key cleanly.
+        let key_before_zoom = after_resize.key;
+        h.state_mut().as_mut().expect("launcher state").notes_zoom = 1.25;
+        h.run_steps(4);
+        let after_zoom = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("state after zoom");
+        assert_ne!(after_zoom.key, key_before_zoom, "changing notes_zoom must invalidate cached layout key");
+        assert!(after_zoom.heights.iter().all(Option::is_some), "all releases re-measure after zoom change");
+        assert!(h.query_by_label("v0.1.0").is_some(), "visible release stays rendered after zoom change");
+    }
 }

@@ -109,27 +109,57 @@ fn bare_url(rest: &str) -> &str {
     rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '*', '>'])
 }
 
-/// Draws `line` in a wrapping row the caller opened (`horizontal_wrapped`, with no gap between
-/// items: the runs carry their own spaces). Plain text is `color`; bold is the semibold face in
-/// the strong ink; a link is a real link, so a screen reader and the keyboard reach it.
-pub(crate) fn show(ui: &mut Ui, line: &str, color: Color32, size: f32, t: &Tokens) {
-    for span in spans(line) {
-        let mut text = RichText::new(span.text).size(size).color(if span.bold { t.ink_strong } else { color });
+/// What a cached run of text is (links are already validated against [`safe_web_link`]).
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(crate) enum OwnedKind {
+    Plain,
+    Code,
+    /// Text that opens this validated web address.
+    Link(String),
+}
+
+/// One cached run of a line: its text, whether it is inside `**…**`, and what it is.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(crate) struct OwnedSpan {
+    pub(crate) text: String,
+    pub(crate) bold: bool,
+    pub(crate) kind: OwnedKind,
+}
+
+/// Parses `line` into owned runs suitable for caching across frames.
+pub(crate) fn parse_owned(line: &str) -> Vec<OwnedSpan> {
+    spans(line)
+        .into_iter()
+        .map(|span| {
+            let kind = match span.kind {
+                Kind::Plain => OwnedKind::Plain,
+                Kind::Code => OwnedKind::Code,
+                Kind::Link(url) if safe_web_link(url) => OwnedKind::Link(url.to_owned()),
+                Kind::Link(_) => OwnedKind::Plain,
+            };
+            OwnedSpan { text: span.text.to_owned(), bold: span.bold, kind }
+        })
+        .collect()
+}
+
+/// Draws pre-parsed `spans` in a wrapping row the caller opened (`horizontal_wrapped`, with no gap
+/// between items: the runs carry their own spaces). Plain text is `color`; bold is the semibold
+/// face in the strong ink; a link is a real link, so a screen reader and the keyboard reach it.
+pub(crate) fn show_spans(ui: &mut Ui, spans: &[OwnedSpan], color: Color32, size: f32, t: &Tokens) {
+    for span in spans {
+        let mut text = RichText::new(&span.text).size(size).color(if span.bold { t.ink_strong } else { color });
         if span.bold {
             text = text.family(theme::semibold());
         }
-        match span.kind {
-            Kind::Plain => {
+        match &span.kind {
+            OwnedKind::Plain => {
                 ui.label(text);
             }
-            Kind::Code => {
+            OwnedKind::Code => {
                 ui.label(text.monospace().color(t.ink));
             }
-            Kind::Link(url) if safe_web_link(url) => {
+            OwnedKind::Link(url) => {
                 ui.hyperlink_to(text.color(t.accent_ink), url);
-            }
-            Kind::Link(_) => {
-                ui.label(text);
             }
         }
     }
@@ -141,6 +171,21 @@ mod tests {
 
     fn plain(text: &str) -> Span<'_> {
         Span { text, bold: false, kind: Kind::Plain }
+    }
+
+    #[test]
+    fn owned_spans_keep_safe_links_and_downgrade_unsafe_ones_to_plain_text() {
+        assert_eq!(
+            parse_owned("**Read [docs](https://example.org/docs) and [bad](javascript:alert(1)) `ok`**"),
+            vec![
+                OwnedSpan { text: "Read ".into(), bold: true, kind: OwnedKind::Plain },
+                OwnedSpan { text: "docs".into(), bold: true, kind: OwnedKind::Link("https://example.org/docs".into()) },
+                OwnedSpan { text: " and ".into(), bold: true, kind: OwnedKind::Plain },
+                OwnedSpan { text: "bad".into(), bold: true, kind: OwnedKind::Plain },
+                OwnedSpan { text: " ".into(), bold: true, kind: OwnedKind::Plain },
+                OwnedSpan { text: "ok".into(), bold: true, kind: OwnedKind::Code },
+            ]
+        );
     }
 
     #[test]
