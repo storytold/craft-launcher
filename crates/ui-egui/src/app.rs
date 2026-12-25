@@ -3329,10 +3329,9 @@ mod tests {
         }
     }
 
-    fn clock_launcher(
-        manage_apps: bool,
-        check_every: crate::settings::CheckEvery,
-    ) -> (LauncherUi, Rc<RefCell<Vec<Command>>>, Rc<std::cell::Cell<i64>>, egui::Context) {
+    type ClockHarness = (LauncherUi, Rc<RefCell<Vec<Command>>>, Rc<std::cell::Cell<i64>>, egui::Context);
+
+    fn clock_launcher(manage_apps: bool, check_every: crate::settings::CheckEvery) -> ClockHarness {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let clock = Rc::new(std::cell::Cell::new(NOW));
         let backend = ClockBackend { sent: sent.clone(), clock: clock.clone(), manage_apps };
