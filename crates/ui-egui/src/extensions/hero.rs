@@ -63,9 +63,7 @@ pub(super) fn stage(ui: &mut Ui, picks: &[&Listing], t: &Tokens, thumbs: &Thumbs
         state.turned = now;
         state.pos = state.at as f32 - if still || count < 2 { 0.0 } else { 1.0 };
     }
-    if state.held.is_none() && state.glide(dt, count, still) {
-        ui.ctx().request_repaint();
-    }
+    let gliding = state.held.is_none() && state.glide(dt, count, still);
     let scene = Scene { picks, t, thumbs, now, still, quiet: still || state.paused || state.attended };
     let frame = crate::boxes::surface(t).inner_margin(0).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -91,15 +89,24 @@ pub(super) fn stage(ui: &mut Ui, picks: &[&Listing], t: &Tokens, thumbs: &Thumbs
     });
     // Someone looking at the stage, or working in it, is not turned away from what they chose.
     let rect = frame.response.rect;
+    if !ui.is_rect_visible(rect) || ui.input(|i| i.viewport().focused == Some(false)) {
+        state.attended = true;
+        state.turned = now;
+        return;
+    }
+    if gliding {
+        ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), std::time::Duration::from_millis(33)));
+    }
+    let was_attended = state.attended;
     let focus = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
     state.attended = ui.rect_contains_pointer(rect) || focus.is_some_and(|focus| rect.contains(focus.rect.center()));
-    if state.attended {
+    if state.attended || was_attended {
         state.turned = now;
     }
     if state.due(now, count, still) {
         state.turn_to(state.at + 1, now);
         ui.ctx().request_repaint();
-    } else if !still && !state.paused && count > 1 {
+    } else if !still && !state.paused && !state.attended && count > 1 {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((EVERY - (now - state.turned)).max(0.0)));
     }
 }
@@ -376,4 +383,184 @@ fn foot(ui: &mut Ui, scene: &Scene<'_>, state: &mut Stage, detail: &mut Option<(
             actions(ui, item, detail);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use artcraft_launcher_core::extensions::{Listing, Publisher};
+    use egui::{Event, Pos2, RawInput, Rect, ViewportId, pos2, vec2};
+
+    use super::super::thumbs::Thumbs;
+    use super::super::turn::{EVERY, Stage};
+    use super::stage;
+    use crate::theme::Tokens;
+
+    fn picks() -> Vec<Listing> {
+        ["Alpha", "Beta", "Gamma"]
+            .into_iter()
+            .map(|name| Listing {
+                details: Default::default(),
+                name: name.into(),
+                summary: format!("{name} summary"),
+                namespace: Publisher { handle: "studio".into(), display_name: "Studio".into() },
+                path_slug: name.to_lowercase(),
+                compatibility: Vec::new(),
+            })
+            .collect()
+    }
+
+    struct FrameSpec {
+        time: f64,
+        focused: Option<bool>,
+        clip: Option<Rect>,
+        events: Vec<Event>,
+    }
+
+    fn run_stage(ctx: &egui::Context, items: &[Listing], state: &mut Stage, spec: FrameSpec) -> (Rect, Duration) {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
+            time: Some(spec.time),
+            events: spec.events,
+            ..Default::default()
+        };
+        input.viewports.entry(ViewportId::ROOT).or_default().focused = spec.focused;
+        let refs: Vec<&Listing> = items.iter().collect();
+        let thumbs = Thumbs::default();
+        let mut detail = None;
+        let mut rect = Rect::NOTHING;
+        let mut output = ctx.run_ui(input, |ui| {
+            if let Some(clip) = spec.clip {
+                ui.set_clip_rect(clip);
+            }
+            let t = Tokens::get(ui.ctx());
+            rect = ui.scope(|ui| stage(ui, &refs, &t, &thumbs, state, &mut detail)).response.rect;
+        });
+        output.textures_delta.clear();
+        let delay = output.viewport_output.get(&ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        (rect, delay)
+    }
+
+    /// Runs enough initial frames for egui's startup passes and the initial sweep-in glide to settle.
+    fn settle(ctx: &egui::Context, items: &[Listing], state: &mut Stage, focused: Option<bool>) -> (Rect, Duration) {
+        let mut last = (Rect::NOTHING, Duration::MAX);
+        for step in 0..=12 {
+            let time = f64::from(step) * 0.1;
+            last = run_stage(ctx, items, state, FrameSpec { time, focused, clip: None, events: Vec::new() });
+        }
+        last
+    }
+
+    #[test]
+    fn offscreen_stage_does_not_auto_advance_or_schedule_repaints() {
+        let ctx = egui::Context::default();
+        let items = picks();
+        let mut state = Stage::default();
+        let (rect, visible_delay) = settle(&ctx, &items, &mut state, Some(true));
+        assert!(visible_delay < Duration::MAX, "visible stage should schedule its next auto-turn");
+        assert_eq!(state.at, 0);
+
+        let offscreen = Rect::from_min_size(pos2(0.0, rect.bottom() + 200.0), vec2(1440.0, 200.0));
+        assert!(!offscreen.intersects(rect));
+        let mut delay = Duration::ZERO;
+        for time in [2.0, 2.2, 2.5, 2.5 + EVERY + 2.0] {
+            (_, delay) = run_stage(&ctx, &items, &mut state, FrameSpec { time, focused: Some(true), clip: Some(offscreen), events: Vec::new() });
+        }
+        assert_eq!(delay, Duration::MAX, "off-screen stage must not schedule auto-turn repaints: {delay:?}");
+        assert_eq!(state.at, 0, "off-screen stage must not auto-advance");
+
+        // Even mid-glide, an off-screen stage must not keep requesting repaints.
+        state.pos = -0.5;
+        let (_, glide_delay) =
+            run_stage(&ctx, &items, &mut state, FrameSpec { time: 12.0, focused: Some(true), clip: Some(offscreen), events: Vec::new() });
+        assert_eq!(glide_delay, Duration::MAX, "off-screen gliding stage must not schedule repaints: {glide_delay:?}");
+    }
+
+    #[test]
+    fn unfocused_window_pauses_auto_advance_and_stops_repaints() {
+        let ctx = egui::Context::default();
+        let items = picks();
+        let mut state = Stage::default();
+        let (_, focused_delay) = settle(&ctx, &items, &mut state, Some(true));
+        assert!(focused_delay < Duration::MAX);
+        assert_eq!(state.at, 0);
+
+        let mut delay = Duration::ZERO;
+        for time in [2.0, 2.2, 2.5, 2.5 + EVERY + 2.0] {
+            (_, delay) = run_stage(&ctx, &items, &mut state, FrameSpec { time, focused: Some(false), clip: None, events: Vec::new() });
+        }
+        assert_eq!(delay, Duration::MAX, "unfocused window must not schedule auto-turn repaints: {delay:?}");
+        assert_eq!(state.at, 0, "unfocused window must pause auto-advance");
+
+        // Regaining focus resumes the countdown without jumping on the first frame back.
+        let (_, resumed_delay) = run_stage(&ctx, &items, &mut state, FrameSpec { time: 12.0, focused: Some(true), clip: None, events: Vec::new() });
+        assert_eq!(state.at, 0, "regaining focus should start a fresh interval before turning");
+        assert!(resumed_delay < Duration::MAX, "focused window should resume auto-turn scheduling");
+
+        run_stage(&ctx, &items, &mut state, FrameSpec { time: 12.0 + EVERY + 0.5, focused: Some(true), clip: None, events: Vec::new() });
+        assert_ne!(state.at, 0, "focused window should auto-advance after the interval");
+
+        // Headless frames report `focused: None` and are treated as focused.
+        let headless_ctx = egui::Context::default();
+        let mut headless_state = Stage::default();
+        settle(&headless_ctx, &items, &mut headless_state, None);
+        run_stage(&headless_ctx, &items, &mut headless_state, FrameSpec { time: EVERY + 1.0, focused: None, clip: None, events: Vec::new() });
+        assert_ne!(headless_state.at, 0, "headless `focused: None` must still auto-advance");
+    }
+
+    #[test]
+    fn attended_stage_does_not_schedule_auto_turn_repaints() {
+        let ctx = egui::Context::default();
+        let items = picks();
+        let mut state = Stage::default();
+        let (rect, idle_delay) = settle(&ctx, &items, &mut state, Some(true));
+        assert!(idle_delay < Duration::MAX);
+
+        // Hover over the stage and let egui's pointer hover transition finish.
+        run_stage(
+            &ctx,
+            &items,
+            &mut state,
+            FrameSpec { time: 2.0, focused: Some(true), clip: None, events: vec![Event::PointerMoved(rect.center())] },
+        );
+        let mut delay = Duration::ZERO;
+        for time in [2.3, 2.6, 2.6 + EVERY + 2.0] {
+            (_, delay) = run_stage(&ctx, &items, &mut state, FrameSpec { time, focused: Some(true), clip: None, events: Vec::new() });
+        }
+        assert!(state.attended, "pointer over the stage should mark it attended");
+        assert_eq!(state.at, 0, "attended stage must not auto-advance");
+        assert_eq!(delay, Duration::MAX, "attended stage must not schedule redundant auto-turn repaints: {delay:?}");
+
+        // Moving the pointer off the stage re-arms auto-advance cleanly.
+        let outside = pos2(rect.right() + 50.0, rect.bottom() + 50.0);
+        let (_, left_delay) = run_stage(
+            &ctx,
+            &items,
+            &mut state,
+            FrameSpec { time: 12.0, focused: Some(true), clip: None, events: vec![Event::PointerMoved(outside)] },
+        );
+        assert!(!state.attended);
+        assert_eq!(state.at, 0, "leaving the stage should start a fresh interval before turning");
+        assert!(left_delay < Duration::MAX, "leaving the stage should resume auto-turn scheduling");
+    }
+
+    #[test]
+    fn glide_repaints_are_paced_and_slower_in_software_mode() {
+        let glide_delay = |software: bool| {
+            let ctx = egui::Context::default();
+            crate::motion::set_software(&ctx, software);
+            let items = picks();
+            let mut state = Stage::default();
+            settle(&ctx, &items, &mut state, Some(true));
+            state.turn_to(1, 1.5);
+            let (_, delay) = run_stage(&ctx, &items, &mut state, FrameSpec { time: 1.55, focused: Some(true), clip: None, events: Vec::new() });
+            delay
+        };
+        let gpu_delay = glide_delay(false);
+        let software_delay = glide_delay(true);
+        assert!(!gpu_delay.is_zero(), "glide must not request bare immediate repaints on GPU");
+        assert!(gpu_delay < software_delay, "software glide pace {software_delay:?} should be slower than GPU {gpu_delay:?}");
+        assert!(software_delay < Duration::from_secs(1), "glide must still progress in software mode: {software_delay:?}");
+    }
 }
