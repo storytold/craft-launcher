@@ -440,6 +440,89 @@ impl Shared {
     }
 }
 
+/// How often a download may report its bytes: enough for the bar and the byte count. A read
+/// returns whatever the socket has, so without a limit a fast download reports thousands of
+/// times a second, and each report wakes the window and the tray loop (#2140).
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// Decides which job phases are worth an event: every phase but a download's bytes, and those at
+/// most once per [`PROGRESS_EVERY`]. A download's first report (from zero or the point it resumes
+/// from) and its last (all bytes in) always go through, so the bar starts and ends in the right
+/// place.
+#[derive(Default)]
+struct ProgressGate {
+    last: Option<Instant>,
+    downloading: bool,
+}
+
+impl ProgressGate {
+    fn admits(&mut self, phase: &JobPhase, now: Instant) -> bool {
+        let JobPhase::Downloading { done, total } = *phase else {
+            self.downloading = false;
+            return true;
+        };
+        let first = !std::mem::replace(&mut self.downloading, true);
+        let edge = first || done == 0 || (total > 0 && done >= total);
+        if !edge && self.last.is_some_and(|last| now.saturating_duration_since(last) < PROGRESS_EVERY) {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
+/// The phase callback of a job for `app`: each phase becomes an [`Event::Progress`], a
+/// download's bytes no more often than [`ProgressGate`] lets through. Every download path (app
+/// installs, Developer Builds, the launcher's own update, the Windows Installer move) reports
+/// through this.
+fn progress_events(shared: &Shared, app: String) -> impl FnMut(JobPhase) + '_ {
+    let mut gate = ProgressGate::default();
+    move |phase| {
+        if gate.admits(&phase, Instant::now()) {
+            shared.emit(Event::Progress { app: app.clone(), phase });
+        }
+    }
+}
+
+#[cfg(test)]
+mod progress_gate_tests {
+    use super::*;
+
+    fn bytes(done: u64, total: u64) -> JobPhase {
+        JobPhase::Downloading { done, total }
+    }
+
+    #[test]
+    fn a_burst_of_reads_reports_the_first_and_last_but_few_between() {
+        let mut gate = ProgressGate::default();
+        let start = Instant::now();
+        let total = 10_000;
+        let admitted = (0..=total).step_by(10).filter(|done| gate.admits(&bytes(*done, total), start)).collect::<Vec<_>>();
+        assert!(admitted.len() < 10, "a burst within one interval reports far fewer times than it reads: {admitted:?}");
+        assert_eq!(admitted.first(), Some(&0));
+        assert_eq!(admitted.last(), Some(&total));
+    }
+
+    #[test]
+    fn a_resume_point_and_a_reconnect_always_report() {
+        let mut gate = ProgressGate::default();
+        let now = Instant::now();
+        assert!(gate.admits(&bytes(400, 1000), now), "the point a download resumes from shows at once");
+        assert!(!gate.admits(&bytes(500, 1000), now));
+        assert!(gate.admits(&JobPhase::Reconnecting { done: 500, total: 1000 }, now));
+        assert!(gate.admits(&bytes(500, 1000), now), "the first bytes after reconnecting show at once");
+        assert!(gate.admits(&bytes(600, 1000), now + PROGRESS_EVERY), "a later read reports again");
+    }
+
+    #[test]
+    fn an_unknown_size_is_still_limited() {
+        let mut gate = ProgressGate::default();
+        let now = Instant::now();
+        assert!(gate.admits(&bytes(0, 0), now));
+        assert!(!(1..100).any(|done| gate.admits(&bytes(done, 0), now)));
+    }
+}
+
 pub struct NativeBackend {
     shared: Arc<Shared>,
     paths: Paths,
@@ -1692,15 +1775,7 @@ impl NativeBackend {
         let (shared, paths, http) = (self.shared.clone(), self.paths.clone(), self.http.clone());
         std::thread::spawn(move || {
             let job = job;
-            let mut last_emit = Instant::now() - Duration::from_secs(1);
-            let mut phase = |p: JobPhase| {
-                if matches!(p, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50)
-                {
-                    return;
-                }
-                last_emit = Instant::now();
-                shared.emit(Event::Progress { app: LAUNCHER_ID.to_string(), phase: p });
-            };
+            let mut phase = progress_events(&shared, LAUNCHER_ID.to_string());
             let last = || {
                 let mut waiting = || shared.emit(Event::Progress { app: LAUNCHER_ID.to_string(), phase: JobPhase::Waiting });
                 claim_backend_restart(&shared, &stop, RESTART_WAIT, &mut waiting)
@@ -2321,15 +2396,7 @@ fn run_install(
             return Err("Nightly cannot use Stable replacement or shared installer-batch permission.".into());
         }
         let locations = Default::default();
-        let mut last_emit = Instant::now() - Duration::from_secs(1);
-        let mut phase = |phase| {
-            if matches!(phase, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50)
-            {
-                return;
-            }
-            last_emit = Instant::now();
-            shared.emit(Event::Progress { app: app.id.to_owned(), phase });
-        };
+        let mut phase = progress_events(shared, app.id.to_owned());
         let mut job = install::Job {
             http: http.ok_or("Secure connections are not available.")?,
             paths,
@@ -2484,15 +2551,7 @@ fn run_install(
         }
     };
     let approved_path = occupied.as_deref().filter(|_| replace);
-    let mut last_emit = Instant::now() - Duration::from_secs(1);
-    let mut phase = |p: JobPhase| {
-        // Downloads report thousands of times; the UI needs ~20 a second.
-        if matches!(p, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50) {
-            return;
-        }
-        last_emit = Instant::now();
-        shared.emit(Event::Progress { app: app.id.to_string(), phase: p });
-    };
+    let mut phase = progress_events(shared, app.id.to_string());
     // Before the job takes the place in an "Update all": when this fails, the place is still
     // `batch`'s to give up, and the other updates do not wait for this one.
     let guard = guard_folder(shared, paths, record)?;
