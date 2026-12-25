@@ -525,7 +525,7 @@ impl FontsTab {
     /// The page's toolbar: the tabs, the count, the category, Filters and the view button.
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
         self.watch_catalog(ui.ctx());
-        self.poll_sources();
+        self.poll_sources(ui.ctx());
         if std::mem::take(&mut self.grid.consent_refused) {
             self.consent = None;
         }

@@ -294,6 +294,8 @@ impl FontGrid {
         if self.installed_generation == Some(generation) {
             return;
         }
+        // Discard queued faces from the previous catalog before accepting any more previews.
+        self.retire_installed_loader();
         self.installed_generation = Some(generation);
         let faces = crate::perf::span("fonts.faces", || catalog.faces());
         let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
@@ -427,6 +429,13 @@ impl FontGrid {
             || self.check_preview_after > 0.0
     }
 
+    fn retire_installed_loader(&mut self) {
+        self.installed_loader = None;
+        for key in std::mem::take(&mut self.pending_installed) {
+            self.preview_fonts.cancel(&key);
+        }
+    }
+
     fn request_installed_preview(&mut self, ui: &Ui, catalog: &Arc<Catalog>, key: &str, family: &str) {
         if self.installed_loader.is_none() {
             self.installed_loader = load::InstalledLoader::start(ui.ctx().clone());
@@ -444,7 +453,7 @@ impl FontGrid {
                     return;
                 }
                 Err(mpsc::TrySendError::Disconnected(())) => {
-                    self.installed_loader = None;
+                    self.retire_installed_loader();
                 }
             }
         }
@@ -549,10 +558,6 @@ impl FontGrid {
                 }
             }
         }
-        if disconnected {
-            self.installed_loader = None;
-            self.pending_installed.clear();
-        }
         for loaded in ready {
             self.pending_installed.remove(&loaded.key);
             if let Some((bytes, index)) = loaded.face {
@@ -560,6 +565,9 @@ impl FontGrid {
                 // A queued font change may only take effect on the next pass.
                 ui.ctx().request_repaint();
             }
+        }
+        if disconnected {
+            self.retire_installed_loader();
         }
     }
 
@@ -753,6 +761,9 @@ impl FontGrid {
                 // The dropdown leaves the count its room, so the count stays clear of the tabs.
                 let after = if pending { 0.0 } else { crate::bar::count_width(ui, &count) };
                 crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, self.facets.categories.iter().map(String::as_str), after);
+                if self.ensure_shown(settings) {
+                    ui.ctx().request_discard("font category changed the count and its width");
+                }
                 if !pending {
                     crate::bar::count(ui, &count);
                 }

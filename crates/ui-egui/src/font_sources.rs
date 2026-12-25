@@ -36,7 +36,17 @@ struct LoadedSources {
     user_sources: Vec<UserSource>,
 }
 
-type FetchResult = (u64, Result<(Index, Vec<UserSource>), StoreError>);
+impl LoadedSources {
+    fn read(installer: &dyn craft_font_manager::store::Installer, previous: Option<&[UserSource]>) -> Option<Self> {
+        let user_sources = installer.user_sources();
+        if previous == Some(user_sources.as_slice()) {
+            return None;
+        }
+        Some(Self { index: installer.indexes().map(Arc::new).map_err(|e| e.to_string()), user_sources })
+    }
+}
+
+type FetchResult = (u64, Result<(), StoreError>);
 
 /// What "Font sources" keeps between frames.
 #[derive(Default)]
@@ -49,8 +59,11 @@ pub(crate) struct State {
     generation: u64,
     /// The download of every source's index, while it runs.
     job: Option<Receiver<FetchResult>>,
+    /// An add during a download needs one further fetch after that download finishes.
+    fetch_again: bool,
     /// The offline index and saved user sources being read off the UI thread.
-    load_job: Option<Receiver<LoadedSources>>,
+    load_job: Option<Receiver<Option<LoadedSources>>>,
+    check_after: f64,
     last_pass: Option<u64>,
     /// The indexes as last read from the store; `None` starts a background read.
     index: Option<Result<Arc<Index>, String>>,
@@ -71,9 +84,9 @@ fn families(n: usize) -> String {
 }
 
 impl FontsTab {
-    /// Whether the sources' indexes are being downloaded again.
+    /// Whether the sources are still being fetched or read into Settings.
     pub(crate) fn fetching_sources(&self) -> bool {
-        self.sources.job.is_some()
+        self.sources.job.is_some() || self.sources.load_job.is_some()
     }
 
     #[cfg(test)]
@@ -94,67 +107,64 @@ impl FontsTab {
         self.grid.reload_index();
     }
 
-    /// Reads the store's offline indexes and saved user sources on a background thread, waking
-    /// `ctx` when ready so Settings > Fonts never blocks the UI thread on disk I/O.
-    fn start_load_sources(&mut self, ctx: &egui::Context) {
+    fn store_loaded_sources(&mut self, loaded: Option<LoadedSources>) {
+        if let Some(loaded) = loaded {
+            self.sources.index = Some(loaded.index);
+            self.sources.user_sources = Some(loaded.user_sources);
+            // The independently loaded grid can still refer to a source another app removed.
+            self.grid.reload_index();
+        }
+    }
+
+    /// A periodic check reads just the shared membership list unless it has changed.
+    fn start_load_sources(&mut self, ctx: &egui::Context, check_only: bool) {
         if self.sources.load_job.is_some() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let installer = Arc::clone(&self.installer);
         let wake = ctx.clone();
+        let previous = if check_only { self.sources.user_sources.clone() } else { None };
+        self.sources.check_after = ctx.input(|i| i.time) + super::CONSENT_RECHECK_SECS;
         match std::thread::Builder::new().name("font-sources-load".into()).spawn(move || {
-            let loaded =
-                LoadedSources { index: installer.indexes().map(Arc::new).map_err(|e| e.to_string()), user_sources: installer.user_sources() };
-            let _ = tx.send(loaded);
+            let _ = tx.send(LoadedSources::read(installer.as_ref(), previous.as_deref()));
             wake.request_repaint();
         }) {
             Ok(_) => self.sources.load_job = Some(rx),
-            Err(_) => {
-                self.sources.index = Some(self.installer.indexes().map(Arc::new).map_err(|e| e.to_string()));
-                self.sources.user_sources = Some(self.installer.user_sources());
-            }
+            Err(_) => self.store_loaded_sources(LoadedSources::read(self.installer.as_ref(), None)),
         }
     }
 
-    /// Takes up a finished background read or download of the sources. The Fonts page calls it
-    /// too, so a download started in Settings reloads the grid after Settings has closed.
-    pub(super) fn poll_sources(&mut self) {
+    /// The Fonts page calls this too, so a download started in Settings can finish after it closes.
+    pub(super) fn poll_sources(&mut self, ctx: &egui::Context) {
         if let Some(load) = &self.sources.load_job {
-            match load.try_recv() {
-                Ok(loaded) => {
-                    self.sources.load_job = None;
-                    self.sources.index = Some(loaded.index);
-                    self.sources.user_sources = Some(loaded.user_sources);
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.sources.load_job = None;
-                    self.sources.index = Some(self.installer.indexes().map(Arc::new).map_err(|e| e.to_string()));
-                    self.sources.user_sources = Some(self.installer.user_sources());
-                }
+            let loaded = match load.try_recv() {
+                Ok(loaded) => Some(loaded),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(LoadedSources::read(self.installer.as_ref(), None)),
+            };
+            if let Some(loaded) = loaded {
+                self.sources.load_job = None;
+                self.store_loaded_sources(loaded);
             }
         }
         let Some(job) = &self.sources.job else { return };
         match job.try_recv() {
-            Ok((generation, Ok((index, user_sources)))) => {
-                self.sources.job = None;
-                self.sources.message = None;
-                if generation == self.sources.generation {
-                    self.sources.load_job = None;
-                    self.sources.index = Some(Ok(Arc::new(index)));
-                    self.sources.user_sources = Some(user_sources);
-                    self.grid.reload_index();
-                } else {
-                    self.sources_changed();
-                }
+            Ok((generation, result)) if generation == self.sources.generation => {
+                self.sources.message = result.err().map(|e| (true, e.to_string()));
             }
-            Ok((_, Err(e))) => {
-                self.sources.job = None;
-                self.sources.message = Some((true, e.to_string()));
-            }
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => self.sources.job = None,
+            Err(TryRecvError::Empty) => return,
+            Ok(_) | Err(TryRecvError::Disconnected) => {}
+        }
+        self.sources.job = None;
+        // Use the offline index even after a successful fetch. A partial download can omit a
+        // built-in source whose bundled copy is still available offline.
+        self.sources_changed();
+        if std::mem::take(&mut self.sources.fetch_again) {
+            self.fetch_sources(ctx, ctx.input(|i| i.time));
+        }
+        if self.sources.job.is_none() {
+            self.start_load_sources(ctx, false);
         }
     }
 
@@ -168,10 +178,7 @@ impl FontsTab {
         let generation = self.sources.generation;
         let ctx = ctx.clone();
         let worker = std::thread::Builder::new().name("font-sources".into()).spawn(move || {
-            let result = installer.fetch_indexes().map(|index| {
-                let user_sources = installer.user_sources();
-                (index, user_sources)
-            });
+            let result = installer.fetch_indexes().map(|_| ());
             let _ = tx.send((generation, result));
             ctx.request_repaint();
         });
@@ -189,9 +196,13 @@ impl FontsTab {
                 self.sources.message = (!allowed).then(|| (false, tl!("Added. It downloads once downloads are allowed.").to_owned()));
                 self.sources_changed();
                 self.sources.user_sources = Some(self.installer.user_sources());
-                self.fetch_sources(ctx, now);
+                if self.sources.job.is_some() {
+                    self.sources.fetch_again |= allowed;
+                } else {
+                    self.fetch_sources(ctx, now);
+                }
                 if self.sources.job.is_none() {
-                    self.start_load_sources(ctx);
+                    self.start_load_sources(ctx, false);
                 }
             }
             Err(e) => self.sources.message = Some((true, fmt(tl!("The source couldn't be added: {error}"), &[("error", &e.to_string())]))),
@@ -204,9 +215,13 @@ impl FontsTab {
                 self.sources.message = None;
                 self.sources_changed();
                 self.sources.user_sources = Some(self.installer.user_sources());
-                self.start_load_sources(ctx);
+                self.start_load_sources(ctx, false);
             }
-            Err(e) => self.sources.message = Some((true, fmt(tl!("The source couldn't be removed: {error}"), &[("error", &e.to_string())]))),
+            Err(e) => {
+                self.sources.message = Some((true, fmt(tl!("The source couldn't be removed: {error}"), &[("error", &e.to_string())])));
+                self.sources.load_job = None;
+                self.start_load_sources(ctx, false);
+            }
         }
     }
 
@@ -214,15 +229,16 @@ impl FontsTab {
     pub(crate) fn sources_ui(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
         let now = ui.input(|i| i.time);
-        self.poll_sources();
+        self.poll_sources(ui.ctx());
         // Refresh when returning to Settings because another Craft app can edit the shared store.
         let pass = ui.ctx().cumulative_pass_nr();
         let reopened = self.sources.last_pass.replace(pass).is_none_or(|last| pass.saturating_sub(last) > 1);
-        if (reopened || self.sources.index.is_none() || self.sources.user_sources.is_none()) && self.sources.job.is_none() {
-            self.start_load_sources(ui.ctx());
+        let refresh = reopened || self.sources.index.is_none() || self.sources.user_sources.is_none();
+        if (refresh || now >= self.sources.check_after) && self.sources.job.is_none() {
+            self.start_load_sources(ui.ctx(), !refresh);
         }
         let allowed = self.downloads_allowed(now);
-        let fetching = self.fetching_sources();
+        let fetching = self.sources.job.is_some();
         let loading_index = self.sources.index.is_none() && self.sources.load_job.is_some();
         let index = self.sources.index.as_ref();
         let sources = index.and_then(|res| res.as_ref().ok()).map(|index| index.sources()).unwrap_or_default();
@@ -341,5 +357,46 @@ impl FontsTab {
         if let Some(url) = remove {
             self.remove_source(ui.ctx(), &url);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_font_manager::{Catalog, FontEnv, store::FakeStore};
+
+    #[test]
+    fn adding_during_a_fetch_retries_the_new_source_and_ignores_the_old_error() {
+        let ctx = egui::Context::default();
+        let dir = std::env::temp_dir().join(format!("font-sources-retry-{}", std::process::id()));
+        let mut tab = FontsTab {
+            grid: Default::default(),
+            catalog: Arc::new(Catalog::new(FontEnv { root: dir.clone(), ..Default::default() }).with_font_service(false)),
+            installer: Arc::new(FakeStore::new(&dir, Default::default())),
+            consent: None,
+            preview: None,
+            watch: None,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
+        };
+        tab.set_downloads_allowed(true).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tab.sources.job = Some(rx);
+        let old_generation = tab.sources.generation;
+        tab.sources.url = ADDRESS_EXAMPLE.to_owned();
+        tab.add_source(&ctx, 0.0, true);
+        tx.send((old_generation, Err(StoreError::new("obsolete")))).unwrap();
+        tab.poll_sources(&ctx);
+        assert!(tab.sources.message.is_none());
+        assert!(tab.sources.job.is_some(), "the added source still needs a download");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while tab.fetching_sources() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+            tab.poll_sources(&ctx);
+        }
+        assert_eq!(tab.cached_user_source_urls_for_test(), vec![ADDRESS_EXAMPLE]);
+        assert!(tab.sources.message.is_none());
     }
 }

@@ -427,3 +427,14 @@ fn installed_preview_loads_off_ui_thread_and_survives_font_replacement() {
     assert!(load::load_installed_preview(&catalog, "No Such Font Family").is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn retired_preview_loader_releases_unfinished_requests() {
+    let mut grid = FontGrid::default();
+    let key = "library-preview/pending";
+    grid.preview_fonts.ask(key);
+    grid.pending_installed.insert(key.into());
+    assert!(!grid.preview_fonts.may_ask(key, 1));
+    grid.retire_installed_loader();
+    assert!(grid.preview_fonts.may_ask(key, 2));
+}

@@ -51,10 +51,12 @@ pub(super) fn load_installed_preview(catalog: &Catalog, family: &str) -> Option<
     let name = catalog.family(family)?;
     for face in catalog.styles(&name) {
         if face.file_bytes.is_some_and(|bytes| bytes > MAX_INSTALLED_PREVIEW_BYTES as u64) {
-            return None;
+            continue;
         }
-        if let Ok(data) = catalog.load(&face) {
-            return (data.bytes.len() <= MAX_INSTALLED_PREVIEW_BYTES).then(|| (data.bytes.to_vec(), data.index));
+        if let Ok(data) = catalog.load(&face)
+            && data.bytes.len() <= MAX_INSTALLED_PREVIEW_BYTES
+        {
+            return Some((data.bytes.to_vec(), data.index));
         }
     }
     None
