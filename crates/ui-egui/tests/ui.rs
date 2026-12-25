@@ -4593,6 +4593,62 @@ fn details_drawer_hides_reorder_grip_for_pinned_apps() {
 }
 
 #[test]
+/// The details page closes with a cross, so calling off its download is a button that says Cancel,
+/// in each layout of the header (#2001). Closing the page leaves the download alone.
+fn calling_off_a_download_does_not_look_like_closing_its_details() {
+    let close_label = "Close (Esc)";
+    // One is downloading, the other's download is paused.
+    for (app, id, what) in [("FilmCraft", "filmcraft", "Cancel download"), ("DeckCraft", "deckcraft", "Discard download")] {
+        for width in [720.0, 1180.0, 1600.0] {
+            let (mut h, sent) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+            h.set_size(egui::vec2(width, 900.0));
+            h.run_steps(8);
+            let card = format!("{app} details");
+            h.get_by_label(&card).scroll_to_me();
+            h.run_steps(4);
+            h.get_by_label(&card).click();
+            h.run_steps(30);
+            let page = format!("App details: {app}");
+            let cancel = |h: &Harness<'static, Option<LauncherUi>>, header: &str| {
+                let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, &page);
+                let button = dialog.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel");
+                assert_eq!(button.accesskit_node().description().as_deref(), Some(what), "{app} at {width}, {header}");
+                let (rect, close) = (button.rect(), h.get_by_label(close_label).rect());
+                assert!(painted_text_in(h, rect, "Cancel"), "{app} at {width}, {header}: the button says what it does");
+                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0));
+                assert!(window.contains_rect(rect) && !rect.intersects(close), "{app} at {width}, {header}: {rect:?} beside {close:?}");
+                button.click();
+            };
+            snapshot(&mut h, &format!("details-cancel-{id}-{width}"));
+            // A wide page folds its header as it scrolls; a narrow one's scrolls away.
+            if width > 720.0 {
+                let frame = details_frame(&h);
+                let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
+                let unfolded = h.get_by_label(close_label).rect().top();
+                turn_wheel_at(&mut h, over_header, 10.0);
+                h.run_steps(60);
+                snapshot(&mut h, &format!("details-cancel-{id}-{width}-folded"));
+                assert!(h.get_by_label(close_label).rect().top() < unfolded, "{app} at {width}: the header has folded");
+                cancel(&h, "folded");
+                h.run_steps(3);
+                assert_eq!(sent.borrow_mut().drain(..).filter(|c| matches!(c, Command::Cancel { app } if app == id)).count(), 1);
+                turn_wheel_at(&mut h, over_header, -10.0);
+                h.run_steps(60);
+            }
+            cancel(&h, "at the top");
+            h.run_steps(3);
+            let cancelled = Command::Cancel { app: id.into() };
+            assert!(sent.borrow().contains(&cancelled), "{app} at {width}: Cancel calls it off");
+            sent.borrow_mut().clear();
+            h.get_by_label(close_label).click();
+            h.run_steps(30);
+            assert!(h.query_by_label(close_label).is_none(), "{app} at {width}: the page closed");
+            assert!(!sent.borrow().contains(&cancelled), "{app} at {width}: the download goes on");
+        }
+    }
+}
+
+#[test]
 /// Clicking a card opens its details drawer with the page links, wrapping picture arrows and
 /// Esc-to-close.
 fn clicking_a_card_opens_its_details_drawer() {
