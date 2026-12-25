@@ -701,24 +701,24 @@ mod tests {
         let info = StorageInfo::default();
         let apps: Vec<StorageApp> = Vec::new();
         let t0 = Instant::now();
-        let mut path_lookups = 0usize;
-        let mut disk_lookups = 0usize;
-        let mut pending_worker: Option<Box<dyn FnOnce() + Send>> = None;
+        let path_lookups = std::cell::Cell::new(0usize);
+        let disk_lookups = std::cell::Cell::new(0usize);
+        let pending_worker = std::cell::RefCell::new(None);
 
-        let mut take = |apps: &[StorageApp], folder: Option<&str>, at: Instant| {
+        let take = |apps: &[StorageApp], folder: Option<&str>, at: Instant| {
             info.snapshot_with(
                 apps,
                 folder,
                 at,
                 || {
-                    path_lookups += 1;
+                    path_lookups.set(path_lookups.get() + 1);
                     Some(paths.clone())
                 },
                 |_| {
-                    disk_lookups += 1;
+                    disk_lookups.set(disk_lookups.get() + 1);
                     Some(Disk { name: None, free: 100, total: 200 })
                 },
-                |work| pending_worker = Some(work),
+                |work| *pending_worker.borrow_mut() = Some(work),
             )
             .unwrap()
         };
@@ -726,65 +726,65 @@ mod tests {
         // First snapshot starts measurement and caches disk/path lookups.
         let first = take(&apps, Some("/apps-a"), t0);
         assert!(first.measuring);
-        assert_eq!((path_lookups, disk_lookups), (1, 1));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (1, 1));
 
         // Repeated frame within TTL while worker runs hits cache with zero OS lookups.
         let second = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(1));
         assert!(second.measuring);
-        assert_eq!((path_lookups, disk_lookups), (1, 1));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (1, 1));
 
         // Finishing the measurement worker invalidates the snapshot immediately.
         pending_worker.take().unwrap()();
         let after_measure = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(1));
         assert!(!after_measure.measuring);
         assert_eq!(after_measure.cache_bytes, b"installer".len() as u64);
-        assert_eq!((path_lookups, disk_lookups), (2, 2));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (2, 2));
 
         // Subsequent frames within TTL hit cache again.
         let cached = take(&apps, Some("/apps-a"), t0 + Duration::from_secs(2));
         assert!(!cached.measuring);
-        assert_eq!((path_lookups, disk_lookups), (2, 2));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (2, 2));
 
         // Changing apps_folder invalidates immediately.
         let _ = take(&apps, Some("/apps-b"), t0 + Duration::from_secs(2));
-        assert_eq!((path_lookups, disk_lookups), (3, 3));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (3, 3));
 
         // TTL expiry triggers a fresh lookup.
         let t_expired = t0 + Duration::from_secs(2) + SNAPSHOT_FRESH_FOR + Duration::from_secs(1);
         let _ = take(&apps, Some("/apps-b"), t_expired);
-        assert_eq!((path_lookups, disk_lookups), (4, 4));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (4, 4));
 
         // Clearing the cache invalidates immediately.
         info.clear_cache_in(&paths).unwrap();
         let after_clear = take(&apps, Some("/apps-b"), t_expired);
         assert!(after_clear.measuring);
-        assert_eq!((path_lookups, disk_lookups), (5, 5));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (5, 5));
         pending_worker.take().unwrap()();
         let _ = take(&apps, Some("/apps-b"), t_expired);
-        assert_eq!((path_lookups, disk_lookups), (6, 6));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (6, 6));
 
         // Starting a failed move invalidates immediately; finishing it delivers the error ONCE.
         let mut move_worker = None;
         info.move_cache_with(paths.clone(), Some(root.path().join("missing")), |work| move_worker = Some(work)).unwrap();
         let moving = take(&apps, Some("/apps-b"), t_expired);
         assert!(moving.cache_moving);
-        assert_eq!((path_lookups, disk_lookups), (7, 7));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (7, 7));
 
         move_worker.take().unwrap()();
         let failed = take(&apps, Some("/apps-b"), t_expired);
         assert!(!failed.cache_moving);
         assert!(failed.cache_failure.is_some(), "move failure must be reported once");
-        assert_eq!((path_lookups, disk_lookups), (8, 8));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (8, 8));
 
         // Next frame within TTL hits cache and MUST NOT replay the one-shot move failure.
         let after_failure = take(&apps, Some("/apps-b"), t_expired);
         assert_eq!(after_failure.cache_failure, None);
-        assert_eq!((path_lookups, disk_lookups), (8, 8));
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (8, 8));
 
         // Changing the installed apps list invalidates immediately and schedules measurement.
         pending_worker.take().unwrap()();
         let _ = take(&apps, Some("/apps-b"), t_expired);
-        let lookups_before_app_change = (path_lookups, disk_lookups);
+        let lookups_before_app_change = (path_lookups.get(), disk_lookups.get());
         let with_app = vec![StorageApp {
             id: "photocraft".into(),
             location: root.path().join("photocraft").display().to_string(),
@@ -792,7 +792,7 @@ mod tests {
             installation: None,
         }];
         let _ = take(&with_app, Some("/apps-b"), t_expired);
-        assert!(pending_worker.is_some(), "changing apps should schedule a new measurement");
-        assert_eq!((path_lookups, disk_lookups), (lookups_before_app_change.0 + 1, lookups_before_app_change.1 + 1));
+        assert!(pending_worker.borrow().is_some(), "changing apps should schedule a new measurement");
+        assert_eq!((path_lookups.get(), disk_lookups.get()), (lookups_before_app_change.0 + 1, lookups_before_app_change.1 + 1));
     }
 }

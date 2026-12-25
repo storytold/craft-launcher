@@ -1607,7 +1607,7 @@ impl LauncherUi {
             });
         }
         let width = (actions.available_width() - keep).max(0.0);
-        self.primary_button_with(actions, entry, id, status, action, size_tip.as_deref(), width, Place::Card);
+        self.primary_button_with(actions, entry, id, status, (action, size_tip.as_deref()), (width, Place::Card));
     }
 
     fn transfer_edge(painter: &egui::Painter, rect: Rect, entry: &AppEntry, t: &Tokens) {
@@ -1628,7 +1628,7 @@ impl LauncherUi {
 
     /// Download size label + tooltip for a card, plus the button hover tooltip (`sizes_text`)
     /// derived from the same `download_sizes` lookup so callers never scan release assets twice.
-    pub(super) fn card_size_and_tip(&self, entry: &AppEntry, action: &Primary) -> (Option<(String, String)>, Option<String>) {
+    fn card_size_and_tip(&self, entry: &AppEntry, action: &Primary) -> (Option<(String, String)>, Option<String>) {
         if !(entry.job.is_none() && entry.paused.is_none() && matches!(action, Primary::Install | Primary::Update(_) | Primary::Download(_))) {
             return (None, None);
         }
@@ -1996,7 +1996,7 @@ impl LauncherUi {
         }
     }
 
-    pub(super) fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
+    fn primary_action(&self, entry: &AppEntry, status: &AppStatus) -> Primary {
         if entry.app.has_separate_nightly_channel() && *status == AppStatus::NoRelease {
             return Primary::Unavailable(tl!("Nightly only"));
         }
@@ -2089,7 +2089,7 @@ impl LauncherUi {
             }
         }
         if !matches!(primary, Primary::Retry(..) | Primary::Update(_)) {
-            self.primary_button_with(ui, entry, id, status, primary, None, 117.0, Place::Details);
+            self.primary_button_with(ui, entry, id, status, (primary, None), (117.0, Place::Details));
             return;
         }
         if let Some(update) = UpdateLabels::of(primary) {
@@ -2309,21 +2309,19 @@ impl LauncherUi {
     /// What the main button does: open, install/update, retry, plain download, or nothing.
     fn primary_button(&mut self, ui: &mut Ui, entry: &AppEntry, id: &str, status: &AppStatus, main_w: f32, place: Place) {
         let action = self.primary_action(entry, status);
-        self.primary_button_with(ui, entry, id, status, action, None, main_w, place);
+        self.primary_button_with(ui, entry, id, status, (action, None), (main_w, place));
     }
 
     /// [`Self::primary_button`] using a caller-computed [`Primary`] action and optional cached
     /// size hover text (`Some("")` skips the hover text without rescanning assets).
-    pub(super) fn primary_button_with(
+    fn primary_button_with(
         &mut self,
         ui: &mut Ui,
         entry: &AppEntry,
         id: &str,
         status: &AppStatus,
-        action: Primary,
-        size_tip: Option<&str>,
-        main_w: f32,
-        place: Place,
+        (action, size_tip): (Primary, Option<&str>),
+        (main_w, place): (f32, Place),
     ) {
         match action {
             Primary::Install => {
@@ -2333,7 +2331,7 @@ impl LauncherUi {
             }
             update @ (Primary::Retry(..) | Primary::Update(_)) => {
                 if let Some(labels) = UpdateLabels::of(update) {
-                    self.update_button(ui, entry, status, &labels, size_tip, main_w, place);
+                    self.update_button(ui, entry, status, &labels, size_tip, (main_w, place));
                 }
             }
             Primary::SelectedVersion { tag, checked } if entry.installed.is_some() => self.chosen_beside_open(ui, entry, &tag, checked, main_w),
@@ -2415,8 +2413,7 @@ impl LauncherUi {
         status: &AppStatus,
         update: &UpdateLabels,
         size_tip: Option<&str>,
-        main_w: f32,
-        place: Place,
+        (main_w, place): (f32, Place),
     ) {
         let id = entry.app.id;
         if let Some((open, about)) = open_labels(entry, status)

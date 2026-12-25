@@ -121,7 +121,9 @@ impl LauncherUi {
         } else {
             let main = (footer.width() - keep).max(0.0);
             match action_and_tip {
-                Some((action, size_tip)) => self.primary_button_with(&mut actions, entry, id, status, action, size_tip.as_deref(), main, Place::Card),
+                Some((action, size_tip)) => {
+                    self.primary_button_with(&mut actions, entry, id, status, (action, size_tip.as_deref()), (main, Place::Card))
+                }
                 None => self.primary_button(&mut actions, entry, id, status, main, Place::Card),
             }
         }
