@@ -314,6 +314,7 @@ mod tests {
             .with_size(egui::vec2(480.0, 480.0))
             .build_ui_state(
                 move |ui, picked: &mut Option<MenuPick>| {
+                    egui_extras::install_image_loaders(ui.ctx());
                     let label = ui.label("Choose version").id;
                     if let Some(pick) = show_version_menu(ui, "0.5.0", label, || {
                         builds_in_ui.set(builds_in_ui.get() + 1);
