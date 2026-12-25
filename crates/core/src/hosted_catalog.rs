@@ -146,15 +146,12 @@ impl<T> Field<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Present<T> {
-            Valid(T),
-            Invalid(IgnoredAny),
-        }
-        Ok(match Present::<T>::deserialize(deserializer)? {
-            Present::Valid(v) => Self::Valid(v),
-            Present::Invalid(_) => Self::Invalid,
+        // Keep the catalog's TOML-to-string conversion of dates, including inside
+        // lists and details. Only materialize a known field at a time. Unused app
+        // tables such as releases still bypass this visitor entirely.
+        Ok(match toml::Value::deserialize(deserializer)?.try_into() {
+            Ok(value) => Self::Valid(value),
+            Err(_) => Self::Invalid,
         })
     }
 }
@@ -669,6 +666,18 @@ mod tests {
         assert!(signed(b"not = [valid").is_err());
         assert!(signed(b"apps = []").is_err());
         assert!(signed(b"apps = [42]").is_err());
+    }
+
+    #[test]
+    fn bare_dates_and_quoted_dates_give_the_same_catalog_text() {
+        let read = |date: &str| {
+            let raw: RawRecord = toml::from_str(&format!(
+                "tagline = {date}\nformer_names = [{date}]\n[details]\nheadline = {date}\nabout = 'About'\nplatforms = 'All'"
+            ))
+            .unwrap();
+            (raw.tagline.required().unwrap(), raw.former_names.required().unwrap(), raw.details.required().unwrap().headline)
+        };
+        assert_eq!(read("2026-01-01"), read("'2026-01-01'"));
     }
 
     #[test]

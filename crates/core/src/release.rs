@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::marker::PhantomData;
 
-use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::version::{self, Version};
@@ -444,13 +444,57 @@ impl<'a> RepoUrls<'a> {
     }
 }
 
+/// Discard a JSON value without building a tree. Going through deserialize_any at
+/// every level preserves serde_json's depth, string and numeric range checks even
+/// in fields we do not keep and in releases beyond the version limit.
+struct CheckedSkip;
+
+impl<'de> Deserialize<'de> for CheckedSkip {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Self)
+    }
+}
+
+impl<'de> Visitor<'de> for CheckedSkip {
+    type Value = Self;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self, A::Error> {
+        skip_seq(seq)?;
+        Ok(self)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self, A::Error> {
+        skip_map(map)?;
+        Ok(self)
+    }
+}
+
 fn skip_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
-    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    while seq.next_element::<CheckedSkip>()?.is_some() {}
     Ok(())
 }
 
 fn skip_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
-    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    while map.next_entry::<CheckedSkip, CheckedSkip>()?.is_some() {}
     Ok(())
 }
 
@@ -590,19 +634,25 @@ impl<'de> Deserialize<'de> for OptU64 {
     }
 }
 
+/// Assign each occurrence as it arrives so the last value wins, just as with
+/// the previous JSON value map. Derived struct deserialization rejects duplicates.
+trait GithubObject<'de>: Sized {
+    fn read<A: MapAccess<'de>>(map: A) -> Result<Self, A::Error>;
+}
+
 /// Deserializes a JSON object directly into `T` without buffering, or skips any non-object value.
 struct ObjectOrIgnore<T>(Option<T>);
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for ObjectOrIgnore<T> {
+impl<'de, T: GithubObject<'de>> Deserialize<'de> for ObjectOrIgnore<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct ObjectVisitor<T>(PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+        impl<'de, T: GithubObject<'de>> Visitor<'de> for ObjectVisitor<T> {
             type Value = ObjectOrIgnore<T>;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a JSON value")
             }
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Some).map(ObjectOrIgnore)
+                T::read(map).map(Some).map(ObjectOrIgnore)
             }
             fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
                 Ok(ObjectOrIgnore(None))
@@ -631,16 +681,30 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for ObjectOrIgnore<T> {
     }
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default)]
 struct RawAsset<'a> {
-    #[serde(default, borrow)]
     name: OptStr<'a>,
-    #[serde(default, borrow)]
     browser_download_url: OptStr<'a>,
-    #[serde(default, borrow)]
     digest: OptStr<'a>,
-    #[serde(default)]
     size: OptU64,
+}
+
+impl<'de: 'a, 'a> GithubObject<'de> for RawAsset<'a> {
+    fn read<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut item = Self::default();
+        while let Some(key) = map.next_key::<OptStr<'de>>()? {
+            match key.0.as_deref() {
+                Some("name") => item.name = map.next_value()?,
+                Some("browser_download_url") => item.browser_download_url = map.next_value()?,
+                Some("digest") => item.digest = map.next_value()?,
+                Some("size") => item.size = map.next_value()?,
+                _ => {
+                    map.next_value::<CheckedSkip>()?;
+                }
+            }
+        }
+        Ok(item)
+    }
 }
 
 #[derive(Default)]
@@ -693,30 +757,44 @@ impl<'de: 'a, 'a> Deserialize<'de> for OptAssets<'a> {
     }
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default)]
 struct RawRelease<'a> {
-    #[serde(default, borrow)]
     message: OptStr<'a>,
-    #[serde(default, borrow)]
     tag_name: OptStr<'a>,
-    #[serde(default, borrow)]
     html_url: OptStr<'a>,
-    #[serde(default, borrow)]
     name: OptStr<'a>,
-    #[serde(default, borrow)]
     published_at: OptStr<'a>,
-    #[serde(default, borrow)]
     body: OptStr<'a>,
-    #[serde(default)]
     prerelease: OptBool,
-    #[serde(default)]
     draft: OptBool,
-    #[serde(default, borrow)]
     assets: OptAssets<'a>,
 }
 
+impl<'de: 'a, 'a> GithubObject<'de> for RawRelease<'a> {
+    fn read<A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut item = Self::default();
+        while let Some(key) = map.next_key::<OptStr<'de>>()? {
+            match key.0.as_deref() {
+                Some("message") => item.message = map.next_value()?,
+                Some("tag_name") => item.tag_name = map.next_value()?,
+                Some("html_url") => item.html_url = map.next_value()?,
+                Some("name") => item.name = map.next_value()?,
+                Some("published_at") => item.published_at = map.next_value()?,
+                Some("body") => item.body = map.next_value()?,
+                Some("prerelease") => item.prerelease = map.next_value()?,
+                Some("draft") => item.draft = map.next_value()?,
+                Some("assets") => item.assets = map.next_value()?,
+                _ => {
+                    map.next_value::<CheckedSkip>()?;
+                }
+            }
+        }
+        Ok(item)
+    }
+}
+
 /// Streams a top-level JSON array in a single pass, feeding each object element to `on_item`
-/// while it returns `true` and counting every remaining element with zero allocations.
+/// while it returns `true` and validating and counting remaining elements without retaining them.
 fn parse_github_array<'de, F>(json: &'de str, on_item: F) -> Result<usize, String>
 where
     F: FnMut(RawRelease<'de>) -> bool,
@@ -743,7 +821,7 @@ where
                             keep_parsing = (self.0)(raw);
                         }
                     }
-                    while seq.next_element::<IgnoredAny>()?.is_some() {
+                    while seq.next_element::<CheckedSkip>()?.is_some() {
                         count += 1;
                     }
                     Ok(Some(count))
@@ -910,6 +988,36 @@ mod tests {
     use super::*;
 
     const REPO: &str = "storytold/photocraft";
+
+    #[test]
+    fn repeated_fields_keep_the_final_release_and_asset_values() {
+        let object = r#"{
+            "tag_name":"v9.0.0","tag_name":"v1.0.0","name":null,"name":"Release",
+            "draft":true,"draft":false,
+            "assets":[{"name":"old","name":"new","size":1,"size":2,
+                "browser_download_url":"https://github.com/storytold/photocraft/releases/download/v1.0.0/new"}]
+        }"#;
+        let release = parse_github_release(object, REPO).unwrap();
+        assert_eq!(release.name, "Release");
+        assert_eq!(release.tag, "v1.0.0");
+        assert_eq!(release.assets[0].name, "new");
+        assert_eq!(release.assets[0].size, 2);
+        let page = format!("[{object}]");
+        assert_eq!(parse_github_versions(&page, REPO).unwrap().as_slice(), std::slice::from_ref(&release));
+        assert_eq!(parse_github_release_list(&page, REPO, false).unwrap(), Some(release));
+    }
+
+    #[test]
+    fn ignored_fields_and_entries_beyond_the_cap_still_require_valid_json() {
+        let full = r#"{"tag_name":"v1.0.0"},"#.repeat(MAX_VERSIONS);
+        let deep = format!("{}0{}", "[".repeat(130), "]".repeat(130));
+        for value in ["1e999", &deep, r#""\uD800""#] {
+            let object = format!(r#"{{"tag_name":"v1.0.0","extra":{{"nested":[{value}]}}}}"#);
+            assert!(parse_github_release(&object, REPO).is_err());
+            assert!(parse_github_versions_page(&format!("[{full}{value}]"), REPO).is_err());
+            assert!(parse_github_release_list_page(&format!("[{object}]"), REPO, false).is_err());
+        }
+    }
 
     #[test]
     fn generic_prerelease_updates_cannot_select_a_separate_nightly() {
