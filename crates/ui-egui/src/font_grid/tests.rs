@@ -430,11 +430,29 @@ fn installed_preview_loads_off_ui_thread_and_survives_font_replacement() {
 
 #[test]
 fn retired_preview_loader_releases_unfinished_requests() {
-    let mut grid = FontGrid::default();
+    let mut grid = FontGrid { installed_loader: Some(load::InstalledLoader::start(egui::Context::default()).unwrap()), ..Default::default() };
     let key = "library-preview/pending";
     grid.preview_fonts.ask(key);
     grid.pending_installed.insert(key.into());
     assert!(!grid.preview_fonts.may_ask(key, 1));
     grid.retire_installed_loader();
+    assert!(grid.installed_loader.is_none());
     assert!(grid.preview_fonts.may_ask(key, 2));
+}
+
+#[test]
+fn a_settings_read_keeps_an_unchanged_grid_warm_and_adopts_changed_sources() {
+    let index = Arc::new(craft_font_manager::index::bundled().unwrap());
+    let mut grid = FontGrid { initialized: true, ..Default::default() };
+    grid.set_index(Arc::clone(&index));
+    grid.installed_generation = Some(1);
+    let settings = FontSettings::default();
+    grid.ensure_shown(&settings);
+    assert!(!grid.shown.is_empty());
+    grid.reconcile_index(&index);
+    assert!(grid.warm());
+    assert!(!grid.ensure_shown(&settings));
+    grid.reconcile_index(&Arc::new(Index::default()));
+    grid.ensure_shown(&settings);
+    assert!(grid.shown.is_empty());
 }

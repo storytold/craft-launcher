@@ -46,7 +46,7 @@ impl LoadedSources {
     }
 }
 
-type FetchResult = (u64, Result<(), StoreError>);
+type FetchResult = (u64, Result<Vec<craft_font_store::SourceProblem>, StoreError>);
 
 /// What "Font sources" keeps between frames.
 #[derive(Default)]
@@ -61,6 +61,8 @@ pub(crate) struct State {
     job: Option<Receiver<FetchResult>>,
     /// An add during a download needs one further fetch after that download finishes.
     fetch_again: bool,
+    /// A cached copy may still exist even if the most recent download failed.
+    fetch_problems: Vec<craft_font_store::SourceProblem>,
     /// The offline index and saved user sources being read off the UI thread.
     load_job: Option<Receiver<Option<LoadedSources>>>,
     check_after: f64,
@@ -102,6 +104,7 @@ impl FontsTab {
     /// The sources changed: this list and the Fonts page read them again.
     fn sources_changed(&mut self) {
         self.sources.generation = self.sources.generation.wrapping_add(1);
+        self.sources.fetch_problems.clear();
         self.sources.index = None;
         self.sources.load_job = None;
         self.grid.reload_index();
@@ -109,10 +112,12 @@ impl FontsTab {
 
     fn store_loaded_sources(&mut self, loaded: Option<LoadedSources>) {
         if let Some(loaded) = loaded {
+            if let Ok(index) = &loaded.index {
+                self.grid.reconcile_index(index);
+            }
+            self.sources.fetch_problems.retain(|problem| loaded.user_sources.iter().any(|source| source.url == problem.source));
             self.sources.index = Some(loaded.index);
             self.sources.user_sources = Some(loaded.user_sources);
-            // The independently loaded grid can still refer to a source another app removed.
-            self.grid.reload_index();
         }
     }
 
@@ -150,16 +155,20 @@ impl FontsTab {
         }
         let Some(job) = &self.sources.job else { return };
         match job.try_recv() {
-            Ok((generation, result)) if generation == self.sources.generation => {
-                self.sources.message = result.err().map(|e| (true, e.to_string()));
-            }
+            Ok((generation, result)) if generation == self.sources.generation => match result {
+                Ok(problems) => {
+                    self.sources.fetch_problems = problems;
+                    self.sources.message = None;
+                }
+                Err(e) => self.sources.message = Some((true, e.to_string())),
+            },
             Err(TryRecvError::Empty) => return,
             Ok(_) | Err(TryRecvError::Disconnected) => {}
         }
         self.sources.job = None;
         // Use the offline index even after a successful fetch. A partial download can omit a
         // built-in source whose bundled copy is still available offline.
-        self.sources_changed();
+        self.sources.load_job = None;
         if std::mem::take(&mut self.sources.fetch_again) {
             self.fetch_sources(ctx, ctx.input(|i| i.time));
         }
@@ -175,10 +184,11 @@ impl FontsTab {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let installer = Arc::clone(&self.installer);
+        self.sources.fetch_problems.clear();
         let generation = self.sources.generation;
         let ctx = ctx.clone();
         let worker = std::thread::Builder::new().name("font-sources".into()).spawn(move || {
-            let result = installer.fetch_indexes().map(|_| ());
+            let result = installer.fetch_indexes().map(|index| index.problems().to_vec());
             let _ = tx.send((generation, result));
             ctx.request_repaint();
         });
@@ -229,13 +239,23 @@ impl FontsTab {
     pub(crate) fn sources_ui(&mut self, ui: &mut Ui) {
         let t = Tokens::get(ui.ctx());
         let now = ui.input(|i| i.time);
-        self.poll_sources(ui.ctx());
         // Refresh when returning to Settings because another Craft app can edit the shared store.
         let pass = ui.ctx().cumulative_pass_nr();
         let reopened = self.sources.last_pass.replace(pass).is_none_or(|last| pass.saturating_sub(last) > 1);
-        let refresh = reopened || self.sources.index.is_none() || self.sources.user_sources.is_none();
+        if reopened {
+            // Supersede a pending membership-only check: it cannot see changed cached indexes.
+            self.sources.load_job = None;
+        }
+        self.poll_sources(ui.ctx());
+        let refresh = reopened
+            || self.sources.index.is_none()
+            || self.sources.user_sources.is_none()
+            || (now >= self.sources.check_after && self.sources.index.as_ref().is_some_and(Result::is_err));
         if (refresh || now >= self.sources.check_after) && self.sources.job.is_none() {
             self.start_load_sources(ui.ctx(), !refresh);
+        }
+        if !self.fetching_sources() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((self.sources.check_after - now).max(0.0)));
         }
         let allowed = self.downloads_allowed(now);
         let fetching = self.sources.job.is_some();
@@ -280,7 +300,7 @@ impl FontsTab {
             }
             for added in user {
                 let source = sources.iter().find(|source| source.user_url.as_deref() == Some(added.url.as_str()));
-                let problem = problems.iter().find(|problem| problem.source == added.url);
+                let problem = self.sources.fetch_problems.iter().chain(problems).find(|problem| problem.source == added.url);
                 let name = source.map_or(added.url.as_str(), |source| source.name.as_str());
                 setting_row(ui, name, &added.url, |ui, _| {
                     widgets::badge(ui, tl!("Not curated"), t.warn);
@@ -397,6 +417,10 @@ mod tests {
             tab.poll_sources(&ctx);
         }
         assert_eq!(tab.cached_user_source_urls_for_test(), vec![ADDRESS_EXAMPLE]);
+        assert!(
+            tab.sources.fetch_problems.iter().any(|problem| problem.source == ADDRESS_EXAMPLE),
+            "the fake server has no data, so the offline refresh must preserve its download error"
+        );
         assert!(tab.sources.message.is_none());
     }
 }
