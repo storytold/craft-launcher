@@ -260,8 +260,6 @@ fn main() -> ExitCode {
 /// in charge, and wgpu limits are clamped to the adapter so a short adapter cannot fail device
 /// creation.
 fn native_options(hidden: bool, attempt: RendererAttempt) -> eframe::NativeOptions {
-    let icon =
-        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.artcraft-launcher.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ArtCraft Launcher")
         .with_app_id(APP_ID)
@@ -277,10 +275,16 @@ fn native_options(hidden: bool, attempt: RendererAttempt) -> eframe::NativeOptio
     };
     // On macOS the bundle's .icns is the icon. Any icon given to eframe (its egui logo when none
     // is) replaces it in the Dock at runtime with a raw bitmap, which skips the system's icon
-    // treatment, so pass the empty icon, which eframe takes as "leave it alone".
-    if cfg!(target_os = "macos") {
+    // treatment, so pass the empty icon, which eframe takes as "leave it alone", and skip decoding
+    // the 256×256 PNG that macOS would discard.
+    #[cfg(target_os = "macos")]
+    {
         viewport = viewport.with_icon(egui::IconData::default());
-    } else if let Some(icon) = icon {
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.artcraft-launcher.png"))
+    {
         viewport = viewport.with_icon(icon);
     }
     // Persistence goes to the same file `settings_file` uses, so a portable suite keeps its
@@ -1134,7 +1138,7 @@ impl Launcher {
         Self {
             #[cfg(target_os = "linux")]
             system_theme: system_theme::Monitor::default(),
-            ui: LauncherUi::new(&windowless, backend, Settings::default()),
+            ui: LauncherUi::new_detached(backend, Settings::default()),
             tray: None,
             host: DesktopHost {
                 software: false,

@@ -470,27 +470,20 @@ pub(crate) struct PagePlace {
 }
 
 impl LauncherUi {
-    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
-    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
-    /// of any other script that text needs, plus image loaders; snapshots capabilities and
-    /// platform, and migrates the settings in memory. It does not save the migrated settings or
-    /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
-    /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
-    /// any action queued before it.
-    pub fn new(ctx: &egui::Context, backend: Box<dyn Backend>, settings: Settings) -> Self {
-        let lang = effective_lang(&settings.language);
-        let cjk_font = lang.needs_cjk_font().then_some(lang);
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
+    /// Builds the UI state around `backend` without installing fonts or image loaders on a
+    /// context yet. Use this before a window exists (the desktop shell's startup and tray-only
+    /// path), then call [`Self::attach`] once a window's context is ready.
+    pub fn new_detached(backend: Box<dyn Backend>, mut settings: Settings) -> Self {
         let flags = backend.feature_flags();
         let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings, flags.themecraft_sync));
-        theme::set_palette(ctx, suite.look().palette);
-        theme::install_fonts(ctx, cjk_font);
-        egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
         let platform = backend.platform();
-        let mut settings = settings;
         settings.migrate();
-        let nightly = crate::nightly::NightlyState::new(backend.nightly_context(), platform);
+        let nightly = if settings.nightly_enabled || backend.has_nightly_records() {
+            crate::nightly::NightlyState::new(backend.nightly_context(), platform)
+        } else {
+            crate::nightly::NightlyState::deferred(backend.nightly_installs_available().unwrap_or(true), platform)
+        };
         Self {
             backend,
             settings,
@@ -558,7 +551,7 @@ impl LauncherUi {
             custom_icons_loaded: false,
             shortcut_icons: std::collections::HashMap::new(),
             shortcut_resets_unfinished: std::collections::HashSet::new(),
-            cjk_font,
+            cjk_font: None,
             sent_options: None,
             sent_order: Vec::new(),
             last_detect: 0,
@@ -581,6 +574,19 @@ impl LauncherUi {
             order_moved_at: f64::NEG_INFINITY,
             cards_on_screen: Vec::new(),
         }
+    }
+
+    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
+    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
+    /// of any other script that text needs, plus image loaders; snapshots capabilities and
+    /// platform, and migrates the settings in memory. It does not save the migrated settings or
+    /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
+    /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
+    /// any action queued before it.
+    pub fn new(ctx: &egui::Context, backend: Box<dyn Backend>, settings: Settings) -> Self {
+        let mut ui = Self::new_detached(backend, settings);
+        ui.attach(ctx);
+        ui
     }
 
     /// Known in-launcher destinations attached to notices in the isolated preview.
@@ -688,8 +694,14 @@ impl LauncherUi {
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.
     pub fn attach(&mut self, ctx: &egui::Context) {
+        let lang = effective_lang(&self.settings.language);
+        self.cjk_font = lang.needs_cjk_font().then_some(lang);
+        theme::set_palette(ctx, self.suite.look().palette);
         self.apply_text_scale(ctx);
         egui_extras::install_image_loaders(ctx);
+        if self.settings.nightly_enabled || self.nightly.active {
+            self.ensure_nightly_backend();
+        }
         self.fonts_ready = false;
         self.custom_icons_loaded = false;
         self.applied_theme = None;
@@ -706,6 +718,15 @@ impl LauncherUi {
         self.pending.clear();
         self.frame = None;
         self.flushed.clear();
+    }
+
+    /// Initializes the separate Nightly backend on first demand (when Developer Builds are enabled,
+    /// retained Nightly records exist, or a backend without a cheap availability query is asked).
+    pub(crate) fn ensure_nightly_backend(&mut self) {
+        if !self.nightly.is_initialized() {
+            let context = self.backend.nightly_context();
+            self.nightly.attach_backend(context);
+        }
     }
 
     /// Input on its way to egui (the shell's `raw_input_hook`): with fewer animations asked for,
@@ -829,6 +850,9 @@ impl LauncherUi {
                     self.backend.send(command.clone());
                 }
                 UiAction::NightlyCommand(command) => {
+                    if self.settings.nightly_enabled || self.nightly.active {
+                        self.ensure_nightly_backend();
+                    }
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
                     }
@@ -843,6 +867,7 @@ impl LauncherUi {
                     self.settings.nightly_enabled = *enabled;
                     self.nightly.consent_open = false;
                     if *enabled {
+                        self.ensure_nightly_backend();
                         self.nightly.active = true;
                     }
                     self.nightly.configure(&self.settings);
@@ -1011,8 +1036,13 @@ impl LauncherUi {
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
         self.configure();
-        for error in self.nightly.logic(&self.settings) {
-            self.toast(error, true);
+        if self.settings.nightly_enabled || self.nightly.active {
+            self.ensure_nightly_backend();
+        }
+        if self.nightly.is_initialized() {
+            for error in self.nightly.logic(&self.settings) {
+                self.toast(error, true);
+            }
         }
         // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
         // here, so it does with no window too: a window closed to the tray before the answer
@@ -1079,6 +1109,9 @@ impl LauncherUi {
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
                 self.backend.send(Command::Detect);
+                if !self.nightly.is_initialized() {
+                    self.nightly.set_available(self.backend.nightly_installs_available().unwrap_or(true));
+                }
                 self.nightly.sync_catalog(self.platform, &self.settings);
                 true
             }
@@ -3289,5 +3322,120 @@ mod tests {
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
         assert_eq!(h.state().as_ref().expect("harness state").detail, third, "Enter in the next frame opens the third hit");
+    }
+
+    #[test]
+    /// Nightly backend creation is skipped at startup when Developer Builds are off and no
+    /// retained Nightly records exist, and initialized once when enabled or when records exist.
+    fn nightly_backend_is_deferred_until_enabled_or_retained_records_exist() {
+        use std::cell::Cell;
+
+        struct NightlySpy {
+            sent: Rc<RefCell<Vec<Command>>>,
+        }
+        impl Backend for NightlySpy {
+            fn send(&mut self, command: Command) {
+                self.sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                None
+            }
+            fn now(&self) -> i64 {
+                1_000
+            }
+        }
+
+        struct CountingStable {
+            created: Rc<Cell<usize>>,
+            nightly_sent: Rc<RefCell<Vec<Command>>>,
+            retained: bool,
+        }
+        impl Backend for CountingStable {
+            fn nightly_installs_available(&self) -> Option<bool> {
+                Some(true)
+            }
+            fn has_nightly_records(&self) -> bool {
+                self.retained
+            }
+            fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+                self.created.set(self.created.get() + 1);
+                Some(Box::new(NightlySpy { sent: Rc::clone(&self.nightly_sent) }))
+            }
+            fn send(&mut self, _command: Command) {}
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                None
+            }
+            fn now(&self) -> i64 {
+                1_000
+            }
+        }
+
+        let settings = || Settings { language: "en".into(), notify: false, ..Settings::default() };
+
+        // Disabled with no retained records: Nightly context is never built at startup or during idle logic.
+        let created = Rc::new(Cell::new(0));
+        let nightly_sent = Rc::new(RefCell::new(Vec::new()));
+        let ctx = egui::Context::default();
+        let mut ui = LauncherUi::new(
+            &ctx,
+            Box::new(CountingStable { created: Rc::clone(&created), nightly_sent: Rc::clone(&nightly_sent), retained: false }),
+            settings(),
+        );
+        ui.logic(&ctx, &mut NoHost);
+        assert_eq!(created.get(), 0, "Nightly backend must not be constructed when nightly_enabled is false");
+
+        // Enabling Developer Builds constructs the Nightly context once and configures it with nightly_enabled = true.
+        ui.pending.push(UiAction::NightlyConsent(true));
+        ui.flush_actions();
+        ui.logic(&ctx, &mut NoHost);
+        ui.logic(&ctx, &mut NoHost);
+        assert_eq!(created.get(), 1, "Nightly backend must initialize exactly once when enabled");
+        assert!(
+            nightly_sent.borrow().iter().any(|c| matches!(c, Command::Configure(opts) if opts.nightly_enabled)),
+            "enabled Nightly backend must receive Configure(nightly_enabled: true): {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Disabled with retained Nightly records on disk: initialized at startup so retained copies stay manageable.
+        let retained_created = Rc::new(Cell::new(0));
+        let retained_sent = Rc::new(RefCell::new(Vec::new()));
+        let _retained = LauncherUi::new(
+            &ctx,
+            Box::new(CountingStable { created: Rc::clone(&retained_created), nightly_sent: retained_sent, retained: true }),
+            settings(),
+        );
+        assert_eq!(retained_created.get(), 1, "retained Nightly records must initialize the Nightly backend");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    /// `new_detached` installs no fonts on a throwaway context; `attach` installs the font stack
+    /// once for the restored settings (including a saved CJK language).
+    fn detached_ui_defers_font_install_until_attach() {
+        let _cjk = crate::theme::CjkFontOverride::available(crate::i18n::Lang::JA);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut ui = LauncherUi::new_detached(Box::new(Recorder { sent }), Settings::default());
+        let windowless = egui::Context::default();
+        assert_eq!(crate::theme_fonts::fonts_installed_on(&windowless), None);
+        assert_eq!(ui.cjk_font, None);
+
+        // Simulate saved settings restored before the first window attaches.
+        ui.settings.language = "ja".into();
+        let window_ctx = egui::Context::default();
+        ui.attach(&window_ctx);
+        assert!(crate::theme_fonts::fonts_installed_on(&window_ctx).is_some(), "attach must install fonts on the window context");
+        assert_eq!(ui.cjk_font, Some(crate::i18n::Lang::JA), "attach must pick up the restored CJK language once");
     }
 }

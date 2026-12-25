@@ -1817,6 +1817,62 @@ impl NativeBackend {
     }
 }
 
+/// Cheap local probe for retained Nightly installs or interrupted transactions on disk.
+/// Returns `false` after a single `symlink_metadata` call when `pre-release/v1` does not exist;
+/// returns `true` if any Nightly app is recorded, a manifest is unreadable, or a recovery journal
+/// / staging entry is present so the Nightly backend opens to manage or recover it.
+fn has_retained_nightly_records(paths: &Paths) -> bool {
+    match std::fs::symlink_metadata(&paths.data) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+        Ok(meta) if !meta.is_dir() => return true,
+        Ok(_) => {}
+    }
+    match std::fs::symlink_metadata(paths.manifest()) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return true,
+        Ok(meta) if !meta.is_file() => return true,
+        Ok(_) => {
+            let parsed = std::fs::read(paths.manifest()).ok().and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok());
+            match parsed {
+                None => return true,
+                Some(manifest) if !manifest.apps.is_empty() => return true,
+                Some(_) => {}
+            }
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(&paths.data) else {
+        return true;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return true;
+        };
+        let name = entry.file_name();
+        if let Some(name) = name.to_str()
+            && name.starts_with(".nightly-")
+            && (name.ends_with("-journal-v1.jsonl") || name.ends_with("-pkg-op-v1.json"))
+        {
+            return true;
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(paths.apps()) {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return true;
+            };
+            let name = entry.file_name();
+            if let Some(name) = name.to_str()
+                && name.starts_with(".nightly-")
+                && name.ends_with("-stage-v1")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum Work {
     /// Install or update. Carries the batch this job is part of, if any (see
@@ -4209,6 +4265,20 @@ impl Backend for NativeBackend {
     fn nightly_available(&self) -> bool {
         self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly
             && self.platform.is_some_and(crate::nightly_profile::new_installs_available)
+    }
+
+    fn nightly_installs_available(&self) -> Option<bool> {
+        Some(self.platform.is_some_and(crate::nightly_profile::new_installs_available))
+    }
+
+    fn has_nightly_records(&self) -> bool {
+        if self.shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+            return false;
+        }
+        let Ok(paths) = Paths::new_resolved().map(|paths| paths.for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly)) else {
+            return false;
+        };
+        has_retained_nightly_records(&paths)
     }
 
     fn nightly_context(&self) -> Option<Box<dyn Backend>> {

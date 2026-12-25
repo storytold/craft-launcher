@@ -14,7 +14,6 @@ use craft_host::target::{Backend, ShellInfo};
 use craft_host::{AppInfo, Host, MemorySections};
 use craft_i18n::{I18n, Lang};
 use craft_theme::{Mode, ThemeDef};
-use craft_ui::fonts::{I18nScripts, SystemFonts, UiFonts};
 use craft_ui::runtime::env::{RootEnv, Scale};
 use craft_ui::runtime::frame::FrameInput;
 use craft_ui::runtime::keys::{Intent, with_window_intents};
@@ -27,14 +26,11 @@ use crate::theme::Palette;
 /// (Windows) and fits the window to its monitor once.
 pub use craft_ui::shell::embed::before_ui;
 
-/// The scripts of the interface languages, for the font stack.
-static SCRIPTS: I18nScripts = I18nScripts;
-
 fn install_with(ctx: &egui::Context, app_id: &str, shell: ShellInfo, windows: Arc<dyn WindowSystem>) -> Result<(), String> {
     let spec = craft_ui::InstallSpec::new(shell, windows).app_id(app_id);
-    // `theme::install_fonts` replaces this first stack before anything is drawn.
-    let fonts = UiFonts::new(&SCRIPTS).system_fonts(SystemFonts::Off);
-    embed::install(ctx, spec, &fonts).map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
+    // Install the runtime without a throwaway font stack; `LauncherUi::attach` (or `new`) installs
+    // the launcher's font stack once before anything is drawn.
+    craft_ui::install(ctx, spec).map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
     // Moving within the same hover target need not redraw the whole window (#415).
     craft_ui::runtime::pointer::gate_pointer_moves(ctx);
     Ok(())

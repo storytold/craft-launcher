@@ -627,6 +627,20 @@ pub trait Backend {
         None
     }
 
+    /// Whether this stable backend already knows if new Nightly builds can be installed on this
+    /// platform, without constructing [`Backend::nightly_context`]. `None` defers to the nightly
+    /// context's [`Backend::nightly_available`].
+    fn nightly_installs_available(&self) -> Option<bool> {
+        None
+    }
+
+    /// Cheap local check for whether retained Nightly installs or pending recovery files exist on
+    /// disk, so the UI initializes [`Backend::nightly_context`] at startup even when
+    /// `nightly_enabled` is false. Must not construct HTTP clients or spawn background workers.
+    fn has_nightly_records(&self) -> bool {
+        false
+    }
+
     /// Whether this (nightly) context can discover and install new pre-release builds: the
     /// platform's Nightly signing trust is configured. Without it the UI offers neither, while
     /// copies already installed stay manageable. Backends with no signing trust of their own
