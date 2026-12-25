@@ -87,6 +87,11 @@ enum HostDetection {
     System,
     #[cfg(test)]
     Stub(HostStub),
+    #[cfg(test)]
+    Counting {
+        snapshots: Arc<std::sync::atomic::AtomicUsize>,
+        detect: HostStub,
+    },
 }
 
 /// What a test says is installed on the machine, besides the launcher's records.
@@ -99,6 +104,11 @@ impl HostDetection {
             Self::System => crate::detect::Snapshot::take(),
             #[cfg(test)]
             Self::Stub(_) => crate::detect::Snapshot::default(),
+            #[cfg(test)]
+            Self::Counting { snapshots, .. } => {
+                snapshots.fetch_add(1, Ordering::SeqCst);
+                crate::detect::Snapshot::default()
+            }
         }
     }
 
@@ -106,7 +116,7 @@ impl HostDetection {
         match self {
             Self::System => crate::detect::detect(app, manifest, snapshot),
             #[cfg(test)]
-            Self::Stub(host) => crate::detect::from_manifest(app, manifest)
+            Self::Stub(host) | Self::Counting { detect: host, .. } => crate::detect::from_manifest(app, manifest)
                 .or_else(|| host(app).map(|found| crate::detect::with_recorded_release(found, manifest.releases.get(app.id)))),
         }
     }
@@ -117,8 +127,49 @@ impl HostDetection {
         match self {
             Self::System => crate::detect::detect(app, &Manifest::default(), &self.snapshot()),
             #[cfg(test)]
-            Self::Stub(host) => host(app),
+            Self::Stub(host) | Self::Counting { detect: host, .. } => host(app),
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct StaticBytes(&'static [u8]);
+
+impl PartialEq for StaticBytes {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0) || self.0 == other.0
+    }
+}
+
+impl Eq for StaticBytes {}
+
+/// Snapshot of the catalog's user-visible data that the UI reacts to on [`Event::CatalogUpdated`].
+/// Compared across `hosted_catalog::load_once` calls so we only emit [`Event::CatalogUpdated`]
+/// (which asks the UI to re-run `Command::Detect`) when the catalog actually changed.
+#[derive(Clone, Debug, Eq)]
+struct CatalogSignature {
+    apps: &'static [CraftApp],
+    details: Vec<Option<&'static artcraft_launcher_core::details::AppDetails>>,
+    icons: Vec<Option<StaticBytes>>,
+    nightly_icons: Vec<Option<StaticBytes>>,
+}
+
+impl PartialEq for CatalogSignature {
+    fn eq(&self, other: &Self) -> bool {
+        (std::ptr::eq(self.apps, other.apps) || self.apps == other.apps)
+            && self.details == other.details
+            && self.icons == other.icons
+            && self.nightly_icons == other.nightly_icons
+    }
+}
+
+impl CatalogSignature {
+    fn current() -> Self {
+        let apps = artcraft_launcher_core::hosted_catalog::apps();
+        let details = apps.iter().map(|a| artcraft_launcher_core::details::AppDetails::by_id(a.id)).collect();
+        let icons = apps.iter().map(|a| artcraft_launcher_core::catalog::app_icon_png(a.id).map(StaticBytes)).collect();
+        let nightly_icons = apps.iter().map(|a| artcraft_launcher_core::catalog::nightly_icon_png(a.id).map(StaticBytes)).collect();
+        Self { apps, details, icons, nightly_icons }
     }
 }
 
@@ -204,6 +255,11 @@ struct Shared {
     cached_feed: FeedCacheMemo,
     /// Apps whose details pictures are on their way (a second request meanwhile does nothing).
     pictures_busy: Mutex<std::collections::HashSet<&'static str>>,
+    /// The catalog last observed/emitted to the UI, so [`Event::CatalogUpdated`] is only sent when
+    /// the catalog actually changed.
+    catalog: Mutex<CatalogSignature>,
+    /// A command made a newer observation of the host while the background scan ran.
+    mcp_refreshed: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -335,6 +391,19 @@ impl Shared {
 
     fn invalidate_download_size(&self, app: &str) {
         self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).entry(app.to_string()).or_default().invalidate();
+    }
+
+    /// Emits [`Event::CatalogUpdated`] only when `current` differs from the catalog this backend
+    /// already observed or reported.
+    fn emit_catalog_if_changed(&self, current: CatalogSignature) -> bool {
+        let mut last = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last == current {
+            return false;
+        }
+        *last = current;
+        drop(last);
+        self.emit(Event::CatalogUpdated);
+        true
     }
 
     fn download_revision(&self, app: &str) -> u64 {
@@ -708,6 +777,8 @@ impl NativeBackend {
             feed_throttle: Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now())),
             cached_feed: Mutex::new(None),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
+            catalog: Mutex::new(CatalogSignature::current()),
+            mcp_refreshed: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
@@ -950,6 +1021,7 @@ impl NativeBackend {
             if let Ok(_cache) = crate::cache_gate::enter(&paths) {
                 http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
             }
+            shared.mcp_refreshed.store(false, Ordering::SeqCst);
             // Each app's revision is read before anything else is: the snapshot and the records
             // are then no older than it, so a job that changes an app after this is always seen.
             let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
@@ -959,11 +1031,13 @@ impl NativeBackend {
                 .collect();
             let snapshot = shared.host.snapshot();
             let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let mut detected = HashMap::with_capacity(apps.len());
             for (app, revision) in apps {
                 let found = shared.host.detect(app, &manifest, &snapshot);
                 // Asked while the report is held, so no job's report can come between the
                 // question and this answer: one that ends later reports after it.
-                publish_unless(app, found, &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                detected.insert(app.id, (revision, found));
             }
             // Downloads paused (or cut off by quitting) in an earlier run.
             let mut system = None;
@@ -973,7 +1047,7 @@ impl NativeBackend {
             // Local MCP state: which installed apps can be exposed + the unified bridge.
             {
                 let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.emit(mcp_state(&shared));
+                shared.emit(mcp_state_for(&mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected)));
             }
             drop(busy);
         });
@@ -1318,7 +1392,7 @@ impl NativeBackend {
         let (Some(source), Some(http)) = (self.source.clone(), self.http.clone()) else {
             if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                 crate::hosted_catalog::load_once(None, &self.paths);
-                self.shared.emit(Event::CatalogUpdated);
+                self.shared.emit_catalog_if_changed(CatalogSignature::current());
             }
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
                 self.shared.emit(Event::Latest {
@@ -1349,7 +1423,7 @@ impl NativeBackend {
             shared.emit(Event::CheckStarted);
             let prefetched = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                 let payload = crate::hosted_catalog::load_once_with_payload(Some(&http), &paths);
-                shared.emit(Event::CatalogUpdated);
+                shared.emit_catalog_if_changed(CatalogSignature::current());
                 payload
             } else {
                 None
@@ -4811,12 +4885,32 @@ impl Backend for NativeBackend {
     }
 }
 
-/// The AI agents state, from a fresh detection of the installed apps.
-fn mcp_state(shared: &Shared) -> Event {
-    mcp_state_for(&detected_apps(shared))
+/// Called under MCP_WORK. A job may have changed an app since its UI report, and a command
+/// may have discovered changes outside the launcher. Never overwrite either with the old scan.
+fn mcp_apps_after_scan(
+    shared: &Shared,
+    manifest: &Manifest,
+    snapshot: &crate::detect::Snapshot,
+    detected: &HashMap<&'static str, (u64, Option<Installed>)>,
+) -> Vec<crate::agents::AppEntry> {
+    if shared.mcp_refreshed.load(Ordering::SeqCst) {
+        return detected_apps(shared);
+    }
+    // One new OS snapshot for all overtaken apps, none on a quiet startup.
+    let fresh = std::cell::OnceCell::new();
+    crate::agents::installed_apps(|app| {
+        let Some((revision, found)) = detected.get(app.id) else {
+            return shared.host.detect(app, manifest, snapshot);
+        };
+        if !overtaken(shared, app.id, *revision, manifest.apps.get(app.id)) {
+            return found.clone();
+        }
+        let current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        shared.host.detect(app, &current, fresh.get_or_init(|| shared.host.snapshot()))
+    })
 }
 
-/// [`mcp_state`] for apps already detected.
+/// The AI agents state for apps already turned into agent entries.
 fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
     Event::Mcp { agents: crate::agents::state(detected) }
 }
@@ -4830,6 +4924,7 @@ static MCP_WORK: Mutex<()> = Mutex::new(());
 fn run_mcp(shared: &Shared, cmd: Command) {
     let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
     let apps = detected_apps(shared);
+    shared.mcp_refreshed.store(true, Ordering::SeqCst);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
         // Refused here too, so no other sender of the command can change what the page cannot.
@@ -5387,6 +5482,8 @@ mod tests {
             feed_throttle: Mutex::new(FeedThrottle::new()),
             cached_feed: Mutex::new(None),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
+            catalog: Mutex::new(CatalogSignature::current()),
+            mcp_refreshed: AtomicBool::new(false),
         }
     }
 
@@ -7062,6 +7159,107 @@ prerelease = true
         backend.detect_all();
         woke.recv_timeout(Duration::from_secs(2)).unwrap();
         wait_until(|| !backend.shared.detecting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn detect_all_takes_one_snapshot_and_reuses_detection_for_mcp_state() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("photocraft");
+        let cli = dir.path().join("photocraft-cli");
+        std::fs::write(&bin, b"").unwrap();
+        std::fs::write(&cli, b"").unwrap();
+        let snapshots = Arc::new(AtomicUsize::new(0));
+        let detect_counts: Arc<Mutex<HashMap<&'static str, usize>>> = Arc::default();
+        let mut backend = backend(dir.path(), platform, None);
+        Arc::get_mut(&mut backend.shared).unwrap().host = HostDetection::Counting {
+            snapshots: snapshots.clone(),
+            detect: Arc::new({
+                let detect_counts = detect_counts.clone();
+                let bin_path = bin.display().to_string();
+                move |app| {
+                    *detect_counts.lock().unwrap().entry(app.id).or_default() += 1;
+                    (app.id == "photocraft").then(|| copy_of("0.7.0", InstallSource::Launcher, &bin_path))
+                }
+            }),
+        };
+
+        backend.detect_all();
+        wait_until(|| !backend.shared.detecting.load(Ordering::SeqCst));
+
+        assert_eq!(snapshots.load(Ordering::SeqCst), 1, "detect_all must take only one OS snapshot");
+        let counts = detect_counts.lock().unwrap();
+        for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| a.runs_on(platform.os)) {
+            assert_eq!(counts.get(app.id).copied(), Some(1), "expected exactly one detection for {}", app.id);
+        }
+        let events = backend.poll();
+        let mcp = events.into_iter().find_map(|event| match event {
+            Event::Mcp { agents } => Some(agents),
+            _ => None,
+        });
+        let agents = mcp.expect("detect_all must still emit Event::Mcp");
+        assert!(
+            agents.access.apps.iter().any(|app| app.id == "photocraft"),
+            "Event::Mcp must include the app detected during detect_all: {:?}",
+            agents.access.apps
+        );
+    }
+
+    #[test]
+    fn mcp_refresh_sees_an_install_that_finished_after_the_ui_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shared = shared();
+        let bin = dir.path().join(APP);
+        std::fs::write(&bin, b"").unwrap();
+        std::fs::write(dir.path().join("photocraft-cli"), b"").unwrap();
+        shared.host =
+            HostDetection::Stub(Arc::new(move |app| (app.id == APP).then(|| copy_of("0.7.0", InstallSource::Launcher, &bin.display().to_string()))));
+        let shared = Arc::new(shared);
+        let manifest = shared.manifest.lock().unwrap().clone();
+        let snapshot = shared.host.snapshot();
+        let detected = HashMap::from([(APP, (shared.job_revision(APP), None))]);
+        let apps = || mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected);
+        assert!(!apps().iter().any(|entry| entry.id == APP));
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+        drop(JobGuard { shared: shared.clone(), app_id: APP.into(), completion: None });
+        assert!(apps().iter().any(|entry| entry.id == APP), "a retained absence must not hide a new installation");
+    }
+
+    #[test]
+    fn catalog_updated_is_skipped_when_unchanged_and_emitted_when_changed() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let count_catalog_updated = |events: Vec<Event>| events.into_iter().filter(|e| matches!(e, Event::CatalogUpdated)).count();
+
+        // Unchanged catalog: check() must not emit Event::CatalogUpdated.
+        backend.check(false);
+        assert_eq!(count_catalog_updated(backend.poll()), 0);
+
+        // Simulate a backend that started with an older roster before a newer catalog activated.
+        {
+            let mut last = backend.shared.catalog.lock().unwrap();
+            let current = CatalogSignature::current();
+            assert!(current.apps.len() > 1);
+            last.apps = &current.apps[..current.apps.len() - 1];
+        }
+        backend.check(false);
+        assert_eq!(count_catalog_updated(backend.poll()), 1, "changed catalog must emit Event::CatalogUpdated once");
+
+        // A subsequent check with the same catalog must not emit it again.
+        backend.check(false);
+        assert_eq!(count_catalog_updated(backend.poll()), 0, "subsequent unchanged check must skip Event::CatalogUpdated");
+
+        // Changing non-roster catalog data (e.g., an icon) also emits Event::CatalogUpdated once.
+        let mut changed_icon = CatalogSignature::current();
+        changed_icon.icons[0] = Some(StaticBytes(b"different-icon-bytes"));
+        assert!(backend.shared.emit_catalog_if_changed(changed_icon.clone()));
+        assert!(!backend.shared.emit_catalog_if_changed(changed_icon));
+        assert_eq!(count_catalog_updated(backend.poll()), 1);
     }
 
     #[test]
