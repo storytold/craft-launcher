@@ -25,12 +25,16 @@ mod turn;
 /// The rows, out of `count`, whose vertical span intersects `view`, plus one neighbour on each
 /// side so keyboard Tab focus can step past the viewport edge and scroll the next row into sight.
 pub(super) fn visible_rows(top: f32, view: egui::Rangef, pitch: f32, count: usize) -> std::ops::Range<usize> {
-    if pitch <= 0.0 || count == 0 || view.max <= top {
+    if pitch <= 0.0 || count == 0 {
         return 0..0;
     }
-    let bottom = top + count as f32 * pitch;
-    if view.min >= bottom {
-        return 0..0;
+    // Keep a focusable boundary when the next section is entirely beyond the clip.
+    // Otherwise Tab skips its first row and Shift+Tab skips its last.
+    if view.max <= top {
+        return 0..1;
+    }
+    if view.min >= top + count as f32 * pitch {
+        return count - 1..count;
     }
     let first = (((view.min - top) / pitch).floor().max(0.0) as usize).min(count);
     let last = (((view.max - top) / pitch).ceil().max(0.0) as usize).min(count);
@@ -78,7 +82,7 @@ struct ViewKey {
 struct ViewCache {
     key: Option<ViewKey>,
     visible: Vec<usize>,
-    has_multiline_name: bool,
+    has_multiline_text: bool,
     storefront: Option<market::StorefrontCache>,
 }
 
@@ -287,7 +291,13 @@ impl Extensions {
         });
         if !valid {
             let visible = self.compute_visible(&page.items);
-            let has_multiline_name = visible.iter().any(|&i| page.items.get(i).is_some_and(|item| item.name.contains('\n')));
+            let has_multiline_text = visible.iter().any(|&i| {
+                page.items.get(i).is_some_and(|item| {
+                    item.name.contains('\n')
+                        || item.namespace.display_name.contains('\n')
+                        || item.compatibility.iter().any(|host| host.host.contains('\n'))
+                })
+            });
             self.view_cache = ViewCache {
                 key: Some(ViewKey {
                     revision: self.catalog_revision,
@@ -300,7 +310,7 @@ impl Extensions {
                     sort: self.sort,
                 }),
                 visible,
-                has_multiline_name,
+                has_multiline_text,
                 storefront: None,
             };
         }
@@ -590,7 +600,7 @@ impl Extensions {
             ui.spacing_mut().item_spacing.x = layout.gap;
             let (cols, card_w) = layout.columns(ui.available_width());
             let inner_h = Self::card_inner_height(ui, layout.icon);
-            if self.view_cache.has_multiline_name {
+            if self.view_cache.has_multiline_text {
                 for row in visible.chunks(cols) {
                     ui.columns(cols, |cells| {
                         for (cell, &item_idx) in cells.iter_mut().zip(row) {
@@ -623,7 +633,7 @@ impl Extensions {
                         );
                         let mut cell = ui.new_child(
                             egui::UiBuilder::new()
-                                .id_salt(("extension-grid-cell", row_idx, col_idx))
+                                .scope_id(ui.make_persistent_id(("extension-grid-cell", row_idx, col_idx)))
                                 .max_rect(cell_rect)
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                         );

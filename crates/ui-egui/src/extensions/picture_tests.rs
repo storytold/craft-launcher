@@ -379,6 +379,9 @@ fn sync_skips_scanning_listings_while_revision_is_unchanged_and_resyncs_when_it_
     assert_eq!(scans.get(), batch_two.len(), "closing batch 1 completes the pending request for revision 2");
     assert_eq!(backend.requests(), 2);
 
+    let added = batch_two[2].thumbnail_url().unwrap();
+    assert_eq!(backend.asked.lock().unwrap()[1], [added], "only the new listing needs a thumbnail");
+
     // Close batch 2 after answering.
     {
         let mut open = backend.open.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -399,4 +402,18 @@ fn sync_skips_scanning_listings_while_revision_is_unchanged_and_resyncs_when_it_
     thumbs.sync(&ctx, &backend, 3, counted(&batch_two[..1], &scans));
     assert_eq!(scans.get(), 1, "advancing revision rescans to drop removed listings");
     assert_eq!(thumbs.drawn(&ctx, &batch_two[2]), Some(false));
+}
+
+#[test]
+fn a_removed_listing_does_not_regain_its_picture_from_an_earlier_batch() {
+    let backend = Pictures::default();
+    let mut thumbs = Thumbs::default();
+    let ctx = context();
+    let items = numbered(2);
+    thumbs.sync(&ctx, &backend, 1, &items);
+    thumbs.sync(&ctx, &backend, 2, &items[..1]);
+    let tx = backend.open.lock().unwrap().pop().unwrap();
+    tx.send((items[1].thumbnail_url().unwrap(), Ok(PNG.to_vec()))).unwrap();
+    thumbs.sync(&ctx, &backend, 2, &items[..1]);
+    assert_eq!(thumbs.drawn(&ctx, &items[1]), Some(false));
 }

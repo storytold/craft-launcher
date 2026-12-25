@@ -178,7 +178,7 @@ fn table_cell<R>(
     clip: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
+    let mut child = ui.new_child(egui::UiBuilder::new().scope_id(ui.make_persistent_id(salt)).max_rect(rect).layout(layout));
     if clip {
         child.set_clip_rect(ui.clip_rect().intersect(rect));
     }

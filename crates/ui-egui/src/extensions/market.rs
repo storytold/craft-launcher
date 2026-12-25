@@ -210,12 +210,12 @@ pub(super) fn storefront(ui: &mut Ui, data: &StorefrontData<'_>, t: &Tokens, thu
         &[]
     };
     if !fresh.is_empty() {
-        rail(ui, (data.items, t, thumbs), tl!("New on craft.ing"), fresh, (&layout, picks.size), true, picks.detail);
+        rail(ui, (data.items, t, thumbs), (tl!("New on craft.ing"), None), fresh, (&layout, picks.size), true, picks.detail);
     }
     // One rail alone is the whole page, so it shows every listing instead of one row.
     let whole = data.cache.groups.len() == 1 && fresh.is_empty();
     for group in &data.cache.groups {
-        if rail(ui, (data.items, t, thumbs), &group.title, &group.indices, (&layout, picks.size), whole, picks.detail) {
+        if rail(ui, (data.items, t, thumbs), (&group.title, Some(&group.key)), &group.indices, (&layout, picks.size), whole, picks.detail) {
             *(if data.cache.by_kind { &mut *picks.kind } else { &mut *picks.category }) = group.key.clone();
         }
     }
@@ -328,7 +328,7 @@ pub(super) fn heading(ui: &mut Ui, t: &Tokens, title: &str, count: usize, link: 
 fn rail(
     ui: &mut Ui,
     (items, t, thumbs): (&[Listing], &Tokens, &Thumbs),
-    title: &str,
+    (title, group): (&str, Option<&str>),
     listings: &[usize],
     (layout, size): (&crate::catalog_layout::CatalogLayout, crate::settings::IconSize),
     whole: bool,
@@ -356,7 +356,7 @@ fn rail(
         let row_rect = egui::Rect::from_min_size(egui::pos2(area.left(), area.top() + row_idx as f32 * pitch), egui::vec2(area.width(), card_h));
         let mut row_ui = ui.new_child(
             egui::UiBuilder::new()
-                .id_salt(("extension-rail-row", title, row_idx))
+                .scope_id(ui.make_persistent_id(("extension-rail-row", group, row_idx)))
                 .max_rect(row_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Min)),
         );
