@@ -4,8 +4,6 @@
 //! A child of `font_grid`, so the popover reads and resets the grid's private filter state.
 //! Colours come only from [`Tokens`].
 
-use std::collections::BTreeSet;
-
 use egui::{RichText, Ui};
 
 use super::{FontGrid, FontOrder};
@@ -58,20 +56,11 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
 
 impl FontGrid {
     fn filter_choices(&mut self, ui: &mut Ui) {
-        let scripts: BTreeSet<_> = self
-            .index
-            .iter()
-            .flat_map(|idx| idx.scripts())
-            .map(|script| (script.id.clone(), script.name.clone()))
-            .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.clone(), family.script.clone())))
-            .collect();
-        filter_panel::choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, scripts);
+        filter_panel::choice(ui, tl!("Script"), tl!("Any script"), &mut self.script, self.facets.scripts.iter().cloned());
         ui.add_space(10.0);
-        let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone()));
-        filter_panel::choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, languages);
+        filter_panel::choice(ui, tl!("Language"), tl!("Any language"), &mut self.language, self.facets.languages.iter().cloned());
         ui.add_space(10.0);
-        let sources: BTreeSet<_> = self.families.iter().map(|family| family.source.clone()).collect();
-        filter_panel::choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, sources.into_iter().map(|s| (s.clone(), s)));
+        filter_panel::choice(ui, tl!("Source"), tl!("All sources"), &mut self.source, self.facets.sources.iter().cloned());
     }
 
     pub(super) fn filter_panel(&mut self, ui: &mut Ui, settings: &FontSettings) {
@@ -94,8 +83,8 @@ impl FontGrid {
             let orders = [(FontOrder::Catalog, tl!("Catalog order")), (FontOrder::Name, tl!("Name (A–Z)")), (FontOrder::Styles, tl!("Styles"))];
             filter_panel::segments(ui, &mut self.sort, &orders);
         });
-        let needle = self.query.trim().to_lowercase();
-        let matching = self.families.iter().filter(|family| self.matches(family, settings, &needle)).count();
+        self.ensure_shown(settings);
+        let matching = self.shown.len();
         // No count while the page is still loading its fonts: the list is not whole before that.
         let count = if self.warm() { crate::i18n::tn(matching as u64, "{n} matching font", "{n} matching fonts") } else { String::new() };
         filter_panel::footer(ui, &count);

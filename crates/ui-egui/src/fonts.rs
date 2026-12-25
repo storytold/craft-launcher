@@ -496,6 +496,7 @@ impl FontsTab {
         self.watch = None;
         self.consent = None;
         self.summary = None;
+        self.sources.detach_context();
         self.grid.detach_context();
     }
 
@@ -766,5 +767,173 @@ mod tests {
             std::thread::yield_now();
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct CountingInstaller {
+        inner: craft_font_manager::store::FakeStore,
+        ui_thread: std::thread::ThreadId,
+        index_calls: std::sync::atomic::AtomicUsize,
+        ui_thread_index_calls: std::sync::atomic::AtomicUsize,
+        user_source_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingInstaller {
+        fn new(dir: &std::path::Path) -> Self {
+            Self {
+                inner: craft_font_manager::store::FakeStore::new(dir, std::collections::HashMap::new()),
+                ui_thread: std::thread::current().id(),
+                index_calls: std::sync::atomic::AtomicUsize::new(0),
+                ui_thread_index_calls: std::sync::atomic::AtomicUsize::new(0),
+                user_source_calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl craft_font_store::PreviewStore for CountingInstaller {}
+
+    impl Installer for CountingInstaller {
+        fn downloads_allowed(&self) -> bool {
+            self.inner.downloads_allowed()
+        }
+        fn allow_downloads(&self, allowed: bool) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.allow_downloads(allowed)
+        }
+        fn install(
+            &self,
+            index: &craft_font_manager::index::Index,
+            family: &craft_font_manager::index::Family,
+            progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+        ) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.install(index, family, progress)
+        }
+        fn install_file(
+            &self,
+            index: &craft_font_manager::index::Index,
+            family: &craft_font_manager::index::Family,
+            path: &str,
+            progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+        ) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.install_file(index, family, path, progress)
+        }
+        fn remove(&self, request: &craft_font_manager::store::RemoveRequest) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.remove(request)
+        }
+        fn download(
+            &self,
+            index: &craft_font_manager::index::Index,
+            family: &craft_font_manager::index::Family,
+            progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+        ) -> Result<Vec<craft_font_manager::store::Downloaded>, craft_font_manager::store::StoreError> {
+            self.inner.download(index, family, progress)
+        }
+        fn indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+            self.index_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if std::thread::current().id() == self.ui_thread {
+                self.ui_thread_index_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.inner.indexes()
+        }
+        fn fetch_indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+            self.inner.fetch_indexes()
+        }
+        fn user_sources(&self) -> Vec<craft_font_manager::store::UserSource> {
+            self.user_source_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.inner.user_sources()
+        }
+        fn add_user_source(&self, url: &str) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.add_user_source(url)
+        }
+        fn remove_user_source(&self, url: &str) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.remove_user_source(url)
+        }
+    }
+
+    #[test]
+    fn sources_ui_loads_off_thread_and_caches_user_sources_across_frames_and_edits() {
+        use egui_kittest::kittest::Queryable as _;
+        use std::sync::atomic::Ordering;
+
+        crate::i18n::set_current(crate::i18n::Lang::EN);
+        let dir = std::env::temp_dir().join(format!("launcher-fonts-sources-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: dir.clone(), ..FontEnv::default() };
+        let counting = Arc::new(CountingInstaller::new(&dir));
+        let installer: Arc<dyn Installer> = counting.clone();
+        let tab = FontsTab {
+            grid: Default::default(),
+            catalog: Arc::new(Catalog::new(env).with_font_service(false)),
+            installer,
+            consent: None,
+            preview: None,
+            watch: None,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
+        };
+
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 1200.0)).build_ui_state(
+            |ui, tab: &mut FontsTab| {
+                egui::ScrollArea::vertical().show(ui, |ui| tab.sources_ui(ui));
+            },
+            tab,
+        );
+        harness.step();
+        assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "sources_ui must not call installer.indexes() on the UI thread");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !harness.state().has_loaded_sources_for_test() {
+            assert!(std::time::Instant::now() < deadline, "background source load never finished");
+            std::thread::yield_now();
+            harness.step();
+        }
+
+        let indexes_after_load = counting.index_calls.load(Ordering::Relaxed);
+        let users_after_load = counting.user_source_calls.load(Ordering::Relaxed);
+        assert!(indexes_after_load >= 1 && users_after_load >= 1);
+        for _ in 0..8 {
+            harness.step();
+        }
+        assert_eq!(counting.index_calls.load(Ordering::Relaxed), indexes_after_load, "steady frames must not reread indexes");
+        assert_eq!(counting.user_source_calls.load(Ordering::Relaxed), users_after_load, "steady frames must not reread user_sources");
+
+        // Adding a source refreshes the cached user sources and reloads indexes off the UI thread.
+        let url = "https://example.org/fonts/index.json";
+        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Index address").focus();
+        harness.run_steps(2);
+        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Index address").type_text(url);
+        harness.run_steps(2);
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Add").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().cached_user_source_urls_for_test(), vec![url.to_owned()]);
+        while !harness.state().has_loaded_sources_for_test() {
+            assert!(std::time::Instant::now() < deadline, "background reload after add never finished");
+            std::thread::yield_now();
+            harness.step();
+        }
+        assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "reload after add must stay off the UI thread");
+        let users_after_add = counting.user_source_calls.load(Ordering::Relaxed);
+        for _ in 0..5 {
+            harness.step();
+        }
+        assert_eq!(counting.user_source_calls.load(Ordering::Relaxed), users_after_add, "frames after add must keep user_sources cached");
+
+        // Removing the source clears it from the cache and reloads indexes off the UI thread.
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, &format!("Remove {url}")).click();
+        harness.run_steps(2);
+        assert!(harness.state().cached_user_source_urls_for_test().is_empty());
+        while !harness.state().has_loaded_sources_for_test() {
+            assert!(std::time::Instant::now() < deadline, "background reload after remove never finished");
+            std::thread::yield_now();
+            harness.step();
+        }
+        assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "reload after remove must stay off the UI thread");
+        let users_after_remove = counting.user_source_calls.load(Ordering::Relaxed);
+        for _ in 0..5 {
+            harness.step();
+        }
+        assert_eq!(counting.user_source_calls.load(Ordering::Relaxed), users_after_remove, "frames after remove must keep user_sources cached");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
