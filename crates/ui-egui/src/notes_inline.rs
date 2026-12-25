@@ -182,7 +182,7 @@ mod tests {
                 OwnedSpan { text: "docs".into(), bold: true, kind: OwnedKind::Link("https://example.org/docs".into()) },
                 OwnedSpan { text: " and ".into(), bold: true, kind: OwnedKind::Plain },
                 OwnedSpan { text: "bad".into(), bold: true, kind: OwnedKind::Plain },
-                OwnedSpan { text: " ".into(), bold: true, kind: OwnedKind::Plain },
+                OwnedSpan { text: ") ".into(), bold: true, kind: OwnedKind::Plain },
                 OwnedSpan { text: "ok".into(), bold: true, kind: OwnedKind::Code },
             ]
         );

@@ -67,13 +67,15 @@ pub(crate) fn show_in_details(ui: &mut Ui, notes: &str) {
 }
 
 /// The notes at `scale` times their usual size (the notes dialog's own zoom).
-pub(crate) fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) {
+/// Returns whether the height is stable enough to reuse on the next frame.
+pub(crate) fn show_scaled(ui: &mut Ui, notes: &str, scale: f32) -> bool {
     ui.scope(|ui| {
         for font in ui.style_mut().text_styles.values_mut() {
             font.size *= scale;
         }
-        show_lines(ui, notes, scale, false);
-    });
+        show_lines(ui, notes, scale, false)
+    })
+    .inner
 }
 
 /// The mark of "Show N more changes": the chevron the dropdowns have, pointing right while the
@@ -164,6 +166,11 @@ fn notes_cache_id() -> egui::Id {
     egui::Id::unique("parsed-release-notes-cache")
 }
 
+#[cfg(test)]
+pub(crate) fn take_cached_notes(ctx: &egui::Context) -> Vec<Arc<str>> {
+    ctx.data_mut(|d| d.remove_temp::<NotesCache>(notes_cache_id()).unwrap_or_default().entries.into_keys().collect())
+}
+
 fn cached_parsed(ctx: &egui::Context, notes: &str) -> Arc<ParsedNotes> {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<NotesCache>(notes_cache_id()).get_or_parse(notes))
 }
@@ -201,11 +208,11 @@ fn parse(notes: &str) -> ParsedNotes {
 
 /// The notes, short: the first few changes in full, the rest behind "Show N more changes", and the
 /// link to the full changelog always in view.
-fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
+fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) -> bool {
     let t = Tokens::get(ui.ctx());
     if notes.trim().is_empty() {
         ui.label(RichText::new(tl!("No notes were published with this release.")).color(t.muted));
-        return;
+        return true;
     }
     let parsed = cached_parsed(ui.ctx(), notes);
     let skip_heading = has_section_heading && parsed.starts_with_whats_changed;
@@ -215,21 +222,28 @@ fn show_lines(ui: &mut Ui, notes: &str, scale: f32, has_section_heading: bool) {
     for block in head {
         draw(ui, block, &t, scale);
     }
+    let mut stable = true;
     if !rest.is_empty() {
         let label = crate::i18n::fmt(tl!("Show {n} more changes"), &[("n", &parsed.bullets.saturating_sub(SHOWN).to_string())]);
         // egui's collapsing header, for its keyboard and expanded state, with the house chevron
         // in place of egui's triangle. Unindented: the rest are more of the same list, so they
         // line up with the changes above.
-        egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).icon(fold_chevron).show_unindented(ui, |ui| {
-            for block in rest {
-                draw(ui, block, &t, scale);
-            }
-        });
+        let fold = egui::CollapsingHeader::new(label).id_salt(ui.scope_id().with(("more-notes", notes.len()))).icon(fold_chevron).show_unindented(
+            ui,
+            |ui| {
+                for block in rest {
+                    draw(ui, block, &t, scale);
+                }
+            },
+        );
+        // The click frame may still have the old endpoint. Measure through the transition.
+        stable = !fold.header_response.clicked() && !fold.header_response.changed() && (fold.fully_closed() || fold.fully_open());
     }
     for url in &parsed.changelogs {
         ui.add_space(6.0);
         ui.hyperlink_to(tl!("Full changelog"), url);
     }
+    stable
 }
 
 /// A line of the notes before it is classified.
