@@ -1965,6 +1965,12 @@ mod tests {
         let hidden = run(&mut shell, 0.2);
         assert!(hidden.shapes.is_empty(), "hidden shell must not lay out or paint UI shapes");
 
+        // Consume the outstanding frame requested by put_away. egui coalesces
+        // immediate repaints until the previous one has been serviced.
+        let settled = run(&mut shell, 0.25);
+        assert!(settled.shapes.is_empty());
+        assert!(!ctx.has_requested_repaint());
+
         // Reopening sets visible, requests an immediate repaint, and resumes rendering.
         shell.launcher.run_again.try_iter().for_each(drop);
         shell.show(&ctx);
