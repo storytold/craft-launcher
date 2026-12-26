@@ -1,6 +1,6 @@
 //! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
 //! share the filters, the preview settings and the verified font store.
-use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
+use craft_font_store::preview::{Codepoints, Instance, MAX_CODEPOINTS, PreviewKey, Previews, Subset};
 use std::collections::{BTreeSet, HashMap};
 
 use preview_fonts::PreviewFonts;
@@ -203,6 +203,24 @@ pub(crate) struct FontGrid {
 
 /// Backoff before retrying a failed initial catalog scan (paced via `motion::tick`).
 const SCAN_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Chooses the preview subset for `sample`: printable ASCII when it holds only ASCII text
+/// (or exceeds [`MAX_CODEPOINTS`]), otherwise the exact codepoints of `sample`.
+fn sample_subset(sample: &str) -> Subset {
+    if sample.is_ascii() {
+        return Subset::Ascii;
+    }
+    let codepoints = Codepoints::from_text(sample);
+    if !codepoints.is_empty() && codepoints.len() <= MAX_CODEPOINTS { Subset::Codepoints(codepoints) } else { Subset::Ascii }
+}
+
+/// The registration-key suffix that keeps different preview subsets of a family apart.
+fn subset_tag(subset: &Subset) -> String {
+    match subset {
+        Subset::Codepoints(codepoints) => format!("u/{}", codepoints.encode()),
+        _ => "ascii".to_owned(),
+    }
+}
 
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
 /// apply here too whenever the user has not supplied a custom sample.
@@ -541,8 +559,13 @@ impl FontGrid {
         }
     }
 
-    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
-        let key: Arc<str> = format!("library-preview/{}", item.family).into();
+    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily, sample: &str) -> FontFamily {
+        let full_face = item.installed || self.specimens.contains_key(&item.family);
+        let subset = (!full_face).then(|| sample_subset(sample));
+        let key: Arc<str> = match &subset {
+            Some(subset) => format!("library-preview/{}#{}", item.family, subset_tag(subset)).into(),
+            None => format!("library-preview/{}", item.family).into(),
+        };
         let family = FontFamily::Name(Arc::clone(&key));
         let pass = ui.ctx().cumulative_pass_nr();
         let in_context = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
@@ -561,11 +584,12 @@ impl FontGrid {
         if item.installed {
             self.request_installed_preview(ui, catalog, &key, &item.family);
         } else if self.preview_available
+            && let Some(subset) = subset
             && let Some(pool) = &self.previews
             && let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&item.source_id, &item.family))
             && f.is_curated()
             && let Some(file) = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))
-            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
+            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, subset)
         {
             self.preview_fonts.ask(&key);
             self.pending_previews.insert(preview.clone(), key.to_string());
