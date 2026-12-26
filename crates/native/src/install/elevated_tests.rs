@@ -218,6 +218,7 @@ fn old_runs_are_cleared_file_by_file_and_nothing_else_is_touched() {
     std::fs::create_dir(&run).unwrap();
     std::fs::write(run.join(RESULT), "ok\n").unwrap();
     std::fs::write(run.join("chosen.log"), "log").unwrap();
+    std::fs::write(run.join("filmcraft.result"), "a batch's").unwrap();
     let stranger = run_dir(base.path(), &new_run().unwrap());
     std::fs::create_dir(&stranger).unwrap();
     std::fs::write(stranger.join("not ours.txt"), "keep").unwrap();
@@ -265,7 +266,7 @@ fn the_launcher_waits_while_the_lock_is_held_and_goes_on_once_it_is_let_go() {
 fn a_helper_that_never_starts_is_reported_without_waiting_for_ever() {
     let dir = tempfile::tempdir().unwrap();
     let error = wait(&dir.path().join(LOCK), std::time::Duration::from_millis(300)).unwrap_err();
-    assert!(error.contains("nothing was changed"), "{error}");
+    assert!(error.contains("may still run") && !error.contains("nothing was changed"), "{error}");
 }
 
 /// The source stays exactly as hashed until it is copied: nobody can write, move or delete it.

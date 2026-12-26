@@ -20,12 +20,15 @@
 //! - the install folder must be the folder of one of the app's all-users registrations, read from
 //!   the registry by the helper, so the caller cannot send an all-users install elsewhere.
 //!
+//! A [`batch`] may also hold an app with no all-users copy. Its package's UpgradeCode must then
+//! belong to no installed product, and it goes to the package's default folder.
+//!
 //! `msiexec` then installs from that folder, so nothing can be swapped between the check and the
 //! install.
 //!
 //! The prompt gives back no handle to wait on (`winsafe`'s `ShellExecuteEx` keeps it), so the two
 //! processes meet in that folder: the helper holds a lock file there without sharing while
-//! it works and writes its result beside it before letting go. The launcher waits for the lock to
+//! it works and writes its result (a batch: one per app) beside it before letting go. The launcher waits for the lock to
 //! appear, then to be released, then reads the result.
 
 #![cfg_attr(not(windows), allow(dead_code))]

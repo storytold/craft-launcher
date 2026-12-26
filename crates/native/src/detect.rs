@@ -589,8 +589,9 @@ pub mod windows {
         msi_installs_from_entries(app, &entries)
     }
 
-    /// Every all-users copy of `app` and its folder, from the machine's registry alone. Unlike
-    /// [`msi_installs`], no folder is guessed from the disk or from environment variables, which the
+    /// Every all-users copy of `app` and its folder. The folder comes from the machine's registry
+    /// alone. A row in the account's own registry can only add a copy, which stops the app's shared
+    /// install and never moves it. Unlike [`msi_installs`], no folder is guessed from the disk or from environment variables, which the
     /// person's own programs can set: the elevated installer helper installs into what this returns.
     pub(crate) fn all_users_copies(app: &CraftApp) -> Vec<crate::install::elevated::batch::Copy> {
         let entries = read_uninstall_entries(Some(app));

@@ -115,7 +115,7 @@ the route.
   apps. #1083 did that by elevating the launcher's own exe on a manifest in the downloads folder,
   which let whoever wrote the manifest choose the install folder (#2079). The batch now runs in the
   signed helper (`crates/native/src/install/elevated_batch.rs`): the job is on the command line and
-  names no folder: the helper updates an app in the folder the machine's registry records for it,
+  names no folder. The helper updates an app in the folder the machine's registry records for it,
   and a new install goes to its package's default folder. It owes the confirmation test below
   before it ships in a release.
 - **Confirmation:** test on a Windows VM with Kaspersky and behaviour detection on. Run Update all

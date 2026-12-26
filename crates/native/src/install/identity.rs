@@ -10,7 +10,8 @@
 //! - **The product.** A package signed by our publisher could be any Craft app, the launcher, or
 //!   anything else we ship. Windows Installer's own all-users registration must link the package's
 //!   UpgradeCode to every product the downgrade removes ([`linked_upgrade_code`]), the same
-//!   identity Windows Installer uses for upgrades.
+//!   identity Windows Installer uses for upgrades. A new install replaces nothing, so its
+//!   UpgradeCode must belong to no all-users product instead ([`check_new`]).
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
