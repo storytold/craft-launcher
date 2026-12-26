@@ -6140,6 +6140,46 @@ fn the_macos_title_bar_keeps_its_size_when_the_launcher_zooms() {
 }
 
 #[test]
+fn the_announcement_popup_fits_the_window_at_double_zoom() {
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 2.0, artcraft_launcher_ui_egui::TitleBar::MacOs);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().as_mut().unwrap().set_zoom(&ctx, 2.0);
+    next_frame_input(&mut h);
+    h.run_steps(6);
+    assert!((ctx.zoom_factor() - 2.0).abs() < 0.01);
+    let bell = h.get_by_label("Announcements").rect();
+    h.get_by_label("Announcements").click();
+    h.run_steps(6);
+    let screen = ctx.content_rect();
+    let empty = h.get_by_label("No announcements").rect();
+    let popup = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "Announcements").rect();
+    // The title pane has already tessellated the popup. Its fill vertices are inside the border.
+    let color = artcraft_launcher_ui_egui::theme::Tokens::get(&ctx).popover;
+    let frame = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let egui::Shape::Mesh(mesh) = &clipped.shape else { return None };
+            let mut fill = egui::Rect::NOTHING;
+            for v in mesh.vertices.iter().filter(|v| v.color == color) {
+                fill.extend_with(v.pos);
+            }
+            let visible = fill.intersect(clipped.clip_rect);
+            visible.contains_rect(empty).then_some(visible)
+        })
+        .expect("the painted Announcements panel");
+    assert!(popup.expand(1.0).contains_rect(frame) && frame.expand(1.0).contains_rect(popup), "accessible {popup:?}, painted {frame:?}");
+    assert!(screen.contains_rect(popup) && popup.contains_rect(empty));
+    assert!(popup.top() >= bell.bottom());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("No announcements").is_none());
+    assert!(h.get_by_label("Announcements").accesskit_node().is_focused());
+}
+
+#[test]
 /// With release notes open, keyboard zoom changes only the notes text (reset works), the wheel none,
 /// while the global zoom stays put and the release heading appears once.
 fn changelog_shortcuts_zoom_only_the_notes_text() {

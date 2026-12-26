@@ -1157,6 +1157,15 @@ pub fn more_menu<R>(ui: &mut Ui, app_name: &str, size: f32, add_contents: impl F
     response.accessible_name(crate::i18n::fmt(tl!("More actions for {name}"), &[("name", app_name)]))
 }
 
+/// egui names the popup's outer node but leaves its bounds unset. The pane maps them to the window.
+pub(crate) fn set_popup_bounds(node: Option<egui::Id>, response: &Response) {
+    let Some(node) = node else { return };
+    let rect = response.rect;
+    response.ctx.accesskit_node_builder(node, |node| {
+        node.set_bounds(egui::accesskit::Rect { x0: rect.min.x.into(), y0: rect.min.y.into(), x1: rect.max.x.into(), y1: rect.max.y.into() });
+    });
+}
+
 /// The card menu's popup under `button`, which opens and closes it: the look every launcher
 /// menu shares (the card "…" menu, the Nightly settings menu).
 pub fn menu_popup<R>(button: &Response, add_contents: impl FnOnce(&mut Ui) -> R) {

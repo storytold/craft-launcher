@@ -253,7 +253,7 @@ impl LauncherUi {
     /// The header bar; with a custom or macOS title bar it is also the window's title bar.
     /// Returns whether global search fit inline in the header (false means the caller renders
     /// global search in a full-width row below the header).
-    pub(crate) fn header(&mut self, ui: &mut Ui, bar: TitleBar) -> bool {
+    pub(crate) fn header(&mut self, ui: &mut Ui, bar: TitleBar, dismiss_bell: bool) -> bool {
         let t = Tokens::get(ui.ctx());
         let h = self.header_h(bar);
         // In full screen the lights are gone.
@@ -331,7 +331,7 @@ impl LauncherUi {
                 if widgets::nav_icon_joined(ui, crate::icons::settings(), tl!("Settings"), utility, false, false, in_settings).clicked() {
                     self.dialog = Some(Dialog::Settings);
                 }
-                self.bell(ui, utility);
+                self.bell(ui, utility, dismiss_bell);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if ui.available_width() + 0.5 < tabs_w {
                         self.header_page_menu(ui, &choices);
@@ -987,18 +987,7 @@ impl LauncherUi {
                 rows_shown = rows_out.content_size.y.min(rows_out.inner_rect.height());
             });
         if let Some(popup) = popup {
-            // egui names the popup's node and leaves it without a place: say where it is.
-            if let Some(node) = popup_node {
-                let rect = popup.response.rect;
-                ui.ctx().accesskit_node_builder(node, |node| {
-                    node.set_bounds(egui::accesskit::Rect {
-                        x0: rect.min.x.into(),
-                        y0: rect.min.y.into(),
-                        x1: rect.max.x.into(),
-                        y1: rect.max.y.into(),
-                    });
-                });
-            }
+            widgets::set_popup_bounds(popup_node, &popup.response);
             // Everything in the popup but the rows, and its gap under the field.
             let measured = 4.0 + popup.response.rect.height() - rows_shown;
             if (measured - chrome).abs() > 0.5 {

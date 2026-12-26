@@ -27,7 +27,7 @@ impl LauncherUi {
     }
 
     /// The bell's header cell, its unread count, and the panel it opens.
-    pub(crate) fn bell(&mut self, ui: &mut Ui, height: f32) {
+    pub(crate) fn bell(&mut self, ui: &mut Ui, height: f32, dismiss: bool) {
         let unread = self.unread_announcements();
         let name =
             if unread == 0 { tl!("Announcements").to_owned() } else { tn(unread as u64, "Announcements, {n} unread", "Announcements, {n} unread") };
@@ -52,7 +52,8 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let mut open = self.bell_open;
         let popup_w = PANEL_W.min((ui.ctx().content_rect().width() - 8.0).max(240.0));
-        let mut close = false;
+        let mut close = dismiss;
+        let mut popup_node = None;
         let dismissed = egui::Popup::from_response(&bell)
             .open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -68,8 +69,14 @@ impl LauncherUi {
                     .corner_radius(crate::theme_shape::radius(t.shape.surface))
                     .inner_margin(egui::Margin::symmetric(19, 12)),
             )
-            .show(|ui| self.announcements_panel(ui, &list, popup_w - 38.0, &mut close))
-            .and_then(|r| r.inner);
+            .show(|ui| {
+                popup_node = ui.stack().iter().last().map(|outermost| outermost.unique_id);
+                self.announcements_panel(ui, &list, popup_w - 38.0, &mut close)
+            })
+            .and_then(|popup| {
+                widgets::set_popup_bounds(popup_node, &popup.response);
+                popup.inner
+            });
         self.bell_open = open && !close;
         if let Some(id) = dismissed {
             self.settings.dismissed_notices.insert(id);

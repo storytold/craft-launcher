@@ -1505,6 +1505,8 @@ impl LauncherUi {
         }
 
         self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
+        // The runtime returns an unhandled Escape to the window, even when the bell is in the title pane.
+        let dismiss_bell = self.bell_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
         // The bars' separator lines are the hairlines under the header and over the footer.
         let bar = host.title_bar();
@@ -1534,7 +1536,7 @@ impl LauncherUi {
             .frame(egui::Frame::new().fill(tokens.top_bar))
             .exact_size(header_room)
             .resizable(false)
-            .show(ui, |ui| panes.is_none() && self.header(ui, bar));
+            .show(ui, |ui| panes.is_none() && self.header(ui, bar, dismiss_bell));
         let header_has_search = header.inner;
         let footer_padding = if self.nightly.active && ui.available_width() < 360.0 { 8 } else { 20 };
         // The footer (links, and check status while checking) stays at every width. 7a086ee hid it
@@ -1559,7 +1561,7 @@ impl LauncherUi {
             status.apply_theme(self.settings.theme, &self.suite);
             title.show(&ctx, tl!("Title bar"), 1.0, header.response.rect, self.cjk_font, |ui, rect| {
                 ui.painter().rect_filled(rect, 0.0, tokens.top_bar);
-                header_has_search = self.header(ui, bar);
+                header_has_search = self.header(ui, bar, dismiss_bell);
                 ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
             });
             if let Some(footer_rect) = footer_rect {
