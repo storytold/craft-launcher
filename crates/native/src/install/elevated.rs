@@ -11,7 +11,7 @@
 //!
 //! The whole job travels on the helper's command line ([`parameters`]), which nobody can
 //! change once the prompt is up. Nothing it acts on is read from a file the person's account can
-//! write. The helper ([`finish`]) then trusts only what it checks itself:
+//! write. An "update all" sends its whole [`batch`] the same way. The helper ([`finish`]) then trusts only what it checks itself:
 //! - each package is opened so nobody can change, move or delete it, hashed, and copied only when
 //!   it has the checksum on the command line, into a new folder under `Program Files\ArtCraft`
 //!   ([`runs_base`]), where ordinary accounts can read but neither add, change nor delete files;
@@ -39,6 +39,10 @@ use sha2::{Digest, Sha256};
 
 use super::msi_downgrade::Failed;
 
+/// Installing several apps under one prompt.
+#[path = "elevated_batch.rs"]
+pub(crate) mod batch;
+
 /// The first argument of the helper, followed by the job ([`parameters`]).
 pub const FLAG: &str = "--elevated-windows-installer";
 /// The installer helper's file name, in the launcher's own folder.
@@ -57,11 +61,11 @@ const CHOSEN: &str = "chosen.msi";
 const PREVIOUS: &str = "previous.msi";
 /// The helper's own log, so a run stopped part way (by antivirus, say) still says how far it got.
 pub const LOG: &str = "artcraft-launcher.log";
-/// Every name a run folder can hold, so an old one is cleared file by file, never recursively.
+/// Every name a downgrade's run folder can hold (a batch's: [`batch::is_run_file`]), so an old one is cleared file by file, never recursively.
 const RUN_FILES: [&str; 7] = [LOCK, RESULT, CHOSEN, PREVIOUS, "chosen.log", "previous.log", LOG];
 
 /// One downloaded package: where it is, the checksum it was checked against, and its version.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Package {
     pub file: PathBuf,
     pub sha256: String,
@@ -180,13 +184,6 @@ fn parse_args(args: &[OsString]) -> Option<Result<(String, Job), String>> {
         return None;
     }
     let text: Option<Vec<&str>> = args.iter().map(|a| a.to_str()).collect();
-    let package = |version: &str, sha256: &str, file: &str| {
-        (valid_version(version) && valid_sha256(sha256) && !file.is_empty()).then(|| Package {
-            file: PathBuf::from(file),
-            sha256: sha256.to_string(),
-            version: version.to_string(),
-        })
-    };
     let parsed = match text.as_deref() {
         Some([_, run, app, cv, cs, cf, pv, ps, pf, folder]) if valid_run(run) && valid_app(app) => {
             let previous = match (*ps, *pf) {
@@ -201,6 +198,15 @@ fn parse_args(args: &[OsString]) -> Option<Result<(String, Job), String>> {
         _ => None,
     };
     Some(parsed.ok_or_else(|| "the installer helper's arguments are incomplete".to_string()))
+}
+
+/// A package from its parts on the command line, each checked again.
+fn package(version: &str, sha256: &str, file: &str) -> Option<Package> {
+    (valid_version(version) && valid_sha256(sha256) && !file.is_empty()).then(|| Package {
+        file: PathBuf::from(file),
+        sha256: sha256.to_string(),
+        version: version.to_string(),
+    })
 }
 
 /// Whether two Windows folders are the same folder, ignoring case and a trailing separator.
@@ -284,8 +290,12 @@ fn stage(package: &Package, dir: &Path, name: &str) -> Result<PathBuf, String> {
 
 /// Writes the result file. Created new, so nothing already there is followed or overwritten.
 fn write_result(dir: &Path, result: &Result<(), Failed>) -> std::io::Result<()> {
-    let mut file = std::fs::File::create_new(dir.join(RESULT))?;
-    serde_json::to_writer(&mut file, result)?;
+    write_new_json(&dir.join(RESULT), result)
+}
+
+fn write_new_json(path: &Path, value: &impl serde::Serialize) -> std::io::Result<()> {
+    let mut file = std::fs::File::create_new(path)?;
+    serde_json::to_writer(&mut file, value)?;
     file.flush()
 }
 
@@ -307,8 +317,10 @@ fn clear_old_runs(base: &Path) {
         let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
         if ours && old && entry.file_type().is_ok_and(|t| t.is_dir()) {
             let dir = entry.path();
-            for file in RUN_FILES {
-                let _ = std::fs::remove_file(dir.join(file));
+            for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if file.file_name().to_str().is_some_and(|n| RUN_FILES.contains(&n) || batch::is_run_file(n)) {
+                    let _ = std::fs::remove_file(file.path());
+                }
             }
             let _ = std::fs::remove_dir(&dir);
         }
@@ -449,89 +461,117 @@ fn wait(lock: &Path, start: std::time::Duration) -> Result<(), String> {
     }
 }
 
+/// Why the helper isn't running. Nothing was changed.
+#[cfg(windows)]
+enum NotStarted {
+    /// The person answered the prompt with No.
+    Declined,
+    Failed(String),
+}
+
+/// Checks the helper and starts it elevated with `parameters`: the one permission prompt. Keep the
+/// returned file until the helper has finished, so the prompt names the checked program.
+#[cfg(windows)]
+fn start(parameters: &str) -> Result<std::fs::File, NotStarted> {
+    use winsafe::{SHELLEXECUTEINFO, ShellExecuteEx, co};
+
+    let checked = || -> Result<(String, std::fs::File), String> {
+        let me = std::env::current_exe().map_err(|e| format!("couldn't find this program ({e})"))?;
+        let (helper, held) = checked_helper(&me, &helper_beside(&me)?)?;
+        Ok((super::windows_text(&helper)?.to_string(), held))
+    };
+    let (helper, held) = checked().map_err(NotStarted::Failed)?;
+    let asked = ShellExecuteEx(&SHELLEXECUTEINFO {
+        mask: co::SEE_MASK::NOASYNC | co::SEE_MASK::FLAG_NO_UI,
+        verb: Some("runas"),
+        file: &helper,
+        parameters: Some(parameters),
+        // Nothing is hidden: the helper opens no window of its own, and msiexec shows its progress.
+        show: co::SW::SHOWNORMAL,
+        ..Default::default()
+    });
+    match asked {
+        Ok(()) => Ok(held),
+        Err(co::ERROR::CANCELLED) => Err(NotStarted::Declined),
+        Err(e) => Err(NotStarted::Failed(format!("couldn't ask Windows for permission ({e}), so nothing was changed"))),
+    }
+}
+
 /// Runs `job` for `app` (its name, for messages) in the installer helper, elevated behind one
 /// permission prompt, and waits for it. A refused prompt is
 /// [`CANCELLED`](artcraft_launcher_core::protocol::CANCELLED) and changes nothing.
 #[cfg(windows)]
 pub(super) fn run(job: &Job, app: &str) -> Result<(), Failed> {
     use artcraft_launcher_core::protocol::CANCELLED;
-    use winsafe::{SHELLEXECUTEINFO, ShellExecuteEx, co};
 
     let run = new_run()?;
     let parameters = parameters(&run, job)?;
-    let me = std::env::current_exe().map_err(|e| format!("couldn't find this program ({e})"))?;
-    // Held from its check until the helper has finished, so the prompt names the checked file.
-    let (helper, _held) = checked_helper(&me, &helper_beside(&me)?)?;
     log::info!("{app}: going back to {} under one permission prompt", job.chosen.version);
-    let asked = ShellExecuteEx(&SHELLEXECUTEINFO {
-        mask: co::SEE_MASK::NOASYNC | co::SEE_MASK::FLAG_NO_UI,
-        verb: Some("runas"),
-        file: super::windows_text(&helper)?,
-        parameters: Some(&parameters),
-        // Nothing is hidden: the helper opens no window of its own, and msiexec shows its progress.
-        show: co::SW::SHOWNORMAL,
-        ..Default::default()
-    });
-    match asked {
-        Ok(()) => {}
-        Err(co::ERROR::CANCELLED) => return Err(CANCELLED.to_string().into()),
-        Err(e) => return Err(format!("couldn't ask Windows for permission ({e}), so nothing was changed").into()),
-    }
+    let _held = start(&parameters).map_err(|e| match e {
+        NotStarted::Declined => CANCELLED.to_string(),
+        NotStarted::Failed(e) => e,
+    })?;
     // Only an administrator can make or fill this folder, so the result is the helper's.
     let dir = run_dir(&runs_base()?, &run);
     wait(&dir.join(LOCK), std::time::Duration::from_secs(60))?;
     read_result(&dir, app)
 }
 
-/// The helper's work, when it was started with [`FLAG`]; `args` are its arguments without the
+/// The helper's work, when it was started for a downgrade or a [`batch`]; `args` are its arguments without the
 /// program name. `None` otherwise. `facts` reads each package's signing root and UpgradeCode
 /// (the helper's own Windows calls). `log_to` is given the run folder as soon as it exists, for
 /// the log ([`LOG`]).
 #[cfg(windows)]
 pub fn finish(args: &[OsString], facts: &dyn super::identity::PackageFacts, log_to: impl FnOnce(&Path)) -> Option<Result<(), String>> {
+    if let Some(parsed) = batch::parse_args(args) {
+        return Some(parsed.and_then(|(run, members)| {
+            let (dir, _lock) = open_run(&run, log_to)?;
+            log::info!("installer helper: installing {} apps", members.len());
+            batch::install_all(&dir, &members, &mut |member| batch::install_one(&dir, member, facts));
+            Ok(())
+        }));
+    }
+    Some(parse_args(args)?.and_then(|(run, job)| {
+        let (dir, lock) = open_run(&run, log_to)?;
+        log::info!("installer helper: {} from {} to {}", job.app, job.previous.version(), job.chosen.version);
+        let done = downgrade(&dir, &job, facts);
+        match &done {
+            Ok(()) => log::info!("installer helper: done"),
+            Err(e) => log::warn!("installer helper: {}", e.error),
+        }
+        if let Err(e) = write_result(&dir, &done) {
+            log::warn!("couldn't record the installer helper's result ({e})");
+        }
+        drop(lock);
+        done.map_err(|failed| failed.error)
+    }))
+}
+
+/// Makes the run's own folder and takes its lock, which the launcher waits on until it is dropped.
+#[cfg(windows)]
+fn open_run(run: &str, log_to: impl FnOnce(&Path)) -> Result<(PathBuf, std::fs::File), String> {
     use std::os::windows::fs::OpenOptionsExt;
 
-    let (run, job) = match parse_args(args)? {
-        Ok(parsed) => parsed,
-        Err(e) => return Some(Err(e)),
-    };
-    let base = match runs_base() {
-        Ok(base) => base,
-        Err(e) => return Some(Err(e)),
-    };
+    let base = runs_base()?;
     // Made here, elevated, so it takes Program Files' permissions: others may only read.
-    if let Err(e) = std::fs::create_dir_all(&base) {
-        return Some(Err(format!("couldn't create {} ({e})", base.display())));
-    }
-    if let Err(e) = real_folders(&base) {
-        return Some(Err(e));
-    }
+    std::fs::create_dir_all(&base).map_err(|e| format!("couldn't create {} ({e})", base.display()))?;
+    real_folders(&base)?;
     clear_old_runs(&base);
-    let dir = run_dir(&base, &run);
+    let dir = run_dir(&base, run);
     // A new folder, never one that already exists: its files are then ours alone to change.
-    if let Err(e) = std::fs::create_dir(&dir) {
-        return Some(Err(format!("couldn't create {} ({e})", dir.display())));
-    }
-    let lock = match std::fs::File::options().write(true).create_new(true).share_mode(0).open(dir.join(LOCK)) {
-        Ok(lock) => lock,
-        Err(e) => return Some(Err(format!("couldn't create the installer helper's lock ({e})"))),
-    };
+    std::fs::create_dir(&dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
+    let lock = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(dir.join(LOCK))
+        .map_err(|e| format!("couldn't create the installer helper's lock ({e})"))?;
     // Every account on the machine may read this folder (Program Files), so the logs here,
     // msiexec's verbose ones included, show this person's folders and installer properties to
     // other users of the machine. Accepted for a diagnostic folder that holds no secrets: making
     // it private would need the person's account, and the helper may run as another one.
     log_to(&dir);
-    log::info!("installer helper: {} from {} to {}", job.app, job.previous.version(), job.chosen.version);
-    let done = downgrade(&dir, &job, facts);
-    match &done {
-        Ok(()) => log::info!("installer helper: done"),
-        Err(e) => log::warn!("installer helper: {}", e.error),
-    }
-    if let Err(e) = write_result(&dir, &done) {
-        log::warn!("couldn't record the installer helper's result ({e})");
-    }
-    drop(lock);
-    Some(done.map_err(|failed| failed.error))
+    Ok((dir, lock))
 }
 
 /// Checks the folder and the packages, stages them, then removes, installs and if needed puts back.

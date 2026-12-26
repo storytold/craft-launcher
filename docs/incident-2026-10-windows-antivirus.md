@@ -111,12 +111,12 @@ the route.
   is encoded, but the window is hidden (`CREATE_NO_WINDOW`), which is the pattern behavioural
   antivirus flagged here. A native `WinVerifyTrust` check, like the signed helper's, would remove
   it. Tracked separately, not in #1080.
-- **The one-prompt batch route returns, differently (#1083):** "Update all" again asks once for a
-  batch of all-users apps, but by elevating the launcher's own signed exe with `ShellExecuteEx`
-  (`runas` verb) — no PowerShell, nothing encoded, nothing hidden — and every package is still held
-  and re-hashed before `msiexec` runs it with its own visible progress window
-  (`crates/native/src/install/msi_session.rs`). It owes the same behavioural-antivirus confirmation
-  test below before it ships in a release.
+- **The one-prompt batch route (#1083, #2079):** "Update all" asks once for a batch of all-users
+  apps. #1083 did that by elevating the launcher's own exe on a manifest in the downloads folder,
+  which let whoever wrote the manifest choose the install folder (#2079). The batch now runs in the
+  signed helper (`crates/native/src/install/elevated_batch.rs`): the job is on the command line and
+  names no folder, and the helper takes the folder from the machine's registry. It owes the same
+  behavioural-antivirus confirmation test below before it ships in a release.
 - **Confirmation:** test on a Windows VM with Kaspersky and behaviour detection on. Run Update all
   with two or more outdated all-users apps on an affected build, then on a build with #1077. The
   test only counts if the affected build reproduces the flag.

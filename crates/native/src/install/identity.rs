@@ -40,6 +40,27 @@ pub trait PackageFacts {
 /// root and belongs to every product in `removed`, the all-users registrations the downgrade takes
 /// away. `linked(upgrade, product)` says whether Windows Installer links the two.
 pub(super) fn check(facts: &dyn PackageFacts, file: &Path, app: &str, removed: &[String], linked: impl Fn(&str, &str) -> bool) -> Result<(), String> {
+    let upgrade = signed_upgrade_code(facts, file)?;
+    let theirs = |product: &String| crate::msi_context::valid_product_code(&upgrade) && linked(&upgrade, product);
+    if removed.is_empty() || !removed.iter().all(theirs) {
+        return Err(format!("{} isn't a package of {app}, so nothing was changed", file.display()));
+    }
+    Ok(())
+}
+
+/// Checks `file`, a package for `app` where no all-users copy of it is installed. No registration
+/// can tie the package to the app, so it must not belong to another product either: `in_use` says
+/// whether an all-users product already carries its UpgradeCode, which would be updated instead.
+pub(super) fn check_new(facts: &dyn PackageFacts, file: &Path, app: &str, in_use: impl Fn(&str) -> bool) -> Result<(), String> {
+    let upgrade = signed_upgrade_code(facts, file)?;
+    if !crate::msi_context::valid_product_code(&upgrade) || in_use(&upgrade) {
+        return Err(format!("{} belongs to a product that is already installed, not to a new copy of {app}, so nothing was changed", file.display()));
+    }
+    Ok(())
+}
+
+/// `file`'s UpgradeCode, once its signing root and revocation have passed.
+fn signed_upgrade_code(facts: &dyn PackageFacts, file: &Path) -> Result<String, String> {
     let shown = file.display();
     let root = facts.signing_root(file)?;
     if !root.eq_ignore_ascii_case(SIGNING_ROOT_SHA256) {
@@ -47,12 +68,7 @@ pub(super) fn check(facts: &dyn PackageFacts, file: &Path, app: &str, removed: &
     }
     // This decision is inside the helper's admission path, not only before its prompt.
     facts.check_revocation(file)?;
-    let upgrade = facts.upgrade_code(file)?;
-    let theirs = |product: &String| crate::msi_context::valid_product_code(&upgrade) && linked(&upgrade, product);
-    if removed.is_empty() || !removed.iter().all(theirs) {
-        return Err(format!("{shown} isn't a package of {app}, so nothing was changed"));
-    }
-    Ok(())
+    facts.upgrade_code(file)
 }
 
 /// Windows Installer's packed form of a braced GUID, the name of its registration keys and values:
@@ -78,14 +94,29 @@ fn packed_guid(code: &str) -> Option<String> {
 /// packed product code. Only administrators can write there.
 #[cfg(windows)]
 pub(super) fn linked_upgrade_code(upgrade: &str, product: &str) -> bool {
+    let Some(product) = packed_guid(product) else { return false };
+    all_users_products(upgrade).is_ok_and(|products| products.iter().any(|p| p.eq_ignore_ascii_case(&product)))
+}
+
+/// Whether any all-users product carries `upgrade`. Yes when Windows doesn't say.
+#[cfg(windows)]
+pub(super) fn upgrade_code_in_use(upgrade: &str) -> bool {
+    !all_users_products(upgrade).is_ok_and(|products| products.is_empty())
+}
+
+/// The packed product codes registered under `upgrade` for all users.
+#[cfg(windows)]
+fn all_users_products(upgrade: &str) -> std::io::Result<Vec<String>> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
 
-    let (Some(upgrade), Some(product)) = (packed_guid(upgrade), packed_guid(product)) else { return false };
+    let upgrade = packed_guid(upgrade).ok_or(std::io::ErrorKind::InvalidInput)?;
     let path = format!(r"SOFTWARE\Classes\Installer\UpgradeCodes\{upgrade}");
-    RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(path, KEY_READ | KEY_WOW64_64KEY)
-        .is_ok_and(|key| key.enum_values().flatten().any(|(name, _)| name.eq_ignore_ascii_case(&product)))
+    match RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(path, KEY_READ | KEY_WOW64_64KEY) {
+        Ok(key) => key.enum_values().map(|value| value.map(|(name, _)| name)).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

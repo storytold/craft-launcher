@@ -85,6 +85,19 @@ fn every_removed_registration_must_belong_to_the_package() {
     assert!(run(&facts(SIGNING_ROOT_SHA256, GRIDCRAFT_UPGRADE), &[]).is_err(), "nothing to replace, nothing proven");
 }
 
+/// With no all-users copy to tie it to, a package must not belong to a product that is installed:
+/// it would update that one instead.
+#[test]
+fn a_new_installs_package_is_refused_when_its_upgrade_code_is_taken() {
+    let new = |facts: &Facts, taken: bool| check_new(facts, Path::new("new.msi"), "GridCraft", |_| taken);
+    let good = facts(SIGNING_ROOT_SHA256, GRIDCRAFT_UPGRADE);
+    assert_eq!(new(&good, false), Ok(()));
+    assert!(new(&good, true).is_err());
+    assert!(new(&facts(SIGNING_ROOT_SHA256, "not a guid"), false).is_err());
+    assert!(new(&facts(&"a".repeat(64), GRIDCRAFT_UPGRADE), false).is_err(), "another signing root");
+    assert!(new(&Facts { revocation: Err("withdrawn".into()), ..facts(SIGNING_ROOT_SHA256, GRIDCRAFT_UPGRADE) }, false).is_err());
+}
+
 #[test]
 fn an_upgrade_code_that_is_not_a_guid_is_refused_without_asking_the_registry() {
     for upgrade in ["", "GridCraft", "{5511327B-F305-41BE-92D0-EB84944E7C4D", "{5511327B-F305-41BE-92D0-EB84944E7C4D}\n"] {

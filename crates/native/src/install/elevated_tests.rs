@@ -33,8 +33,8 @@ fn a_run_id_is_32_hex_digits_and_nothing_else_passes() {
     }
 }
 
-const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const SHA_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+pub(super) const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(super) const SHA_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 fn job(folder: Option<&str>) -> Job {
     let downloads = r"C:\Users\Jo O'Neil\AppData\Local\ArtCraft Launcher\downloads";
@@ -51,7 +51,7 @@ fn job(folder: Option<&str>) -> Job {
 }
 
 /// Splits a command line the way the helper receives it: quotes group, and are removed.
-fn split(line: &str) -> Vec<OsString> {
+pub(super) fn split(line: &str) -> Vec<OsString> {
     let mut out = Vec::new();
     let mut current = String::new();
     let (mut quoted, mut any) = (false, false);
