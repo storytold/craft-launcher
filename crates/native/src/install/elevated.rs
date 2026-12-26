@@ -20,9 +20,6 @@
 //! - the install folder must be the folder of one of the app's all-users registrations, read from
 //!   the registry by the helper, so the caller cannot send an all-users install elsewhere.
 //!
-//! A [`batch`] may also hold an app with no all-users copy. Its package's UpgradeCode must then
-//! belong to no installed product, and it goes to the package's default folder.
-//!
 //! `msiexec` then installs from that folder, so nothing can be swapped between the check and the
 //! install.
 //!

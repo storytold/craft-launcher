@@ -5,7 +5,8 @@
 //! every member on its command line ([`parameters`]): the app, and its package's version, checksum
 //! and file. A member carries no folder. The command line is written by a program running as the
 //! person, so a folder on it could send an administrator's install anywhere; the helper asks the
-//! machine's registry instead ([`folder_of`]), or lets a new install take its package's default.
+//! machine's registry instead ([`folder_of`]). So only updates join: an app with no all-users copy has
+//! no folder there, and nothing to prove that a package is really its own.
 //!
 //! The helper ([`install_all`]) takes one member at a time: copies its package into the run folder,
 //! makes the checks a downgrade makes, runs `msiexec`, and records that member's outcome before the
@@ -23,7 +24,7 @@ use artcraft_launcher_core::catalog::CraftApp;
 
 #[cfg(windows)]
 use super::{AppKind, LOCK, NotStarted, Staged, new_run, run_dir, runs_base, signed_like, stage, start, wait};
-use super::{HELPER, Package, no_folder, package, quoted_path, same_folder, valid_app, valid_run, valid_sha256, valid_version, write_new_json};
+use super::{HELPER, Package, package, quoted_path, same_folder, valid_app, valid_run, valid_sha256, valid_version, write_new_json};
 
 /// The first argument of the helper for a batch, followed by the run id and the members.
 const BATCH_FLAG: &str = "--elevated-windows-installer-batch";
@@ -105,30 +106,23 @@ pub(crate) struct Copy {
     pub folder: Option<PathBuf>,
 }
 
-/// Where a batch installs `app`: the one folder all of its `copies` are in, or `None` for a new
-/// install, which takes the package's default. An error when the registry doesn't settle it.
-fn folder_of<'a>(app: &str, copies: &'a [Copy]) -> Result<Option<&'a Path>, String> {
-    let Some(first) = copies.first() else { return Ok(None) };
-    match first.folder.as_deref() {
-        Some(folder) if copies.iter().all(|c| c.confirmed && c.folder.as_deref().is_some_and(|f| same_folder(f, folder))) => Ok(Some(folder)),
-        _ => Err(no_folder(app)),
-    }
+/// Where a batch updates an app: the one folder all of its `copies` are in. `None` when it has no
+/// all-users copy or the registry doesn't settle the folder: it then installs by itself.
+fn folder_of(copies: &[Copy]) -> Option<&Path> {
+    let folder = copies.first()?.folder.as_deref()?;
+    copies.iter().all(|c| c.confirmed && c.folder.as_deref().is_some_and(|f| same_folder(f, folder))).then_some(folder)
 }
 
 /// Whether the helper would install into `wanted`, the folder a single install would use (`None`
 /// for the package's default).
-fn agrees(app: &str, copies: &[Copy], wanted: Option<&Path>) -> bool {
-    match (folder_of(app, copies), wanted) {
-        (Ok(Some(folder)), Some(wanted)) => same_folder(folder, wanted),
-        (Ok(None), None) => true,
-        _ => false,
-    }
+fn agrees(copies: &[Copy], wanted: Option<&Path>) -> bool {
+    folder_of(copies).zip(wanted).is_some_and(|(folder, wanted)| same_folder(folder, wanted))
 }
 
 /// Whether `app` can join a batch: signed by our publisher, and going where the helper will put it.
 #[cfg(windows)]
 pub(in crate::install) fn joins(app: &CraftApp, wanted: Option<&Path>) -> bool {
-    app.kind == AppKind::Official && agrees(app.name, &crate::detect::windows::all_users_copies(app), wanted)
+    app.kind == AppKind::Official && agrees(&crate::detect::windows::all_users_copies(app), wanted)
 }
 
 /// The command every member waits under: the installer queue's key for the one call they share.
@@ -275,7 +269,7 @@ pub(super) fn install_one(dir: &Path, member: &Member, facts: &dyn crate::instal
     let copies = crate::detect::windows::all_users_copies(app);
     // The launcher saw a clear folder, but another administrator's account may have its own copy of
     // the app that makes it unclear here. Nothing has run yet, so the app installs by itself.
-    let Ok(folder) = folder_of(app.name, &copies) else { return Ok(Outcome::Alone) };
+    let Some(folder) = folder_of(&copies) else { return Ok(Outcome::Alone) };
     let me = std::env::current_exe().map_err(|e| format!("couldn't find this program ({e})"))?;
     // Removed when this returns, so a batch never needs room for every package at once.
     let name = format!("{}.msi", app.id);
@@ -288,13 +282,9 @@ pub(super) fn install_one(dir: &Path, member: &Member, facts: &dyn crate::instal
     if revocation::unanswered_from_cache(&package)? {
         return Ok(Outcome::Alone);
     }
-    if copies.is_empty() {
-        identity::check_new(facts, &package, app.name, identity::upgrade_code_in_use)?;
-    } else {
-        let products: Vec<String> = copies.iter().map(|c| c.product_code.clone()).collect();
-        identity::check(facts, &package, app.name, &products, identity::linked_upgrade_code)?;
-    }
-    windows::run_direct(&package, folder, Some(MsiScope::PerMachine)).map(|()| Outcome::Installed)
+    let products: Vec<String> = copies.iter().map(|c| c.product_code.clone()).collect();
+    identity::check(facts, &package, app.name, &products, identity::linked_upgrade_code)?;
+    windows::run_direct(&package, Some(folder), Some(MsiScope::PerMachine)).map(|()| Outcome::Installed)
 }
 
 #[cfg(test)]

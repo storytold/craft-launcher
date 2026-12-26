@@ -54,11 +54,11 @@ fn a_member_that_could_break_out_of_its_quotes_or_overflow_the_line_installs_alo
 #[test]
 fn the_folder_is_the_one_every_all_users_copy_is_in() {
     let film = r"C:\Program Files\ArtCraft\FilmCraft";
-    assert_eq!(folder_of("FilmCraft", &[]), Ok(None), "a new install takes the package's default");
-    assert_eq!(folder_of("FilmCraft", &[copy(Some(film)), copy(Some(&film.to_uppercase()))]), Ok(Some(Path::new(film))));
+    assert_eq!(folder_of(&[]), None, "no all-users copy, so no folder");
+    assert_eq!(folder_of(&[copy(Some(film)), copy(Some(&film.to_uppercase()))]), Some(Path::new(film)));
     let unconfirmed = Copy { confirmed: false, ..copy(Some(film)) };
     for unsettled in [vec![copy(None)], vec![copy(Some(film)), copy(Some(r"D:\FilmCraft"))], vec![copy(Some(film)), copy(None)], vec![unconfirmed]] {
-        assert!(folder_of("FilmCraft", &unsettled).is_err(), "{unsettled:?}");
+        assert_eq!(folder_of(&unsettled), None, "{unsettled:?}");
     }
 }
 
@@ -66,12 +66,11 @@ fn the_folder_is_the_one_every_all_users_copy_is_in() {
 fn an_app_joins_only_when_the_helper_would_use_the_same_folder() {
     let film = r"C:\Program Files\ArtCraft\FilmCraft";
     let here = Some(Path::new(film));
-    assert!(agrees("FilmCraft", &[], None));
-    assert!(!agrees("FilmCraft", &[], here), "a new install in a folder the person chose");
-    assert!(agrees("FilmCraft", &[copy(Some(film))], here));
-    assert!(!agrees("FilmCraft", &[copy(Some(r"D:\FilmCraft"))], here));
-    assert!(!agrees("FilmCraft", &[copy(Some(film))], None), "an update must keep its folder");
-    assert!(!agrees("FilmCraft", &[copy(None)], None));
+    assert!(!agrees(&[], None) && !agrees(&[], here), "a new install goes by itself");
+    assert!(agrees(&[copy(Some(film))], here));
+    assert!(!agrees(&[copy(Some(r"D:\FilmCraft"))], here));
+    assert!(!agrees(&[copy(Some(film))], None), "an update must keep its folder");
+    assert!(!agrees(&[copy(None)], None));
 }
 
 #[test]
