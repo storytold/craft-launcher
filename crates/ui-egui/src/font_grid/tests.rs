@@ -248,6 +248,20 @@ fn scrolling_away_releases_a_pending_preview_for_asking_again() {
 }
 
 #[test]
+fn hiding_the_fonts_page_releases_a_pending_preview_for_asking_again() {
+    let name = "library-preview/Abel".to_string();
+    let key = PreviewKey::new(&"a".repeat(64), Instance::List, Subset::Ascii).unwrap();
+    let mut grid = FontGrid::default();
+    grid.pending_previews.insert(key.clone(), name.clone());
+    grid.preview_fonts.ask(&name);
+    grid.wanted_previews.insert(key.clone());
+    grid.hidden();
+    assert!(!grid.pending_previews.contains_key(&key), "a preview stayed pending after leaving the Fonts page");
+    assert!(!grid.preview_fonts.is_asked(&name), "a preview stayed asked after leaving the Fonts page");
+    assert!(grid.preview_fonts.may_ask(&name, 1), "a preview could not be asked for again on return");
+}
+
+#[test]
 fn a_failed_preview_is_released_for_a_later_retry() {
     let name = "library-preview/Abel".to_string();
     let key = PreviewKey::new(&"a".repeat(64), Instance::List, Subset::Ascii).unwrap();

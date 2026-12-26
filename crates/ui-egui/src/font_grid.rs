@@ -461,6 +461,13 @@ impl FontGrid {
         hits.into_iter().map(|(_, family, category)| (family, category)).collect()
     }
 
+    /// Stops preview work while another page is drawn and releases every pending request so it is
+    /// asked for again when the Fonts page returns.
+    pub(crate) fn hidden(&mut self) {
+        self.wanted_previews.clear();
+        self.prune_previews();
+    }
+
     /// Drops resources and clocks tied to a destroyed `egui::Context` (e.g. reopening from tray on Wayland).
     pub(crate) fn detach_context(&mut self) {
         self.set_wake(None);

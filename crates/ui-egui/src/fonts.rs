@@ -485,9 +485,11 @@ impl FontsTab {
         None
     }
 
-    /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
+    /// Stops the catalog watch and preview work while another page is drawn; the next
+    /// [`FontsTab::toolbar`] restarts it.
     pub(crate) fn hidden(&mut self) {
         self.watch = None;
+        self.grid.hidden();
     }
 
     /// Drops context-bound watches, preview registrations, and clocks when moving to a new window.
