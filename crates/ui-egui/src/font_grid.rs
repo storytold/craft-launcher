@@ -841,6 +841,8 @@ impl FontGrid {
                 }
             });
         });
+        ui.add_space(18.0);
+        font_preview_bar(ui, settings);
     }
 
     fn script_label(&self) -> String {
@@ -857,12 +859,11 @@ impl FontGrid {
             .unwrap_or_else(|| self.language.clone())
     }
 
-    /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
+    /// The page under its toolbar: the filter chips, then the cards or the list.
     /// The page shell owns the scrolling.
     pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
         self.ensure_shown(settings);
         let shown = Arc::clone(&self.shown);
-        font_preview_bar(ui, settings);
         if let Some(message) = &self.message {
             let response = ui.label(message);
             ui.ctx().accesskit_node_builder(response.id, |node| node.set_live(egui::accesskit::Live::Polite));

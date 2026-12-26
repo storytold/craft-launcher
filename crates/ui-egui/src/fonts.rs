@@ -537,19 +537,17 @@ impl FontsTab {
         self.grid.toolbar(ui, &self.catalog, &self.installer, settings);
     }
 
-    /// The page under its toolbar: the preview bar, then the grid or the framed list, as the
-    /// page's view button says.
+    /// The scrollable font grid or list below the toolbar.
     pub(crate) fn body(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
         self.grid.body(ui, &self.catalog, &self.installer, settings);
     }
 }
 
 impl crate::app::LauncherUi {
-    /// The Fonts page, in the same shell as the Apps page: one scroll area, toolbar place and
-    /// Back to top.
+    /// The Fonts page keeps browsing and preview controls above its scroll area.
     pub(crate) fn fonts_shell(&mut self, ui: &mut egui::Ui, place: crate::app::PagePlace) {
-        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.fonts_toolbar(ui);
-        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "fonts-page", toolbar, |this, ui| this.fonts_body(ui));
+        let toolbar = crate::app::PageToolbar::Fixed(Self::fonts_toolbar);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "fonts-page", toolbar, Self::fonts_body);
     }
 
     pub(crate) fn fonts_toolbar(&mut self, ui: &mut egui::Ui) {
