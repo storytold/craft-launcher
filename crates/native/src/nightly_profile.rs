@@ -8,6 +8,7 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+use artcraft_launcher_core::catalog::AppKind;
 use artcraft_launcher_core::nightly::Artifact;
 use artcraft_launcher_core::{Arch, CraftApp, Os, PackageKind, Platform, Release};
 
@@ -51,6 +52,12 @@ impl Adapter {
         Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::Linux, arch: Arch::X64 } };
     pub(crate) const PhotoCraftMacV1: Self =
         Self { app: "photocraft", name: "PhotoCraft", repository: "storytold/photocraft", platform: Platform { os: Os::MacOs, arch: Arch::Arm64 } };
+    #[cfg(target_os = "linux")]
+    pub(crate) const BoxCraftLinuxV1: Self =
+        Self { app: "boxcraft", name: "BoxCraft", repository: "storytold/boxcraft", platform: Platform { os: Os::Linux, arch: Arch::X64 } };
+    #[cfg(unix)]
+    pub(crate) const BoxCraftMacV1: Self =
+        Self { app: "boxcraft", name: "BoxCraft", repository: "storytold/boxcraft", platform: Platform { os: Os::MacOs, arch: Arch::Arm64 } };
 }
 
 /// Map a Linux nightly descriptor format string to its [`PackageKind`].
@@ -162,12 +169,14 @@ fn pinned_mac_team(pinned: Option<&'static str>, stable: Option<&str>) -> Result
 /// Retained management is tied to the signed catalog's official app entry, not a
 /// descriptor-supplied command.
 pub(crate) fn for_app(app: &CraftApp, platform: Platform) -> Result<Adapter, String> {
-    let catalog = CraftApp::by_id(app.id)
-        .filter(|entry| {
-            app.kind == artcraft_launcher_core::catalog::AppKind::Official
-                && entry.kind == artcraft_launcher_core::catalog::AppKind::Official
-                && app.repo == entry.repo
-        })
+    for_catalog_app(app, platform, artcraft_launcher_core::hosted_catalog::apps())
+}
+
+fn for_catalog_app(app: &CraftApp, platform: Platform, apps: &[CraftApp]) -> Result<Adapter, String> {
+    let catalog = apps
+        .iter()
+        .find(|entry| entry.id == app.id)
+        .filter(|entry| app.kind == AppKind::Official && entry.kind == AppKind::Official && app.repo == entry.repo)
         .ok_or_else(|| "No separate nightly profile is known for this app and platform.".to_string())?;
     if !matches!(
         platform,
@@ -572,9 +581,10 @@ impl Adapter {
         }
         for entry in entries {
             let text = entry.to_str().ok_or("The nightly ZIP has a non-textual filename.")?;
-            let notice = ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "COPYRIGHT"]
-                .contains(&text)
-                || (text.starts_with("OFL-") && text.ends_with(".txt") && text.len() > "OFL-.txt".len());
+            let notice =
+                ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "COPYRIGHT", "SECURITY.md"]
+                    .contains(&text)
+                    || (text.starts_with("OFL-") && text.ends_with(".txt") && text.len() > "OFL-.txt".len());
             let cli = entry == &self.cli() && files.contains(entry);
             if entry.components().count() != 1 || (entry != &executable && !cli && !notice) {
                 return Err("The nightly ZIP may contain only its GUI, matching CLI, and notice files at the root.".into());
@@ -839,7 +849,7 @@ mod tests {
     fn nightly_zip_accepts_the_optional_matching_cli_as_a_root_file() {
         let adapter = Adapter::PhotoCraftWindowsV1;
         let gui = PathBuf::from("photocraft.exe");
-        let good = vec![gui.clone(), "LICENSE-MIT".into(), "OFL-Noto.txt".into()];
+        let good = vec![gui.clone(), "LICENSE-MIT".into(), "SECURITY.md".into(), "OFL-Noto.txt".into()];
         assert!(adapter.validate_layout(&good, &good).is_ok());
         let mut with_cli = good.clone();
         with_cli.push("photocraft-cli.exe".into());
@@ -856,6 +866,32 @@ mod tests {
     /// for byte. Used only to cross-check dynamic catalog derivation in tests; nothing at runtime
     /// reads it.
     const REGISTRY: &str = include_str!("../tests/fixtures/nightly-apps.json");
+
+    // Identity fields from the signed getartcraft.com/launcher-catalog.toml downloaded on
+    // 2026-12-23 (SHA-256 4d6628060465c85a2a509456fde7c55e6893974ce2a314651bb7e2eaf18fe19f),
+    // limited to the official apps in the registry snapshot's scope. SUITE is generated from
+    // the website at build time, and the runtime catalog can also change after the build.
+    const REGISTRY_CATALOG: [(&str, &str, &str); 19] = [
+        ("anicraft", "AniCraft", "storytold/anicraft"),
+        ("cadcraft", "CADCraft", "storytold/cadcraft"),
+        ("craft-anything", "Craft Anything", "storytold/craft-anything"),
+        ("deckcraft", "DeckCraft", "storytold/deckcraft"),
+        ("designcraft", "DesignCraft", "storytold/designcraft"),
+        ("effectcraft", "EffectCraft", "storytold/effectcraft"),
+        ("figcraft", "FigCraft", "storytold/figcraft"),
+        ("filmcraft", "FilmCraft", "storytold/filmcraft"),
+        ("gridcraft", "GridCraft", "storytold/gridcraft"),
+        ("lightcraft", "LightCraft", "storytold/lightcraft"),
+        ("loopcraft", "LoopCraft", "storytold/loopcraft"),
+        ("materialcraft", "MaterialCraft", "storytold/materialcraft"),
+        ("pdfcraft", "PdfCraft", "storytold/pdfcraft"),
+        ("photocraft", "PhotoCraft", "storytold/photocraft"),
+        ("soundcraft", "SoundCraft", "storytold/soundcraft"),
+        ("stencilcraft", "StencilCraft", "storytold/stencilcraft"),
+        ("texturecraft", "TextureCraft", "storytold/texturecraft"),
+        ("vectorcraft", "VectorCraft", "storytold/vectorcraft"),
+        ("wordcraft", "WordCraft", "storytold/wordcraft"),
+    ];
 
     /// One registry target, flattened to the values a derived `Adapter` checks.
     #[derive(Debug)]
@@ -912,7 +948,7 @@ mod tests {
     }
 
     /// Every supported Nightly target in the checked-in registry matches the adapter derived
-    /// dynamically from the signed catalog, and community/unknown apps are refused.
+    /// from the fixed catalog, and community apps are refused.
     #[test]
     fn derived_adapters_match_the_checked_in_registry() {
         let targets = registry_targets();
@@ -921,13 +957,22 @@ mod tests {
             Platform { os: Os::Linux, arch: Arch::X64 },
             Platform { os: Os::MacOs, arch: Arch::Arm64 },
         ];
+        let mut catalog = Vec::from(REGISTRY_CATALOG.map(|(id, name, repo)| CraftApp {
+            id,
+            name,
+            repo,
+            kind: AppKind::Official,
+            ..artcraft_launcher_core::catalog::LAUNCHER
+        }));
+        catalog.push(CraftApp { id: "test-community", kind: AppKind::Community, ..artcraft_launcher_core::catalog::LAUNCHER });
         let mut derived = Vec::new();
-        for app in artcraft_launcher_core::hosted_catalog::apps() {
+        for app in &catalog {
             for platform in platforms {
-                if app.kind == artcraft_launcher_core::catalog::AppKind::Official {
-                    derived.push(for_app(app, platform).unwrap_or_else(|e| panic!("{} {platform:?}: {e}", app.id)));
+                let result = for_catalog_app(app, platform, &catalog);
+                if app.kind == AppKind::Official {
+                    derived.push(result.unwrap_or_else(|e| panic!("{} {platform:?}: {e}", app.id)));
                 } else {
-                    assert!(for_app(app, platform).is_err(), "community app {} must not get a nightly adapter", app.id);
+                    assert!(result.is_err(), "community app {} must not get a nightly adapter", app.id);
                 }
             }
         }

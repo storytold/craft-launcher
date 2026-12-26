@@ -188,7 +188,7 @@ mod tests {
     use crate::theme::{bold, display, medium, mono, mono_bold, semibold};
 
     /// The web build's bundled font set (`font_definitions`) is deliberate and bounded: the four
-    /// Figtree weights, egui's Latin fallbacks, its small monochrome icon face and the two attributed
+    /// Figtree weights, the Classic card's four faces, egui's Latin fallbacks, its small monochrome icon face and the two attributed
     /// monochrome emoji faces. The desktop stack (`ui_fonts`) has the same faces and adds system
     /// fonts on demand; its order is tested in `ui_fonts::tests`.
     #[test]

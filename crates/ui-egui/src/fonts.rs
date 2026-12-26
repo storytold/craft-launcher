@@ -53,7 +53,176 @@ pub(crate) struct StoreSummary {
 /// The shared font store's folder on this computer, for the shell to open it. `None` where there
 /// is no per-user folder.
 pub fn font_store_folder() -> Option<std::path::PathBuf> {
-    font_store_dir(Catalog::global().env())
+    font_store_dir(Catalog::global().env()).map(|dir| on_host(dir, in_flatpak(), |name| std::env::var_os(name)))
+}
+
+/// Whether this process runs inside the Flatpak sandbox: `/.flatpak-info`, as
+/// `artcraft_launcher_native::process::in_sandbox` checks, never `$FLATPAK_ID`, which a Flatpak
+/// IDE leaks into host processes. This crate can't call native outside its tests.
+fn in_flatpak() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
+}
+
+/// The folder the Flatpak manifest mounts from the host (`xdg-data/craft-fonts`).
+const SHARED_STORE: &str = "craft-fonts";
+
+/// `dir` as the host names it. Inside the Flatpak sandbox the shared store is the host's
+/// `$XDG_DATA_HOME/craft-fonts`, mounted over the app's private data folder; on the host that
+/// private path is the launcher's older store, so showing or opening it there would be wrong.
+/// Only that mount is renamed: another folder (`CRAFT_FONT_STORE`) is the sandbox's own.
+fn on_host(dir: std::path::PathBuf, sandboxed: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> std::path::PathBuf {
+    if !sandboxed {
+        return dir;
+    }
+    let absolute = |name: &str| env(name).map(std::path::PathBuf::from).filter(|path| path.is_absolute());
+    let host = absolute("HOST_XDG_DATA_HOME").or_else(|| absolute("HOME").map(|home| home.join(".local/share")));
+    match (absolute("XDG_DATA_HOME"), host) {
+        (Some(sandbox), Some(host)) if dir == sandbox.join(SHARED_STORE) => host.join(SHARED_STORE),
+        _ => dir,
+    }
+}
+
+/// What [`adopt_families`] did with an older store's families.
+#[derive(Debug, Default, PartialEq)]
+pub struct Adopted {
+    /// The families installed again into the user's store.
+    pub installed: Vec<String>,
+    /// The families, or `family (file)` for single files, the indexes no longer have, so they
+    /// couldn't be installed.
+    pub unavailable: Vec<String>,
+    /// Something may work another time (downloads off, a download failed): try again later.
+    pub retry: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderManifest {
+    #[serde(default)]
+    families: Vec<craft_font_store::InstalledFamily>,
+}
+
+/// What the shared store needs from an older store's `settings.json`: the user's choice about
+/// downloads and the sources they added. Every field is optional, as in the store's own file.
+#[derive(serde::Deserialize, Default)]
+struct OlderSettings {
+    #[serde(default)]
+    network: Option<craft_font_store::Network>,
+    #[serde(default)]
+    user_sources: Vec<OlderSource>,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderSource {
+    url: String,
+}
+
+/// Installs into the user's font store the files an older store's `manifest.json` lists that the
+/// store doesn't have. Before 0.21.1 the Flatpak launcher kept its own store, which the shared one
+/// now covers; the files are downloaded and checked again, never copied, and the older store is
+/// left as it is. `settings` is the older store's `settings.json`, when it has one.
+pub fn adopt_families(manifest: &str, settings: Option<&str>) -> Result<Adopted, String> {
+    let store = SuiteStore::for_user(Arc::clone(Catalog::global())).ok_or("there is no font store on this computer")?;
+    // The store writes `settings.json` for other settings too, and `network` only once the user chose.
+    let chosen = font_store_dir(Catalog::global().env())
+        .and_then(|dir| std::fs::read_to_string(dir.join("settings.json")).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|saved| saved.get("network").is_some_and(|network| !network.is_null()));
+    adopt_into(&with_launcher_defaults(store), manifest, settings, chosen)
+}
+
+/// `chosen`: the shared store holds the user's choice about downloads, which stands; without one
+/// the older store's choice is carried over.
+fn adopt_into(installer: &dyn Installer, manifest: &str, settings: Option<&str>, chosen: bool) -> Result<Adopted, String> {
+    let older: OlderManifest = serde_json::from_str(manifest).map_err(|e| format!("the older font store's manifest: {e}"))?;
+    // A settings file that can't be read counts as no settings, as a missing one does.
+    let settings: OlderSettings = settings.and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+    let mut adopted = Adopted::default();
+    // The settings first, so they carry over even when every font is already in the shared store.
+    // The user turned downloads off in the older store and hasn't chosen in the shared one.
+    if !chosen && settings.network == Some(craft_font_store::Network::Off) {
+        installer.allow_downloads(false).map_err(|e| e.0)?;
+    }
+    // The sources the user added there, so their families can be found again.
+    let known: Vec<String> = installer.user_sources().into_iter().map(|source| source.url).collect();
+    let mut added = false;
+    for source in settings.user_sources.iter().filter(|source| !known.contains(&source.url)) {
+        match installer.add_user_source(&source.url) {
+            Ok(()) => added = true,
+            Err(e) => {
+                log::warn!("couldn't add the older font store's source {}: {}", source.url, e.0);
+                adopted.retry = true;
+            }
+        }
+    }
+    let have = installer.store_families();
+    let present = |family: &str, file: &craft_font_store::InstalledFile| {
+        have.iter().filter(|(name, _)| name.eq_ignore_ascii_case(family)).flat_map(|(_, folders)| folders).any(|dir| dir.join(&file.name).is_file())
+    };
+    // Each family with the files the store lacks: a family stopped part way is finished here.
+    let wanted: Vec<_> = older
+        .families
+        .iter()
+        .map(|family| (family, family.files.iter().filter(|file| !present(&family.family, file)).collect::<Vec<_>>()))
+        .filter(|(_, missing)| !missing.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return Ok(adopted);
+    }
+    if !installer.downloads_allowed() {
+        adopted.retry = true;
+        return Ok(adopted);
+    }
+    let mut index = if added { installer.fetch_indexes() } else { installer.indexes() }.map_err(|e| e.0)?;
+    // A source with no cached index yet (one whose first download failed) is downloaded again.
+    if !added && wanted.iter().any(|(old, _)| index.family_from(&old.source, &old.family).is_none()) {
+        index = installer.fetch_indexes().map_err(|e| e.0)?;
+    }
+    for (old, missing) in wanted {
+        let Some(family) = index.family_from(&old.source, &old.family) else {
+            // While a source couldn't be downloaded its families may still be there: try again later.
+            if index.problems().is_empty() {
+                adopted.unavailable.push(old.family.clone());
+            } else {
+                adopted.retry = true;
+            }
+            continue;
+        };
+        let mut whole = true;
+        for file in missing {
+            // A file the index renamed or dropped is skipped: the family's other files still come back.
+            if !family.files.iter().any(|indexed| indexed.path == file.path) {
+                adopted.unavailable.push(format!("{} ({})", old.family, file.name));
+                continue;
+            }
+            if let Err(e) = installer.install_file(&index, family, &file.path, &mut |_| {}) {
+                log::warn!("couldn't install {} again from the older font store: {}", file.name, e.0);
+                adopted.retry = true;
+                whole = false;
+            }
+        }
+        if whole {
+            adopted.installed.push(old.family.clone());
+            if let Err(e) = share(installer, &old.family, old.available_to_all) {
+                log::warn!("couldn't make {} available to all apps: {}", old.family, e.0);
+            }
+        }
+    }
+    Ok(adopted)
+}
+
+/// After an install, what the Fonts page does too: records whether the family is in every app or
+/// in Craft apps only and copies it out when it is in every app. A choice the shared store already
+/// holds stands; else the older store's, else the store's default.
+fn share(installer: &dyn Installer, family: &str, choice: Option<bool>) -> Result<(), craft_font_manager::store::StoreError> {
+    if !installer.available_to_all_supported() {
+        return Ok(());
+    }
+    let on = installer.available_to_all_choice(family, &[]).or(choice).unwrap_or_else(|| installer.shares(family, &[]));
+    installer.set_available_to_all_choice(family, &[], on)?;
+    if on && let craft_font_manager::store::MadeAvailable::Refused(conflicts) = installer.make_available(family, &[])? {
+        // As on the Fonts page, fonts already on the system with the same names keep their place.
+        log::warn!("{family} stays in Craft apps only: {} fonts on the system have the same names", conflicts.len());
+    }
+    Ok(())
 }
 
 /// The size of the files in one installed family's folder. Folders inside it are not followed:
@@ -89,8 +258,8 @@ fn with_launcher_defaults(store: SuiteStore) -> SuiteStore {
 
 impl FontsTab {
     /// The `limit` best matches for `query` as (family, category).
-    pub fn search(&mut self, query: &str, limit: usize) -> Vec<(String, String)> {
-        self.grid.search(&self.catalog, &self.installer, query, limit)
+    pub fn search(&mut self, ctx: &egui::Context, query: &str, limit: usize) -> Vec<(String, String)> {
+        self.grid.search(ctx, &self.catalog, &self.installer, query, limit)
     }
 
     /// The process's font catalog and the user's font store.
@@ -284,7 +453,8 @@ impl FontsTab {
                 let summary = StoreSummary {
                     families: families.len(),
                     bytes: families.iter().flat_map(|(_, folders)| folders).map(|folder| folder_bytes(folder)).sum(),
-                    folder: font_store_dir(self.catalog.env()).map(|dir| dir.to_string_lossy().into_owned()),
+                    folder: font_store_dir(self.catalog.env())
+                        .map(|dir| on_host(dir, in_flatpak(), |name| std::env::var_os(name)).to_string_lossy().into_owned()),
                 };
                 self.summary = Some((summary.clone(), now));
                 summary
@@ -302,18 +472,17 @@ impl FontsTab {
 
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// opens with both. `now` is the seconds since launch. Does nothing once the page has them.
-    /// Until the page has them it returns the seconds to the next call that has work to do, for
-    /// the caller to ask for a frame then: an idle window draws none by itself, and neither
-    /// background thread can wake it.
-    pub(crate) fn warm_up(&mut self, now: f64) -> Option<f64> {
+    /// Before `WARM_UP_AFTER_SECS` it returns the delay until warm-up should start; once started,
+    /// the background index read and catalog scan wake `ctx` directly when they finish.
+    pub(crate) fn warm_up(&mut self, ctx: &egui::Context, now: f64) -> Option<f64> {
         if self.grid.warm() {
             return None;
         }
         if now < WARM_UP_AFTER_SECS {
             return Some(WARM_UP_AFTER_SECS - now);
         }
-        self.grid.warm_up(&self.catalog, &self.installer);
-        (!self.grid.warm()).then(|| crate::font_grid::SCAN_POLL.as_secs_f64())
+        self.grid.warm_up(ctx, &self.catalog, &self.installer);
+        None
     }
 
     /// Stops the catalog watch while another page is drawn; the next [`FontsTab::toolbar`] restarts it.
@@ -326,6 +495,7 @@ impl FontsTab {
         self.watch = None;
         self.consent = None;
         self.summary = None;
+        self.sources.detach_context();
         self.grid.detach_context();
     }
 
@@ -351,10 +521,15 @@ impl FontsTab {
         self.watch.is_some() || self.consent.is_some() || self.summary.is_some() || self.grid.has_context_state_for_test()
     }
 
+    #[cfg(test)]
+    pub(crate) fn watching_catalog_for_test(&self) -> bool {
+        self.watch.is_some()
+    }
+
     /// The page's toolbar: the tabs, the count, the category, Filters and the view button.
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, settings: &mut FontSettings) {
         self.watch_catalog(ui.ctx());
-        self.poll_sources();
+        self.poll_sources(ui.ctx());
         if std::mem::take(&mut self.grid.consent_refused) {
             self.consent = None;
         }
@@ -399,6 +574,155 @@ mod tests {
         SuiteStore::for_user(Arc::new(Catalog::new(env))).map(with_launcher_defaults)
     }
 
+    // Flatpak is Linux only, and its paths are Unix paths, which Windows doesn't take as absolute.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn inside_flatpak_the_store_folder_is_named_as_the_host_sees_it() {
+        let sandbox = std::path::PathBuf::from("/home/u/.var/app/id/data/craft-fonts");
+        let env = |vars: &'static [(&'static str, &'static str)]| move |name: &str| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.into());
+        const FLATPAK: &[(&str, &str)] = &[("XDG_DATA_HOME", "/home/u/.var/app/id/data"), ("HOME", "/home/u")];
+        assert_eq!(on_host(sandbox.clone(), true, env(FLATPAK)), std::path::Path::new("/home/u/.local/share/craft-fonts"));
+        const CUSTOM: &[(&str, &str)] = &[("XDG_DATA_HOME", "/home/u/.var/app/id/data"), ("HOST_XDG_DATA_HOME", "/data/u")];
+        assert_eq!(on_host(sandbox.clone(), true, env(CUSTOM)), std::path::Path::new("/data/u/craft-fonts"));
+        assert_eq!(on_host(sandbox.clone(), false, env(FLATPAK)), sandbox, "outside Flatpak");
+        // A store folder of its own (`CRAFT_FONT_STORE`) isn't the mounted one, so it keeps its name.
+        let own = std::path::PathBuf::from("/home/u/.var/app/id/data/custom-fonts");
+        assert_eq!(on_host(own.clone(), true, env(FLATPAK)), own, "only the shared mount is renamed");
+    }
+
+    /// An older store's manifest entry for `family`, with the files at `files` of its index entry.
+    fn older_entry(family: &craft_font_manager::index::Family, files: &[usize], shared: Option<bool>) -> serde_json::Value {
+        let files: Vec<_> = files
+            .iter()
+            .map(|&i| serde_json::json!({"name": family.files[i].file_name(), "path": family.files[i].path, "size": 1, "sha256": "", "commit": ""}))
+            .collect();
+        let mut entry = serde_json::json!({"family": family.family, "source": family.source, "dir": family.dir(), "license": "OFL", "license_file": null, "files": files});
+        if let Some(on) = shared {
+            entry["available_to_all"] = serde_json::json!(on);
+        }
+        entry
+    }
+
+    /// A temporary store folder and a fake store over it, serving every file of `families`.
+    fn fake_store(name: &str, families: &[&craft_font_manager::index::Family]) -> (std::path::PathBuf, craft_font_manager::store::FakeStore) {
+        let dir = std::env::temp_dir().join(format!("launcher-fonts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let files = families.iter().flat_map(|f| &f.files).map(|f| (f.path.clone(), epaint_default_fonts::UBUNTU_LIGHT.to_vec())).collect();
+        let fake = craft_font_manager::store::FakeStore::new(&dir, files);
+        (dir, fake)
+    }
+
+    /// The older Flatpak store's families come back by installing their files again; families the
+    /// store has are left alone, and nothing is downloaded while downloads are off.
+    #[test]
+    fn an_older_stores_missing_families_are_installed_again() {
+        use craft_font_manager::store::Call;
+        let Ok(index) = craft_font_manager::index::bundled() else { return };
+        let (Some(wanted), Some(kept)) = (index.family("Abel"), index.families().iter().find(|f| f.family != "Abel")) else { return };
+        let (dir, fake) = fake_store("adopt", &[wanted]);
+        let kept_folder = dir.join(&kept.family);
+        assert!(std::fs::create_dir_all(&kept_folder).is_ok() && std::fs::write(kept_folder.join(kept.files[0].file_name()), b"font").is_ok());
+        let gone = serde_json::json!({"family": "No Such Family", "dir": "nosuch", "license": "OFL", "license_file": null,
+            "files": [{"name": "gone.ttf", "path": "gone/gone.ttf", "size": 1, "sha256": "", "commit": ""}]});
+        let manifest =
+            serde_json::json!({"version": 1, "families": [older_entry(wanted, &[0], None), older_entry(kept, &[0], None), gone]}).to_string();
+
+        let off = adopt_into(&fake, &manifest, None, true);
+        assert!(off.as_ref().is_ok_and(|a| a.retry && a.installed.is_empty()), "{off:?}");
+        assert!(fake.calls().is_empty(), "nothing is downloaded while downloads are off");
+
+        assert!(fake.allow_downloads(true).is_ok());
+        let on = adopt_into(&fake, &manifest, None, true);
+        assert!(on.as_ref().is_ok_and(|a| !a.retry && a.installed == [wanted.family.clone()] && a.unavailable == ["No Such Family"]), "{on:?}");
+        let installs: Vec<_> = fake.calls().into_iter().filter(|call| matches!(call, Call::InstallFile(..))).collect();
+        assert_eq!(installs, [Call::InstallFile(wanted.family.clone(), wanted.files[0].path.clone())], "only the missing family's own file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A family stopped part way gets the files it lacks at the next start, and a file the index no
+    /// longer has is skipped without holding back the family's other files.
+    #[test]
+    fn a_partly_restored_family_is_finished_and_a_dropped_file_is_skipped() {
+        use craft_font_manager::store::Call;
+        let Ok(index) = craft_font_manager::index::bundled() else { return };
+        let Some(family) = index.families().iter().find(|f| f.files.len() >= 2) else { return };
+        let (dir, fake) = fake_store("partial", &[family]);
+        assert!(fake.allow_downloads(true).is_ok());
+        let folder = dir.join(&family.family);
+        assert!(std::fs::create_dir_all(&folder).is_ok() && std::fs::write(folder.join(family.files[0].file_name()), b"font").is_ok());
+        let mut entry = older_entry(family, &[0, 1], None);
+        let dropped = serde_json::json!({"name": "Dropped.ttf", "path": "dropped/Dropped.ttf", "size": 1, "sha256": "", "commit": ""});
+        if let Some(files) = entry["files"].as_array_mut() {
+            files.insert(0, dropped);
+        }
+        let manifest = serde_json::json!({"version": 1, "families": [entry]}).to_string();
+
+        let adopted = adopt_into(&fake, &manifest, None, true);
+        let skipped = format!("{} (Dropped.ttf)", family.family);
+        assert!(
+            adopted.as_ref().is_ok_and(|a| !a.retry && a.installed == [family.family.clone()] && a.unavailable == [skipped.clone()]),
+            "{adopted:?}"
+        );
+        let installs: Vec<_> = fake.calls().into_iter().filter(|call| matches!(call, Call::InstallFile(..))).collect();
+        assert_eq!(installs, [Call::InstallFile(family.family.clone(), family.files[1].path.clone())], "only the file the store lacks");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The older store's settings carry over: its "off" holds where the shared store has no choice
+    /// of its own, and the sources the user added there come back.
+    #[test]
+    fn the_older_stores_download_choice_and_sources_carry_over() {
+        let Ok(index) = craft_font_manager::index::bundled() else { return };
+        let Some(abel) = index.family("Abel") else { return };
+        let (dir, fake) = fake_store("settings", &[abel]);
+        assert!(fake.allow_downloads(true).is_ok());
+        let manifest = serde_json::json!({"version": 1, "families": [older_entry(abel, &[0], None)]}).to_string();
+        let url = "https://example.org/fonts/index.json";
+        let settings = serde_json::json!({"network": "off", "user_sources": [{"url": url}]}).to_string();
+
+        // With no fonts to bring back, the settings still carry over.
+        let none = adopt_into(&fake, "{}", Some(&settings), false);
+        assert!(none.as_ref().is_ok_and(|a| !a.retry && a.installed.is_empty()), "{none:?}");
+        assert!(!fake.downloads_allowed(), "the older store's off holds without any fonts");
+        assert!(fake.user_sources().iter().any(|source| source.url == url), "the user's own source is back without any fonts");
+        assert!(fake.allow_downloads(true).is_ok());
+
+        let off = adopt_into(&fake, &manifest, Some(&settings), false);
+        assert!(off.as_ref().is_ok_and(|a| a.retry && a.installed.is_empty()), "{off:?}");
+        assert!(!fake.downloads_allowed() && fake.calls().is_empty(), "the older store's off holds, and nothing is downloaded");
+
+        // A choice made in the shared store stands over the older one.
+        assert!(fake.allow_downloads(true).is_ok());
+        let on = adopt_into(&fake, &manifest, Some(&settings), true);
+        assert!(on.as_ref().is_ok_and(|a| !a.retry && a.installed == [abel.family.clone()]), "{on:?}");
+        assert!(fake.user_sources().iter().any(|source| source.url == url), "the user's own source is back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each family's choice of every app or Craft apps only comes back with it, as the Fonts page
+    /// records it after an install, and a choice the shared store already holds stands.
+    #[test]
+    fn each_familys_available_to_all_choice_carries_over() {
+        use craft_font_manager::store::Call;
+        let Ok(index) = craft_font_manager::index::bundled() else { return };
+        let (Some(shared), Some(kept)) = (index.family("Abel"), index.families().iter().find(|f| f.family != "Abel")) else { return };
+        let (dir, fake) = fake_store("available", &[shared, kept]);
+        assert!(fake.allow_downloads(true).is_ok());
+        let families = [older_entry(shared, &[0], Some(true)), older_entry(kept, &[0], Some(false))];
+        let manifest = serde_json::json!({"version": 1, "families": families}).to_string();
+        // The second family is in every app in the shared store already, though the older says not.
+        assert!(fake.set_available_to_all_choice(&kept.family, &[], true).is_ok());
+
+        let adopted = adopt_into(&fake, &manifest, None, true);
+        assert!(adopted.as_ref().is_ok_and(|a| a.installed.len() == 2), "{adopted:?}");
+        assert_eq!(fake.available_to_all_choice(&shared.family, &[]), Some(true));
+        assert_eq!(fake.available_to_all_choice(&kept.family, &[]), Some(true), "the shared store's own choice stands");
+        let made: Vec<_> = fake.calls().into_iter().filter(|call| matches!(call, Call::MakeAvailable(_))).collect();
+        assert_eq!(made.len(), 2, "both families are in every app, so both are copied out: {made:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn downloads_are_allowed_on_a_fresh_store_and_an_explicit_off_persists() {
         let dir = std::env::temp_dir().join(format!("launcher-fonts-default-network-{}", std::process::id()));
@@ -412,11 +736,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The warm-up runs while another page is shown, in a window that may be idle. Neither of its
-    /// threads can wake the window, so the warm-up asks for another frame for as long as the page
-    /// has not taken their results in. Without that the results wait for the user's next input.
+    /// The warm-up runs while another page is shown, in a window that may be idle. Its index-read
+    /// and catalog-scan threads wake the window directly via `ctx.request_repaint()` when they
+    /// finish, so the warm-up does not schedule a 10 Hz polling timer while waiting.
     #[test]
-    fn the_warm_up_asks_for_another_frame_until_the_page_has_its_fonts() {
+    fn the_warm_up_wakes_the_window_without_polling_until_the_page_has_its_fonts() {
         let root = std::env::temp_dir().join(format!("launcher-fonts-warm-up-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         assert!(std::fs::create_dir_all(&root).is_ok());
@@ -432,20 +756,216 @@ mod tests {
             craft_only: None,
             summary: None,
         };
-        assert!(tab.warm_up(0.0).is_some_and(|wait| wait > 0.0), "before it is due, the warm-up says when to call again");
+        let ctx = egui::Context::default();
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |info| {
+            let _ = wake_tx.send(info.delay);
+        });
+        assert!(tab.warm_up(&ctx, 0.0).is_some_and(|wait| wait > 0.0), "before it is due, the warm-up says when to call again");
         assert!(!tab.grid.loading(), "the warm-up started before it was due");
 
+        // Run a real frame at WARM_UP_AFTER_SECS: warm_up returns None (no polling timer), and
+        // background workers wake `ctx` so driving frames only on wakeups reaches `warm()`.
+        let run = |tab: &mut FontsTab| {
+            let mut wait = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                wait = tab.warm_up(ui.ctx(), WARM_UP_AFTER_SECS);
+            });
+            output.textures_delta.clear();
+            let delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+            (wait, delay)
+        };
+        let (wait, mut next_frame) = run(&mut tab);
+        assert_eq!(wait, None, "warm-up relies on worker wakeups instead of returning a polling delay");
+
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let wait = tab.warm_up(WARM_UP_AFTER_SECS);
-            let warm = tab.grid.warm();
-            assert_eq!(wait.is_some(), !warm, "the warm-up asks for another frame exactly while the page lacks its fonts");
-            if warm {
-                break;
+        while !tab.grid.warm() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "the warm-up never woke the window to finish");
+            if !next_frame.is_zero() {
+                let delay = wake_rx.recv_timeout(left).expect("a warm-up worker must wake the window");
+                assert_eq!(delay, Duration::ZERO, "worker completion should request an immediate repaint");
             }
-            assert!(std::time::Instant::now() < deadline, "the warm-up never ended");
-            std::thread::yield_now();
+            let (wait, delay) = run(&mut tab);
+            next_frame = delay;
+            assert_eq!(wait, None);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct CountingInstaller {
+        inner: craft_font_manager::store::FakeStore,
+        ui_thread: std::thread::ThreadId,
+        index_calls: std::sync::atomic::AtomicUsize,
+        ui_thread_index_calls: std::sync::atomic::AtomicUsize,
+        user_source_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingInstaller {
+        fn new(dir: &std::path::Path) -> Self {
+            Self {
+                inner: craft_font_manager::store::FakeStore::new(dir, std::collections::HashMap::new()),
+                ui_thread: std::thread::current().id(),
+                index_calls: std::sync::atomic::AtomicUsize::new(0),
+                ui_thread_index_calls: std::sync::atomic::AtomicUsize::new(0),
+                user_source_calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl craft_font_store::PreviewStore for CountingInstaller {}
+
+    impl Installer for CountingInstaller {
+        fn downloads_allowed(&self) -> bool {
+            self.inner.downloads_allowed()
+        }
+        fn allow_downloads(&self, allowed: bool) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.allow_downloads(allowed)
+        }
+        fn install(
+            &self,
+            index: &craft_font_manager::index::Index,
+            family: &craft_font_manager::index::Family,
+            progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+        ) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.install(index, family, progress)
+        }
+        fn install_file(
+            &self,
+            index: &craft_font_manager::index::Index,
+            family: &craft_font_manager::index::Family,
+            path: &str,
+            progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+        ) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.install_file(index, family, path, progress)
+        }
+        fn remove(&self, request: &craft_font_manager::store::RemoveRequest) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.remove(request)
+        }
+        fn download(
+            &self,
+            index: &craft_font_manager::index::Index,
+            family: &craft_font_manager::index::Family,
+            progress: &mut dyn FnMut(craft_font_manager::store::Progress),
+        ) -> Result<Vec<craft_font_manager::store::Downloaded>, craft_font_manager::store::StoreError> {
+            self.inner.download(index, family, progress)
+        }
+        fn indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+            self.index_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if std::thread::current().id() == self.ui_thread {
+                self.ui_thread_index_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.inner.indexes()
+        }
+        fn fetch_indexes(&self) -> Result<craft_font_manager::index::Index, craft_font_manager::store::StoreError> {
+            self.inner.fetch_indexes()
+        }
+        fn user_sources(&self) -> Vec<craft_font_manager::store::UserSource> {
+            self.user_source_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.inner.user_sources()
+        }
+        fn add_user_source(&self, url: &str) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.add_user_source(url)
+        }
+        fn remove_user_source(&self, url: &str) -> Result<(), craft_font_manager::store::StoreError> {
+            self.inner.remove_user_source(url)
+        }
+    }
+
+    #[test]
+    fn sources_ui_loads_off_thread_and_caches_user_sources_across_frames_and_edits() {
+        use egui_kittest::kittest::Queryable as _;
+        use std::sync::atomic::Ordering;
+
+        crate::i18n::set_current(crate::i18n::Lang::EN);
+        let dir = std::env::temp_dir().join(format!("launcher-fonts-sources-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = FontEnv { os: craft_font_manager::craft_font_catalog::Os::Unix, root: dir.clone(), ..FontEnv::default() };
+        let counting = Arc::new(CountingInstaller::new(&dir));
+        let installer: Arc<dyn Installer> = counting.clone();
+        let tab = FontsTab {
+            grid: Default::default(),
+            catalog: Arc::new(Catalog::new(env).with_font_service(false)),
+            installer,
+            consent: None,
+            preview: None,
+            watch: None,
+            sources: Default::default(),
+            craft_only: None,
+            summary: None,
+        };
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                crate::theme::install_fonts(ctx, None);
+                egui_extras::install_image_loaders(ctx);
+                crate::theme::apply(ctx, crate::theme::ThemeChoice::Light);
+            })
+            .with_size(egui::vec2(900.0, 1200.0))
+            .build_ui_state(
+                |ui, tab: &mut FontsTab| {
+                    egui::ScrollArea::vertical().show(ui, |ui| tab.sources_ui(ui));
+                },
+                tab,
+            );
+        harness.step();
+        assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "sources_ui must not call installer.indexes() on the UI thread");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !harness.state().has_loaded_sources_for_test() {
+            assert!(std::time::Instant::now() < deadline, "background source load never finished");
+            std::thread::yield_now();
+            harness.step();
+        }
+
+        let indexes_after_load = counting.index_calls.load(Ordering::Relaxed);
+        let users_after_load = counting.user_source_calls.load(Ordering::Relaxed);
+        assert!(indexes_after_load >= 1 && users_after_load >= 1);
+        for _ in 0..8 {
+            harness.step();
+        }
+        assert_eq!(counting.index_calls.load(Ordering::Relaxed), indexes_after_load, "steady frames must not reread indexes");
+        assert_eq!(counting.user_source_calls.load(Ordering::Relaxed), users_after_load, "steady frames must not reread user_sources");
+
+        // Adding a source refreshes the cached user sources and reloads indexes off the UI thread.
+        let url = "https://example.org/fonts/index.json";
+        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Index address").focus();
+        harness.run_steps(2);
+        harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Index address").type_text(url);
+        harness.run_steps(2);
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Add").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().cached_user_source_urls_for_test(), vec![url.to_owned()]);
+        while !harness.state().has_loaded_sources_for_test() {
+            assert!(std::time::Instant::now() < deadline, "background reload after add never finished");
+            std::thread::yield_now();
+            harness.step();
+        }
+        assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "reload after add must stay off the UI thread");
+        let users_after_add = counting.user_source_calls.load(Ordering::Relaxed);
+        for _ in 0..5 {
+            harness.step();
+        }
+        assert_eq!(counting.user_source_calls.load(Ordering::Relaxed), users_after_add, "frames after add must keep user_sources cached");
+
+        // Removing the source clears it from the cache and reloads indexes off the UI thread.
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, &format!("Remove {url}")).click();
+        harness.run_steps(2);
+        assert!(harness.state().cached_user_source_urls_for_test().is_empty());
+        while !harness.state().has_loaded_sources_for_test() {
+            assert!(std::time::Instant::now() < deadline, "background reload after remove never finished");
+            std::thread::yield_now();
+            harness.step();
+        }
+        assert_eq!(counting.ui_thread_index_calls.load(Ordering::Relaxed), 0, "reload after remove must stay off the UI thread");
+        let users_after_remove = counting.user_source_calls.load(Ordering::Relaxed);
+        for _ in 0..5 {
+            harness.step();
+        }
+        assert_eq!(counting.user_source_calls.load(Ordering::Relaxed), users_after_remove, "frames after remove must keep user_sources cached");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

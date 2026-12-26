@@ -102,7 +102,7 @@ impl LauncherUi {
             }
         });
         self.agent_access_row(ui);
-        self.agent_access_modal(ui.ctx());
+        crate::theme::with_readable_text(ui.ctx(), || self.agent_access_modal(ui.ctx()));
         ui.add_space(14.0);
     }
 

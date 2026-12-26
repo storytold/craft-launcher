@@ -85,13 +85,13 @@ pub(crate) fn last_updated(e: &AppEntry) -> Option<String> {
 /// sat against the label, with the gap between widgets on its other side.
 pub(crate) fn version_note(ui: &mut Ui, label: &str, version: &str, ink: Color32, muted: Color32) -> egui::Response {
     let prefix = format!("{label} · ");
-    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted))
+    ui.label(two_tone(&format!("{prefix}{version}"), prefix.len()..prefix.len() + version.len(), ink, muted, FontId::proportional(12.0)))
 }
 
 /// `text` in the small muted type of a card's meta line, with `highlight` (a byte range of it) in
 /// `ink`. A range that is not on character boundaries highlights nothing.
-pub(crate) fn two_tone(text: &str, highlight: std::ops::Range<usize>, ink: Color32, muted: Color32) -> egui::text::LayoutJob {
-    let format = |color| egui::TextFormat::simple(FontId::proportional(12.0), color);
+pub(crate) fn two_tone(text: &str, highlight: std::ops::Range<usize>, ink: Color32, muted: Color32, font: FontId) -> egui::text::LayoutJob {
+    let format = |color| egui::TextFormat::simple(font.clone(), color);
     let mut job = egui::text::LayoutJob::default();
     match (text.get(..highlight.start), text.get(highlight.clone()), text.get(highlight.end..)) {
         (Some(before), Some(marked), Some(after)) => {
@@ -106,7 +106,7 @@ pub(crate) fn two_tone(text: &str, highlight: std::ops::Range<usize>, ink: Color
 
 /// `text` in at most `rows` lines, ending in "…" when it is cut.
 pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
-    let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::proportional(13.0), color, ui.available_width());
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::new(13.0, crate::card_type::body(ui)), color, ui.available_width());
     job.wrap.max_rows = rows;
     job.wrap.break_anywhere = false;
     job.wrap.overflow_character = Some('…');
@@ -244,11 +244,37 @@ pub(crate) fn card_row_height(ui: &Ui, icon_size: crate::settings::IconSize, car
 }
 
 /// The strip along the top of a Classic card (`card_classic`, `nightly_classic`).
-pub(crate) const CLASSIC_STRIP_H: f32 = 36.0;
+pub(crate) const CLASSIC_STRIP_H: f32 = 40.0;
 
-/// The name's size on a Classic card, and the gap between the name and the tagline under it.
-const CLASSIC_NAME_SIZE: f32 = 20.0;
+/// A Classic card's side and bottom padding, the gap from the strip to the icon, and the gap from
+/// the icon to the texts under it.
+pub(crate) const CLASSIC_PAD: f32 = 20.0;
+pub(crate) const CLASSIC_ICON_TOP: f32 = 18.0;
+pub(crate) const CLASSIC_TEXTS_TOP: f32 = 14.0;
+/// The gap between two lines of a Classic card's texts, and the room kept clear above its buttons.
+pub(crate) const CLASSIC_TEXT_GAP: f32 = 6.0;
+pub(crate) const CLASSIC_TEXTS_CLEAR: f32 = 8.0;
+
+/// The height every card had in v0.20.9, with the icon it had then. A Classic card is this tall
+/// for a larger icon by the icon's growth, and taller only where its texts need it (Text size).
+const CLASSIC_H: f32 = 314.0;
+const CLASSIC_ICON: f32 = 56.0;
+
+/// A Classic card's icon for the one the Icon size setting gives: never smaller than v0.20.9's.
+pub(crate) fn classic_icon(icon_size: f32) -> f32 {
+    icon_size.max(CLASSIC_ICON)
+}
+
+/// The gap between the name and the tagline under it on a Classic card.
 const CLASSIC_LINES_GAP: f32 = 4.0;
+
+/// The heights of the name and of the tagline beside a Classic card's icon.
+fn classic_name_lines(ui: &Ui) -> (f32, f32) {
+    use crate::{card_type, theme_faces::CLASSIC_BODY};
+    let name = FontId::new(card_type::NAME, card_type::name(card_type::NAME).0);
+    let tagline = FontId::new(card_type::TAGLINE, CLASSIC_BODY.family());
+    ui.fonts_mut(|fonts| (fonts.row_height(&name), fonts.row_height(&tagline)))
+}
 
 /// Beside a Classic card's icon (`card_classic`, `nightly_classic`): the name with `badge` over
 /// the tagline, the two lines centred on the icon. A Compact card has the name alone there.
@@ -263,11 +289,11 @@ pub(crate) fn classic_identity(
     in_colour: bool,
     part: impl FnOnce(&mut Ui, egui::Rect) -> Ui,
 ) -> (egui::Rect, f32) {
-    use crate::widgets;
+    use crate::{card_type, widgets};
     let t = crate::theme::Tokens::get(ui.ctx());
+    let tagline_font = FontId::new(card_type::TAGLINE, card_type::body(ui));
     let minimal = crate::card_style::CardStyle::get(ui.ctx()).minimal;
-    let name_h = ui.fonts_mut(|fonts| fonts.row_height(&FontId::new(CLASSIC_NAME_SIZE, crate::theme::bold())));
-    let tagline_h = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(13.0)));
+    let (name_h, tagline_h) = classic_name_lines(ui);
     let block = if minimal { name_h } else { name_h + CLASSIC_LINES_GAP + tagline_h };
     let beside = egui::Rect::from_min_max(
         egui::pos2(icon_rect.right() + 14.0, (icon_rect.center().y - block / 2.0).max(icon_rect.top())),
@@ -281,7 +307,7 @@ pub(crate) fn classic_identity(
         let badge_w = if minimal { 0.0 } else { widgets::badge_width(ui, badge) + ui.spacing().item_spacing.x };
         // The name takes the width of its text, so the badge sits against it; it is cut short
         // only to leave the badge its room.
-        let text = widgets::wordmark_text(ui, app, CLASSIC_NAME_SIZE, in_colour);
+        let text = widgets::wordmark_text(ui, app, card_type::NAME, in_colour);
         let wide = ui.painter().layout_job(text.clone()).size().x.ceil();
         let name = egui::vec2(wide.min((ui.available_width() - badge_w).max(0.0)), name_h);
         let row = egui::Layout::left_to_right(egui::Align::Center);
@@ -292,19 +318,33 @@ pub(crate) fn classic_identity(
     });
     if !minimal {
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline);
-        identity.add(egui::Label::new(egui::RichText::new(tagline).size(13.0).color(t.muted)).selectable(false).truncate());
+        identity.add(egui::Label::new(egui::RichText::new(tagline).font(tagline_font).color(t.muted)).selectable(false).truncate());
     }
     (beside, tagline_h)
 }
 
-/// A Classic card's own height: its parts as `card_classic` stacks them, so the date under the
-/// texts is never cut. The strip, the icon, one line of the headline and the date, the actions,
-/// with the gaps that card puts between them.
+/// A Classic card's own height: v0.20.9's, or what its parts need where that is more (a larger
+/// icon or Text size), so the date under the texts is never cut. Its parts are the strip, the
+/// icon, a badge, the download size, two lines of the headline, the date and the actions. A
+/// Compact card has none of those texts, so it is only as tall as the rest.
 fn classic_own_height(ui: &Ui, icon_size: crate::settings::IconSize) -> f32 {
-    let icon = crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), icon_size).icon;
-    let line = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(13.0)));
-    let texts = 2.0 * line + 6.0;
-    CLASSIC_STRIP_H + 16.0 + icon + 14.0 + texts + 8.0 + card_action_h(ui) + 16.0
+    let icon = classic_icon(crate::catalog_layout::CatalogLayout::new(ui.ctx().content_rect().width(), icon_size).icon);
+    let around = CLASSIC_STRIP_H + CLASSIC_ICON_TOP + icon + crate::density::control_h(ui) + CLASSIC_PAD;
+    if crate::card_style::CardStyle::get(ui.ctx()).minimal {
+        return around + CLASSIC_TEXTS_TOP;
+    }
+    let texts = crate::widgets::BADGE_H + 4.0 * classic_line_h(ui) + 3.0 * CLASSIC_TEXT_GAP;
+    // At a large Text size the name over the tagline is taller than a small icon, and the texts
+    // start under whichever ends lower.
+    let (name_h, tagline_h) = classic_name_lines(ui);
+    let taller = (name_h + CLASSIC_LINES_GAP + tagline_h - icon).max(0.0);
+    (around + taller + CLASSIC_TEXTS_TOP + texts + CLASSIC_TEXTS_CLEAR).max(CLASSIC_H + icon - CLASSIC_ICON).ceil()
+}
+
+/// The height of a line of a Classic card's texts. The small lines are a little shorter.
+pub(crate) fn classic_line_h(ui: &Ui) -> f32 {
+    let font = FontId::new(crate::card_type::TEXT, crate::theme_faces::CLASSIC_BODY.family());
+    ui.fonts_mut(|fonts| fonts.row_height(&font))
 }
 
 /// The space to add between two rows of cards of the Apps and Nightly grids, after the gap egui

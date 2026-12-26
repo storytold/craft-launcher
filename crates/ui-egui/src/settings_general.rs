@@ -146,12 +146,8 @@ pub(crate) fn switch_row(ui: &mut Ui, on: &mut bool, title: &str, helper: &str) 
     let text_height = title_galley.size().y + helper_galley.as_ref().map_or(0.0, |galley| NAME_HELP_GAP + galley.size().y);
     let (rect, mut response) = ui
         .allocate_exact_size(vec2(width, (text_height + 2.0 * ROW_PAD).max(crate::settings_dialog::row_scaled(ui, ROW_MIN_H))), egui::Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
+    toggle::answer(ui, &mut response, on, title);
     let state = *on;
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), state, title));
     if !helper.is_empty() {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(helper));
     }

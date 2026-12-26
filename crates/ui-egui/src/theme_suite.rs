@@ -126,7 +126,7 @@ fn app_id() -> Option<AppId> {
 /// the suite default draws the launcher as it always has.
 // shortcut: the block is added here, not in craft-libs' artcraft.json; drop this once that file
 // carries `apps.artcraft-launcher` (proposed with the type and button keys).
-fn with_launcher_block(mut theme: ThemeDef) -> ThemeDef {
+pub(crate) fn with_launcher_block(mut theme: ThemeDef) -> ThemeDef {
     if let (Some(app), Some(own)) = (app_id(), own_theme(Palette::ArtCraft)) {
         theme.apps.entry(app).or_insert_with(|| AppOverrides {
             pins: own.pins.clone(),
@@ -257,17 +257,32 @@ pub fn resolve(wanted: &Wanted, chosen: &SuiteChoice, draft: Option<&ThemeDef>, 
         [Some(Palette::Legacy), Some(Palette::Legacy)] => Palette::Legacy,
         _ => Palette::ArtCraft,
     };
-    let [light, dark] = shown.each_ref().map(|s| {
+    let themes = shown.each_ref().map(|s| lookup(&s.theme).map(Arc::new));
+    let ([light, dark], [light_theme, dark_theme]) = (&shown, &themes);
+    let [light, dark] = [(light, light_theme), (dark, dark_theme)].map(|(s, theme)| {
         // A single-variant theme shows its own variant in the other mode too.
         let is_dark = s.resolved.variant_used == Mode::Dark;
         // The launcher's own themes keep their tuned colours where the suite has no token; high
         // contrast moves pinned colours, so it derives them all.
         let tuned = own_palette(&s.theme).filter(|_| s.appearance.contrast == Contrast::Standard).map(|p| Tokens::of(p, is_dark));
-        crate::theme_map::tokens(&s.resolved.tokens.color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape))
+        let mut color = s.resolved.tokens.color;
+        let mut kept = crate::theme_map::Kept::default();
+        if let Some((theme, text_theme)) = theme.as_deref().and_then(|theme| Some((theme, crate::theme_draft::text_theme(theme)?))) {
+            let text = craft_theme::resolve(&text_theme, s.appearance, app.as_ref()).tokens.color.text;
+            (color.text.normal, color.text.muted, color.text.faint) = (text.normal, text.muted, text.faint);
+            // High contrast is asked for to read better, so there every text colour is fitted.
+            if s.appearance.contrast == Contrast::Standard {
+                kept = crate::theme_draft::kept_text(theme, s.resolved.variant_used);
+            }
+        }
+        let t = crate::theme_map::tokens(&color, is_dark, tuned.as_ref(), skin, crate::theme_shape::Shape::of(&s.resolved.tokens.shape), kept);
+        // Of the variant drawn, which in a theme of one mode is not always the mode asked for.
+        let look = craft_theme::Appearance { mode: s.resolved.variant_used, ..s.appearance };
+        let track = theme.as_deref().map_or(crate::theme_map::RestTrack::Theme, |theme| crate::theme_draft::rest_track(theme, look));
+        crate::theme_map::with_rest_track(t, track)
     });
     // The suite has one contrast for both modes.
     let [contrast, _] = shown.each_ref().map(|s| s.appearance.contrast);
-    let themes = shown.map(|s| lookup(&s.theme).map(Arc::new));
     Look { dark, light, palette: skin, themes, contrast }
 }
 
@@ -297,7 +312,7 @@ pub struct SuiteTheme {
     look: Look,
     /// Goes up by one each time [`Self::look`] changes.
     revision: u64,
-    draft: Option<ThemeDef>,
+    draft: Option<Arc<ThemeDef>>,
     draft_revision: u64,
     /// The library theme the draft is an edit of, with its file's stamp when the edit started: what
     /// a save replaces. `None` for a draft new to the library.
@@ -415,7 +430,7 @@ impl SuiteTheme {
         // shortcut: such a theme follows a change when the library is listed again (a save from any
         // Craft app), not a file edited by hand; move the choice into the suite's selection
         // (`Scope::App`) to have it watched.
-        let look = resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), self.draft.as_ref(), &|id| client.preview(id));
+        let look = resolve(wanted, &client.shown(&craft_theme_store::Scope::Suite), self.draft.as_deref(), &|id| client.preview(id));
         // The themes too: the craft-ui pages read suite tokens the launcher has none for.
         let changed = look.dark != self.look.dark
             || look.light != self.look.light
@@ -483,7 +498,17 @@ impl SuiteTheme {
     /// The editor's draft, shown in place of the chosen theme until it is saved and loaded, or
     /// dropped.
     pub fn draft(&self) -> Option<&ThemeDef> {
-        self.draft.as_ref()
+        self.draft.as_deref()
+    }
+
+    /// A shared handle to the editor's draft, avoiding deep clones on redraws.
+    pub(crate) fn draft_arc(&self) -> Option<Arc<ThemeDef>> {
+        self.draft.clone()
+    }
+
+    /// Goes up by one each time the draft changes.
+    pub(crate) fn draft_revision(&self) -> u64 {
+        self.draft_revision
     }
 
     /// Whether the draft has a change no save has taken: a saved draft stays shown until its
@@ -497,11 +522,11 @@ impl SuiteTheme {
     /// The first draft of a theme decides what a save does: a theme in the library is replaced, if
     /// its file is still the one the draft started from; any other goes in as a new theme.
     pub fn set_draft(&mut self, draft: Option<ThemeDef>) {
-        let same = matches!((&self.draft, &draft), (Some(old), Some(new)) if old.id == new.id);
+        let same = matches!((self.draft.as_deref(), &draft), (Some(old), Some(new)) if old.id == new.id);
         if !same {
             self.replaces = draft.as_ref().and_then(|draft| self.stamp(&draft.id).map(|stamp| (draft.id.clone(), stamp)));
         }
-        self.draft = draft;
+        self.draft = draft.map(Arc::new);
         self.held = None;
         self.notice = None;
         self.draft_revision += 1;
@@ -536,3 +561,7 @@ pub mod library;
 #[cfg(test)]
 #[path = "theme_suite_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "theme_suite_part_tests.rs"]
+mod part_tests;
