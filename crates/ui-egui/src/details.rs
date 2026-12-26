@@ -521,7 +521,7 @@ impl LauncherUi {
         }
         ui.add_space(4.0);
         widgets::eyebrow(ui, "03", tl!("What's Changed"));
-        if let Some(notes) = self.release_notes(ui, entry.app.id, r) {
+        if let Some(notes) = self.release_notes(ui, entry.app.id, &r.tag, &r.notes) {
             crate::notes::show_in_details(ui, &notes);
         }
     }

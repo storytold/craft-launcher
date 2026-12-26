@@ -65,7 +65,7 @@ impl LauncherUi {
                         None => channel(release).to_owned(),
                     };
                     ui.small(RichText::new(released).color(t.muted));
-                    if let Some(notes) = self.release_notes(ui, entry.app.id, release) {
+                    if let Some(notes) = self.release_notes(ui, entry.app.id, &release.tag, &release.notes) {
                         crate::notes::show_in_details(ui, &notes);
                     }
                 }

@@ -173,7 +173,7 @@ impl LauncherUi {
             *ui.visuals_mut() = saved;
             egui::Frame::new().inner_margin(egui::Margin::same(theme::PAD as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if let Some(notes) = self.release_notes(ui, id, &release) {
+                if let Some(notes) = self.release_notes(ui, id, &release.tag, &release.notes) {
                     crate::notes::show_scaled(ui, &notes, self.notes_zoom);
                 }
             });

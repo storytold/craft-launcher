@@ -952,12 +952,12 @@ impl LauncherUi {
         matches!(self.version_lists.get(id), Some(Ok(list)) if list.iter().any(|listed| listed.tag == release.tag))
     }
 
-    /// The notes of `release`, or `None` after saying in `ui` why there are none to show yet. The
+    /// The notes for `tag`, or `None` after saying in `ui` why there are none to show yet. The
     /// signed catalog and GitHub's release pages name a release without its notes, so those come
     /// from the version list. The browser reads each release with its notes and has no such list.
-    pub(crate) fn release_notes(&mut self, ui: &mut egui::Ui, id: &str, release: &Release) -> Option<String> {
-        if !release.notes.trim().is_empty() || !self.caps.manage_apps {
-            return Some(release.notes.clone());
+    pub(crate) fn release_notes(&mut self, ui: &mut egui::Ui, id: &str, tag: &str, notes: &str) -> Option<String> {
+        if !notes.trim().is_empty() || !self.caps.manage_apps {
+            return Some(notes.to_owned());
         }
         self.request_versions(id);
         // The answer comes in away from the focus, so a screen reader is told.
@@ -971,7 +971,7 @@ impl LauncherUi {
                 return None;
             }
             Some(Err(why)) => Some(why),
-            Some(Ok(list)) => match list.iter().find(|listed| listed.tag == release.tag) {
+            Some(Ok(list)) => match list.iter().find(|listed| listed.tag == tag) {
                 Some(listed) => return Some(listed.notes.clone()),
                 None => None,
             },
