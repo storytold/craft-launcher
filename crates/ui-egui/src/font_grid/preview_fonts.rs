@@ -10,7 +10,9 @@
 //! with its size, still asked for, and is let go once that size would fit, so its card asks again.
 //!
 //! Invariants: `bytes` is the sum of the held sizes. A key is held or asked for, never both. A held
-//! key is registered with the context, or queued to be from the pass it was added on.
+//! key is registered with the context, or queued to be from the pass it was added on. A font
+//! larger than the whole budget stays asked for so it is not fetched again, but it is refused and
+//! no longer counted as loading.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -34,6 +36,9 @@ pub(super) struct PreviewFonts {
     /// Keys whose font came while nothing could make room, with its size. They stay in `asked`
     /// until that size fits.
     waiting: HashMap<String, usize>,
+    /// Keys whose font is larger than the whole budget. They stay in `asked` so they are not
+    /// requested again, but they are no longer loading.
+    refused: BTreeSet<String>,
 }
 
 impl PreviewFonts {
@@ -74,9 +79,18 @@ impl PreviewFonts {
         self.asked.insert(key.to_owned());
     }
 
-    /// A worker retired before this request finished. A visible card can ask again.
-    pub(super) fn cancel(&mut self, key: &str) {
+    /// Whether `key`'s preview is actively loading or waiting for budget. A preview permanently
+    /// refused for exceeding the budget stays in `asked` but is not loading.
+    pub(super) fn is_loading(&self, key: &str) -> bool {
+        self.asked.contains(key) && !self.refused.contains(key)
+    }
+
+    /// Lets `key` be asked for again after its request was cancelled or failed. A held font is
+    /// left untouched.
+    pub(super) fn release(&mut self, key: &str) {
         self.asked.remove(key);
+        self.waiting.remove(key);
+        self.refused.remove(key);
     }
 
     /// Lets each waiting key be asked for again once its font would fit, in free bytes and those
@@ -100,9 +114,11 @@ impl PreviewFonts {
     /// Makes room for a font of `len` bytes under `key`, to be added on `pass`. Returns the keys
     /// to remove from the context (empty when it already fits), or `None` when it cannot fit: the
     /// key then waits (see the module notes). A font larger than the whole budget is refused and
-    /// stays asked for, so it is not fetched again.
+    /// stays asked for, so it is not fetched again; it is marked refused so it no longer shows as
+    /// loading.
     pub(super) fn make_room(&mut self, key: &str, len: usize, pass: u64) -> Option<Vec<String>> {
         if len > BUDGET {
+            self.refused.insert(key.to_owned());
             return None;
         }
         if self.bytes + len <= BUDGET {
@@ -134,6 +150,7 @@ impl PreviewFonts {
     pub(super) fn hold(&mut self, key: &str, len: usize, pass: u64) {
         self.asked.remove(key);
         self.waiting.remove(key);
+        self.refused.remove(key);
         self.bytes += len;
         if let Some(old) = self.held.insert(key.to_owned(), Held { bytes: len, added: pass, last_drawn: pass }) {
             self.bytes -= old.bytes;
@@ -242,5 +259,29 @@ mod tests {
         fonts.drawn("a", 3, false);
         assert!(fonts.may_ask("a", 3));
         assert_eq!(fonts.bytes, 0);
+    }
+
+    #[test]
+    fn releasing_a_waiting_font_clears_its_wait() {
+        let mut fonts = PreviewFonts::default();
+        for key in ["a", "b", "c", "d"] {
+            hold(&mut fonts, key, 4 * MB, 1);
+        }
+        fonts.ask("e");
+        assert!(fonts.make_room("e", 4 * MB, 2).is_none());
+        assert!(fonts.waiting.contains_key("e"));
+        fonts.release("e");
+        assert!(!fonts.is_loading("e"));
+        assert!(!fonts.waiting.contains_key("e"));
+    }
+
+    #[test]
+    fn a_preview_refused_by_budget_stops_loading_and_is_not_asked_again() {
+        let mut fonts = PreviewFonts::default();
+        fonts.ask("big");
+        assert!(fonts.is_loading("big"));
+        assert!(fonts.make_room("big", BUDGET + 1, 1).is_none());
+        assert!(!fonts.is_loading("big"), "a permanently refused preview kept showing as loading");
+        assert!(!fonts.may_ask("big", 2), "a refused preview was requested again");
     }
 }
