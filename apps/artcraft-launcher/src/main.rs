@@ -1578,13 +1578,14 @@ impl<'a> Shell<'a> {
 
     /// Hides the window on the final uncancelled closing frame on platforms where GPU surface
     /// teardown runs while the native window is still queued for destruction (storytold/craft-launcher#1180).
-    fn hide_before_close(&mut self, ctx: &egui::Context, windows: bool) {
+    /// Leaves `self.visible` unchanged so `Shell::ui` still renders the final frame before
+    /// `Visible(false)` is applied.
+    fn hide_before_close(&self, ctx: &egui::Context, windows: bool) {
         if !windows || !self.visible || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
         let close_canceled = ctx.viewport(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
         if should_hide_before_close(windows, true, close_canceled, self.visible) {
-            self.visible = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
     }
@@ -2133,8 +2134,10 @@ mod tests {
             applied_follow: None,
         };
         assert!(run_hide(&mut shell, &ctx, close_input(), true, false));
-        assert!(!shell.visible);
-        // Once hidden (or when quitting from the tray while already hidden), no second hide is sent.
+        // Keep `visible` true through this pass so `Shell::ui` still renders the closing frame.
+        assert!(shell.visible);
+        // When already hidden (e.g., quitting from the tray), no second hide is sent.
+        shell.visible = false;
         assert!(!run_hide(&mut shell, &ctx, close_input(), true, false));
 
         // Explicit Quit ("Quit ArtCraft Launcher") also hides on the closing frame, not before.
@@ -2143,10 +2146,9 @@ mod tests {
         assert!(!run_hide(&mut shell, &ctx, no_window(), true, false));
         assert!(shell.visible);
         assert!(run_hide(&mut shell, &ctx, close_input(), true, false));
-        assert!(!shell.visible);
+        assert!(shell.visible);
 
         // Cancelled close (close-to-tray or modal holding close) leaves the window untouched.
-        shell.visible = true;
         assert!(!run_hide(&mut shell, &ctx, close_input(), true, true));
         assert!(shell.visible);
 
