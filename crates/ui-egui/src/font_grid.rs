@@ -1,6 +1,6 @@
 //! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
 //! share the filters, the preview settings and the verified font store.
-use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
+use craft_font_store::preview::{Instance, PreviewError, PreviewKey, Previews, Subset};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use preview_fonts::PreviewFonts;
@@ -589,7 +589,7 @@ impl FontGrid {
             }
             preview
         };
-        let loading = server_preview.is_some() && self.preview_fonts.is_asked(&key);
+        let loading = server_preview.is_some() && self.preview_fonts.is_loading(&key);
         if !self.preview_fonts.may_ask(&key, pass) {
             return (FontFamily::Proportional, loading);
         }
@@ -620,6 +620,20 @@ impl FontGrid {
             return (FontFamily::Proportional, true);
         }
         (FontFamily::Proportional, loading)
+    }
+
+    /// Handles a finished preview request: registers the font on success or releases the family
+    /// for a delayed retry on failure.
+    fn handle_preview_result(&mut self, ui: &Ui, key: &PreviewKey, font: Result<Vec<u8>, PreviewError>, now: f64) {
+        match font {
+            Ok(bytes) => {
+                if let Some(name) = self.pending_previews.remove(key) {
+                    self.preview_retry_after.remove(&name);
+                    self.register(ui, &name, bytes, 0);
+                }
+            }
+            Err(_) => self.preview_failed(key, now),
+        }
     }
 
     /// Handles a failed preview request: the family may be asked for again after its backoff
@@ -737,15 +751,7 @@ impl FontGrid {
             self.check_preview_after = now + 3.0;
         }
         for result in pool.poll() {
-            match result.font {
-                Ok(bytes) => {
-                    if let Some(name) = self.pending_previews.remove(&result.key) {
-                        self.preview_retry_after.remove(&name);
-                        self.register(ui, &name, bytes, 0);
-                    }
-                }
-                Err(_) => self.preview_failed(&result.key, now),
-            }
+            self.handle_preview_result(ui, &result.key, result.font, now);
         }
     }
 

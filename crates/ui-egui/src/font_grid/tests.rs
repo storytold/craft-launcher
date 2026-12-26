@@ -242,7 +242,7 @@ fn scrolling_away_releases_a_pending_preview_for_asking_again() {
     grid.prune_previews();
     assert_eq!(grid.pending_previews.get(&kept_key), Some(&kept), "a visible preview was dropped");
     assert!(!grid.pending_previews.contains_key(&gone_key), "an off-screen preview stayed pending");
-    assert!(!grid.preview_fonts.is_asked(&gone), "an off-screen preview stayed marked as asked");
+    assert!(!grid.preview_fonts.is_loading(&gone), "an off-screen preview stayed marked as loading");
     assert!(grid.preview_fonts.may_ask(&gone, 1), "an off-screen preview could not be asked for again");
     assert!(!grid.preview_fonts.may_ask(&kept, 1), "a visible pending preview would be asked for twice");
 }
@@ -257,7 +257,7 @@ fn hiding_the_fonts_page_releases_a_pending_preview_for_asking_again() {
     grid.wanted_previews.insert(key.clone());
     grid.hidden();
     assert!(!grid.pending_previews.contains_key(&key), "a preview stayed pending after leaving the Fonts page");
-    assert!(!grid.preview_fonts.is_asked(&name), "a preview stayed asked after leaving the Fonts page");
+    assert!(!grid.preview_fonts.is_loading(&name), "a preview stayed loading after leaving the Fonts page");
     assert!(grid.preview_fonts.may_ask(&name, 1), "a preview could not be asked for again on return");
 }
 
@@ -270,9 +270,87 @@ fn a_failed_preview_is_released_for_a_later_retry() {
     grid.preview_fonts.ask(&name);
     grid.preview_failed(&key, 10.0);
     assert!(!grid.pending_previews.contains_key(&key), "a failed preview stayed pending");
-    assert!(!grid.preview_fonts.is_asked(&name), "a failed preview stayed blocked for the session");
+    assert!(!grid.preview_fonts.is_loading(&name), "a failed preview stayed loading for the session");
     assert!(grid.preview_fonts.may_ask(&name, 1), "a failed preview could not be asked for again");
     assert!(grid.preview_retry_after.get(&name).is_some_and(|&until| until > 10.0), "a failed preview was not delayed before retrying");
+}
+
+fn abel_preview_grid() -> (FontGrid, LibraryFamily) {
+    let index = Arc::new(craft_font_manager::index::bundled().unwrap());
+    let abel = index.family("Abel").unwrap().clone();
+    let item = LibraryFamily {
+        family: abel.family.clone(),
+        source_id: abel.source.clone(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: abel.files.len(),
+        variable: false,
+        source: String::new(),
+        installed: false,
+        favourite: false,
+    };
+    let store: Arc<dyn craft_font_store::PreviewStore> = Arc::new(craft_font_manager::store::NoStore);
+    let grid = FontGrid { index: Some(index), previews: Some(Previews::new(store)), preview_available: true, ..FontGrid::default() };
+    (grid, item)
+}
+
+fn draw_typeface(ctx: &egui::Context, grid: &mut FontGrid, catalog: &Arc<Catalog>, item: &LibraryFamily, time: f64) -> (FontFamily, bool) {
+    let mut result = (FontFamily::Proportional, false);
+    ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+        result = grid.typeface(ui, catalog, item);
+    })
+    .drop_without_applying_deltas();
+    result
+}
+
+#[test]
+fn a_failed_preview_is_retried_after_its_delay_and_succeeds() {
+    let (mut grid, item) = abel_preview_grid();
+    let preview = grid.preview_key(&item).expect("Abel preview key");
+    let name = format!("library-preview/{}", item.family);
+    let catalog = Arc::new(Catalog::new(craft_font_manager::FontEnv::default()));
+    let ctx = egui::Context::default();
+    let first = draw_typeface(&ctx, &mut grid, &catalog, &item, 0.0);
+    assert!(first.1, "the first request must be loading");
+    assert!(grid.pending_previews.contains_key(&preview));
+    grid.preview_failed(&preview, 10.0);
+    assert!(grid.preview_retry_after.contains_key(&name));
+    let waiting = draw_typeface(&ctx, &mut grid, &catalog, &item, 11.0);
+    assert!(!waiting.1, "the preview still showed loading during its retry delay");
+    assert!(!grid.pending_previews.contains_key(&preview), "the preview was requested before its retry delay elapsed");
+    let retried = draw_typeface(&ctx, &mut grid, &catalog, &item, 16.0);
+    assert!(retried.1, "the retried preview did not show as loading");
+    assert!(grid.pending_previews.contains_key(&preview), "the preview was not requested again after its retry delay");
+    ctx.run_ui(egui::RawInput { time: Some(16.0), ..Default::default() }, |ui| {
+        grid.handle_preview_result(ui, &preview, Ok(epaint_default_fonts::UBUNTU_LIGHT.to_vec()), 16.0);
+    })
+    .drop_without_applying_deltas();
+    assert!(!grid.pending_previews.contains_key(&preview), "the successful retry stayed pending");
+    assert!(!grid.preview_retry_after.contains_key(&name));
+    assert!(!grid.preview_fonts.is_loading(&name), "the successfully retried preview stayed loading");
+    assert!(!grid.preview_fonts.may_ask(&name, 1), "the successfully retried preview was not registered");
+    let loaded = draw_typeface(&ctx, &mut grid, &catalog, &item, 17.0);
+    assert_eq!(loaded, (FontFamily::Name(name.into()), false));
+}
+
+#[test]
+fn a_preview_refused_by_budget_stops_loading_and_is_not_asked_again() {
+    let (mut grid, item) = abel_preview_grid();
+    let preview = grid.preview_key(&item).expect("Abel preview key");
+    let name = format!("library-preview/{}", item.family);
+    let catalog = Arc::new(Catalog::new(craft_font_manager::FontEnv::default()));
+    let ctx = egui::Context::default();
+    let first = draw_typeface(&ctx, &mut grid, &catalog, &item, 0.0);
+    assert!(first.1, "the first request must be loading");
+    ctx.run_ui(egui::RawInput { time: Some(1.0), ..Default::default() }, |ui| {
+        grid.handle_preview_result(ui, &preview, Ok(vec![0; preview_fonts::BUDGET + 1]), 1.0);
+    })
+    .drop_without_applying_deltas();
+    let after = draw_typeface(&ctx, &mut grid, &catalog, &item, 2.0);
+    assert!(!after.1, "a preview refused by the byte budget kept showing as loading");
+    assert!(grid.pending_previews.is_empty());
+    assert!(!grid.preview_fonts.is_loading(&name));
+    assert!(!grid.preview_fonts.may_ask(&name, 3), "a refused preview was asked for again");
 }
 
 fn fresh_shown(grid: &FontGrid, settings: &FontSettings) -> Vec<usize> {
