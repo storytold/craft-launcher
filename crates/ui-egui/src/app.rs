@@ -929,8 +929,8 @@ impl LauncherUi {
     }
 
     pub(crate) fn open_versions(&mut self, id: &str) {
+        // Discard a completed list, but let an outstanding notes request serve the dialog.
         self.version_lists.remove(id);
-        self.version_requests.remove(id);
         // The dialog edits the saved choice, so a look from the details card ends first.
         self.version_preview = None;
         self.version_before = Some((id.to_string(), self.settings.versions.get(id).cloned().unwrap_or_default()));

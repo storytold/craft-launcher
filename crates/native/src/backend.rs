@@ -3463,20 +3463,22 @@ fn release_query(feed: Option<&Feed>, app: &CraftApp) -> ReleaseQuery {
 /// is one without `newest`, the tag of the newest release found, until GitHub has answered: it may
 /// never list that release. If it doesn't answer, the saved list still stands in.
 fn version_list(source: &dyn ReleaseSource, query: &ReleaseQuery, shared: &Shared, app: &str, newest: Option<&str>) -> Result<Vec<Release>, String> {
-    let list = source.versions_within(query, crate::source::CHOOSER_FRESH)?;
+    let (mut list, refresh) = source.versions_with_refresh(query, crate::source::CHOOSER_FRESH)?;
     let Some(newest) = newest.filter(|newest| !list.iter().any(|listed| listed.tag == *newest)) else {
         return Ok(list);
     };
-    if shared.listed_for.lock().unwrap_or_else(PoisonError::into_inner).get(app).is_some_and(|tag| tag == newest) {
-        return Ok(list);
-    }
-    match source.versions_within(query, 0) {
-        Ok(list) => {
-            shared.listed_for.lock().unwrap_or_else(PoisonError::into_inner).insert(app.to_string(), newest.to_string());
-            Ok(list)
+    // Only a saved list can predate this look. A fresh answer can omit the tag too.
+    if let Some(refresh) = refresh {
+        if shared.listed_for.lock().unwrap_or_else(PoisonError::into_inner).get(app).is_some_and(|tag| tag == newest) {
+            return Ok(list);
         }
-        Err(_) => Ok(list),
+        let Ok(fresh) = source.versions_within(&refresh, 0) else {
+            return Ok(list);
+        };
+        list = fresh;
     }
+    shared.listed_for.lock().unwrap_or_else(PoisonError::into_inner).insert(app.to_string(), newest.to_string());
+    Ok(list)
 }
 
 /// What came of asking the feed during one check.
@@ -5405,7 +5407,7 @@ prerelease = true
     /// Until then the saved list stands in.
     #[test]
     fn a_saved_version_list_without_the_newest_release_is_asked_for_again() {
-        /// Saved 0.5.0 alone five minutes ago. GitHub gives `answer` each time it is `asked`.
+        /// GitHub gives `answer` each time it is `asked` for a new list.
         struct Saved {
             list: Mutex<(i64, Vec<Release>)>,
             answer: Result<Vec<Release>, String>,
@@ -5415,13 +5417,17 @@ prerelease = true
             fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
                 Answer { latest: LatestRelease::None, source: Source::GitHubApi }
             }
-            fn versions_within(&self, _query: &ReleaseQuery, max_age: i64) -> Result<Vec<Release>, String> {
+            fn versions_within(&self, query: &ReleaseQuery, max_age: i64) -> Result<Vec<Release>, String> {
+                self.versions_with_refresh(query, max_age).map(|(list, _)| list)
+            }
+            fn versions_with_refresh(&self, query: &ReleaseQuery, max_age: i64) -> Result<(Vec<Release>, Option<ReleaseQuery>), String> {
                 let mut list = self.list.lock().unwrap();
-                if !(0..max_age).contains(&(crate::now() - list.0)) {
-                    self.asked.fetch_add(1, Ordering::SeqCst);
-                    *list = (crate::now(), self.answer.clone()?);
+                if (0..max_age).contains(&(crate::now() - list.0)) {
+                    return Ok((list.1.clone(), Some(query.clone())));
                 }
-                Ok(list.1.clone())
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                *list = (crate::now(), self.answer.clone()?);
+                Ok((list.1.clone(), None))
             }
             fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
                 None
@@ -5435,18 +5441,21 @@ prerelease = true
             return;
         };
         // For each look: the newest release found, how many versions are listed, and how often GitHub has been asked.
-        for (answer, looks) in [
-            (Ok(vec![listing("0.6.0"), listing("0.5.0")]), [("0.5.0", 1, 0), ("0.6.0", 2, 1), ("0.6.0", 2, 1)]),
-            (Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
-            (Err("GitHub's request limit was reached. Try again later.".to_string()), [("0.5.0", 1, 0), ("0.6.0", 1, 1), ("0.6.0", 1, 2)]),
+        for (age, answer, looks) in [
+            (None, Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
+            (Some(crate::source::CHOOSER_FRESH), Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
+            (Some(300), Ok(vec![listing("0.6.0"), listing("0.5.0")]), [("0.5.0", 1, 0), ("0.6.0", 2, 1), ("0.6.0", 2, 1)]),
+            (Some(300), Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
+            (Some(300), Err("GitHub's request limit was reached. Try again later.".to_string()), [("0.5.0", 1, 0), ("0.6.0", 1, 1), ("0.6.0", 1, 2)]),
         ] {
-            let source = Arc::new(Saved { list: Mutex::new((crate::now() - 300, vec![listing("0.5.0")])), answer, asked: AtomicUsize::new(0) });
+            let initial = age.map(|age| (crate::now() - age, vec![listing("0.5.0")])).unwrap_or_default();
+            let source = Arc::new(Saved { list: Mutex::new(initial), answer, asked: AtomicUsize::new(0) });
             let dir = tempfile::tempdir().unwrap();
             let mut backend = backend(dir.path(), platform, Some(source.clone()));
             for (look, (newest, versions, asked)) in looks.into_iter().enumerate() {
                 backend.shared.store_latest("wordcraft", &listing(newest));
                 let list = listed(&mut backend);
-                assert_eq!((list.len(), source.asked.load(Ordering::SeqCst)), (versions, asked), "look {look}, GitHub answers {:?}", source.answer);
+                assert_eq!((list.len(), source.asked.load(Ordering::SeqCst)), (versions, asked), "look {look}, initial age {age:?}");
             }
         }
     }

@@ -42,6 +42,11 @@ pub trait ReleaseSource: Send + Sync {
         let _ = max_age;
         self.versions(query)
     }
+    /// A saved list comes with the query to refresh it if a known tag is missing.
+    /// A network answer needs no second request.
+    fn versions_with_refresh(&self, query: &ReleaseQuery, max_age: i64) -> Result<(Vec<Release>, Option<ReleaseQuery>), String> {
+        self.versions_within(query, max_age).map(|list| (list, None))
+    }
     /// The release `track` follows: the latest stable one, or the chosen nightly or exact version
     /// from [`versions`](Self::versions), with no fallback to another.
     fn chosen(&self, query: &ReleaseQuery, track: &artcraft_launcher_core::protocol::VersionTrack) -> Answer {
@@ -465,13 +470,30 @@ fn with_former<T>(query: &ReleaseQuery, ask: impl Fn(&ReleaseQuery) -> T, no_rel
     }
 }
 
+/// Where to start if the list needs refreshing. If both names were cached, try
+/// the current name first as usual. If GitHub just answered for the current name,
+/// only the former name can still need a request.
+fn version_listing(
+    query: &ReleaseQuery,
+    ask: impl Fn(&ReleaseQuery) -> Result<(Vec<Release>, Option<ReleaseQuery>), String>,
+) -> Result<(Vec<Release>, Option<ReleaseQuery>), String> {
+    let (list, refresh) = ask(query)?;
+    if list.is_empty()
+        && let Some(former) = query.former()
+    {
+        let (list, saved) = ask(&former)?;
+        return Ok((list, saved.map(|old| refresh.unwrap_or(old))));
+    }
+    Ok((list, refresh))
+}
+
 impl GitHubSource {
-    fn versions_in(&self, query: &ReleaseQuery, max_age: i64) -> Result<Vec<Release>, String> {
+    fn versions_in(&self, query: &ReleaseQuery, max_age: i64) -> Result<(Vec<Release>, Option<ReleaseQuery>), String> {
         if let Some((at, list)) = self.cache.lock().unwrap_or_else(PoisonError::into_inner).versions.get(&query.repo)
             // A list stamped in the future (the clock set back since) isn't recent.
             && (0..max_age).contains(&crate::now().saturating_sub(*at))
         {
-            return Ok(list.clone());
+            return Ok((list.clone(), Some(query.clone())));
         }
         if self.limited() {
             return Err("GitHub's request limit was reached. Try again later.".into());
@@ -480,7 +502,7 @@ impl GitHubSource {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner).versions.insert(query.repo.clone(), (crate::now(), list.clone()));
         // Kept on disk at once: a restart shouldn't ask for the list again within the hour.
         self.save();
-        Ok(list)
+        Ok((list, None))
     }
 
     fn saved_choice_in(&self, query: &ReleaseQuery, track: &artcraft_launcher_core::protocol::VersionTrack) -> Option<LatestRelease> {
@@ -527,7 +549,11 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn versions_within(&self, query: &ReleaseQuery, max_age: i64) -> Result<Vec<Release>, String> {
-        with_former(query, |q| self.versions_in(q, max_age), |list| list.as_ref().is_ok_and(Vec::is_empty))
+        self.versions_with_refresh(query, max_age).map(|(list, _)| list)
+    }
+
+    fn versions_with_refresh(&self, query: &ReleaseQuery, max_age: i64) -> Result<(Vec<Release>, Option<ReleaseQuery>), String> {
+        version_listing(query, |q| self.versions_in(q, max_age))
     }
 
     fn latest(&self, query: &ReleaseQuery, prereleases: bool) -> Answer {
@@ -1107,6 +1133,28 @@ mod tests {
             .unwrap();
         assert_eq!(sent_etag, None, "the saved nightly's ETag is not revalidated");
         assert_eq!(tag_of(&answer), Some("v1.0.0-beta.1"));
+    }
+
+    #[test]
+    fn a_list_saved_under_the_former_name_refreshes_only_repos_not_asked_yet() {
+        let mut query = q(REPO);
+        query.former_repo = Some("old/app".into());
+        let former = query.former().unwrap();
+        for (current_saved, former_saved, expected) in
+            [(true, true, Some(&query)), (false, true, Some(&former)), (true, false, None), (false, false, None)]
+        {
+            let (list, refresh) = version_listing(&query, |q| {
+                if q == &query {
+                    Ok((vec![], current_saved.then(|| q.clone())))
+                } else {
+                    assert_eq!(q, &former);
+                    Ok((vec![Release { tag: "v0.5.0".into(), ..Default::default() }], former_saved.then(|| q.clone())))
+                }
+            })
+            .unwrap();
+            assert_eq!(list[0].tag, "v0.5.0");
+            assert_eq!(refresh.as_ref(), expected);
+        }
     }
 
     #[test]

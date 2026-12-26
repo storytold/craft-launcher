@@ -6265,6 +6265,26 @@ fn notes_the_catalog_leaves_out_come_from_the_version_list() {
     }
 }
 
+/// The regular fake leaves the notes request pending while the user opens Choose version.
+#[test]
+fn choose_version_shares_the_request_for_release_notes() {
+    let mut ev = events();
+    ev.push(Event::Latest { app: "photocraft".into(), latest: LatestRelease::Found(photocraft_with_notes("")), from: Origin::GitHub });
+    let (mut h, sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    let requests = || sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")).count();
+    open_photocraft_notes(&mut h);
+    assert_eq!(requests(), 1);
+    h.get_by_label("Close").click();
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Choose version").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Version");
+    assert_eq!(requests(), 1);
+}
+
 #[test]
 /// Notes that can't be shown give the real reason, and opening them again asks again (#1729).
 fn notes_that_were_not_fetched_say_why_and_are_asked_for_again() {
