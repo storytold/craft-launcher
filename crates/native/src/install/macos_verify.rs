@@ -14,13 +14,24 @@ const CODESIGN: &str = "/usr/bin/codesign";
 const SPCTL: &str = "/usr/sbin/spctl";
 const TIMEOUT: Duration = Duration::from_secs(60);
 
+#[cfg(test)]
 pub(crate) fn verify_with(
     app: &CraftApp,
     bundle: &Path,
     team: &str,
     run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
 ) -> Result<(), String> {
-    verify_identifiers_with(app.bundle_ids(), bundle, team, run)
+    verify_from_dmg_with(app, bundle, None, team, run)
+}
+
+pub(crate) fn verify_from_dmg_with(
+    app: &CraftApp,
+    bundle: &Path,
+    dmg: Option<&Path>,
+    team: &str,
+    run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+) -> Result<(), String> {
+    verify_identifiers_with(app.bundle_ids(), bundle, dmg, team, run)
 }
 
 #[cfg(target_os = "macos")]
@@ -30,12 +41,75 @@ pub(crate) fn verify_bundle_id_with(
     team: &str,
     run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
 ) -> Result<(), String> {
-    verify_identifiers_with(std::iter::once(bundle_id), bundle, team, run)
+    verify_identifiers_with(std::iter::once(bundle_id), bundle, None, team, run)
+}
+
+fn check_failure(check: &str, reason: &str) -> String {
+    format!("macOS verification did not succeed ({check}: {reason}), so the app wasn't installed")
+}
+
+fn output_failure(check: &str, output: &crate::process::RunOutput) -> String {
+    let trimmed = output.stderr.trim();
+    let reason = if trimmed.is_empty() { &output.status } else { trimmed };
+    check_failure(check, reason)
+}
+
+fn run_check(
+    check: &str,
+    program: &str,
+    args: &[&str],
+    run: &mut impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+) -> Result<(), String> {
+    let output = run(program, args, TIMEOUT).map_err(|reason| check_failure(check, &reason))?;
+    if !output.success {
+        return Err(output_failure(check, &output));
+    }
+    Ok(())
+}
+
+fn query_assessment_status(
+    run: &mut impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+) -> Result<AssessmentStatus, String> {
+    let status = run(SPCTL, &["--status"], TIMEOUT)
+        .map_err(|reason| format!("couldn't determine Gatekeeper status ({reason}), so the app wasn't installed"))?;
+    assessment_status(&status)
+}
+
+/// Evaluates the disk image's own notarization ticket when `hdiutil attach -noverify` skipped
+/// `diskimages-helper`'s mount-time check. A universal `.app` whose Apple CloudKit record for the
+/// native slice was replaced by a single-architecture ticket fails standalone notarization on
+/// Apple silicon until macOS ingests the disk image's multi-hash ticket (#2156).
+fn ingest_dmg_ticket(
+    dmg: &Path,
+    team: &str,
+    gatekeeper: &mut Option<AssessmentStatus>,
+    run: &mut impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
+) -> Result<bool, String> {
+    let Some(dmg_path) = dmg.to_str() else { return Ok(false) };
+    let team_requirement = developer_id_requirement(team)?;
+    // Never ask macOS to evaluate or cache a ticket from an unsigned or third-party disk image.
+    for args in [
+        &["--verify", "--strict", "-R", team_requirement.as_str(), dmg_path][..],
+        &["--verify", "--check-notarization", "-R=notarized", dmg_path][..],
+    ] {
+        if !run(CODESIGN, args, TIMEOUT).is_ok_and(|out| out.success) {
+            return Ok(false);
+        }
+    }
+    let status = query_assessment_status(run)?;
+    *gatekeeper = Some(status);
+    if status == AssessmentStatus::Enabled
+        && !run(SPCTL, &["--assess", "--type", "open", "--context", "context:primary-signature", dmg_path], TIMEOUT).is_ok_and(|out| out.success)
+    {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 fn verify_identifiers_with<I>(
     bundle_ids: I,
     bundle: &Path,
+    dmg: Option<&Path>,
     team: &str,
     mut run: impl FnMut(&str, &[&str], Duration) -> Result<crate::process::RunOutput, String>,
 ) -> Result<(), String>
@@ -45,39 +119,43 @@ where
 {
     let path = bundle.to_str().ok_or("couldn't check the app's unusual path, so it wasn't installed")?;
     let requirement = identity_requirement_for(bundle_ids, team)?;
-    for (check, program, args) in [
-        // Do not apply the outer app's team or identifier requirement to its nested code.
-        ("signature integrity", CODESIGN, vec!["--verify", "--all-architectures", "--deep", "--strict", path]),
-        ("developer identity", CODESIGN, vec!["--verify", "--all-architectures", "--strict", "-R", &requirement, path]),
-        // `--check-notarization` looks for a ticket; the explicit requirement makes a positive
-        // notarized result part of verification too (Apple DTS: codesign -R="notarized").
-        ("notarization", CODESIGN, vec!["--verify", "--check-notarization", "-R=notarized", path]),
-    ] {
-        let output = run(program, &args, TIMEOUT)
-            .map_err(|reason| format!("macOS verification did not succeed ({check}: {reason}), so the app wasn't installed"))?;
-        if !output.success {
-            let reason = output.stderr.trim();
-            let reason = if reason.is_empty() { output.status } else { reason.to_string() };
-            return Err(format!("macOS verification did not succeed ({check}: {reason}), so the app wasn't installed"));
+    // Do not apply the outer app's team or identifier requirement to its nested code.
+    run_check("signature integrity", CODESIGN, &["--verify", "--all-architectures", "--deep", "--strict", path], &mut run)?;
+    run_check("developer identity", CODESIGN, &["--verify", "--all-architectures", "--strict", "-R", &requirement, path], &mut run)?;
+
+    // `--check-notarization` looks for a ticket; the explicit requirement makes a positive
+    // notarized result part of verification too (Apple DTS: codesign -R="notarized").
+    let notarized_args = ["--verify", "--check-notarization", "-R=notarized", path];
+    let mut gatekeeper = None;
+    let first = run(CODESIGN, &notarized_args, TIMEOUT).map_err(|reason| check_failure("notarization", &reason))?;
+    if !first.success {
+        let first_err = output_failure("notarization", &first);
+        let ingested = match dmg {
+            Some(dmg_path) => ingest_dmg_ticket(dmg_path, team, &mut gatekeeper, &mut run)?,
+            None => false,
+        };
+        if !ingested {
+            return Err(first_err);
         }
+        run_check("notarization", CODESIGN, &notarized_args, &mut run)?;
     }
 
     // This documented, read-only query distinguishes a user's global disable from an assessment
     // override on a particular app. Never infer that preference from the raw assessment result.
-    let status = run(SPCTL, &["--status"], TIMEOUT)
-        .map_err(|reason| format!("couldn't determine Gatekeeper status ({reason}), so the app wasn't installed"))?;
-    if assessment_status(&status)? == AssessmentStatus::Disabled {
+    let status = match gatekeeper {
+        Some(status) => status,
+        None => query_assessment_status(&mut run)?,
+    };
+    if status == AssessmentStatus::Disabled {
         return Ok(());
     }
 
     // Ignore existing assessment objects AND avoid storing this assessment. This does not
     // bypass trust/revocation caches or prove a fresh OCSP response.
     let output = run(SPCTL, &["--assess", "--type", "execute", "--ignore-cache", "--no-cache", "--raw", path], TIMEOUT)
-        .map_err(|reason| format!("macOS verification did not succeed (macOS policy: {reason}), so the app wasn't installed"))?;
+        .map_err(|reason| check_failure("macOS policy", &reason))?;
     if !output.success {
-        let reason = output.stderr.trim();
-        let reason = if reason.is_empty() { output.status } else { reason.to_string() };
-        return Err(format!("macOS verification did not succeed (macOS policy: {reason}), so the app wasn't installed"));
+        return Err(output_failure("macOS policy", &output));
     }
     if !assessment_accepted(&output.stdout) {
         return Err("macOS didn't return an affirmative policy assessment, so the app wasn't installed".into());
@@ -542,5 +620,87 @@ mod tests {
 
         assert!(destination.is_dir());
         assert!(!staged.exists());
+    }
+
+    #[test]
+    fn dmg_ticket_ingestion_recovers_universal_app_notarization_without_weakening_bundle_checks() {
+        let app = solidcraft();
+        let bundle = Path::new("/private/owned/SolidCraft.app");
+        let dmg = Path::new("/private/cache/solidcraft-universal.dmg");
+        let missing = "test-requirement: code failed to satisfy specified code requirement(s)";
+
+        // Enabled Gatekeeper: first app notarization check fails (exit 3), DMG passes pinned-team
+        // signature, notarization and open-assessment, then the staged app itself passes both
+        // `-R=notarized` and `--ignore-cache --no-cache` policy assessment.
+        let mut calls = Vec::new();
+        let mut app_notarization_checks = 0;
+        verify_from_dmg_with(app, bundle, Some(dmg), "G5QA5U5X2S", |program, args, timeout| {
+            assert_eq!(timeout, TIMEOUT);
+            calls.push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+            if program == CODESIGN && args == ["--verify", "--check-notarization", "-R=notarized", "/private/owned/SolidCraft.app"] {
+                app_notarization_checks += 1;
+                if app_notarization_checks == 1 {
+                    return Ok(crate::process::RunOutput::exit(3, "", missing));
+                }
+            }
+            if program == SPCTL && args == ["--status"] {
+                Ok(success("assessments enabled"))
+            } else if program == SPCTL && args.contains(&"execute") {
+                Ok(success(accepted()))
+            } else {
+                Ok(success(String::new()))
+            }
+        })
+        .unwrap();
+        assert_eq!(app_notarization_checks, 2);
+        assert_eq!(calls.iter().filter(|(p, a)| p == SPCTL && a.as_slice() == ["--status"]).count(), 1);
+        assert!(calls[3].1.iter().any(|a| a.contains("G5QA5U5X2S") && !a.contains("io.tangencylabs.solidcraft")));
+        assert_eq!(calls[4].1, ["--verify", "--check-notarization", "-R=notarized", "/private/cache/solidcraft-universal.dmg"]);
+        assert_eq!(calls[6].1, ["--assess", "--type", "open", "--context", "context:primary-signature", "/private/cache/solidcraft-universal.dmg"]);
+        assert_eq!(calls[7].1, ["--verify", "--check-notarization", "-R=notarized", "/private/owned/SolidCraft.app"]);
+        assert!(calls[8].1.iter().any(|a| a == "--no-cache"));
+
+        // Disabled Gatekeeper: skips `spctl --assess` on both DMG and app, still requires app `-R=notarized` retry.
+        let mut app_checks = 0;
+        verify_from_dmg_with(app, bundle, Some(dmg), "G5QA5U5X2S", |program, args, _| {
+            if program == CODESIGN && args == ["--verify", "--check-notarization", "-R=notarized", "/private/owned/SolidCraft.app"] {
+                app_checks += 1;
+                if app_checks == 1 {
+                    return Ok(crate::process::RunOutput::exit(3, "", missing));
+                }
+            }
+            if program == SPCTL && args == ["--status"] {
+                Ok(crate::process::RunOutput::exit(1, "assessments disabled", ""))
+            } else if program == SPCTL {
+                Err("policy assessment should be skipped when disabled".into())
+            } else {
+                Ok(success(String::new()))
+            }
+        })
+        .unwrap();
+        assert_eq!(app_checks, 2);
+
+        // Unsigned/wrong-team DMG, unnotarized DMG, rejected DMG open-assessment, or a staged app
+        // that still fails `-R=notarized` after DMG ingestion must all fail closed.
+        for rejected_step in [3usize, 4, 6, 7] {
+            let mut step = 0;
+            let err = verify_from_dmg_with(app, bundle, Some(dmg), "G5QA5U5X2S", |program, args, _| {
+                let current = step;
+                step += 1;
+                if current == 2 || current == rejected_step {
+                    Ok(crate::process::RunOutput::exit(3, "", missing))
+                } else if program == SPCTL && args == ["--status"] {
+                    Ok(success("assessments enabled"))
+                } else if program == SPCTL {
+                    Ok(success(accepted()))
+                } else {
+                    Ok(success(String::new()))
+                }
+            })
+            .unwrap_err();
+            assert!(err.contains("notarization:"), "step {rejected_step}: {err}");
+            assert!(err.contains(missing), "step {rejected_step}: {err}");
+            assert!(err.contains("wasn't installed"), "step {rejected_step}: {err}");
+        }
     }
 }

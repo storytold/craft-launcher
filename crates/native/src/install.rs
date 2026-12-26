@@ -2498,7 +2498,7 @@ pub mod macos {
             let _ = std::fs::remove_dir(&mount);
             return Err(format!("couldn't open the disk image: {reason}"));
         }
-        let result = copy_app(app, &mount, existing, destination, approved_replace, expect);
+        let result = copy_app(app, (dmg, &mount), existing, destination, approved_replace, expect);
         let _ = detach(&mount);
         let _ = std::fs::remove_dir(&mount);
         result
@@ -2507,7 +2507,7 @@ pub mod macos {
     /// Copies the `.app` bundle from `mount` into staging, verifies it, and swaps it into Applications.
     fn copy_app(
         app: &CraftApp,
-        mount: &Path,
+        (dmg, mount): (&Path, &Path),
         existing: Option<&Installed>,
         destination: Option<&Path>,
         approved_replace: Option<&Path>,
@@ -2548,7 +2548,7 @@ pub mod macos {
             return Err("the copied app is not an app directory".into());
         }
         let found = crate::detect::macos::read_bundle(app, &staged).ok_or("the copied app is incomplete")?;
-        check_and_swap(app, &staged, &dest, &found, expect, process::run_with_output)?;
+        check_and_swap_from_dmg(app, (&staged, Some(dmg)), &dest, &found, expect, process::run_with_output)?;
         Ok(dest)
     }
 
@@ -2561,6 +2561,7 @@ pub mod macos {
     }
 
     /// Every check must succeed before the old copy or its record can be changed.
+    #[cfg(test)]
     pub(super) fn check_and_swap(
         app: &CraftApp,
         bundle: &Path,
@@ -2569,8 +2570,19 @@ pub mod macos {
         expect: &Expect<'_>,
         run: impl FnMut(&str, &[&str], Duration) -> Result<process::RunOutput, String>,
     ) -> Result<(), String> {
+        check_and_swap_from_dmg(app, (bundle, None), destination, found, expect, run)
+    }
+
+    pub(super) fn check_and_swap_from_dmg(
+        app: &CraftApp,
+        (bundle, dmg): (&Path, Option<&Path>),
+        destination: &Path,
+        found: &Installed,
+        expect: &Expect<'_>,
+        run: impl FnMut(&str, &[&str], Duration) -> Result<process::RunOutput, String>,
+    ) -> Result<(), String> {
         if let Some(team) = required_team(expect.team, cfg!(test))? {
-            super::macos_verify::verify_with(app, bundle, team, run)?;
+            super::macos_verify::verify_from_dmg_with(app, bundle, dmg, team, run)?;
         }
         if let Some(want) = expect.version
             && !found.version.as_ref().is_some_and(|v| same_release(v, want))
