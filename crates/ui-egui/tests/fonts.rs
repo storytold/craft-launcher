@@ -519,29 +519,41 @@ fn screenshots() {
     });
 }
 
-/// Fonts is drawn in the shell the Apps page uses: its toolbar scrolls away with the fonts, and
-/// Back to top shows once it is out of sight and brings it back.
 #[test]
-fn the_fonts_toolbar_scrolls_away_and_back_to_top_brings_it_back() {
-    let (mut h, _) = launcher("back-to-top", "en");
+fn the_fonts_toolbar_stays_in_reach_while_the_fonts_scroll() {
+    let (mut h, _) = launcher("fixed-toolbar", "en");
     h.set_size(egui::vec2(1180.0, 600.0));
     fonts_page(&mut h);
-    let toolbar = h.get_by_label("All fonts").rect();
-    assert!(h.query_by_label("Back to top").is_none(), "nothing to go back to at the top of the page");
-    h.event(egui::Event::PointerMoved(egui::pos2(300.0, 400.0)));
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, -600.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.run_steps(30);
-    let scrolled = h.get_by_label("All fonts").rect();
-    assert!(scrolled.bottom() < toolbar.top(), "the toolbar scrolled away with the fonts: {toolbar:?} -> {scrolled:?}");
+
+    let first_family = "ABeeZee";
+    let card = h.get_by_label(first_family).rect();
+    let controls = [(Role::Button, "All fonts"), (Role::Button, "Filters"), (Role::TextInput, "Preview"), (Role::Slider, "Size")];
+    let before = controls.map(|(role, label)| h.get_by_role_and_label(role, label).rect());
+    assert!(before.iter().all(|r| r.top() > 0.0 && r.bottom() <= card.top()), "the toolbar is above the fonts");
+    assert!(h.query_by_label("Back to top").is_none());
+
+    scroll_down(&mut h, card.center(), 600.0);
+    assert!(h.query_by_label(first_family).is_none_or(|node| node.rect().bottom() < card.top()), "the first card should scroll away");
     assert!(h.query_all_by_label("Install").next().is_some(), "the rows in sight are drawn after scrolling");
+    for ((role, label), original) in controls.into_iter().zip(before) {
+        let scrolled = h.get_by_role_and_label(role, label).rect();
+        assert!((scrolled.top() - original.top()).abs() < 1.0, "{label} moved with the font cards");
+    }
+
+    h.get_by_role_and_label(Role::TextInput, "Preview").focus();
+    h.run_steps(2);
+    assert!(h.get_by_role_and_label(Role::TextInput, "Preview").accesskit_node().is_focused());
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(h.get_by_role_and_label(Role::Slider, "Size").accesskit_node().is_focused(), "Tab reaches the size selector");
+    let size = |h: &Harness<'_, Option<LauncherUi>>| h.state().as_ref().unwrap().settings.fonts.size;
+    let original_size = size(&h);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert!(size(&h) > original_size, "the size selector still responds to keyboard input");
+
     h.get_by_label("Back to top").click();
-    h.run_steps(30);
-    assert_eq!(h.get_by_label("All fonts").rect(), toolbar, "the page is back at its top");
+    h.run_steps(20);
+    assert!((h.get_by_label(first_family).rect().top() - card.top()).abs() < 1.0, "the first card is back at the top");
     assert!(h.query_by_label("Back to top").is_none());
 }
