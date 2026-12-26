@@ -197,6 +197,8 @@ struct Shared {
     system: Mutex<Option<(Instant, install::SystemKinds)>>,
     waker: Waker,
     latest: Mutex<HashMap<String, Release>>,
+    /// The newest release for which each app's version list was asked for again ([`version_list`]).
+    listed_for: Mutex<HashMap<String, String>>,
     nightly_verified: Mutex<HashMap<String, crate::nightly::VerifiedRelease>>,
     nightly_listings: Mutex<HashMap<String, crate::nightly_lookup::Listing>>,
     nightly_state: Mutex<crate::nightly_lookup::State>,
@@ -368,6 +370,11 @@ impl Shared {
         jobs.insert(app.to_owned(), stop.clone());
         process.insert(key, stop);
         Admission::Reserved
+    }
+
+    /// The tag of the newest release found of `app`.
+    fn newest_tag(&self, app: &str) -> Option<String> {
+        self.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app).map(|release| release.tag.clone())
     }
 
     fn store_latest(&self, app: &str, release: &Release) {
@@ -748,6 +755,7 @@ impl NativeBackend {
             planning: Mutex::new(()),
             waker,
             latest: Mutex::new(HashMap::new()),
+            listed_for: Mutex::new(HashMap::new()),
             nightly_verified: Mutex::new(HashMap::new()),
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(if channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
@@ -3952,6 +3960,29 @@ fn release_query(feed: Option<&Feed>, app: &CraftApp) -> ReleaseQuery {
     ReleaseQuery::for_app(app, feed_repo(feed, app))
 }
 
+/// `app`'s version list when the user looks at it. Opening Choose version is the user's own look: a
+/// list saved more than `CHOOSER_FRESH` ago is asked for again, as before the list moved to disk. So
+/// is one without `newest`, the tag of the newest release found, until GitHub has answered: it may
+/// never list that release. If it doesn't answer, the saved list still stands in.
+fn version_list(source: &dyn ReleaseSource, query: &ReleaseQuery, shared: &Shared, app: &str, newest: Option<&str>) -> Result<Vec<Release>, String> {
+    let (mut list, refresh) = source.versions_with_refresh(query, crate::source::CHOOSER_FRESH)?;
+    let Some(newest) = newest.filter(|newest| !list.iter().any(|listed| listed.tag == *newest)) else {
+        return Ok(list);
+    };
+    // Only a saved list can predate this look. A fresh answer can omit the tag too.
+    if let Some(refresh) = refresh {
+        if shared.listed_for.lock().unwrap_or_else(PoisonError::into_inner).get(app).is_some_and(|tag| tag == newest) {
+            return Ok(list);
+        }
+        let Ok(fresh) = source.versions_within(&refresh, 0) else {
+            return Ok(list);
+        };
+        list = fresh;
+    }
+    shared.listed_for.lock().unwrap_or_else(PoisonError::into_inner).insert(app.to_string(), newest.to_string());
+    Ok(list)
+}
+
 /// What came of asking the feed during one check.
 enum FeedFetch {
     Answered(Feed),
@@ -4626,12 +4657,19 @@ impl Backend for NativeBackend {
                 let shared = self.shared.clone();
                 let query = release_query(load_feed(&self.paths).as_ref(), def);
                 std::thread::spawn(move || {
-                    // Opening Choose version is the user's own look: a list saved more than
-                    // CHOOSER_FRESH ago is asked for again, as before the list moved to disk.
-                    let result = source
-                        .ok_or("secure connections aren't available on this system".to_string())
-                        .and_then(|s| s.versions_within(&query, crate::source::CHOOSER_FRESH));
-                    shared.emit(Event::Versions { app, result });
+                    loop {
+                        let newest = shared.newest_tag(&app);
+                        let result = source
+                            .as_deref()
+                            .ok_or("secure connections aren't available on this system".to_string())
+                            .and_then(|s| version_list(s, &query, &shared, &app, newest.as_deref()));
+                        // A release found while the list was on its way may be missing from it.
+                        let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
+                        if shared.newest_tag(&app) == newest {
+                            shared.emit(Event::Versions { app, result });
+                            return;
+                        }
+                    }
                 });
             }
             Command::Install { app } => {
@@ -5454,6 +5492,7 @@ mod tests {
             planning: Mutex::new(()),
             waker: Arc::new(|| {}),
             latest: Mutex::new(HashMap::new()),
+            listed_for: Mutex::new(HashMap::new()),
             nightly_verified: Mutex::new(HashMap::new()),
             nightly_listings: Mutex::new(HashMap::new()),
             nightly_state: Mutex::new(crate::nightly_lookup::State::default()),
@@ -6163,6 +6202,123 @@ prerelease = true
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(*ages.0.lock().unwrap(), vec![Some(crate::source::CHOOSER_FRESH)]);
+    }
+
+    /// A release as a version list has it.
+    fn listing(version: &str) -> Release {
+        Release { tag: format!("v{version}"), ..release(version) }
+    }
+
+    /// WordCraft's version list, as `backend` answers the UI.
+    fn listed(backend: &mut NativeBackend) -> Vec<String> {
+        backend.send(Command::ListVersions { app: "wordcraft".into() });
+        let started = Instant::now();
+        loop {
+            let answer = backend.poll().into_iter().find_map(|e| if let Event::Versions { result, .. } = e { Some(result) } else { None });
+            if let Some(result) = answer {
+                return result.unwrap().into_iter().map(|release| release.tag).collect();
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "no version list");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A recent list saved without the newest release found is asked for again, so that release and its
+    /// notes can be shown. Once GitHub has answered, that list stands: it may never have the release.
+    /// Until then the saved list stands in.
+    #[test]
+    fn a_saved_version_list_without_the_newest_release_is_asked_for_again() {
+        /// GitHub gives `answer` each time it is `asked` for a new list.
+        struct Saved {
+            list: Mutex<(i64, Vec<Release>)>,
+            answer: Result<Vec<Release>, String>,
+            asked: AtomicUsize,
+        }
+        impl ReleaseSource for Saved {
+            fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
+                Answer { latest: LatestRelease::None, source: Source::GitHubApi }
+            }
+            fn versions_within(&self, query: &ReleaseQuery, max_age: i64) -> Result<Vec<Release>, String> {
+                self.versions_with_refresh(query, max_age).map(|(list, _)| list)
+            }
+            fn versions_with_refresh(&self, query: &ReleaseQuery, max_age: i64) -> Result<(Vec<Release>, Option<ReleaseQuery>), String> {
+                let mut list = self.list.lock().unwrap();
+                if (0..max_age).contains(&(crate::now() - list.0)) {
+                    return Ok((list.1.clone(), Some(query.clone())));
+                }
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                *list = (crate::now(), self.answer.clone()?);
+                Ok((list.1.clone(), None))
+            }
+            fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+        }
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        // For each look: the newest release found, how many versions are listed, and how often GitHub has been asked.
+        for (age, answer, looks) in [
+            (None, Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
+            (Some(crate::source::CHOOSER_FRESH), Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
+            (Some(300), Ok(vec![listing("0.6.0"), listing("0.5.0")]), [("0.5.0", 1, 0), ("0.6.0", 2, 1), ("0.6.0", 2, 1)]),
+            (Some(300), Ok(vec![listing("0.5.0")]), [("0.6.0", 1, 1), ("0.6.0", 1, 1), ("0.7.0", 1, 2)]),
+            (Some(300), Err("GitHub's request limit was reached. Try again later.".to_string()), [("0.5.0", 1, 0), ("0.6.0", 1, 1), ("0.6.0", 1, 2)]),
+        ] {
+            let initial = age.map(|age| (crate::now() - age, vec![listing("0.5.0")])).unwrap_or_default();
+            let source = Arc::new(Saved { list: Mutex::new(initial), answer, asked: AtomicUsize::new(0) });
+            let dir = tempfile::tempdir().unwrap();
+            let mut backend = backend(dir.path(), platform, Some(source.clone()));
+            for (look, (newest, versions, asked)) in looks.into_iter().enumerate() {
+                backend.shared.store_latest("wordcraft", &listing(newest));
+                let list = listed(&mut backend);
+                assert_eq!((list.len(), source.asked.load(Ordering::SeqCst)), (versions, asked), "look {look}, initial age {age:?}");
+            }
+        }
+    }
+
+    /// A release found while a version list is on its way may be missing from it, so the list is
+    /// looked at again before the UI gets it.
+    #[test]
+    fn a_release_found_while_the_version_list_is_on_its_way_is_in_it() {
+        /// 0.6.0 is found while GitHub is asked for the first time. That answer doesn't have it yet.
+        #[derive(Default)]
+        struct Busy {
+            shared: OnceLock<Arc<Shared>>,
+            asked: AtomicUsize,
+        }
+        impl ReleaseSource for Busy {
+            fn latest(&self, _query: &ReleaseQuery, _pre: bool) -> Answer {
+                Answer { latest: LatestRelease::None, source: Source::GitHubApi }
+            }
+            fn versions_within(&self, _query: &ReleaseQuery, _max_age: i64) -> Result<Vec<Release>, String> {
+                if self.asked.fetch_add(1, Ordering::SeqCst) > 0 {
+                    return Ok(vec![listing("0.6.0"), listing("0.5.0")]);
+                }
+                self.shared.get().unwrap().store_latest("wordcraft", &listing("0.6.0"));
+                Ok(vec![listing("0.5.0")])
+            }
+            fn cached(&self, _query: &ReleaseQuery, _pre: bool) -> Option<LatestRelease> {
+                None
+            }
+            fn rate_limited_until(&self) -> Option<i64> {
+                None
+            }
+            fn save(&self) {}
+        }
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let source = Arc::new(Busy::default());
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, Some(source.clone()));
+        source.shared.set(backend.shared.clone()).ok().unwrap();
+        backend.shared.store_latest("wordcraft", &listing("0.5.0"));
+        assert_eq!(listed(&mut backend), ["v0.6.0", "v0.5.0"]);
     }
 
     /// A reused forced check still asks as the user, so the budget doesn't hold it back as a
