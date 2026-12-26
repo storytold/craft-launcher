@@ -3320,7 +3320,6 @@ fn every_table_column_sorts_both_ways() {
     assert!(h.query_by_label("Status").is_none());
     assert!(h.query_by_label("Installed").is_none());
     assert!(h.query_by_label("Not installed").is_none());
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").is_none());
     for (label, key) in [("App", SortKey::Name), ("Description", SortKey::Description), ("Publisher", SortKey::Publisher)] {
         h.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
         h.run_steps(4);
@@ -4730,7 +4729,7 @@ fn the_card_menu_rows_touch_and_its_rules_run_full_width() {
 }
 
 #[test]
-fn card_sort_sits_beside_the_origin_tabs_and_table_sort_is_in_the_headers() {
+fn wide_sort_sits_beside_the_origin_tabs_in_both_views() {
     for view in [ViewMode::Grid, ViewMode::Table] {
         let (mut h, _) = harness(view, egui::Theme::Dark, true);
         h.set_size(egui::vec2(1600.0, 900.0));
@@ -4738,10 +4737,8 @@ fn card_sort_sits_beside_the_origin_tabs_and_table_sort_is_in_the_headers() {
         let community = h.get_by_label("Community").rect();
         let sorts: Vec<egui::Rect> = h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").map(|n| n.rect()).collect();
         if view == ViewMode::Table {
-            assert!(sorts.is_empty(), "table sorting is in its headers");
             h.get_by_role_and_label(egui::accesskit::Role::Button, "App");
             h.get_by_role_and_label(egui::accesskit::Role::Button, "Version");
-            continue;
         }
         assert_eq!(sorts.len(), 1, "{view:?}: one sort control");
         let sort = sorts[0];
@@ -4759,11 +4756,7 @@ fn a_wide_toolbar_with_hidden_apps_has_only_one_sort_and_update_all() {
         h.state_mut().as_mut().unwrap().settings.hidden.insert("deckcraft".into());
         h.run_steps(4);
         h.get_by_label("Hidden Apps 1");
-        assert_eq!(
-            h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(),
-            usize::from(view == ViewMode::Grid),
-            "{view:?}: the table uses headers"
-        );
+        assert_eq!(h.query_all_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").count(), 1, "{view:?}: one sort control");
         assert_eq!(h.query_all_by_label("Update all (2)").count(), 1, "{view:?}: one update all button");
     }
 }
@@ -6445,19 +6438,15 @@ fn grouping_puts_the_apps_not_installed_last_under_their_own_heading() {
 #[test]
 /// The Sort button names the visible order before "Sort", with the order also as its value. "Not installed" and
 /// "Installed" put that group first, in one list with no section headings, in the grid and the
-/// table alike. Only card views show the Sort picker; saved table orders still apply.
+/// table alike.
 fn the_sort_puts_either_group_first_in_one_list() {
     use artcraft_launcher_ui_egui::settings::SortKey;
     for view in [ViewMode::Grid, ViewMode::Table] {
         let (mut h, _) = harness(view, egui::Theme::Dark, true);
         h.set_size(egui::vec2(1600.0, 1400.0));
         h.run_steps(6);
-        if view == ViewMode::Grid {
-            let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
-            assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
-        } else {
-            assert!(h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort").is_none());
-        }
+        let sort = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Installed, Sort");
+        assert_eq!(sort.value().as_deref(), Some("Installed"), "{view:?}: the order is the value, Installed until one is chosen");
         let ui = h.state().as_ref().unwrap();
         let first = ui.visible_ids_for_test()[0];
         assert!(ui.is_installed_for_test(first), "{view:?}: and the list follows it: {first}");
@@ -6474,12 +6463,10 @@ fn the_sort_puts_either_group_first_in_one_list() {
             let switch = installed.windows(2).filter(|w| w[0] != w[1]).count();
             assert_eq!(switch, 1, "{view:?}: one group, then the other: {ids:?}");
             assert_eq!(installed[0], !not_first, "{view:?}: the chosen group leads: {ids:?}");
-            if view == ViewMode::Grid {
-                let order = if not_first { "Not installed" } else { "Installed" };
-                let name = format!("{order}, Sort");
-                let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name).value();
-                assert_eq!(value.as_deref(), Some(order));
-            }
+            let order = if not_first { "Not installed" } else { "Installed" };
+            let name = format!("{order}, Sort");
+            let value = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, &name).value();
+            assert_eq!(value.as_deref(), Some(order));
         }
     }
 }
@@ -8687,13 +8674,54 @@ fn apps_cards_not_installed_show_a_download_total_once_the_backend_sends_one() {
 }
 
 #[test]
-fn table_view_has_no_sort_picker_at_any_width() {
-    let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+fn table_sort_picker_orders_one_list_by_installation_with_keyboard_and_pointer() {
+    use egui::accesskit::Role;
     for width in [1000.0, 1440.0] {
-        h.set_size(egui::vec2(width, 900.0));
+        let (mut h, _) = harness(ViewMode::Table, egui::Theme::Dark, true);
+        h.set_size(egui::vec2(width, 1800.0));
+        h.run_steps(6);
+        let installed_y = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::Label, "PhotoCraft").rect().top();
+        let missing_y = |h: &Harness<'_, Option<LauncherUi>>| h.get_by_role_and_label(Role::Label, "VectorCraft").rect().top();
+        assert!(installed_y(&h) < missing_y(&h));
+
+        // Start from a column sort so the picker must work with neither choice selected.
+        h.get_by_role_and_label(Role::Button, "App").click();
         h.run_steps(3);
-        // Its column headers sort it; a picker beside them named the wrong order (Description read as Name).
-        assert!(h.query_all_by_label_contains(", Sort").next().is_none(), "{width}: no Sort picker in Table view");
+        h.get_by_role_and_label(Role::ComboBox, "Sort").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        h.get_by_role(Role::ListBox);
+        assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Sort").accesskit_node().data().is_expanded(), Some(true));
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
+        let not_installed = h.get_by_role_and_label(Role::ListBoxOption, "Not installed");
+        assert_eq!(not_installed.accesskit_node().data().is_selected(), Some(false));
+        assert!(not_installed.is_focused());
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        let sort = h.get_by_role_and_label(Role::ComboBox, "Not installed, Sort");
+        assert!(sort.is_focused());
+        assert_eq!(sort.value().as_deref(), Some("Not installed"));
+        assert!(missing_y(&h) < installed_y(&h));
+        assert!(h.query_by_label("Not installed").is_none(), "the ungrouped table has no section heading");
+        assert!(!h.state().as_ref().unwrap().settings.group_not_installed);
+
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        let not_installed = h.get_by_role_and_label(Role::ListBoxOption, "Not installed");
+        assert_eq!(not_installed.accesskit_node().data().is_selected(), Some(true));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert!(h.query_by_role(Role::ListBox).is_none());
+        let sort = h.get_by_role_and_label(Role::ComboBox, "Not installed, Sort");
+        assert!(sort.is_focused());
+        assert_eq!(sort.accesskit_node().data().is_expanded(), Some(false));
+        sort.click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::ListBoxOption, "Installed").click();
+        h.run_steps(4);
+        assert!(installed_y(&h) < missing_y(&h));
     }
 }
 

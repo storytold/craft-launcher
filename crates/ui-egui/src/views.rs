@@ -443,7 +443,7 @@ impl LauncherUi {
                 return;
             }
             self.origin_tabs(ui);
-            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() >= 1200.0 {
+            if ui.ctx().content_rect().width() >= 1200.0 {
                 ui.add_space(12.0);
                 self.sort_picker(ui);
             }
@@ -1053,9 +1053,7 @@ impl LauncherUi {
     fn toolbar_compact_row(&mut self, ui: &mut Ui, updates: usize, compact: bool) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            // Grid only, as on the main row: Table view sorts by its column headers at every
-            // width, and this picker has no caption for the Description or Publisher column.
-            if self.settings.view == ViewMode::Grid && ui.ctx().content_rect().width() < 1200.0 {
+            if ui.ctx().content_rect().width() < 1200.0 {
                 self.sort_picker(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1129,16 +1127,17 @@ impl LauncherUi {
         }
     }
 
-    /// The sort combo box for card views; the table sorts through its headers. It shows the order in force (Jeremy, 03/12:
-    /// choosing one changes the button to it), wide enough for the longest order so it never jumps;
-    /// its accessible name starts with the visible order, which is also its value. It writes the chosen key and
-    /// direction directly (not through the action queue).
+    /// The Apps table offers installation order here and keeps column sorting in its headers.
+    /// The grid and Nightly offer the full set of picker orders.
     pub(crate) fn sort_picker(&mut self, ui: &mut Ui) {
         let wide = ui.ctx().content_rect().width() >= 1200.0;
+        let apps_table = !self.nightly.active && self.settings.view == ViewMode::Table;
         // The Nightly page has no column headers, so it only ever takes one of this picker's orders.
         let current = if self.nightly.active { crate::nightly_sort::choice(&self.settings) } else { effective_sort(&self.settings) };
-        let order = grid_sort_label(current);
-        let choices = GRID_SORTS.iter();
+        let choices = GRID_SORTS.iter().copied().filter(|&(key, _)| !apps_table || key == SortKey::Installation);
+        // When a column sort is active, its header indicates the current order.
+        let order = choices.clone().find(|&choice| choice == current).map(grid_sort_label);
+        let caption = order.as_deref().unwrap_or_else(|| tl!("Sort"));
         ui.scope(|ui| {
             if wide {
                 crate::bar::dropdown_style(ui);
@@ -1146,30 +1145,45 @@ impl LauncherUi {
                 crate::theme::text_on_controls(ui);
             }
             // Room for the chevron and the button's padding beside the longest order.
-            let labels: Vec<String> = choices.clone().map(|&choice| grid_sort_label(choice)).collect();
-            let width = crate::bar::dropdown_width(ui, labels.iter().map(String::as_str));
-            let response = egui::ComboBox::from_id_salt("sort")
-                .selected_text(RichText::new(order.as_str()).size(13.0))
-                .width(width.max(SORT_W))
-                .show_ui(ui, |ui| {
-                    widgets::menu_rows(ui);
-                    // The list is wider than the button: its rows keep to one line.
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for &choice in choices {
-                        if ui.selectable_label(current == choice, grid_sort_label(choice)).clicked() {
-                            self.settings.sort = choice.0;
-                            self.settings.sort_descending = choice.1;
-                        }
+            let labels: Vec<String> = choices.clone().map(grid_sort_label).collect();
+            let width = crate::bar::dropdown_width(ui, labels.iter().map(String::as_str).chain([caption]));
+            let combo = egui::ComboBox::from_id_salt("sort").selected_text(RichText::new(caption).size(13.0)).width(width.max(SORT_W));
+            let result = combo.show_ui(ui, |ui| {
+                widgets::menu_rows(ui);
+                // The list is wider than the button: its rows keep to one line.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                for (choice, label) in choices.zip(labels) {
+                    let selected = current == choice;
+                    let option = ui.selectable_label(selected, label);
+                    ui.ctx().accesskit_node_builder(option.id, |node| {
+                        node.set_role(egui::accesskit::Role::ListBoxOption);
+                        node.clear_toggled();
+                        node.set_selected(selected);
+                    });
+                    if option.clicked() {
+                        ui.close();
+                        return Some(choice);
                     }
-                })
-                .response;
-            let name = format!("{order}, {}", tl!("Sort"));
+                }
+                None
+            });
+            let response = result.response;
+            let chosen = result.inner.flatten();
+            if let Some(choice) = chosen {
+                (self.settings.sort, self.settings.sort_descending) = choice;
+            }
+            if chosen.is_some() || (result.inner.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape))) {
+                response.request_focus();
+            }
+            let name = order.as_ref().map_or_else(|| caption.to_owned(), |order| format!("{order}, {}", tl!("Sort")));
             response.widget_info(|| {
                 let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name);
-                info.current_text_value = Some(order.to_owned());
+                info.current_text_value = Some(caption.to_owned());
                 info
             });
-            response.accessible_name(&name).on_hover_text(order);
+            let expanded = egui::ComboBox::is_open(ui.ctx(), response.id);
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
+            response.accessible_name(&name).on_hover_text(caption);
         });
         // The card order's lock, joined to the Sort box as one control; not in the list view,
         // where no card can be dragged (Jeremy, 05/12).
