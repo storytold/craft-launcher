@@ -66,3 +66,13 @@ _Avoid_: quota
 **GitHub budget**:
 The ceiling one launcher sets itself on GitHub API requests per hour, below the GitHub rate limit.
 _Avoid_: rate limit, allowance
+
+## Installing on Windows
+
+**Installer helper**:
+The launcher's signed program that installs apps for all users, once the person gives permission.
+_Avoid_: elevated launcher, updater
+
+**Install batch**:
+Apps installed together under one permission prompt.
+_Avoid_: session, queue

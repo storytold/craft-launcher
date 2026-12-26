@@ -589,6 +589,37 @@ pub mod windows {
         msi_installs_from_entries(app, &entries)
     }
 
+    /// Every all-users copy of `app` and its folder. The folder comes from the machine's registry
+    /// alone. A row in the account's own registry can only add a copy, which stops the app's shared
+    /// install and never moves it. Unlike [`msi_installs`], no folder is guessed from the disk or from environment variables, which the
+    /// person's own programs can set: the elevated installer helper installs into what this returns.
+    pub(crate) fn all_users_copies(app: &CraftApp) -> Vec<crate::install::elevated::batch::Copy> {
+        let entries = read_uninstall_entries(Some(app));
+        let mut out = Vec::new();
+        for entry in super::matching_uninstall_entries(app, &entries) {
+            let confirmed = crate::msi_context::probe(&entry.product_code).ok();
+            let (hive, flags) = root_hive_flags(entry.root);
+            let (scope, hive, flags, location) = registered_root(confirmed, hive, flags, entry.install_location.clone());
+            if scope != crate::install::MsiScope::PerMachine {
+                continue;
+            }
+            let folder = location.or_else(|| install_dir(app, hive, flags)).or_else(|| app_paths_dir(app, hive, flags));
+            // Rebuilt from its parts: the packages record it with a trailing backslash.
+            let folder = folder.filter(|f| f.is_absolute()).map(|f| f.components().collect());
+            out.push(crate::install::elevated::batch::Copy { product_code: entry.product_code.clone(), confirmed: confirmed.is_some(), folder });
+        }
+        out
+    }
+
+    /// The folder of the program `App Paths` names for `app` in one registry root.
+    fn app_paths_dir(app: &CraftApp, hive: HKEY, flags: u32) -> Option<PathBuf> {
+        app.stems().find_map(|stem| {
+            let path = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{stem}.exe");
+            let exe: String = RegKey::predef(hive).open_subkey_with_flags(path, KEY_READ | flags).ok()?.get_value("").ok()?;
+            PathBuf::from(exe.trim_matches('"')).parent().map(std::path::Path::to_path_buf)
+        })
+    }
+
     /// The folder the app's MSI remembers for its next upgrade, read from the registry root of the
     /// copy's own context (`registered_root`). A per-machine copy therefore reads HKLM, and a
     /// per-user copy (dual-scope packages) reads HKCU, so one scope never resolves to the other's folder.
