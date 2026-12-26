@@ -273,7 +273,9 @@ pub(super) fn install_one(dir: &Path, member: &Member, facts: &dyn crate::instal
     // An app added to the online catalogue since this build: the helper knows only its own.
     let Some(app) = CraftApp::by_id(&member.app) else { return Ok(Outcome::Alone) };
     let copies = crate::detect::windows::all_users_copies(app);
-    let folder = folder_of(app.name, &copies)?;
+    // The launcher saw a clear folder, but another administrator's account may have its own copy of
+    // the app that makes it unclear here. Nothing has run yet, so the app installs by itself.
+    let Ok(folder) = folder_of(app.name, &copies) else { return Ok(Outcome::Alone) };
     let me = std::env::current_exe().map_err(|e| format!("couldn't find this program ({e})"))?;
     // Removed when this returns, so a batch never needs room for every package at once.
     let name = format!("{}.msi", app.id);

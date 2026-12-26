@@ -454,7 +454,8 @@ fn wait(lock: &Path, start: std::time::Duration) -> Result<(), String> {
         match lock_state(lock)? {
             Lock::Released => return Ok(()),
             Lock::Missing if began.elapsed() > start => {
-                return Err("permission was given, but the installer helper didn't start, so nothing was changed".into());
+                // It may only be held up, by an antivirus for one, and still run after this.
+                return Err("permission was given, but the installer helper hasn't started. It may still run, so check which version is installed before you try again".into());
             }
             Lock::Missing | Lock::Held => std::thread::sleep(std::time::Duration::from_millis(250)),
         }
