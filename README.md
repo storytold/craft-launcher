@@ -100,7 +100,7 @@ The browser build offers the app catalog, platform downloads and a link to craft
 
 The interface is in English, Bosnian (Bosanski), Brazilian Portuguese (Português (Brasil)), Czech
 (Čeština), French (Français), Georgian (ქართული), German (Deutsch), Hungarian (Magyar), Japanese
-(日本語), Polish (Polski), Russian (Русский), Simplified Chinese (简体中文), Traditional Chinese
+(日本語), Korean (한국어), Polish (Polski), Russian (Русский), Simplified Chinese (简体中文), Traditional Chinese
 (繁體中文), Spanish (Español) or Ukrainian (Українська). **Auto**, the default, follows the system or
 browser language; **Settings → Language** picks one and switches at once, and the choice is kept
 between runs. Bosnian locales (`bs`, `bs-BA`, `bs_BA.UTF-8`…) select Bosnian, Czech ones (`cs-CZ`,

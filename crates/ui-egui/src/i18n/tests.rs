@@ -518,6 +518,62 @@ fn japanese_locales_and_counts_work() {
 }
 
 #[test]
+fn korean_locales_and_counts_work() {
+    for tag in ["ko", "ko-KR", "ko_KR.UTF-8", "KO_kr"] {
+        assert_eq!(lang_from_tag(tag), Some(Lang::KO), "{tag}");
+    }
+    assert_eq!(super::detect::first_supported(["xx-XX", "ko-KR", "en-US"]), Some(Lang::KO));
+    // Korean has one plural form.
+    for n in [0, 1, 2, 11, 100] {
+        assert_eq!(trn(Lang::KO, n, "{n} app", "{n} apps"), format!("{n}개 앱"));
+        assert_eq!(trn(Lang::KO, n, "{n} day ago", "{n} days ago"), format!("{n}일 전"));
+    }
+    assert_eq!(trn(Lang::KO, 2, "{n} unknown item", "{n} unknown items"), "2 unknown items");
+    assert_eq!(tr(Lang::KO, "Untranslated diagnostic"), "Untranslated diagnostic");
+    assert_eq!(super::tr_ctx(Lang::KO, "month", "Mar"), "3월");
+    assert_eq!(tr(Lang::KO, "{month} {day}, {year}"), "{year}년 {month} {day}일");
+    assert_eq!(tr(Lang::KO, "Settings"), "설정");
+    assert_eq!(tr(Lang::KO, "Uninstall…"), "제거…");
+    // The product's "Launcher" tag stays in English (AGENTS.md).
+    assert_eq!(tr(Lang::KO, "Launcher"), "Launcher");
+    assert_eq!(message(Lang::KO, "PhotoCraft updated to 0.5.0"), "PhotoCraft을(를) 0.5.0 버전으로 업데이트했습니다");
+}
+
+/// With a system CJK font installed, every UI family can draw the whole Korean catalog.
+/// Machines without one (CI, the web) skip this; the UI then stays in English.
+#[test]
+fn system_font_covers_korean_in_every_ui_family() {
+    use egui::{FontFamily, FontId};
+    if !crate::theme::cjk_font_available(Lang::KO) {
+        return;
+    }
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx, Some(Lang::KO));
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+    output.textures_delta.clear();
+    let text: String = Lang::KO
+        .0
+        .source
+        .lines()
+        .filter_map(|line| line.split('\t').nth(2))
+        .flat_map(str::chars)
+        .filter(|c| ('\u{ac00}'..='\u{d7a3}').contains(c))
+        .collect();
+    assert!(text.chars().count() > 1000);
+    for family in [
+        FontFamily::Proportional,
+        FontFamily::Monospace,
+        crate::theme::medium(),
+        crate::theme::semibold(),
+        crate::theme::display(),
+        crate::theme::mono(),
+        crate::theme::mono_bold(),
+    ] {
+        ctx.fonts_mut(|fonts| assert!(fonts.has_glyphs(&FontId::new(14.0, family.clone()), &text), "missing glyph in {family:?}"));
+    }
+}
+
+#[test]
 fn georgian_locales_and_counts_work() {
     for tag in ["ka", "ka-GE", "ka_GE.UTF-8", "KA_ge"] {
         assert_eq!(lang_from_tag(tag), Some(Lang::KA), "{tag}");
@@ -658,6 +714,8 @@ fn language_labels_come_from_the_registry() {
     assert_eq!(Settings::language_label(Lang::ZH_TW.code(), Some(Lang::ZH_TW)), "Traditional Chinese (Taiwan) (繁體中文)");
     assert_eq!(Settings::language_label(Lang::JA.code(), Some(Lang::ZH_CN)), "Japanese");
     assert_eq!(Settings::language_label(Lang::JA.code(), Some(Lang::JA)), "Japanese (日本語)");
+    assert_eq!(Settings::language_label(Lang::KO.code(), None), "Korean");
+    assert_eq!(Settings::language_label(Lang::KO.code(), Some(Lang::KO)), "Korean (한국어)");
     assert_eq!(Settings::language_label(Lang::KA.code(), None), "Georgian");
     assert_eq!(Settings::language_label(Lang::KA.code(), Some(Lang::KA)), "Georgian (ქართული)");
     assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Automatic");
