@@ -17,6 +17,7 @@ pub mod cache_gate;
 mod claude_desktop;
 pub mod desktop_entry;
 pub mod detect;
+pub mod display_gpus;
 mod download_counts;
 pub mod downloads;
 mod extension_cache;

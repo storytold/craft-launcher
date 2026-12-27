@@ -701,6 +701,8 @@ fn windows_wgpu_options(attempt: RendererAttempt, env_power_pref: Option<eframe:
         setup.instance_descriptor.backends = named.or_else(|| attempt.backends()).unwrap_or(Backends::DX12);
         if named.is_none() {
             let integrated = setup.power_preference == PowerPreference::LowPower;
+            // `WGPU_POWER_PREF` is the user's own choice between the GPUs, so it alone decides.
+            let displays = if env_power_pref.is_none() { artcraft_launcher_native::display_gpus::display_gpus() } else { Vec::new() };
             setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
                 adapters
                     .iter()
@@ -708,7 +710,7 @@ fn windows_wgpu_options(attempt: RendererAttempt, env_power_pref: Option<eframe:
                     .filter(|a| attempt.accepts(a.get_info().device_type))
                     .min_by_key(|a| {
                         let info = a.get_info();
-                        adapter_rank(info.backend, info.device_type, integrated)
+                        (display_rank((info.vendor, info.device), &displays), adapter_rank(info.backend, info.device_type, integrated))
                     })
                     .cloned()
                     .ok_or_else(|| format!("no {attempt} graphics adapter can draw to the window"))
@@ -729,6 +731,18 @@ fn pin_dx12_compiler(config: &mut eframe::WgpuConfiguration, env_choice: Option<
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
         setup.instance_descriptor.backend_options.dx12.shader_compiler = env_choice.unwrap_or(eframe::wgpu::Dx12Compiler::Fxc);
     }
+}
+
+/// A GPU that drives a display before one that drives none, and the one driving the primary
+/// display first. The low-power default otherwise picks the integrated GPU of a desktop whose
+/// monitors are all plugged into a graphics card; presenting from it to a window the other GPU
+/// shows suspended the device and blacked out every monitor for minutes (AMD Ryzen integrated
+/// graphics beside an NVIDIA card, #2284). On a hybrid laptop the built-in panel is on the integrated
+/// GPU, so that one still wins (#399). With no `displays` known, every adapter ranks the same.
+#[cfg(any(windows, test))]
+fn display_rank(pci: (u32, u32), displays: &[artcraft_launcher_native::display_gpus::DisplayGpu]) -> (bool, bool) {
+    let shown = displays.iter().find(|gpu| gpu.pci == pci);
+    (shown.is_none(), !shown.is_some_and(|gpu| gpu.primary))
 }
 
 /// Hardware before software, with D3D12 preferred within each group and the power preference
@@ -2366,6 +2380,31 @@ mod tests {
             assert!(adapter_rank(backend, discrete, false) < adapter_rank(backend, integrated, false));
             assert!(adapter_rank(backend, integrated, true) < adapter_rank(backend, discrete, true));
         }
+    }
+
+    /// The low-power default must not pick a GPU no monitor is plugged into (#2284).
+    #[test]
+    fn a_gpu_driving_a_display_beats_the_power_preference() {
+        use artcraft_launcher_native::display_gpus::DisplayGpu;
+        use eframe::wgpu::{Backend, DeviceType};
+        const CARD: (u32, u32) = (0x10de, 0x2204);
+        const INTEGRATED: (u32, u32) = (0x1002, 0x164e);
+        let rank = |pci, kind, displays: &[DisplayGpu]| (display_rank(pci, displays), adapter_rank(Backend::Dx12, kind, true));
+        let (card, integrated) =
+            (|d: &[DisplayGpu]| rank(CARD, DeviceType::DiscreteGpu, d), |d: &[DisplayGpu]| rank(INTEGRATED, DeviceType::IntegratedGpu, d));
+        // A desktop whose monitors are all on the graphics card.
+        let desktop = [DisplayGpu { pci: CARD, primary: true }];
+        assert!(card(&desktop) < integrated(&desktop));
+        // A hybrid laptop: the panel is on the integrated GPU, with or without a monitor on the other.
+        let laptop = [DisplayGpu { pci: INTEGRATED, primary: true }];
+        assert!(integrated(&laptop) < card(&laptop));
+        let docked = [DisplayGpu { pci: INTEGRATED, primary: true }, DisplayGpu { pci: CARD, primary: false }];
+        assert!(integrated(&docked) < card(&docked));
+        // A monitor on each: the primary display's GPU.
+        let both = [DisplayGpu { pci: INTEGRATED, primary: false }, DisplayGpu { pci: CARD, primary: true }];
+        assert!(card(&both) < integrated(&both));
+        // Nothing known (a remote session): the power preference decides, as before.
+        assert!(integrated(&[]) < card(&[]));
     }
 
     /// `native_options` preserves eframe's `LOW_LATENCY` surface configuration
