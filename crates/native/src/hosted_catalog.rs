@@ -9,70 +9,186 @@ use artcraft_launcher_core::hosted_catalog::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::http::Http;
+use crate::http::{CatalogFetch, Http};
 use crate::paths::{Paths, write_atomic};
+
+/// Maximum disk cache size for a JSON-wrapped signed catalog (`catalog`, `signature`, optional `etag`).
+/// JSON escaping can expand each signed byte up to six bytes.
+pub(crate) const MAX_SIGNED_CATALOG_CACHE_BYTES: usize = MAX_CATALOG_BYTES * 6 + MAX_SIGNATURE_BYTES * 6 + crate::http::MAX_ETAG_BYTES * 6 + 256;
 
 static LOADED: Once = Once::new();
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
     catalog: String,
     signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
+}
+
+/// Signed catalog payload already verified against the pinned Ed25519 key and confirmed fresh
+/// against [`CATALOG_URL`] during [`load_once_with_payload`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedCatalogPayload {
+    catalog: String,
+    signature: String,
+    etag: Option<String>,
+    #[cfg(test)]
+    not_modified: bool,
+}
+
+impl VerifiedCatalogPayload {
+    pub(crate) fn catalog(&self) -> &str {
+        &self.catalog
+    }
+
+    pub(crate) fn signature(&self) -> &str {
+        &self.signature
+    }
+
+    pub(crate) fn etag(&self) -> Option<&str> {
+        self.etag.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn not_modified(&self) -> bool {
+        self.not_modified
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_verified_for_test(catalog: &str, signature: &str, etag: Option<String>, not_modified: bool) -> Result<Self, String> {
+        VerifiedCatalog::verify(catalog.as_bytes(), signature.as_bytes())?;
+        Ok(Self { catalog: catalog.to_owned(), signature: signature.to_owned(), etag: crate::http::valid_etag(etag.as_deref()), not_modified })
+    }
 }
 
 pub fn load_once(http: Option<&Http>, paths: &Paths) {
+    let _ = load_once_with_payload(http, paths);
+}
+
+/// Loads and activates the hosted catalog once per process, returning the verified remote payload
+/// when this call confirmed it fresh against [`CATALOG_URL`] (HTTP 200 or 304) so the release
+/// feed check in the same cycle can reuse it without a second download or signature check.
+pub(crate) fn load_once_with_payload(http: Option<&Http>, paths: &Paths) -> Option<VerifiedCatalogPayload> {
+    let mut payload = None;
     LOADED.call_once(|| {
         let cache = paths.feed_cache().with_file_name("launcher-catalog.json");
-        let remote = http.ok_or_else(|| "HTTPS unavailable".to_string()).and_then(|h| {
-            let catalog = h.get_catalog_bytes(CATALOG_URL, MAX_CATALOG_BYTES)?.ok_or("hosted catalog is not published")?;
-            let signature = h.get_catalog_bytes(SIGNATURE_URL, MAX_SIGNATURE_BYTES)?.ok_or("catalog signature is not published")?;
-            let verified = VerifiedCatalog::verify(&catalog, &signature)?;
-            let saved = Saved {
-                catalog: String::from_utf8(catalog).map_err(|_| "catalog is not UTF-8")?,
-                signature: String::from_utf8(signature).map_err(|_| "signature is not UTF-8")?,
-            };
-            Ok((verified, saved))
-        });
-        let catalog = match remote {
-            Ok((verified, saved)) => {
-                if let Ok(bytes) = serde_json::to_vec(&saved)
-                    && let Err(why) = write_atomic(&cache, &bytes)
-                {
-                    log::warn!("could not cache signed catalog: {why}");
-                }
-                Some(verified)
+        let (catalog, fresh) = match http {
+            Some(h) => {
+                let fetch = |url: &str, max: usize, etag: Option<&str>| h.get_catalog_feed_bytes_conditional(url, max, etag).map_err(|e| e.why);
+                load_catalog_with(&cache, Some(&fetch))
             }
-            Err(why) => {
-                log::warn!("hosted catalog unavailable: {why}; trying verified cache, then bundled catalog");
-                saved_catalog(&cache)
-            }
+            None => load_catalog_with(&cache, None),
         };
+        payload = fresh;
         if let Some(catalog) = catalog {
-            if catalog.rejected_entries > 0 {
-                log::warn!("ignored {} invalid catalog entries", catalog.rejected_entries);
-            }
-            let mut icons = HashMap::new();
-            let mut network_available = true;
-            for (id, url, digest) in catalog.icons() {
-                if artcraft_launcher_core::catalog::app_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
-                    continue;
-                }
-                if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-icon", url, digest, &mut network_available) {
-                    icons.insert(id.to_string(), icon);
-                }
-            }
-            let mut nightly_icons = HashMap::new();
-            for (id, url, digest) in catalog.nightly_icons() {
-                if artcraft_launcher_core::catalog::nightly_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
-                    continue;
-                }
-                if let Some(icon) = fetch_cached_icon(http, &cache, "catalog-nightly-icon", url, digest, &mut network_available) {
-                    nightly_icons.insert(id.to_string(), icon);
-                }
-            }
-            catalog.activate_with_nightly_icons(icons, nightly_icons);
+            activate_catalog(catalog, http, &cache);
         }
     });
+    payload
+}
+
+type CatalogFetchFn<'a> = &'a dyn Fn(&str, usize, Option<&str>) -> Result<CatalogFetch, String>;
+
+fn load_catalog_with(cache: &Path, fetch: Option<CatalogFetchFn<'_>>) -> (Option<VerifiedCatalog>, Option<VerifiedCatalogPayload>) {
+    let cached = load_saved_catalog(cache);
+    let Some(fetch) = fetch else {
+        log::warn!("hosted catalog unavailable: HTTPS unavailable; trying verified cache, then bundled catalog");
+        return (cached.map(|(verified, _)| verified), None);
+    };
+    let cached_etag = cached.as_ref().and_then(|(_, saved)| saved.etag.as_deref());
+    match fetch(CATALOG_URL, MAX_CATALOG_BYTES, cached_etag) {
+        Ok(CatalogFetch::NotModified) => match cached {
+            Some((verified, saved)) => {
+                let payload = VerifiedCatalogPayload {
+                    catalog: saved.catalog,
+                    signature: saved.signature,
+                    etag: saved.etag,
+                    #[cfg(test)]
+                    not_modified: true,
+                };
+                (Some(verified), Some(payload))
+            }
+            None => {
+                log::warn!("hosted catalog unavailable: server returned HTTP 304 without a verified cache; trying bundled catalog");
+                (None, None)
+            }
+        },
+        Ok(CatalogFetch::Body { bytes: catalog, etag }) => {
+            let fetched = fetch(SIGNATURE_URL, MAX_SIGNATURE_BYTES, None)
+                .and_then(|sig| match sig {
+                    CatalogFetch::Body { bytes, .. } => Ok(bytes),
+                    CatalogFetch::NotFound => Err("catalog signature is not published".into()),
+                    CatalogFetch::NotModified => Err("unexpected HTTP 304 for catalog signature".into()),
+                })
+                .and_then(|signature| {
+                    let verified = VerifiedCatalog::verify(&catalog, &signature)?;
+                    let saved = Saved {
+                        catalog: String::from_utf8(catalog).map_err(|_| "catalog is not UTF-8")?,
+                        signature: String::from_utf8(signature).map_err(|_| "signature is not UTF-8")?,
+                        etag: crate::http::valid_etag(etag.as_deref()),
+                    };
+                    Ok((verified, saved))
+                });
+            match fetched {
+                Ok((verified, saved)) => {
+                    let unchanged = cached.as_ref().is_some_and(|(_, old)| old == &saved);
+                    if !unchanged
+                        && let Ok(bytes) = serde_json::to_vec(&saved)
+                        && let Err(why) = write_atomic(cache, &bytes)
+                    {
+                        log::warn!("could not cache signed catalog: {why}");
+                    }
+                    let payload = VerifiedCatalogPayload {
+                        catalog: saved.catalog,
+                        signature: saved.signature,
+                        etag: saved.etag,
+                        #[cfg(test)]
+                        not_modified: false,
+                    };
+                    (Some(verified), Some(payload))
+                }
+                Err(why) => {
+                    log::warn!("hosted catalog unavailable: {why}; trying verified cache, then bundled catalog");
+                    (cached.map(|(verified, _)| verified), None)
+                }
+            }
+        }
+        Ok(CatalogFetch::NotFound) => {
+            log::warn!("hosted catalog unavailable: hosted catalog is not published; trying verified cache, then bundled catalog");
+            (cached.map(|(verified, _)| verified), None)
+        }
+        Err(why) => {
+            log::warn!("hosted catalog unavailable: {why}; trying verified cache, then bundled catalog");
+            (cached.map(|(verified, _)| verified), None)
+        }
+    }
+}
+
+fn activate_catalog(catalog: VerifiedCatalog, http: Option<&Http>, cache: &Path) {
+    if catalog.rejected_entries > 0 {
+        log::warn!("ignored {} invalid catalog entries", catalog.rejected_entries);
+    }
+    let mut icons = HashMap::new();
+    let mut network_available = true;
+    for (id, url, digest) in catalog.icons() {
+        if artcraft_launcher_core::catalog::app_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
+            continue;
+        }
+        if let Some(icon) = fetch_cached_icon(http, cache, "catalog-icon", url, digest, &mut network_available) {
+            icons.insert(id.to_string(), icon);
+        }
+    }
+    let mut nightly_icons = HashMap::new();
+    for (id, url, digest) in catalog.nightly_icons() {
+        if artcraft_launcher_core::catalog::nightly_icon_png(id).is_some_and(|b| valid_icon(b, digest)) {
+            continue;
+        }
+        if let Some(icon) = fetch_cached_icon(http, cache, "catalog-nightly-icon", url, digest, &mut network_available) {
+            nightly_icons.insert(id.to_string(), icon);
+        }
+    }
+    catalog.activate_with_nightly_icons(icons, nightly_icons);
 }
 
 fn fetch_cached_icon(http: Option<&Http>, cache: &Path, prefix: &str, url: &str, digest: &str, network_available: &mut bool) -> Option<Vec<u8>> {
@@ -98,11 +214,17 @@ fn fetch_cached_icon(http: Option<&Http>, cache: &Path, prefix: &str, url: &str,
     })
 }
 
+fn load_saved_catalog(path: &Path) -> Option<(VerifiedCatalog, Saved)> {
+    let bytes = read_capped(path, MAX_SIGNED_CATALOG_CACHE_BYTES)?;
+    let mut saved: Saved = serde_json::from_slice(&bytes).ok()?;
+    let verified = VerifiedCatalog::verify(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()?;
+    saved.etag = crate::http::valid_etag(saved.etag.as_deref());
+    Some((verified, saved))
+}
+
+#[cfg(test)]
 fn saved_catalog(path: &Path) -> Option<VerifiedCatalog> {
-    // JSON escaping can expand a signed TOML byte to six bytes.
-    let bytes = read_capped(path, MAX_CATALOG_BYTES * 6 + MAX_SIGNATURE_BYTES + 128)?;
-    let saved: Saved = serde_json::from_slice(&bytes).ok()?;
-    VerifiedCatalog::verify(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()
+    load_saved_catalog(path).map(|(verified, _)| verified)
 }
 
 pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
@@ -188,6 +310,7 @@ mod tests {
         let mut saved = Saved {
             catalog: std::str::from_utf8(artcraft_launcher_core::hosted_catalog::BUILD_CATALOG_TOML).unwrap().into(),
             signature: std::str::from_utf8(artcraft_launcher_core::hosted_catalog::BUILD_CATALOG_SIG).unwrap().into(),
+            etag: None,
         };
         write_atomic(&path, &serde_json::to_vec(&saved).unwrap()).unwrap();
         assert!(saved_catalog(&path).is_some());
@@ -196,6 +319,73 @@ mod tests {
         assert!(saved_catalog(&path).is_none());
         write_atomic(&path, b"not JSON").unwrap();
         assert!(saved_catalog(&path).is_none());
+    }
+
+    #[test]
+    fn hosted_catalog_reuses_verified_cache_on_not_modified_without_rewriting_disk() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML};
+        use std::cell::RefCell;
+        use std::time::{Duration, SystemTime};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("launcher-catalog.json");
+        let catalog_text = std::str::from_utf8(BUILD_CATALOG_TOML).unwrap();
+        let sig_text = std::str::from_utf8(BUILD_CATALOG_SIG).unwrap();
+
+        // Backward compatibility: an existing cache written without an `etag` field still loads.
+        let legacy_json = serde_json::json!({ "catalog": catalog_text, "signature": sig_text });
+        write_atomic(&cache, &serde_json::to_vec(&legacy_json).unwrap()).unwrap();
+        let (_, loaded_legacy) = load_saved_catalog(&cache).unwrap();
+        assert_eq!(loaded_legacy.etag, None);
+
+        // First conditional refresh: legacy cache has no ETag, so the server answers 200 + ETag
+        // and the launcher saves the ETag alongside the signed payload.
+        let seen = RefCell::new(Vec::<(String, Option<String>)>::new());
+        let first_fetch = |url: &str, _max: usize, etag: Option<&str>| {
+            seen.borrow_mut().push((url.to_owned(), etag.map(str::to_owned)));
+            match url {
+                CATALOG_URL => Ok(CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: Some("\"cat-v1\"".into()) }),
+                SIGNATURE_URL => Ok(CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None }),
+                other => Err(format!("unexpected URL {other}")),
+            }
+        };
+        let (verified, payload) = load_catalog_with(&cache, Some(&first_fetch));
+        assert!(verified.is_some());
+        let payload = payload.unwrap();
+        assert_eq!(payload.etag(), Some("\"cat-v1\""));
+        assert!(!payload.not_modified());
+        assert_eq!(*seen.borrow(), vec![(CATALOG_URL.to_owned(), None), (SIGNATURE_URL.to_owned(), None)]);
+
+        // Rewind mtime well into the past so any rewrite/fsync would visibly advance it.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(&cache).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(&cache).unwrap().modified().unwrap();
+
+        // Second refresh: sends cached ETag, receives 304 Not Modified, skips .sig and disk write.
+        seen.borrow_mut().clear();
+        let not_modified_fetch = |url: &str, _max: usize, etag: Option<&str>| {
+            seen.borrow_mut().push((url.to_owned(), etag.map(str::to_owned)));
+            assert_eq!(url, CATALOG_URL, "304 Not Modified must not request the detached signature");
+            assert_eq!(etag, Some("\"cat-v1\""));
+            Ok(CatalogFetch::NotModified)
+        };
+        let (verified, payload) = load_catalog_with(&cache, Some(&not_modified_fetch));
+        assert!(verified.is_some());
+        let payload = payload.unwrap();
+        assert_eq!(payload.catalog(), catalog_text);
+        assert_eq!(payload.signature(), sig_text);
+        assert_eq!(payload.etag(), Some("\"cat-v1\""));
+        assert!(payload.not_modified());
+        assert_eq!(seen.borrow().len(), 1);
+        assert_eq!(std::fs::metadata(&cache).unwrap().modified().unwrap(), before_mtime, "304 must not rewrite disk");
+
+        // A tampered cache with a valid-looking ETag must never send If-None-Match.
+        let tampered = Saved { catalog: format!("{catalog_text}\n"), signature: sig_text.into(), etag: Some("\"cat-v1\"".into()) };
+        write_atomic(&cache, &serde_json::to_vec(&tampered).unwrap()).unwrap();
+        seen.borrow_mut().clear();
+        let (verified, _) = load_catalog_with(&cache, Some(&first_fetch));
+        assert!(verified.is_some());
+        assert_eq!(seen.borrow()[0], (CATALOG_URL.to_owned(), None), "tampered cache cannot revalidate via ETag");
     }
 
     #[test]

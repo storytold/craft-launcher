@@ -2629,7 +2629,7 @@ mod tree {
     pub fn unpack(app: &CraftApp, file: &Path, staging: &Path) -> Result<PathBuf, String> {
         let _ = std::fs::remove_dir_all(staging);
         std::fs::create_dir_all(staging).map_err(|e| format!("couldn't create {} ({e})", staging.display()))?;
-        let gz = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let gz = std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(file).map_err(|e| e.to_string())?);
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(gz));
         // Keep the default mode sanitising: an archive must not install setuid/setgid/sticky
         // files, and the mask drops group- and world-write bits from every mode it sets
@@ -2993,13 +2993,6 @@ pub(crate) mod msi_move;
 #[cfg(any(target_os = "freebsd", all(unix, test)))]
 mod root_record;
 
-/// File checks and arguments for batch installations.
-#[cfg(any(windows, test))]
-mod msi_batch;
-/// One permission prompt for a batch of per-machine packages: the launcher's own exe, elevated
-/// once, running Windows Installer on each checked package.
-#[cfg(any(windows, test))]
-pub mod msi_session;
 /// Builds the Windows Installer command separately so its package argument can be checked
 /// without starting an installer.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -3048,7 +3041,7 @@ pub mod windows {
 
     use super::{
         CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, msi_command, msi_downgrade,
-        msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, msi_session, process, turn,
+        msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, process, turn,
     };
 
     /// `msiexec` in the system folder, asked of Windows. Never from `SystemRoot`: the elevated
@@ -3090,7 +3083,7 @@ pub mod windows {
         run_direct(&resolved, destination, scope)
     }
 
-    /// One app's install, as the batch session runs it.
+    /// One app's install in an "update all".
     struct Batched<'a> {
         app: &'a CraftApp,
         package: Package<'a>,
@@ -3098,31 +3091,34 @@ pub mod windows {
         scope: Option<MsiScope>,
     }
 
-    /// One permission prompt for a batch of per-machine packages: the members meet in one call
-    /// of the installer queue, the one whose call it is starts the elevated session
-    /// ([`msi_session`]), and every member hears its own installer's exit code. A declined
-    /// prompt cancels the whole batch; a session that cannot start sends the members back to
-    /// installing one by one, the way a single app always installs.
+    /// One permission prompt for a batch of per-machine packages: the members meet in one call of
+    /// the installer queue, which runs them all in the installer helper ([`elevated::batch`]), and
+    /// every member hears its own outcome. A declined prompt cancels the whole batch. What the
+    /// batch can't take installs by itself, the way a single app always installs.
     fn run_batched(job: Batched<'_>, gather: crate::queue::Gather, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
+        use elevated::batch;
+
         let Batched { app, package, destination, scope } = job;
-        let target = match msi_session::entry(app, &package, destination, scope) {
-            Ok(target) => target,
+        let target = if batch::joins(app, destination) {
+            msi_path(package.file).and_then(|file| {
+                let package = elevated::Package { file, sha256: package.sha256.to_string(), version: package.version.to_string() };
+                batch::target(&batch::Member { app: app.id.to_string(), package })
+            })
+        } else {
+            Err("it can't share the batch's prompt".into())
+        };
+        let outcome = match target {
+            Ok(target) => {
+                INSTALLER.batched_when(Some(gather), batch::command(), target, &cancelled(stop), &mut turn(phase, JobPhase::Installing), &batch::call)
+            }
             Err(e) => {
-                log::warn!("{}: {e}; installing it by itself", app.name);
+                log::info!("{}: {e}", app.name);
                 gather.leave();
-                return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope));
+                Err(batch::ALONE.into())
             }
         };
-        let outcome = INSTALLER.batched_when(
-            Some(gather),
-            msi_session::command(),
-            target,
-            &cancelled(stop),
-            &mut turn(phase, JobPhase::Installing),
-            &msi_session::call,
-        );
-        if outcome.as_ref().err().is_some_and(|e| e == msi_session::NO_SESSION) {
-            log::warn!("{}: the batch session could not start; installing it by itself", app.name);
+        if outcome.as_ref().err().is_some_and(|e| e == batch::ALONE) {
+            log::info!("{}: installing it by itself", app.name);
             return in_turn(stop, phase, JobPhase::Installing, || checked_install(app, &package, destination, scope));
         }
         outcome

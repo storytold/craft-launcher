@@ -10,7 +10,7 @@ use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
     Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused,
+    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused, run_reply_worker,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -87,6 +87,11 @@ enum HostDetection {
     System,
     #[cfg(test)]
     Stub(HostStub),
+    #[cfg(test)]
+    Counting {
+        snapshots: Arc<std::sync::atomic::AtomicUsize>,
+        detect: HostStub,
+    },
 }
 
 /// What a test says is installed on the machine, besides the launcher's records.
@@ -99,6 +104,11 @@ impl HostDetection {
             Self::System => crate::detect::Snapshot::take(),
             #[cfg(test)]
             Self::Stub(_) => crate::detect::Snapshot::default(),
+            #[cfg(test)]
+            Self::Counting { snapshots, .. } => {
+                snapshots.fetch_add(1, Ordering::SeqCst);
+                crate::detect::Snapshot::default()
+            }
         }
     }
 
@@ -106,7 +116,7 @@ impl HostDetection {
         match self {
             Self::System => crate::detect::detect(app, manifest, snapshot),
             #[cfg(test)]
-            Self::Stub(host) => crate::detect::from_manifest(app, manifest)
+            Self::Stub(host) | Self::Counting { detect: host, .. } => crate::detect::from_manifest(app, manifest)
                 .or_else(|| host(app).map(|found| crate::detect::with_recorded_release(found, manifest.releases.get(app.id)))),
         }
     }
@@ -117,8 +127,49 @@ impl HostDetection {
         match self {
             Self::System => crate::detect::detect(app, &Manifest::default(), &self.snapshot()),
             #[cfg(test)]
-            Self::Stub(host) => host(app),
+            Self::Stub(host) | Self::Counting { detect: host, .. } => host(app),
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct StaticBytes(&'static [u8]);
+
+impl PartialEq for StaticBytes {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0, other.0) || self.0 == other.0
+    }
+}
+
+impl Eq for StaticBytes {}
+
+/// Snapshot of the catalog's user-visible data that the UI reacts to on [`Event::CatalogUpdated`].
+/// Compared across `hosted_catalog::load_once` calls so we only emit [`Event::CatalogUpdated`]
+/// (which asks the UI to re-run `Command::Detect`) when the catalog actually changed.
+#[derive(Clone, Debug, Eq)]
+struct CatalogSignature {
+    apps: &'static [CraftApp],
+    details: Vec<Option<&'static artcraft_launcher_core::details::AppDetails>>,
+    icons: Vec<Option<StaticBytes>>,
+    nightly_icons: Vec<Option<StaticBytes>>,
+}
+
+impl PartialEq for CatalogSignature {
+    fn eq(&self, other: &Self) -> bool {
+        (std::ptr::eq(self.apps, other.apps) || self.apps == other.apps)
+            && self.details == other.details
+            && self.icons == other.icons
+            && self.nightly_icons == other.nightly_icons
+    }
+}
+
+impl CatalogSignature {
+    fn current() -> Self {
+        let apps = artcraft_launcher_core::hosted_catalog::apps();
+        let details = apps.iter().map(|a| artcraft_launcher_core::details::AppDetails::by_id(a.id)).collect();
+        let icons = apps.iter().map(|a| artcraft_launcher_core::catalog::app_icon_png(a.id).map(StaticBytes)).collect();
+        let nightly_icons = apps.iter().map(|a| artcraft_launcher_core::catalog::nightly_icon_png(a.id).map(StaticBytes)).collect();
+        Self { apps, details, icons, nightly_icons }
     }
 }
 
@@ -199,8 +250,16 @@ struct Shared {
     feed_ok_at: Mutex<Option<i64>>,
     /// How often ArtCraft's API may be called.
     feed_throttle: Mutex<FeedThrottle>,
+    /// Last verified `feed.json` parsed from disk, keyed by its SHA-256 so repeated checks
+    /// against an unchanged cache skip JSON parsing, Ed25519 verification, and TOML parsing.
+    cached_feed: FeedCacheMemo,
     /// Apps whose details pictures are on their way (a second request meanwhile does nothing).
     pictures_busy: Mutex<std::collections::HashSet<&'static str>>,
+    /// The catalog last observed/emitted to the UI, so [`Event::CatalogUpdated`] is only sent when
+    /// the catalog actually changed.
+    catalog: Mutex<CatalogSignature>,
+    /// A command made a newer observation of the host while the background scan ran.
+    mcp_refreshed: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -334,6 +393,19 @@ impl Shared {
         self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).entry(app.to_string()).or_default().invalidate();
     }
 
+    /// Emits [`Event::CatalogUpdated`] only when `current` differs from the catalog this backend
+    /// already observed or reported.
+    fn emit_catalog_if_changed(&self, current: CatalogSignature) -> bool {
+        let mut last = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+        if *last == current {
+            return false;
+        }
+        *last = current;
+        drop(last);
+        self.emit(Event::CatalogUpdated);
+        true
+    }
+
     fn download_revision(&self, app: &str) -> u64 {
         self.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).entry(app.to_string()).or_default().revision
     }
@@ -397,10 +469,10 @@ impl Shared {
     }
 
     /// What this system can install, asked again at most once a [`SYSTEM_KINDS_FOR`]: inside the
-    /// Flatpak sandbox asking runs a program on the host (up to 3 s), and the installability answer
-    /// is worked out for each installed app on every check. An install still asks afresh. Always
-    /// asked before `reporting` is taken. [`report_partial`] asks it holding `planning`, which only
-    /// its own worker threads take.
+    /// Flatpak sandbox asking runs a program on the host (up to 3 s), and both installability
+    /// answers and download planning ask it for each app on every check, detection or settings
+    /// change. An install still asks afresh. Always asked before `reporting` is taken.
+    /// [`report_partial`] asks it holding `planning`, which only its own worker threads take.
     fn system_kinds(&self) -> install::SystemKinds {
         if let Some((at, kinds)) = self.system.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
             && at.elapsed() < SYSTEM_KINDS_FOR
@@ -437,6 +509,89 @@ impl Shared {
     fn emit_all(&self, events: impl IntoIterator<Item = Event>) {
         self.events.lock().unwrap_or_else(PoisonError::into_inner).extend(events);
         (self.waker)();
+    }
+}
+
+/// How often a download may report its bytes: enough for the bar and the byte count. A read
+/// returns whatever the socket has, so without a limit a fast download reports thousands of
+/// times a second, and each report wakes the window and the tray loop (#2140).
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+
+/// Decides which job phases are worth an event: every phase but a download's bytes, and those at
+/// most once per [`PROGRESS_EVERY`]. A download's first report (from zero or the point it resumes
+/// from) and its last (all bytes in) always go through, so the bar starts and ends in the right
+/// place.
+#[derive(Default)]
+struct ProgressGate {
+    last: Option<Instant>,
+    downloading: bool,
+}
+
+impl ProgressGate {
+    fn admits(&mut self, phase: &JobPhase, now: Instant) -> bool {
+        let JobPhase::Downloading { done, total } = *phase else {
+            self.downloading = false;
+            return true;
+        };
+        let first = !std::mem::replace(&mut self.downloading, true);
+        let edge = first || done == 0 || (total > 0 && done >= total);
+        if !edge && self.last.is_some_and(|last| now.saturating_duration_since(last) < PROGRESS_EVERY) {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
+/// The phase callback of a job for `app`: each phase becomes an [`Event::Progress`], a
+/// download's bytes no more often than [`ProgressGate`] lets through. Every download path (app
+/// installs, Developer Builds, the launcher's own update, the Windows Installer move) reports
+/// through this.
+fn progress_events(shared: &Shared, app: String) -> impl FnMut(JobPhase) + '_ {
+    let mut gate = ProgressGate::default();
+    move |phase| {
+        if gate.admits(&phase, Instant::now()) {
+            shared.emit(Event::Progress { app: app.clone(), phase });
+        }
+    }
+}
+
+#[cfg(test)]
+mod progress_gate_tests {
+    use super::*;
+
+    fn bytes(done: u64, total: u64) -> JobPhase {
+        JobPhase::Downloading { done, total }
+    }
+
+    #[test]
+    fn a_burst_of_reads_reports_the_first_and_last_but_few_between() {
+        let mut gate = ProgressGate::default();
+        let start = Instant::now();
+        let total = 10_000;
+        let admitted = (0..=total).step_by(10).filter(|done| gate.admits(&bytes(*done, total), start)).collect::<Vec<_>>();
+        assert!(admitted.len() < 10, "a burst within one interval reports far fewer times than it reads: {admitted:?}");
+        assert_eq!(admitted.first(), Some(&0));
+        assert_eq!(admitted.last(), Some(&total));
+    }
+
+    #[test]
+    fn a_resume_point_and_a_reconnect_always_report() {
+        let mut gate = ProgressGate::default();
+        let now = Instant::now();
+        assert!(gate.admits(&bytes(400, 1000), now), "the point a download resumes from shows at once");
+        assert!(!gate.admits(&bytes(500, 1000), now));
+        assert!(gate.admits(&JobPhase::Reconnecting { done: 500, total: 1000 }, now));
+        assert!(gate.admits(&bytes(500, 1000), now), "the first bytes after reconnecting show at once");
+        assert!(gate.admits(&bytes(600, 1000), now + PROGRESS_EVERY), "a later read reports again");
+    }
+
+    #[test]
+    fn an_unknown_size_is_still_limited() {
+        let mut gate = ProgressGate::default();
+        let now = Instant::now();
+        assert!(gate.admits(&bytes(0, 0), now));
+        assert!(!(1..100).any(|done| gate.admits(&bytes(done, 0), now)));
     }
 }
 
@@ -620,7 +775,10 @@ impl NativeBackend {
             feed_failures: Mutex::new(0),
             feed_ok_at: Mutex::new(None),
             feed_throttle: Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now())),
+            cached_feed: Mutex::new(None),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
+            catalog: Mutex::new(CatalogSignature::current()),
+            mcp_refreshed: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
@@ -717,6 +875,7 @@ impl NativeBackend {
                     if valid && let Err(error) = crate::nightly_profile::clean_downloads(&paths) {
                         log::warn!("Nightly download-cache housekeeping was left unchanged: {error}");
                     }
+                    let mut system = None;
                     for app in artcraft_launcher_core::hosted_catalog::apps()
                         .iter()
                         .chain(std::iter::once(&LAUNCHER))
@@ -738,7 +897,7 @@ impl NativeBackend {
                             let found = nightly_detection_result(app, &snapshot, &paths, platform);
                             publish_nightly_detection_result(app, &snapshot, found, &shared, platform);
                         }
-                        report_partial(app, &shared, &paths, platform);
+                        report_partial_with(app, &shared, &paths, platform, &mut system);
                     }
                 }
                 if shared.detect_pending.load(Ordering::SeqCst) {
@@ -823,14 +982,15 @@ impl NativeBackend {
     }
 
     /// Works out again, off the UI thread, what each app's install would download, and tells the
-    /// UI ([`report_partial`]): inside the Flatpak sandbox that asks the host (up to 3 s an app).
+    /// UI ([`report_partial`]): inside the Flatpak sandbox that can ask the host (up to 3 s).
     fn replan(&self) {
         let shared = self.shared.clone();
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
+            let mut system = None;
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial(app, &shared, &paths, platform);
+                report_partial_with(app, &shared, &paths, platform, &mut system);
             }
         });
     }
@@ -861,6 +1021,7 @@ impl NativeBackend {
             if let Ok(_cache) = crate::cache_gate::enter(&paths) {
                 http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
             }
+            shared.mcp_refreshed.store(false, Ordering::SeqCst);
             // Each app's revision is read before anything else is: the snapshot and the records
             // are then no older than it, so a job that changes an app after this is always seen.
             let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
@@ -870,20 +1031,23 @@ impl NativeBackend {
                 .collect();
             let snapshot = shared.host.snapshot();
             let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let mut detected = HashMap::with_capacity(apps.len());
             for (app, revision) in apps {
                 let found = shared.host.detect(app, &manifest, &snapshot);
                 // Asked while the report is held, so no job's report can come between the
                 // question and this answer: one that ends later reports after it.
-                publish_unless(app, found, &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                detected.insert(app.id, (revision, found));
             }
             // Downloads paused (or cut off by quitting) in an earlier run.
+            let mut system = None;
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial(app, &shared, &paths, platform);
+                report_partial_with(app, &shared, &paths, platform, &mut system);
             }
             // Local MCP state: which installed apps can be exposed + the unified bridge.
             {
                 let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.emit(mcp_state(&shared));
+                shared.emit(mcp_state_for(&mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected)));
             }
             drop(busy);
         });
@@ -1042,8 +1206,9 @@ impl NativeBackend {
                     #[cfg(test)]
                     review_after_scheduling_failure();
                     self.replay_nightly_status(crate::now);
+                    let mut system = None;
                     for app in &apps {
-                        report_installable(app, &self.shared, self.platform);
+                        report_installable_with(app, &self.shared, self.platform, &mut system);
                     }
                     return;
                 }
@@ -1082,8 +1247,9 @@ impl NativeBackend {
                 #[cfg(test)]
                 review_after_scheduling_failure();
                 self.replay_nightly_status(crate::now);
+                let mut system = None;
                 for app in &apps {
-                    report_installable(app, &self.shared, self.platform);
+                    report_installable_with(app, &self.shared, self.platform, &mut system);
                 }
                 return;
             }
@@ -1226,7 +1392,7 @@ impl NativeBackend {
         let (Some(source), Some(http)) = (self.source.clone(), self.http.clone()) else {
             if self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
                 crate::hosted_catalog::load_once(None, &self.paths);
-                self.shared.emit(Event::CatalogUpdated);
+                self.shared.emit_catalog_if_changed(CatalogSignature::current());
             }
             for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
                 self.shared.emit(Event::Latest {
@@ -1255,14 +1421,17 @@ impl NativeBackend {
         std::thread::spawn(move || {
             let busy = busy;
             shared.emit(Event::CheckStarted);
-            if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
-                crate::hosted_catalog::load_once(Some(&http), &paths);
-                shared.emit(Event::CatalogUpdated);
-            }
+            let prefetched = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
+                let payload = crate::hosted_catalog::load_once_with_payload(Some(&http), &paths);
+                shared.emit_catalog_if_changed(CatalogSignature::current());
+                payload
+            } else {
+                None
+            };
             let (feed, fallback) = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                 (None, Fallback { trust_feed: false, github_every: EARLY_GITHUB_EVERY })
             } else {
-                check_plan(&http, mirror.as_ref(), pre, &paths, &shared)
+                check_plan(&http, mirror.as_ref(), pre, &paths, &shared, prefetched.as_ref())
             };
             // Notices on their own thread: a slow notices file must never hold up release checks.
             // Stable only: the Pre-Release context has its own storage and never loads notices.
@@ -1304,8 +1473,9 @@ impl NativeBackend {
             }
             // Nightly adapters are unavailable: do not probe stable/native package machinery.
             if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Stable {
+                let mut system = None;
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                    report_partial(app, &shared, &paths, platform);
+                    report_partial_with(app, &shared, &paths, platform, &mut system);
                 }
             }
             let source_used = source_used_of(&sources);
@@ -1692,15 +1862,7 @@ impl NativeBackend {
         let (shared, paths, http) = (self.shared.clone(), self.paths.clone(), self.http.clone());
         std::thread::spawn(move || {
             let job = job;
-            let mut last_emit = Instant::now() - Duration::from_secs(1);
-            let mut phase = |p: JobPhase| {
-                if matches!(p, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50)
-                {
-                    return;
-                }
-                last_emit = Instant::now();
-                shared.emit(Event::Progress { app: LAUNCHER_ID.to_string(), phase: p });
-            };
+            let mut phase = progress_events(&shared, LAUNCHER_ID.to_string());
             let last = || {
                 let mut waiting = || shared.emit(Event::Progress { app: LAUNCHER_ID.to_string(), phase: JobPhase::Waiting });
                 claim_backend_restart(&shared, &stop, RESTART_WAIT, &mut waiting)
@@ -1734,6 +1896,67 @@ impl NativeBackend {
     fn installed(&self, app: &str) -> Option<Installed> {
         self.shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app).cloned()
     }
+}
+
+/// Cheap local probe for retained Nightly installs or interrupted transactions on disk.
+/// Returns `false` after a single `symlink_metadata` call when `pre-release/v1` does not exist;
+/// returns `true` if any Nightly app is recorded, a manifest is unreadable, or a recovery journal
+/// / staging entry is present so the Nightly backend opens to manage or recover it.
+fn has_retained_nightly_records(paths: &Paths) -> bool {
+    // Use the same boundary as nightly_context_with_paths before reading records.
+    // On refusal, let that path surface the reason without opening the store.
+    if crate::nightly_profile::validate_paths(paths).is_err() {
+        return true;
+    }
+    match std::fs::symlink_metadata(&paths.data) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
+        Ok(meta) if !meta.is_dir() => return true,
+        Ok(_) => {}
+    }
+    match std::fs::symlink_metadata(paths.manifest()) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return true,
+        Ok(meta) if !meta.is_file() => return true,
+        Ok(_) => {
+            let parsed = std::fs::read(paths.manifest()).ok().and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok());
+            match parsed {
+                None => return true,
+                Some(manifest) if !manifest.apps.is_empty() => return true,
+                Some(_) => {}
+            }
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(&paths.data) else {
+        return true;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return true;
+        };
+        let name = entry.file_name();
+        if let Some(name) = name.to_str()
+            && name.starts_with(".nightly-")
+            && (name.ends_with("-journal-v1.jsonl") || name.ends_with("-pkg-op-v1.json"))
+        {
+            return true;
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(paths.apps()) {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return true;
+            };
+            let name = entry.file_name();
+            if let Some(name) = name.to_str()
+                && name.starts_with(".nightly-")
+                && name.ends_with("-stage-v1")
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2321,15 +2544,7 @@ fn run_install(
             return Err("Nightly cannot use Stable replacement or shared installer-batch permission.".into());
         }
         let locations = Default::default();
-        let mut last_emit = Instant::now() - Duration::from_secs(1);
-        let mut phase = |phase| {
-            if matches!(phase, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50)
-            {
-                return;
-            }
-            last_emit = Instant::now();
-            shared.emit(Event::Progress { app: app.id.to_owned(), phase });
-        };
+        let mut phase = progress_events(shared, app.id.to_owned());
         let mut job = install::Job {
             http: http.ok_or("Secure connections are not available.")?,
             paths,
@@ -2484,15 +2699,7 @@ fn run_install(
         }
     };
     let approved_path = occupied.as_deref().filter(|_| replace);
-    let mut last_emit = Instant::now() - Duration::from_secs(1);
-    let mut phase = |p: JobPhase| {
-        // Downloads report thousands of times; the UI needs ~20 a second.
-        if matches!(p, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50) {
-            return;
-        }
-        last_emit = Instant::now();
-        shared.emit(Event::Progress { app: app.id.to_string(), phase: p });
-    };
+    let mut phase = progress_events(shared, app.id.to_string());
     // Before the job takes the place in an "Update all": when this fails, the place is still
     // `batch`'s to give up, and the other updates do not wait for this one.
     let guard = guard_folder(shared, paths, record)?;
@@ -3013,20 +3220,27 @@ fn planned_asset_on(
     pick_asset(release, &stems, platform, &kinds).map(|(a, k)| (a.clone(), k))
 }
 
+#[cfg(test)]
+fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
+    let mut system = None;
+    report_installable_with(app, shared, platform, &mut system);
+}
+
 /// Tells the UI whether installing `app` would go ahead now ([`Event::Installable`]): the same
 /// [`install_plan`] an install makes, for the copy that is installed. Nothing is said until its
 /// release is known, or while nothing is installed (the UI only uses it for an installed copy).
-fn report_installable(app: &CraftApp, shared: &Shared, platform: Option<Platform>) {
-    let system = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app)).then(|| shared.system_kinds());
+fn report_installable_with(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: &mut Option<install::SystemKinds>) {
+    let resolved = (shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly || shared.has_copy(app))
+        .then(|| &*system.get_or_insert_with(|| shared.system_kinds()));
     let _reporting = shared.reporting.lock().unwrap_or_else(PoisonError::into_inner);
-    shared.emit_all(installable_event(app, shared, platform, system));
+    shared.emit_all(installable_event(app, shared, platform, resolved));
 }
 
-/// [`report_installable`]'s answer from the shared state as it is, with the current settings:
+/// [`report_installable_with`]'s answer from the shared state as it is, with the current settings:
 /// whether [`install_plan`] would let an install go ahead. `system` is what this system can
 /// install, asked before `reporting` was taken; when a copy appeared since, the view its detection
 /// asked for is used, so nothing is probed here. The caller holds `reporting`.
-fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<install::SystemKinds>) -> Option<Event> {
+fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>, system: Option<&install::SystemKinds>) -> Option<Event> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         // UI eligibility uses signed catalog listings and the owned-detection cache. Admission and
         // workers validate the filesystem separately, before any reservation or mutation.
@@ -3034,8 +3248,15 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         let fresh = platform.is_some_and(|platform| {
             nightly_offer_ready(app, shared, platform, &shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner), crate::now())
         });
-        let system = system.unwrap_or_else(|| shared.last_system_kinds());
-        let installable = nightly_installable(app, shared, platform, &options, &system, options.nightly_enabled && fresh);
+        let cached;
+        let system = match system {
+            Some(system) => system,
+            None => {
+                cached = shared.last_system_kinds();
+                &cached
+            }
+        };
+        let installable = nightly_installable(app, shared, platform, &options, system, options.nightly_enabled && fresh);
         return Some(Event::Installable { app: app.id.into(), installable });
     }
     let existing = shared.installed.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned()?;
@@ -3047,8 +3268,15 @@ fn installable_event(app: &CraftApp, shared: &Shared, platform: Option<Platform>
         Some(update) => update.is_ok(),
         None => {
             // A copy appeared after the caller looked: what was asked moments ago, not a probe here.
-            let system = system.unwrap_or_else(|| shared.last_system_kinds());
-            install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(&system)).is_ok()
+            let cached;
+            let system = match system {
+                Some(system) => system,
+                None => {
+                    cached = shared.last_system_kinds();
+                    &cached
+                }
+            };
+            install_plan(app, Some(release), platform, &options, (Some(&existing), record.as_ref()), Asking::Answer(system)).is_ok()
         }
     };
     Some(Event::Installable { app: app.id.to_string(), installable })
@@ -3179,7 +3407,7 @@ fn publish_latest(app: &CraftApp, latest: LatestRelease, from: Origin, shared: &
         shared.nightly_verified.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
         shared.latest.lock().unwrap_or_else(PoisonError::into_inner).remove(app.id);
     }
-    let installable = installable_event(app, shared, platform, system);
+    let installable = installable_event(app, shared, platform, system.as_ref());
     shared.emit_all(installable.into_iter().chain([Event::Latest { app: app.id.to_string(), latest, from }]));
 }
 
@@ -3199,7 +3427,7 @@ fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, pla
         return;
     }
     shared.store_detected(app.id, found.as_ref());
-    let installable = installable_event(app, shared, platform, system);
+    let installable = installable_event(app, shared, platform, system.as_ref());
     shared.emit_all(installable.into_iter().chain([Event::Detected { app: app.id.to_string(), installed: found }]));
 }
 
@@ -3208,14 +3436,21 @@ fn publish_unless(app: &CraftApp, found: Option<Installed>, shared: &Shared, pla
 /// with the settings and state as they are now, one report at a time (`planning`), so a worker
 /// that started before a settings change never has the last word.
 fn report_partial(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>) {
+    let mut system = None;
+    report_partial_with(app, shared, paths, platform, &mut system);
+}
+
+/// [`report_partial`], reusing `system` across apps in one pass so [`Shared::system_kinds`] is
+/// asked at most once for the pass.
+fn report_partial_with(app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>, system: &mut Option<install::SystemKinds>) {
     let _one_at_a_time = shared.planning.lock().unwrap_or_else(PoisonError::into_inner);
     // A release or detection can change during planning; retry any rejected report.
     loop {
         // Capture the revision before the options: Configure invalidates it while changing options.
         let revision = shared.download_revision(app.id);
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        report_installable(app, shared, platform);
-        let planned = planned_download(app, shared, paths, platform, &options);
+        report_installable_with(app, shared, platform, system);
+        let planned = planned_download_with(app, shared, paths, platform, &options, system);
         let download = planned.as_ref().and_then(|(dest, _, size)| Some(PausedDownload { done: http::partial_bytes(dest, *size)?, total: *size }));
         let ready = planned.as_ref().is_some_and(|(dest, _, size)| http::finished(dest, *size));
         if shared.report_download(
@@ -3239,6 +3474,18 @@ fn planned_download(
     platform: Option<Platform>,
     options: &BackendOptions,
 ) -> Option<(std::path::PathBuf, PackageKind, u64)> {
+    let mut system = None;
+    planned_download_with(app, shared, paths, platform, options, &mut system)
+}
+
+fn planned_download_with(
+    app: &CraftApp,
+    shared: &Shared,
+    paths: &Paths,
+    platform: Option<Platform>,
+    options: &BackendOptions,
+    system: &mut Option<install::SystemKinds>,
+) -> Option<(std::path::PathBuf, PackageKind, u64)> {
     if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
         let platform = platform?;
         let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3257,14 +3504,25 @@ fn planned_download(
             let stems: Vec<&str> = app.stems().collect();
             pick_asset(&release, &stems, platform?, &[to]).map(|(asset, kind)| (asset.clone(), kind))?
         }
-        None => planned_asset(app, &release, platform?, options, existing.as_ref(), record.as_ref())?,
+        None => {
+            let platform = platform?;
+            let system = system.get_or_insert_with(|| shared.system_kinds());
+            planned_asset_on(app, &release, platform, options, (existing.as_ref(), record.as_ref()), Some(system))?
+        }
     };
     artcraft_launcher_core::release::valid_file_name(&asset.name).then(|| (install::download_path(paths, &asset), kind, asset.size))
 }
 
 /// What one check asks: which feed to poll (a local mirror trumps everything), and how much to
 /// lean on GitHub.
-fn check_plan(http: &Http, mirror: Option<&String>, pre: bool, paths: &Paths, shared: &Arc<Shared>) -> (Option<Feed>, Fallback) {
+fn check_plan(
+    http: &Http,
+    mirror: Option<&String>,
+    pre: bool,
+    paths: &Paths,
+    shared: &Arc<Shared>,
+    prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
+) -> (Option<Feed>, Fallback) {
     // Backend harnesses use a stub release source; do not let current production releases
     // supersede the fixture. The signed catalog paths have their own deterministic tests.
     #[cfg(test)]
@@ -3275,7 +3533,7 @@ fn check_plan(http: &Http, mirror: Option<&String>, pre: bool, paths: &Paths, sh
         // A local mirror answers for everything: GitHub is never asked.
         (local_feed(http, base), Fallback { trust_feed: true, github_every: GITHUB_FALLBACK_EVERY })
     } else {
-        remote_plan(pre, feed_and_fallback(http, paths, shared))
+        remote_plan(pre, feed_and_fallback(http, paths, shared, prefetched))
     }
 }
 
@@ -3423,12 +3681,65 @@ struct Fallback {
 /// - After that: the feed's last answer stands in while it fails, and GitHub is asked only for
 ///   apps the feed doesn't list or hasn't refreshed in a day, or once the feed has seriously
 ///   failed (several checks in a row and an hour without an answer); then hourly per app.
-fn feed_and_fallback(http: &Http, paths: &Paths, shared: &Shared) -> (Option<Feed>, Fallback) {
-    let saved = load_feed(paths);
+fn feed_and_fallback(
+    http: &Http,
+    paths: &Paths,
+    shared: &Shared,
+    prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
+) -> (Option<Feed>, Fallback) {
+    let url = feed_url();
+    feed_and_fallback_with(http, paths, &url, shared, prefetched, |url, max, etag| http.get_catalog_feed_bytes_conditional(url, max, etag))
+}
+
+fn feed_and_fallback_with(
+    http: &Http,
+    paths: &Paths,
+    url: &str,
+    shared: &Shared,
+    prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
+) -> (Option<Feed>, Fallback) {
     let loaded = shared.loaded.load(Ordering::SeqCst);
-    let first_time = !loaded && saved.is_none();
-    let attempts = if first_time { 1 } else { FEED_ATTEMPTS };
-    let fetched = fetch_feed(http, paths, &feed_url(), &shared.feed_throttle, attempts);
+    let (saved, first_time, fetched) = if let Some(payload) = prefetched.filter(|_| url == artcraft_launcher_core::hosted_catalog::CATALOG_URL) {
+        let now = crate::now();
+        match Feed::parse_catalog_toml(payload.catalog()) {
+            Ok(feed) => {
+                let cache_entry = SignedFeedCache {
+                    catalog: payload.catalog().to_owned(),
+                    signature: payload.signature().to_owned(),
+                    etag: http::valid_etag(payload.etag()),
+                };
+                if let Some(digest) = write_feed_cache_if_changed(paths, &cache_entry) {
+                    *shared.cached_feed.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some((digest, CachedFeed { feed: feed.clone(), etag: cache_entry.etag, signed: true }));
+                }
+                {
+                    let mut throttle = shared.feed_throttle.lock().unwrap_or_else(PoisonError::into_inner);
+                    throttle.sending(now);
+                    throttle.finished(Outcome::Answered, now, 0.0);
+                }
+                (None, false, FeedFetch::Answered(feed))
+            }
+            Err(why) => {
+                log::info!("signed release catalog unavailable: {why}");
+                {
+                    let mut throttle = shared.feed_throttle.lock().unwrap_or_else(PoisonError::into_inner);
+                    throttle.sending(now);
+                    throttle.finished(Outcome::Failed { retry_after: None }, now, feed_throttle::jitter());
+                }
+                let saved = load_cached_feed(paths, Some(shared));
+                let first_time = !loaded && saved.is_none();
+                (saved, first_time, FeedFetch::Failed)
+            }
+        }
+    } else {
+        let saved = load_cached_feed(paths, Some(shared));
+        let first_time = !loaded && saved.is_none();
+        let attempts = if first_time { 1 } else { FEED_ATTEMPTS };
+        let ctx = FeedFetchContext { paths, throttle: &shared.feed_throttle, cached: saved.as_ref(), memo: Some(&shared.cached_feed) };
+        let fetched = fetch_feed_with_catalog(http, ctx, url, attempts, get);
+        (saved, first_time, fetched)
+    };
     let now = crate::now();
     let (fresh, answered, failures) = {
         let mut failures = shared.feed_failures.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3448,7 +3759,7 @@ fn feed_and_fallback(http: &Http, paths: &Paths, shared: &Shared) -> (Option<Fee
     };
     let ok_at = *shared.feed_ok_at.lock().unwrap_or_else(PoisonError::into_inner);
     let fallback = decide_fallback(answered, loaded, first_time, failures, ok_at, now);
-    (fresh.or(saved), fallback)
+    (fresh.or_else(|| saved.map(|c| c.feed)), fallback)
 }
 
 /// The policy in [`feed_and_fallback`], on its own so it can be tested.
@@ -3650,45 +3961,125 @@ enum FeedFetch {
     Held,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
+struct CachedFeed {
+    feed: Feed,
+    etag: Option<String>,
+    signed: bool,
+}
+
+type FeedCacheMemo = Mutex<Option<([u8; 32], CachedFeed)>>;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct SignedFeedCache {
     catalog: String,
     signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
 }
 
-/// Fetch and verify both parts of a signed feed using the caller's catalog transport.
-fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
-    let sig_url = format!("{url}.sig");
-    let catalog =
-        get(url, artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES)?.ok_or_else(|| FeedError::failed("hosted catalog is not published"))?;
-    let signature = get(&sig_url, artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES)?
-        .ok_or_else(|| FeedError::failed("catalog signature is not published"))?;
-    let feed = Feed::parse_signed_catalog(&catalog, &signature).map_err(FeedError::failed)?;
-    let saved = SignedFeedCache {
-        catalog: String::from_utf8(catalog).map_err(|_| FeedError::failed("catalog is not UTF-8"))?,
-        signature: String::from_utf8(signature).map_err(|_| FeedError::failed("signature is not UTF-8"))?,
+enum SignedFeedOutcome {
+    Updated(Feed, SignedFeedCache),
+    NotModified(Feed),
+}
+
+struct FeedFetchContext<'a> {
+    paths: &'a Paths,
+    throttle: &'a Mutex<FeedThrottle>,
+    cached: Option<&'a CachedFeed>,
+    memo: Option<&'a FeedCacheMemo>,
+}
+
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
+
+fn read_feed_cache_bytes(paths: &Paths) -> Option<Vec<u8>> {
+    crate::hosted_catalog::read_capped(&paths.feed_cache(), crate::hosted_catalog::MAX_SIGNED_CATALOG_CACHE_BYTES)
+}
+
+fn write_feed_cache_if_changed(paths: &Paths, saved: &SignedFeedCache) -> Option<[u8; 32]> {
+    let bytes = match serde_json::to_vec(saved) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            log::warn!("couldn't serialize the release catalog: {e}");
+            return None;
+        }
     };
-    Ok((feed, saved))
+    let digest = sha256_bytes(&bytes);
+    let unchanged = read_feed_cache_bytes(paths).is_some_and(|existing| existing == bytes);
+    if !unchanged && let Err(e) = crate::paths::write_atomic(&paths.feed_cache(), &bytes) {
+        log::warn!("couldn't save the release catalog: {e}");
+        return None;
+    }
+    Some(digest)
+}
+
+/// Fetch and verify a signed feed using the caller's conditional catalog transport.
+fn signed_feed_conditional(
+    url: &str,
+    cached: Option<&CachedFeed>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
+) -> Result<SignedFeedOutcome, FeedError> {
+    // Only the canonical catalog has a stable URL. A staging override can
+    // change between runs while sharing the same on-disk cache.
+    let canonical = url == artcraft_launcher_core::hosted_catalog::CATALOG_URL;
+    let etag = cached.filter(|_| canonical).and_then(|c| c.etag.as_deref());
+    match get(url, artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES, etag)? {
+        http::CatalogFetch::NotModified => match cached.filter(|_| etag.is_some()) {
+            Some(cached) => Ok(SignedFeedOutcome::NotModified(cached.feed.clone())),
+            None => Err(FeedError::failed("server returned HTTP 304 without a cached catalog")),
+        },
+        http::CatalogFetch::NotFound => Err(FeedError::failed("hosted catalog is not published")),
+        http::CatalogFetch::Body { bytes: catalog, etag } => {
+            let sig_url = format!("{url}.sig");
+            let signature = match get(&sig_url, artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES, None)? {
+                http::CatalogFetch::Body { bytes, .. } => bytes,
+                http::CatalogFetch::NotFound => return Err(FeedError::failed("catalog signature is not published")),
+                http::CatalogFetch::NotModified => return Err(FeedError::failed("unexpected HTTP 304 for catalog signature")),
+            };
+            let feed = Feed::parse_signed_catalog(&catalog, &signature).map_err(FeedError::failed)?;
+            let saved = SignedFeedCache {
+                catalog: String::from_utf8(catalog).map_err(|_| FeedError::failed("catalog is not UTF-8"))?,
+                signature: String::from_utf8(signature).map_err(|_| FeedError::failed("signature is not UTF-8"))?,
+                etag: if canonical { http::valid_etag(etag.as_deref()) } else { None },
+            };
+            Ok(SignedFeedOutcome::Updated(feed, saved))
+        }
+    }
+}
+
+#[cfg(test)]
+fn signed_feed(url: &str, get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>) -> Result<(Feed, SignedFeedCache), FeedError> {
+    match signed_feed_conditional(url, None, |u, max, _| match get(u, max)? {
+        Some(bytes) => Ok(http::CatalogFetch::Body { bytes, etag: None }),
+        None => Ok(http::CatalogFetch::NotFound),
+    })? {
+        SignedFeedOutcome::Updated(feed, saved) => Ok((feed, saved)),
+        SignedFeedOutcome::NotModified(_) => Err(FeedError::failed("unexpected HTTP 304 without a cached catalog")),
+    }
 }
 
 /// Asks ArtCraft's signed catalog (or a local-mirror JSON feed) up to `attempts` times, as often
 /// as `throttle` allows (waiting at most [`MAX_THROTTLE_WAIT`] for it), saving a good answer.
+#[cfg(test)]
 fn fetch_feed(http: &Http, paths: &Paths, url: &str, throttle: &Mutex<FeedThrottle>, attempts: usize) -> FeedFetch {
-    fetch_feed_with_catalog(http, paths, url, throttle, attempts, |url, max| http.get_catalog_feed_bytes(url, max))
+    let ctx = FeedFetchContext { paths, throttle, cached: None, memo: None };
+    fetch_feed_with_catalog(http, ctx, url, attempts, |url, max, etag| http.get_catalog_feed_bytes_conditional(url, max, etag))
 }
 
 fn fetch_feed_with_catalog(
     http: &Http,
-    paths: &Paths,
+    ctx: FeedFetchContext<'_>,
     url: &str,
-    throttle: &Mutex<FeedThrottle>,
     attempts: usize,
-    get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
 ) -> FeedFetch {
     let mut asked = false;
     let is_signed_catalog = url.ends_with(".toml");
     for attempt in 0..attempts.max(1) {
-        let wait = throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(crate::now());
+        let wait = ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(crate::now());
         if wait > MAX_THROTTLE_WAIT {
             if !asked {
                 log::info!("holding off the release catalog for {wait} s");
@@ -3699,7 +4090,7 @@ fn fetch_feed_with_catalog(
             std::thread::sleep(Duration::from_secs(wait.unsigned_abs()));
         }
         {
-            let mut throttle = throttle.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut throttle = ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner);
             let now = crate::now();
             if throttle.wait(now) > 0 {
                 break;
@@ -3708,15 +4099,19 @@ fn fetch_feed_with_catalog(
         }
         asked = true;
         let outcome = if is_signed_catalog {
-            let fetched = signed_feed(url, &get);
-            match fetched {
-                Ok((feed, saved)) => {
-                    if let Ok(bytes) = serde_json::to_vec(&saved)
-                        && let Err(e) = crate::paths::write_atomic(&paths.feed_cache(), &bytes)
+            match signed_feed_conditional(url, ctx.cached, &get) {
+                Ok(SignedFeedOutcome::NotModified(feed)) => {
+                    ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
+                    return FeedFetch::Answered(feed);
+                }
+                Ok(SignedFeedOutcome::Updated(feed, saved)) => {
+                    if let Some(digest) = write_feed_cache_if_changed(ctx.paths, &saved)
+                        && let Some(memo) = ctx.memo
                     {
-                        log::warn!("couldn't save the release catalog: {e}");
+                        *memo.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some((digest, CachedFeed { feed: feed.clone(), etag: saved.etag, signed: true }));
                     }
-                    throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
+                    ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
                     return FeedFetch::Answered(feed);
                 }
                 Err(e) if e.throttled => {
@@ -3732,10 +4127,14 @@ fn fetch_feed_with_catalog(
             match http.get_feed(url) {
                 Ok(body) => match Feed::parse(&body) {
                     Some(feed) => {
-                        if let Err(e) = crate::paths::write_atomic(&paths.feed_cache(), body.as_bytes()) {
+                        let bytes = body.as_bytes();
+                        if let Err(e) = crate::paths::write_atomic(&ctx.paths.feed_cache(), bytes) {
                             log::warn!("couldn't save the release feed: {e}");
+                        } else if let Some(memo) = ctx.memo {
+                            *memo.lock().unwrap_or_else(PoisonError::into_inner) =
+                                Some((sha256_bytes(bytes), CachedFeed { feed: feed.clone(), etag: None, signed: false }));
                         }
-                        throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
+                        ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(Outcome::Answered, crate::now(), 0.0);
                         return FeedFetch::Answered(feed);
                     }
                     None => {
@@ -3753,7 +4152,7 @@ fn fetch_feed_with_catalog(
                 }
             }
         };
-        throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(outcome, crate::now(), feed_throttle::jitter());
+        ctx.throttle.lock().unwrap_or_else(PoisonError::into_inner).finished(outcome, crate::now(), feed_throttle::jitter());
         if matches!(outcome, Outcome::Throttled { .. }) {
             break;
         }
@@ -3773,9 +4172,9 @@ fn nightly_catalog(http: &Http, paths: &Paths, shared: &Shared, generation: u64,
     if !http.has_test_transport() {
         return (shared.nightly_catalog_fixture.lock().unwrap_or_else(PoisonError::into_inner).clone(), false, None);
     }
-    nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, |url, max| {
+    nightly_catalog_fetch(http, paths, &shared.feed_throttle, enabled, Some(&shared.cached_feed), |url, max, etag| {
         shared.nightly_state.lock().unwrap_or_else(PoisonError::into_inner).catalog_started(generation);
-        http.get_catalog_feed_bytes(url, max)
+        http.get_catalog_feed_bytes_conditional(url, max, etag)
     })
 }
 
@@ -3787,7 +4186,11 @@ fn nightly_catalog_with_fetch(
     enabled: &impl Fn() -> bool,
     get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
 ) -> Option<Feed> {
-    nightly_catalog_fetch(http, paths, throttle, enabled, get).0
+    nightly_catalog_fetch(http, paths, throttle, enabled, None, |url, max, _| match get(url, max)? {
+        Some(bytes) => Ok(http::CatalogFetch::Body { bytes, etag: None }),
+        None => Ok(http::CatalogFetch::NotFound),
+    })
+    .0
 }
 
 fn nightly_catalog_fetch(
@@ -3795,40 +4198,52 @@ fn nightly_catalog_fetch(
     paths: &Paths,
     throttle: &Mutex<FeedThrottle>,
     enabled: &impl Fn() -> bool,
-    get: impl Fn(&str, usize) -> Result<Option<Vec<u8>>, FeedError>,
+    memo: Option<&FeedCacheMemo>,
+    get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
 ) -> (Option<Feed>, bool, Option<i64>) {
     if !enabled() || crate::nightly_profile::validate_paths(paths).is_err() || crate::nightly_profile::validate_file(&paths.feed_cache()).is_err() {
         return (None, false, None);
     }
-    match fetch_feed_with_catalog(http, paths, artcraft_launcher_core::feed::FEED_URL, throttle, 1, |url, max| {
+    let cached = load_signed_nightly_feed_cached(paths, memo);
+    let ctx = FeedFetchContext { paths, throttle, cached: cached.as_ref(), memo };
+    match fetch_feed_with_catalog(http, ctx, artcraft_launcher_core::feed::FEED_URL, 1, |url, max, etag| {
         if !enabled() {
             return Err(FeedError::failed("Developer build discovery was turned off."));
         }
-        get(url, max)
+        get(url, max, etag)
     }) {
         FeedFetch::Answered(feed) => (Some(feed), false, None),
         result @ (FeedFetch::Failed | FeedFetch::Held) => {
             let now = crate::now();
             let until = now.saturating_add(throttle.lock().unwrap_or_else(PoisonError::into_inner).wait(now));
-            (load_signed_nightly_feed(paths), matches!(result, FeedFetch::Held), (until > now).then_some(until))
+            (cached.map(|c| c.feed), matches!(result, FeedFetch::Held), (until > now).then_some(until))
         }
     }
 }
 
 fn load_signed_nightly_feed(paths: &Paths) -> Option<Feed> {
+    load_signed_nightly_feed_cached(paths, None).map(|c| c.feed)
+}
+
+fn load_signed_nightly_feed_cached(paths: &Paths, memo: Option<&FeedCacheMemo>) -> Option<CachedFeed> {
     crate::nightly_profile::validate_paths(paths).ok()?;
     crate::nightly_profile::validate_file(&paths.feed_cache()).ok()?;
-    use std::io::Read as _;
-    const MAX: usize =
-        artcraft_launcher_core::hosted_catalog::MAX_CATALOG_BYTES * 6 + artcraft_launcher_core::hosted_catalog::MAX_SIGNATURE_BYTES + 128;
-    let mut file = std::fs::File::open(paths.feed_cache()).ok()?;
-    let mut body = Vec::new();
-    file.by_ref().take(MAX as u64 + 1).read_to_end(&mut body).ok()?;
-    if body.len() > MAX {
-        return None;
+    let body = read_feed_cache_bytes(paths)?;
+    let digest = sha256_bytes(&body);
+    if let Some(memo) = memo
+        && let Some((cached_digest, cached)) = memo.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        && *cached_digest == digest
+        && cached.signed
+    {
+        return Some(cached.clone());
     }
     let saved: SignedFeedCache = serde_json::from_slice(&body).ok()?;
-    Feed::parse_signed_catalog(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()
+    let feed = Feed::parse_signed_catalog(saved.catalog.as_bytes(), saved.signature.as_bytes()).ok()?;
+    let cached = CachedFeed { feed, etag: http::valid_etag(saved.etag.as_deref()), signed: true };
+    if let Some(memo) = memo {
+        *memo.lock().unwrap_or_else(PoisonError::into_inner) = Some((digest, cached.clone()));
+    }
+    Some(cached)
 }
 
 /// The feed's address. `ARTCRAFT_LAUNCHER_FEED_URL` points at a staging server or a local copy
@@ -3913,11 +4328,29 @@ fn mirror_chosen(app: &CraftApp, feed: Option<&Feed>, now: i64, track: &VersionT
 /// The last saved feed answer, if any. Signed catalog caches are always reverified against the
 /// pinned Ed25519 key before parsing.
 fn load_feed(paths: &Paths) -> Option<Feed> {
-    let body = std::fs::read_to_string(paths.feed_cache()).ok()?;
-    if let Ok(signed) = serde_json::from_str::<SignedFeedCache>(&body) {
-        return Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok();
+    load_cached_feed(paths, None).map(|c| c.feed)
+}
+
+fn load_cached_feed(paths: &Paths, shared: Option<&Shared>) -> Option<CachedFeed> {
+    let body = read_feed_cache_bytes(paths)?;
+    let digest = sha256_bytes(&body);
+    if let Some(shared) = shared
+        && let Some((cached_digest, cached)) = shared.cached_feed.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        && *cached_digest == digest
+    {
+        return Some(cached.clone());
     }
-    Feed::parse(&body)
+    let cached = if let Ok(signed) = serde_json::from_slice::<SignedFeedCache>(&body) {
+        let feed = Feed::parse_signed_catalog(signed.catalog.as_bytes(), signed.signature.as_bytes()).ok()?;
+        CachedFeed { feed, etag: http::valid_etag(signed.etag.as_deref()), signed: true }
+    } else {
+        let text = std::str::from_utf8(&body).ok()?;
+        CachedFeed { feed: Feed::parse(text)?, etag: None, signed: false }
+    };
+    if let Some(shared) = shared {
+        *shared.cached_feed.lock().unwrap_or_else(PoisonError::into_inner) = Some((digest, cached.clone()));
+    }
+    Some(cached)
 }
 
 /// The machine's real architecture: an x64 launcher on Windows on ARM should still pick ARM64
@@ -4034,11 +4467,14 @@ fn reveal_installed_with(
 impl Backend for NativeBackend {
     fn extension_catalog(&self, offset: u32) -> Result<artcraft_launcher_core::extensions::CatalogReply, String> {
         let http = self.http.clone().ok_or("Secure connections are unavailable.")?;
+        let waker = self.shared.waker.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("extension-catalog".into())
             .spawn(move || {
-                let _ = tx.send(http.extension_catalog(offset));
+                run_reply_worker(tx, waker.as_ref(), |tx| {
+                    let _ = tx.send(http.extension_catalog(offset));
+                });
             })
             .map_err(|error| error.to_string())?;
         Ok(rx)
@@ -4046,15 +4482,18 @@ impl Backend for NativeBackend {
 
     fn extension_featured(&self) -> Option<artcraft_launcher_core::extensions::FeaturedReply> {
         let http = self.http.clone()?;
+        let waker = self.shared.waker.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let fetch = move || {
-            // The covers are an extra: a list that cannot be had or read sends nothing, and the
-            // page shows its listings without them.
-            if let Ok(Some(bytes)) = http.extension_featured()
-                && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
-            {
-                let _ = tx.send(featured);
-            }
+            run_reply_worker(tx, waker.as_ref(), |tx| {
+                // The covers are an extra: a list that cannot be had or read sends nothing, and the
+                // page shows its listings without them.
+                if let Ok(Some(bytes)) = http.extension_featured()
+                    && let Some(featured) = artcraft_launcher_core::extensions::Featured::parse(&bytes)
+                {
+                    let _ = tx.send(featured);
+                }
+            })
         };
         std::thread::Builder::new().name("extension-featured".into()).spawn(fetch).ok()?;
         Some(rx)
@@ -4080,16 +4519,27 @@ impl Backend for NativeBackend {
         // A few at a time, so one large cover does not hold the small icons back.
         const WORKERS: usize = 4;
         let (tx, rx) = std::sync::mpsc::channel();
+        let mut spawn_failed = false;
         crate::screenshots::share_thumbnails(&urls, WORKERS, &tx, |share, tx| {
-            let (http, paths) = (self.http.clone(), self.paths.clone());
+            let (http, paths, waker) = (self.http.clone(), self.paths.clone(), self.shared.waker.clone());
             let worker = std::thread::Builder::new().name("extension-thumbnails".into()).spawn(move || {
-                // The page that asked may have gone; the pictures are still kept for next time.
-                crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
-                    let _ = tx.send((url.to_owned(), result));
+                run_reply_worker(tx, waker.as_ref(), |tx| {
+                    // The page that asked may have gone; the pictures are still kept for next time.
+                    crate::screenshots::fetch_thumbnails(http.as_ref(), &paths, &share, |url, result| {
+                        let _ = tx.send((url.to_owned(), result));
+                        (waker)();
+                    });
                 });
             });
+            if worker.is_err() {
+                spawn_failed = true;
+            }
             worker.map(drop)
         });
+        drop(tx);
+        if spawn_failed {
+            (self.shared.waker)();
+        }
         Some(rx)
     }
 
@@ -4100,6 +4550,20 @@ impl Backend for NativeBackend {
     fn nightly_available(&self) -> bool {
         self.shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly
             && self.platform.is_some_and(crate::nightly_profile::new_installs_available)
+    }
+
+    fn nightly_installs_available(&self) -> Option<bool> {
+        Some(self.platform.is_some_and(crate::nightly_profile::new_installs_available))
+    }
+
+    fn has_nightly_records(&self) -> bool {
+        if self.shared.channel != artcraft_launcher_core::nightly::InstallChannel::Stable {
+            return false;
+        }
+        let Ok(paths) = Paths::new_resolved().map(|paths| paths.for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly)) else {
+            return false;
+        };
+        has_retained_nightly_records(&paths)
     }
 
     fn nightly_context(&self) -> Option<Box<dyn Backend>> {
@@ -4421,12 +4885,32 @@ impl Backend for NativeBackend {
     }
 }
 
-/// The AI agents state, from a fresh detection of the installed apps.
-fn mcp_state(shared: &Shared) -> Event {
-    mcp_state_for(&detected_apps(shared))
+/// Called under MCP_WORK. A job may have changed an app since its UI report, and a command
+/// may have discovered changes outside the launcher. Never overwrite either with the old scan.
+fn mcp_apps_after_scan(
+    shared: &Shared,
+    manifest: &Manifest,
+    snapshot: &crate::detect::Snapshot,
+    detected: &HashMap<&'static str, (u64, Option<Installed>)>,
+) -> Vec<crate::agents::AppEntry> {
+    if shared.mcp_refreshed.load(Ordering::SeqCst) {
+        return detected_apps(shared);
+    }
+    // One new OS snapshot for all overtaken apps, none on a quiet startup.
+    let fresh = std::cell::OnceCell::new();
+    crate::agents::installed_apps(|app| {
+        let Some((revision, found)) = detected.get(app.id) else {
+            return shared.host.detect(app, manifest, snapshot);
+        };
+        if !overtaken(shared, app.id, *revision, manifest.apps.get(app.id)) {
+            return found.clone();
+        }
+        let current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        shared.host.detect(app, &current, fresh.get_or_init(|| shared.host.snapshot()))
+    })
 }
 
-/// [`mcp_state`] for apps already detected.
+/// The AI agents state for apps already turned into agent entries.
 fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
     Event::Mcp { agents: crate::agents::state(detected) }
 }
@@ -4440,6 +4924,7 @@ static MCP_WORK: Mutex<()> = Mutex::new(());
 fn run_mcp(shared: &Shared, cmd: Command) {
     let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
     let apps = detected_apps(shared);
+    shared.mcp_refreshed.store(true, Ordering::SeqCst);
     let result = match cmd {
         Command::McpSetAgents { enabled } => crate::agents::set_enabled(enabled, &apps),
         // Refused here too, so no other sender of the command can change what the page cannot.
@@ -4995,7 +5480,10 @@ mod tests {
             feed_failures: Mutex::new(0),
             feed_ok_at: Mutex::new(None),
             feed_throttle: Mutex::new(FeedThrottle::new()),
+            cached_feed: Mutex::new(None),
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
+            catalog: Mutex::new(CatalogSignature::current()),
+            mcp_refreshed: AtomicBool::new(false),
         }
     }
 
@@ -5075,21 +5563,155 @@ mod tests {
             let http = Http::new().unwrap();
             let throttle = Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now()));
             let hits = AtomicUsize::new(0);
-            let get = |url: &str, _| {
+            let get = |url: &str, _: usize, _: Option<&str>| {
                 hits.fetch_add(1, Ordering::SeqCst);
                 if throttle_signature && url == CATALOG_URL {
-                    return Ok(Some(BUILD_CATALOG_TOML.to_vec()));
+                    return Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None });
                 }
                 Err(FeedError { why: "HTTP 429".into(), throttled: true, retry_after: Some(3600) })
             };
-            assert!(matches!(fetch_feed_with_catalog(&http, &paths, CATALOG_URL, &throttle, FEED_ATTEMPTS, get), FeedFetch::Failed));
+            let ctx = FeedFetchContext { paths: &paths, throttle: &throttle, cached: None, memo: None };
+            assert!(matches!(fetch_feed_with_catalog(&http, ctx, CATALOG_URL, FEED_ATTEMPTS, get), FeedFetch::Failed));
             let expected = if throttle_signature { 2 } else { 1 };
             assert_eq!(hits.load(Ordering::SeqCst), expected);
             let restarted = Mutex::new(FeedThrottle::load(&paths.feed_throttle(), crate::now()));
             assert!(restarted.lock().unwrap().wait(crate::now()) >= 3599);
-            assert!(matches!(fetch_feed_with_catalog(&http, &paths, CATALOG_URL, &restarted, FEED_ATTEMPTS, get), FeedFetch::Held));
+            let ctx = FeedFetchContext { paths: &paths, throttle: &restarted, cached: None, memo: None };
+            assert!(matches!(fetch_feed_with_catalog(&http, ctx, CATALOG_URL, FEED_ATTEMPTS, get), FeedFetch::Held));
             assert_eq!(hits.load(Ordering::SeqCst), expected);
         }
+    }
+
+    #[test]
+    fn feed_check_reuses_prefetched_hosted_catalog_without_duplicate_download() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML, CATALOG_URL, SIGNATURE_URL};
+        use std::time::SystemTime;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let shared = shared();
+        let catalog_text = std::str::from_utf8(BUILD_CATALOG_TOML).unwrap();
+        let sig_text = std::str::from_utf8(BUILD_CATALOG_SIG).unwrap();
+        let payload =
+            crate::hosted_catalog::VerifiedCatalogPayload::from_verified_for_test(catalog_text, sig_text, Some("\"cat-v1\"".into()), false).unwrap();
+
+        let hits = AtomicUsize::new(0);
+        let (feed, fallback) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
+            hits.fetch_add(1, Ordering::SeqCst);
+            Err(FeedError::failed("prefetched catalog must not trigger a duplicate download"))
+        });
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "matching CATALOG_URL reuses prefetched payload");
+        let feed = feed.unwrap();
+        assert!(!feed.apps.is_empty());
+        assert!(fallback.trust_feed);
+        assert!(paths.feed_cache().is_file());
+
+        // Reusing an identical payload when feed.json already matches skips rewriting disk.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(paths.feed_cache()).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap();
+        let (again, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
+            hits.fetch_add(1, Ordering::SeqCst);
+            Err(FeedError::failed("unexpected fetch"))
+        });
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert_eq!(again, Some(feed.clone()));
+        assert_eq!(std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap(), before_mtime, "unchanged feed.json must not rewrite disk");
+
+        // When FEED_URL differs from CATALOG_URL, the prefetched payload is not reused.
+        let staging_shared = self::shared();
+        let staging_hits = AtomicUsize::new(0);
+        let staging_url = "https://staging.example/launcher-catalog.toml";
+        let (staging_feed, _) = feed_and_fallback_with(&http, &paths, staging_url, &staging_shared, Some(&payload), |url, _, _| {
+            staging_hits.fetch_add(1, Ordering::SeqCst);
+            if url == staging_url {
+                Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None })
+            } else {
+                Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None })
+            }
+        });
+        assert_eq!(staging_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(staging_feed, Some(feed.clone()));
+
+        // When load_once did not produce a payload (failed or skipped on subsequent checks),
+        // the feed check fetches normally.
+        let later_shared = self::shared();
+        let later_hits = AtomicUsize::new(0);
+        let (later_feed, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &later_shared, None, |url, _, _| {
+            later_hits.fetch_add(1, Ordering::SeqCst);
+            match url {
+                CATALOG_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None }),
+                SIGNATURE_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None }),
+                other => Err(FeedError::failed(format!("unexpected {other}"))),
+            }
+        });
+        assert_eq!(later_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(later_feed, Some(feed));
+    }
+
+    #[test]
+    fn signed_feed_reuses_verified_cache_on_not_modified_and_reads_legacy_cache_without_etag() {
+        use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML, CATALOG_URL, SIGNATURE_URL};
+        use std::cell::RefCell;
+        use std::time::SystemTime;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let shared = shared();
+        let catalog_text = std::str::from_utf8(BUILD_CATALOG_TOML).unwrap();
+        let sig_text = std::str::from_utf8(BUILD_CATALOG_SIG).unwrap();
+
+        // Backward compatibility: legacy feed.json without `etag` deserializes and verifies.
+        let legacy_json = serde_json::json!({ "catalog": catalog_text, "signature": sig_text });
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&legacy_json).unwrap()).unwrap();
+        let legacy = load_cached_feed(&paths, Some(&shared)).unwrap();
+        assert_eq!(legacy.etag, None);
+
+        // First conditional fetch: no ETag yet -> 200 OK + ETag -> persisted to feed.json.
+        let seen = RefCell::new(Vec::<(String, Option<String>)>::new());
+        let throttle = Mutex::new(FeedThrottle::new());
+        let ctx = FeedFetchContext { paths: &paths, throttle: &throttle, cached: Some(&legacy), memo: Some(&shared.cached_feed) };
+        let fetched = fetch_feed_with_catalog(&http, ctx, CATALOG_URL, 1, |url, _, etag| {
+            seen.borrow_mut().push((url.to_owned(), etag.map(str::to_owned)));
+            match url {
+                CATALOG_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: Some("\"feed-v1\"".into()) }),
+                SIGNATURE_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_SIG.to_vec(), etag: None }),
+                other => Err(FeedError::failed(format!("unexpected {other}"))),
+            }
+        });
+        let FeedFetch::Answered(expected_feed) = fetched else {
+            panic!("expected fresh feed");
+        };
+        assert_eq!(*seen.borrow(), vec![(CATALOG_URL.to_owned(), None), (SIGNATURE_URL.to_owned(), None)]);
+
+        // Rewind mtime so any disk rewrite would be detected.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(paths.feed_cache()).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap();
+
+        // Next check: loads memoized verified cache with ETag, sends If-None-Match, handles 304
+        // without downloading .sig or rewriting feed.json.
+        seen.borrow_mut().clear();
+        let cached = load_cached_feed(&paths, Some(&shared)).unwrap();
+        assert_eq!(cached.etag.as_deref(), Some("\"feed-v1\""));
+        let throttle = Mutex::new(FeedThrottle::new());
+        let ctx = FeedFetchContext { paths: &paths, throttle: &throttle, cached: Some(&cached), memo: Some(&shared.cached_feed) };
+        let fetched = fetch_feed_with_catalog(&http, ctx, CATALOG_URL, 1, |url, _, etag| {
+            seen.borrow_mut().push((url.to_owned(), etag.map(str::to_owned)));
+            assert_eq!(url, CATALOG_URL, "304 Not Modified must not request .sig");
+            assert_eq!(etag, Some("\"feed-v1\""));
+            Ok(http::CatalogFetch::NotModified)
+        });
+        assert!(matches!(fetched, FeedFetch::Answered(feed) if feed == expected_feed));
+        assert_eq!(seen.borrow().len(), 1);
+        assert_eq!(std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap(), before_mtime, "304 must not rewrite feed.json");
+
+        // Tampered feed.json with an intact ETag must fail verification and never revalidate.
+        let tampered = SignedFeedCache { catalog: format!("{catalog_text}\n"), signature: sig_text.into(), etag: Some("\"feed-v1\"".into()) };
+        crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&tampered).unwrap()).unwrap();
+        assert!(load_cached_feed(&paths, Some(&shared)).is_none());
     }
 
     #[test]
@@ -5677,7 +6299,7 @@ prerelease = true
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::under(dir.path());
         let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
-        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG) };
+        let saved = SignedFeedCache { catalog: text(BUILD_CATALOG_TOML), signature: text(BUILD_CATALOG_SIG), etag: None };
         crate::paths::write_atomic(&paths.feed_cache(), &serde_json::to_vec(&saved).unwrap()).unwrap();
         let feed = load_feed(&paths).unwrap();
         let now = feed.last_fetched.unwrap();
@@ -6320,6 +6942,67 @@ prerelease = true
         assert_eq!(kept, Some(asked), "the expired view wasn't asked again under the lock");
     }
 
+    /// Download planning (`planned_download`, `report_partial`, and `Command::Cancel`) uses the
+    /// cached `Shared::system_kinds` view rather than re-probing the live host on every app.
+    #[test]
+    fn download_planning_uses_cached_system_kinds_without_reprobing() {
+        let app = CraftApp::by_id(APP).unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        backend.shared.latest.lock().unwrap().insert(APP.to_string(), stable("0.6.0"));
+        let options = BackendOptions::default();
+
+        for expected in [PackageKind::Rpm, PackageKind::Deb] {
+            let asked = Instant::now();
+            *backend.shared.system.lock().unwrap() = Some((asked, install::SystemKinds { available: vec![expected], can_pacman: false }));
+
+            let (dest, kind, size) = planned_download(app, &backend.shared, &backend.paths, Some(platform), &options).unwrap();
+            assert_eq!(kind, expected, "planned_download should use the cached SystemKinds");
+
+            report_partial(app, &backend.shared, &backend.paths, Some(platform));
+            assert_eq!(backend.download_size(APP).map(|(k, _)| k), Some(expected), "report_partial should use the cached SystemKinds");
+
+            std::fs::create_dir_all(backend.paths.downloads()).unwrap();
+            std::fs::write(&dest, vec![0u8; size as usize]).unwrap();
+            backend.send(Command::Cancel { app: APP.into() });
+            assert!(!dest.exists(), "Cancel should discard the download chosen from the cached SystemKinds");
+
+            let kept = backend.shared.system.lock().unwrap().as_ref().map(|(at, _)| *at);
+            assert_eq!(kept, Some(asked), "the cached SystemKinds entry should stay untouched");
+        }
+
+        // A multi-app pass hoists one SystemKinds snapshot across apps without re-probing even if
+        // the shared cache expires between apps.
+        let second = artcraft_launcher_core::SUITE.iter().find(|candidate| candidate.id != APP && candidate.runs_on(Os::Linux)).unwrap();
+        let stem = second.stems().next().unwrap();
+        let second_release = Release {
+            version: version::parse("0.6.0"),
+            assets: [".rpm", ".deb"]
+                .iter()
+                .map(|suffix| {
+                    let name = format!("{stem}-0.6.0-linux-x86_64{suffix}");
+                    Asset { url: format!("https://example.invalid/{name}"), name, size: 3, sha256: None }
+                })
+                .collect(),
+            ..Release::default()
+        };
+        backend.shared.latest.lock().unwrap().insert(second.id.to_string(), second_release);
+        let asked = Instant::now();
+        *backend.shared.system.lock().unwrap() = Some((asked, install::SystemKinds { available: vec![PackageKind::Rpm], can_pacman: false }));
+        let mut system = None;
+        report_partial_with(app, &backend.shared, &backend.paths, Some(platform), &mut system);
+        assert_eq!(backend.download_size(APP).map(|(k, _)| k), Some(PackageKind::Rpm));
+        assert!(system.is_some());
+
+        let expired = Instant::now().checked_sub(SYSTEM_KINDS_FOR * 2).unwrap_or_else(Instant::now);
+        *backend.shared.system.lock().unwrap() = Some((expired, install::SystemKinds { available: vec![PackageKind::Deb], can_pacman: false }));
+        report_partial_with(second, &backend.shared, &backend.paths, Some(platform), &mut system);
+        assert_eq!(backend.download_size(second.id).map(|(k, _)| k), Some(PackageKind::Rpm));
+        let kept = backend.shared.system.lock().unwrap().as_ref().map(|(at, _)| *at);
+        assert_eq!(kept, Some(expired), "a pass with hoisted SystemKinds must not re-probe the expired cache");
+    }
+
     /// However polls and publications interleave, a poll never holds a `Latest` or `Detected`
     /// without the answer queued with it, just before it.
     #[test]
@@ -6476,6 +7159,107 @@ prerelease = true
         backend.detect_all();
         woke.recv_timeout(Duration::from_secs(2)).unwrap();
         wait_until(|| !backend.shared.detecting.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn detect_all_takes_one_snapshot_and_reuses_detection_for_mcp_state() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("photocraft");
+        let cli = dir.path().join("photocraft-cli");
+        std::fs::write(&bin, b"").unwrap();
+        std::fs::write(&cli, b"").unwrap();
+        let snapshots = Arc::new(AtomicUsize::new(0));
+        let detect_counts: Arc<Mutex<HashMap<&'static str, usize>>> = Arc::default();
+        let mut backend = backend(dir.path(), platform, None);
+        Arc::get_mut(&mut backend.shared).unwrap().host = HostDetection::Counting {
+            snapshots: snapshots.clone(),
+            detect: Arc::new({
+                let detect_counts = detect_counts.clone();
+                let bin_path = bin.display().to_string();
+                move |app| {
+                    *detect_counts.lock().unwrap().entry(app.id).or_default() += 1;
+                    (app.id == "photocraft").then(|| copy_of("0.7.0", InstallSource::Launcher, &bin_path))
+                }
+            }),
+        };
+
+        backend.detect_all();
+        wait_until(|| !backend.shared.detecting.load(Ordering::SeqCst));
+
+        assert_eq!(snapshots.load(Ordering::SeqCst), 1, "detect_all must take only one OS snapshot");
+        let counts = detect_counts.lock().unwrap();
+        for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| a.runs_on(platform.os)) {
+            assert_eq!(counts.get(app.id).copied(), Some(1), "expected exactly one detection for {}", app.id);
+        }
+        let events = backend.poll();
+        let mcp = events.into_iter().find_map(|event| match event {
+            Event::Mcp { agents } => Some(agents),
+            _ => None,
+        });
+        let agents = mcp.expect("detect_all must still emit Event::Mcp");
+        assert!(
+            agents.access.apps.iter().any(|app| app.id == "photocraft"),
+            "Event::Mcp must include the app detected during detect_all: {:?}",
+            agents.access.apps
+        );
+    }
+
+    #[test]
+    fn mcp_refresh_sees_an_install_that_finished_after_the_ui_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shared = shared();
+        let bin = dir.path().join(APP);
+        std::fs::write(&bin, b"").unwrap();
+        std::fs::write(dir.path().join("photocraft-cli"), b"").unwrap();
+        shared.host =
+            HostDetection::Stub(Arc::new(move |app| (app.id == APP).then(|| copy_of("0.7.0", InstallSource::Launcher, &bin.display().to_string()))));
+        let shared = Arc::new(shared);
+        let manifest = shared.manifest.lock().unwrap().clone();
+        let snapshot = shared.host.snapshot();
+        let detected = HashMap::from([(APP, (shared.job_revision(APP), None))]);
+        let apps = || mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected);
+        assert!(!apps().iter().any(|entry| entry.id == APP));
+        assert!(shared.reserve_job(APP, Arc::new(Stop::default())) == Admission::Reserved);
+        drop(JobGuard { shared: shared.clone(), app_id: APP.into(), completion: None });
+        assert!(apps().iter().any(|entry| entry.id == APP), "a retained absence must not hide a new installation");
+    }
+
+    #[test]
+    fn catalog_updated_is_skipped_when_unchanged_and_emitted_when_changed() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let count_catalog_updated = |events: Vec<Event>| events.into_iter().filter(|e| matches!(e, Event::CatalogUpdated)).count();
+
+        // Unchanged catalog: check() must not emit Event::CatalogUpdated.
+        backend.check(false);
+        assert_eq!(count_catalog_updated(backend.poll()), 0);
+
+        // Simulate a backend that started with an older roster before a newer catalog activated.
+        {
+            let mut last = backend.shared.catalog.lock().unwrap();
+            let current = CatalogSignature::current();
+            assert!(current.apps.len() > 1);
+            last.apps = &current.apps[..current.apps.len() - 1];
+        }
+        backend.check(false);
+        assert_eq!(count_catalog_updated(backend.poll()), 1, "changed catalog must emit Event::CatalogUpdated once");
+
+        // A subsequent check with the same catalog must not emit it again.
+        backend.check(false);
+        assert_eq!(count_catalog_updated(backend.poll()), 0, "subsequent unchanged check must skip Event::CatalogUpdated");
+
+        // Changing non-roster catalog data (e.g., an icon) also emits Event::CatalogUpdated once.
+        let mut changed_icon = CatalogSignature::current();
+        changed_icon.icons[0] = Some(StaticBytes(b"different-icon-bytes"));
+        assert!(backend.shared.emit_catalog_if_changed(changed_icon.clone()));
+        assert!(!backend.shared.emit_catalog_if_changed(changed_icon));
+        assert_eq!(count_catalog_updated(backend.poll()), 1);
     }
 
     #[test]
@@ -7171,6 +7955,39 @@ prerelease = true
                 assert!(backend.shared.jobs.lock().unwrap().is_empty());
             }
         }
+    }
+
+    /// Extension catalog, featured covers and thumbnail workers wake the UI when they send or
+    /// close their reply channels, so the Extensions page does not need to poll at 10 Hz.
+    #[test]
+    fn extension_workers_wake_the_ui_on_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let mut backend = backend(dir.path(), platform, None);
+        let (wake_tx, wake_rx) = mpsc::channel();
+        Arc::get_mut(&mut backend.shared).unwrap().waker = Arc::new(move || {
+            let _ = wake_tx.send(());
+        });
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let http = Http::new().unwrap().with_test_transport(requests, |url, _| {
+            if url.contains("/featured") { Ok(Some(br#"{"items":[]}"#.to_vec())) } else { Ok(Some(br#"{"items":[],"next_offset":null}"#.to_vec())) }
+        });
+        backend.http = Some(http);
+
+        let catalog = backend.extension_catalog(0).unwrap();
+        assert!(catalog.recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
+        assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "extension_catalog worker must wake the UI");
+
+        let featured = backend.extension_featured().unwrap();
+        assert!(featured.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "extension_featured worker must wake the UI");
+
+        // Offline thumbnail fetch still sends one reply per URL and wakes the UI.
+        backend.http = None;
+        let thumbs = backend.extension_thumbnails(vec!["https://craft.ing/icon.png".into()]).unwrap();
+        let (url, _) = thumbs.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(url, "https://craft.ing/icon.png");
+        assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "extension_thumbnails worker must wake the UI");
     }
 }
 

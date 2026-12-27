@@ -407,6 +407,9 @@ pub fn window_edges(ctx: &egui::Context) {
     let e = RESIZE_EDGE;
     let bands = [r.with_max_y(r.top() + e), r.with_min_y(r.bottom() - e), r.with_max_x(r.left() + e), r.with_min_x(r.right() - e)];
     for (edge, rect) in bands.into_iter().enumerate() {
+        // The cursor changes direction near a corner even within the same edge widget.
+        #[cfg(not(target_arch = "wasm32"))]
+        craft_ui::runtime::pointer::follows_pointer(ctx, rect);
         egui::Area::new(egui::Id::unique(("window-edge", edge)))
             .order(egui::Order::Tooltip)
             .movable(false)
@@ -901,19 +904,22 @@ fn paint_cell<T: PartialEq + Copy>(
     (rect, changed)
 }
 
-/// Draw the existing busy mark at the software renderer's pace. Keep the stock spinner on GPU.
+/// Draw a busy spinner at roughly 30 Hz on GPU and at the software renderer's slower pace in
+/// software mode, instead of letting `egui::Spinner` redraw the whole window on every display
+/// refresh.
 pub(crate) fn paint_busy_spinner(ui: &Ui, rect: Rect, color: Color32) {
-    let pace = crate::motion::tick(ui.ctx(), std::time::Duration::ZERO);
-    if pace.is_zero() {
-        egui::Spinner::new().size(rect.height().min(rect.width())).color(color).paint_at(ui, rect);
-        return;
-    }
     if !ui.is_rect_visible(rect) {
         return;
     }
+    let pace = crate::motion::tick(ui.ctx(), INDETERMINATE_FRAME);
     ui.ctx().request_repaint_after(pace);
-    let steps = (ui.input(|i| i.time) / pace.as_secs_f64()).floor();
-    let start = (steps * std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU) as f32;
+    let time = ui.input(|i| i.time);
+    let start = if pace > INDETERMINATE_FRAME {
+        let steps = (time / pace.as_secs_f64()).floor();
+        (steps * std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU) as f32
+    } else {
+        (time * std::f64::consts::TAU).rem_euclid(std::f64::consts::TAU) as f32
+    };
     let radius = (rect.height().min(rect.width()) * 0.5 - 2.0).max(0.0);
     const POINTS: usize = 24;
     let points =
@@ -930,6 +936,11 @@ pub(crate) fn busy_spinner(ui: &mut Ui, size: Option<f32>, color: Option<Color32
     paint_busy_spinner(ui, rect, color);
     response
 }
+
+/// How often indeterminate busy indicators (progress bar without a percentage, busy spinner) move
+/// on GPU: about 30 times a second, so they stay smooth without redrawing the whole window on
+/// every display refresh.
+const INDETERMINATE_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
 /// A slim square progress bar with a caption above it.
 pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color32, width: f32) {
@@ -953,7 +964,7 @@ pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color3
                     p.rect_filled(seg, CornerRadius::ZERO, color);
                 }
             }
-            ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), std::time::Duration::ZERO));
+            ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), INDETERMINATE_FRAME));
         }
     }
     p.text(egui::pos2(rect.left(), rect.top() + 9.0), egui::Align2::LEFT_CENTER, caption, egui::FontId::new(12.0, theme::medium()), t.muted);
@@ -1848,5 +1859,51 @@ mod tests {
         assert_eq!(super::upper_with("Update all (2)", false), "UPDATE ALL (2)");
         assert_eq!(super::upper_with("ყველას განახლება (2) · ArtCraft", false), "ყველას განახლება (2) · ARTCRAFT");
         assert_eq!(super::upper_with("ყველას განახლება · ArtCraft", true), "ᲧᲕᲔᲚᲐᲡ ᲒᲐᲜᲐᲮᲚᲔᲑᲐ · ARTCRAFT");
+    }
+
+    /// The bar with no percentage keeps moving without asking for a redraw on every frame: the next
+    /// redraw is due later than at once, and soon enough that the segment still moves. egui's first
+    /// frames ask for a redraw at once on their own, so only the last frame counts.
+    #[test]
+    fn the_bar_without_a_percentage_moves_without_redrawing_every_frame() {
+        let ctx = egui::Context::default();
+        let mut delay = std::time::Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4] {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| progress(ui, None, "Installing", Color32::WHITE, 200.0));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        assert!(!delay.is_zero(), "the bar asks for a redraw at once");
+        assert!(delay < std::time::Duration::from_secs(1), "the bar stops moving: next redraw in {delay:?}");
+    }
+
+    /// Busy spinners keep animating without redrawing on every display refresh, and software
+    /// rendering still paces them more slowly than GPU rendering.
+    #[test]
+    fn busy_spinner_paces_redraws_without_running_every_frame() {
+        let spinner_delay = |software: bool| {
+            let ctx = egui::Context::default();
+            crate::motion::set_software(&ctx, software);
+            let mut delay = std::time::Duration::MAX;
+            for time in [0.0, 0.1, 0.2, 0.3, 0.4] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0))),
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    busy_spinner(ui, Some(16.0), Some(Color32::WHITE));
+                });
+                output.textures_delta.clear();
+                delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+            }
+            delay
+        };
+        let gpu_delay = spinner_delay(false);
+        let software_delay = spinner_delay(true);
+        assert!(!gpu_delay.is_zero(), "spinner asks for a redraw at once on GPU");
+        assert!(gpu_delay < software_delay, "software {software_delay:?} should be slower than GPU {gpu_delay:?}");
+        assert!(software_delay < std::time::Duration::from_secs(1), "spinner stops moving in software mode: {software_delay:?}");
     }
 }
