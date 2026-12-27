@@ -1748,6 +1748,8 @@ impl LauncherUi {
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
                 if settings_page {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.fonts.hidden();
                     ui.add_space(20.0);
                     let dismiss = self.settings_categories(ui, host);
                     if dismiss
@@ -3610,6 +3612,19 @@ mod tests {
         clock.set(NOW + RESCAN_EVERY * 4);
         launcher.logic(&ctx, &mut NoHost);
         assert_eq!(detects(), 2, "periodic rescan resumes while the window is visible");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn opening_settings_releases_pending_font_previews() {
+        let (mut launcher, _, _, ctx) = clock_launcher(true, crate::settings::CheckEvery::Never);
+        launcher.set_page(Page::Fonts);
+        frame(&mut launcher, &ctx, 0.0);
+        launcher.fonts.grid.seed_pending_preview_for_test();
+        assert!(launcher.fonts.grid.has_pending_previews_for_test(), "the seeded preview is pending");
+        launcher.dialog = Some(Dialog::Settings);
+        frame(&mut launcher, &ctx, 0.1);
+        assert!(!launcher.fonts.grid.has_pending_previews_for_test(), "opening Settings left font preview requests pending");
     }
 
     #[test]

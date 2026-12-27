@@ -512,6 +512,19 @@ impl FontGrid {
     }
 
     #[cfg(test)]
+    pub(crate) fn seed_pending_preview_for_test(&mut self) {
+        let key = PreviewKey::new(&"a".repeat(64), Instance::List, Subset::Ascii).unwrap();
+        let name = "library-preview/Abel".to_string();
+        self.pending_previews.insert(key, name.clone());
+        self.preview_fonts.ask(&name);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_previews_for_test(&self) -> bool {
+        !self.pending_previews.is_empty()
+    }
+
+    #[cfg(test)]
     pub(crate) fn has_context_state_for_test(&self) -> bool {
         !self.preview_fonts.is_empty()
             || !self.to_drop.is_empty()
