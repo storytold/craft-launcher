@@ -262,11 +262,11 @@ fn window_drag(ui: &mut Ui, rect: Rect, name: &str) {
     };
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let held_move = false;
-    // egui gives a drag that starts on a click-only control (a footer link, a title-bar button) to
-    // the drag surface under it. A primary press on a smaller widget that senses clicks or drags
-    // stays with that widget: classified once, at the press's own position.
+    // A footer link keeps its press. The Home cell in the header deliberately lets a drag move the window.
     let on_control = resp.id.with("on-control");
-    if let Some(at) = press {
+    if name == "status-bar"
+        && let Some(at) = press
+    {
         let on = ui.ctx().viewport(|v| {
             v.prev_pass.widgets.get_layer(ui.layer_id()).any(|w| {
                 w.id != resp.id
@@ -1446,6 +1446,31 @@ mod tests {
         assert!(!drag(link, None), "a drag that starts on a click-only link does not move the window");
         assert!(drag(empty, Some(link)), "a completed link click does not block the following drag");
         assert!(!drag(link, Some(empty)), "the last press was on the link");
+    }
+
+    #[test]
+    fn title_bar_drag_still_starts_over_the_home_cell() {
+        let ctx = egui::Context::default();
+        let home = Rect::from_min_size(egui::pos2(20.0, 10.0), vec2(120.0, 36.0));
+        let press = home.center();
+        let frame = |events| {
+            let mut clicked = false;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 60.0))), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                title_bar_drag(ui);
+                clicked = ui.interact(home, ui.scope_id().with("brand-home"), Sense::click()).clicked();
+            });
+            let moved = out.viewport_output.values().any(|v| v.commands.contains(&egui::ViewportCommand::StartDrag));
+            out.drop_without_applying_deltas();
+            (moved, clicked)
+        };
+        frame(vec![]);
+        let button =
+            |pressed| egui::Event::PointerButton { pos: press, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        assert_eq!(frame(vec![egui::Event::PointerMoved(press), button(true)]), (false, false));
+        assert_eq!(frame(vec![button(false)]), (false, true));
+        assert_eq!(frame(vec![button(true)]), (false, false));
+        assert_eq!(frame(vec![egui::Event::PointerMoved(press + vec2(30.0, 0.0))]), (true, false));
     }
 
     /// The bars' drag areas are no Tab stop: they have no name and no keyboard action.
