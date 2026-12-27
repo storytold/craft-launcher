@@ -6,20 +6,16 @@ use std::process::Command;
 
 use artcraft_launcher_core::protocol::CANCELLED;
 
-use super::{elevated, explain, msi_batch, windows, with_msi_log};
+use super::{explain, windows, with_msi_log};
 
 /// Negative results belong to the session protocol. In particular 1605 is
 /// reserved for a real Windows Installer ERROR_UNKNOWN_PRODUCT.
 const NOT_STARTED: i32 = -1;
-pub(super) const REFUSED: i32 = -2;
-const NO_LOG_DIR: i32 = -3;
+const REFUSED: i32 = -2;
 
 fn command(code: &str, log: &Path) -> Result<Command, String> {
     let mut command = crate::process::command(windows::msiexec()?);
-    command
-        .args(["/x", code, msi_batch::Ui::Background.argument(), "/norestart", "/l*v"])
-        .arg(log)
-        .args(["MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"]);
+    command.args(["/x", code, "/qn", "/norestart", "/l*v"]).arg(log).args(["MSIRESTARTMANAGERCONTROL=DisableShutdown", "MSIDISABLERMRESTART=1"]);
     Ok(command)
 }
 
@@ -29,19 +25,19 @@ fn run(code: &str, log: &Path) -> Result<i32, String> {
     Ok(status.code().unwrap_or(NOT_STARTED))
 }
 
-/// Called only after both machine registration and installer context checks.
-pub(super) fn all_users(code: &str, run_id: &str) -> i32 {
-    let dir = match elevated::create_run(run_id) {
-        Ok(dir) => dir,
-        Err(error) => {
-            log::warn!("couldn't prepare the removal log folder ({error})");
-            return NO_LOG_DIR;
-        }
-    };
-    run(code, &dir.join(elevated::REMOVE_LOG)).unwrap_or_else(|error| {
-        log::warn!("{error}");
-        NOT_STARTED
-    })
+/// The helper owns the log path and checks both sources again after consent.
+pub(super) fn all_users(id: &str, code: &str, log: &Path) -> Result<(), String> {
+    use super::MsiScope;
+    use artcraft_launcher_core::catalog::CraftApp;
+    let verified = crate::msi_context::valid_product_code(code)
+        && CraftApp::by_id(id).is_some_and(|app| {
+            crate::detect::windows::record_scope(app, code) == Some(MsiScope::PerMachine)
+                && matches!(crate::msi_context::probe(code), Ok(MsiScope::PerMachine))
+        });
+    if !verified {
+        return report(Some(REFUSED), log);
+    }
+    report(Some(run(code, log)?), log)
 }
 
 pub(super) fn per_user(code: &str, dir: &Path) -> Result<(), String> {
@@ -74,7 +70,6 @@ pub(super) fn report(code: Option<i32>, log: &Path) -> Result<(), String> {
     let result = match code {
         Some(REFUSED) => Err("the launcher couldn't verify this app for all-users removal. Windows Installer was not started.".into()),
         Some(NOT_STARTED) => Err("the launcher couldn't start Windows Installer for removal".into()),
-        Some(NO_LOG_DIR) => Err("the launcher couldn't prepare the removal log folder. Windows Installer was not started.".into()),
         None => Err("the removal session didn't report a result for this app".into()),
         Some(code) => explain(Some(code)).map_err(|error| with_msi_log(error, written(log).then_some(log))),
     };
@@ -119,6 +114,16 @@ mod tests {
         let kept = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
         assert!(failure.contains("1605") && failure.contains(&kept.display().to_string()));
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "diagnostics");
+    }
+
+    #[test]
+    fn unknown_app_is_refused_before_creating_a_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("remove.log");
+        let code = "{00000000-0000-0000-0000-000000000000}";
+        let error = all_users("missing-app", code, &log).unwrap_err();
+        assert!(error.contains("not started"));
+        assert!(!log.exists());
     }
 
     #[test]

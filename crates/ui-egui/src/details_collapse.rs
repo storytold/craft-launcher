@@ -80,13 +80,16 @@ impl Fold {
 /// Both headers are painted during the crossfade, but only the dominant one may take
 /// pointer or keyboard input or be exposed to assistive technology. The scroll position
 /// can remain between the two endpoints indefinitely. Apply opacity after disabling so
-/// the inactive header still paints at its intended crossfade opacity.
+/// the inactive header still paints at its intended crossfade opacity. `set_opacity` replaces
+/// what the card handed down, so the crossfade is scaled by it: otherwise the header stays
+/// solid while the card fades in or out around it.
 fn fade_header(ui: &mut Ui, active: bool, opacity: f32) {
+    let card = ui.opacity();
     if !active {
         ui.disable();
         ui.ctx().accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
     }
-    ui.set_opacity(opacity);
+    ui.set_opacity(card * opacity);
 }
 
 impl LauncherUi {

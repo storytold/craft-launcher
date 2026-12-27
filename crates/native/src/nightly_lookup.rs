@@ -22,7 +22,7 @@ const INSTALLED_EVERY: i64 = 60 * 60;
 /// roster stays inside its six-hour cadence without spending an hour's GitHub budget at once.
 #[cfg(test)]
 pub(crate) const DISCOVERY_PER_SWEEP: usize = 3;
-const MANUAL_COALESCE: i64 = 60;
+const MANUAL_COALESCE: i64 = NightlyStatus::MANUAL_COALESCE;
 #[cfg(test)]
 const PER_PAGE: usize = 100;
 #[cfg(test)]
@@ -591,8 +591,8 @@ impl State {
         self.held_until.filter(|until| *until > now)
     }
 
-    pub(crate) fn catalog_started(&mut self) {
-        if self.in_flight {
+    pub(crate) fn catalog_started(&mut self, generation: u64) {
+        if self.in_flight && self.generation == generation {
             self.startup = false;
         }
     }
@@ -629,6 +629,10 @@ impl State {
         // A sweep that started in the old generation must not restore a record's `complete` through
         // `defer` after this: with no snapshot, its deferrals leave the record incomplete.
         self.deferred_from.clear();
+        // Re-arm activation revalidation so turning Nightly off and back on revalidates stale
+        // offers immediately instead of waiting out the 1-6 hour cadence (while still respecting
+        // server backoff and throttle holds).
+        self.startup = true;
         self.mark_stale();
     }
 

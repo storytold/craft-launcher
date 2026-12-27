@@ -33,8 +33,8 @@ fn a_run_id_is_32_hex_digits_and_nothing_else_passes() {
     }
 }
 
-const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const SHA_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+pub(super) const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(super) const SHA_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 fn job(folder: Option<&str>) -> Job {
     let downloads = r"C:\Users\Jo O'Neil\AppData\Local\ArtCraft Launcher\downloads";
@@ -51,7 +51,7 @@ fn job(folder: Option<&str>) -> Job {
 }
 
 /// Splits a command line the way the helper receives it: quotes group, and are removed.
-fn split(line: &str) -> Vec<OsString> {
+pub(super) fn split(line: &str) -> Vec<OsString> {
     let mut out = Vec::new();
     let mut current = String::new();
     let (mut quoted, mut any) = (false, false);
@@ -212,19 +212,6 @@ fn a_missing_or_incomplete_result_never_confirms_a_restore() {
 }
 
 #[test]
-fn a_removal_run_must_be_fresh_and_stay_under_the_helpers_base() {
-    let root = tempfile::tempdir().unwrap();
-    let base = root.path().join("runs");
-    let id = new_run().unwrap();
-    let dir = create_run_in(&base, &id).unwrap();
-    assert_eq!(dir.parent(), Some(base.as_path()));
-    std::fs::write(dir.join(REMOVE_LOG), "first removal").unwrap();
-    assert!(create_run_in(&base, &id).is_err());
-    assert_eq!(std::fs::read_to_string(dir.join(REMOVE_LOG)).unwrap(), "first removal");
-    assert!(create_run_in(&base, "../unrelated").is_err());
-}
-
-#[test]
 fn old_runs_are_cleared_file_by_file_and_nothing_else_is_touched() {
     let base = tempfile::tempdir().unwrap();
     let run = run_dir(base.path(), &new_run().unwrap());
@@ -232,6 +219,7 @@ fn old_runs_are_cleared_file_by_file_and_nothing_else_is_touched() {
     std::fs::write(run.join(RESULT), "ok\n").unwrap();
     std::fs::write(run.join("chosen.log"), "log").unwrap();
     std::fs::write(run.join(REMOVE_LOG), "removal log").unwrap();
+    std::fs::write(run.join("filmcraft.result"), "a batch's").unwrap();
     let stranger = run_dir(base.path(), &new_run().unwrap());
     std::fs::create_dir(&stranger).unwrap();
     std::fs::write(stranger.join("not ours.txt"), "keep").unwrap();
@@ -279,7 +267,7 @@ fn the_launcher_waits_while_the_lock_is_held_and_goes_on_once_it_is_let_go() {
 fn a_helper_that_never_starts_is_reported_without_waiting_for_ever() {
     let dir = tempfile::tempdir().unwrap();
     let error = wait(&dir.path().join(LOCK), std::time::Duration::from_millis(300)).unwrap_err();
-    assert!(error.contains("nothing was changed"), "{error}");
+    assert!(error.contains("may still run") && !error.contains("nothing was changed"), "{error}");
 }
 
 /// The source stays exactly as hashed until it is copied: nobody can write, move or delete it.
@@ -411,4 +399,19 @@ fn a_community_app_is_refused_before_any_prompt() {
     let refused = refusal(community).unwrap();
     assert!(refused.contains("Nothing was changed") && refused.contains(community.name), "{refused}");
     assert_eq!(refusal(CraftApp::by_id("photocraft").unwrap()), None);
+}
+
+#[test]
+fn a_removal_accepts_only_a_run_app_and_product_code() {
+    let run = "0123456789abcdef0123456789abcdef";
+    let code = "{01234567-89AB-CDEF-0123-456789ABCDEF}";
+    let mut args = [REMOVE_FLAG, run, "photocraft", code].map(OsString::from).to_vec();
+    assert_eq!(removal_args(&args), Some((run, "photocraft", code)));
+    for (i, bad) in [(1, "../log"), (2, "name with spaces"), (3, "not-a-product-code")] {
+        let mut invalid = args.clone();
+        invalid[i] = bad.into();
+        assert!(removal_args(&invalid).is_none());
+    }
+    args.push("extra".into());
+    assert!(removal_args(&args).is_none());
 }

@@ -7,7 +7,7 @@ use artcraft_launcher_core::protocol::CANCELLED;
 use winsafe::prelude::oleaut_IDispatch;
 use winsafe::{CLSIDFromString, CoCreateInstance, CoInitializeEx, EXCEPINFO, IDispatch, IUnknown, Variant, co};
 
-use super::{CraftApp, MsiScope, explain, held, msi_batch, msi_folder_argument, msi_log, msi_path, msi_scope_arguments, windows, with_msi_log};
+use super::{CraftApp, MsiScope, explain, held, msi_folder_argument, msi_log, msi_path, msi_scope_arguments, windows, with_msi_log};
 
 // WindowsInstaller.Installer. Resolve the registered system class by its documented CLSID.
 const INSTALLER: &str = "{000C1090-0000-0000-C000-000000000046}";
@@ -34,10 +34,11 @@ pub(super) fn install(app: &CraftApp, package: &windows::Package<'_>, destinatio
     let parent = msi.parent().ok_or("the MSI has no parent folder")?;
     let log = tempfile::Builder::new().prefix("msi-install-").suffix(".log").tempfile_in(parent).map_err(|e| setup_error(&e))?;
     let log = log.into_temp_path();
-    let log_value = Variant::Bstr(msi_batch::text(&log)?.into());
+    let log_value = Variant::Bstr(super::windows_text(&log)?.into());
     let modes = Variant::Bstr("iwefarucmvop".into());
     installer.invoke_method("EnableLog", &[&modes, &log_value]).map_err(|e| setup_error(&e))?;
-    let result = installer.invoke_method("InstallProduct", &[&Variant::Bstr(msi_batch::text(&msi)?.into()), &Variant::Bstr(properties.join(" "))]);
+    let result =
+        installer.invoke_method("InstallProduct", &[&Variant::Bstr(super::windows_text(&msi)?.into()), &Variant::Bstr(properties.join(" "))]);
     let _ = installer.invoke_method("EnableLog", &[&modes, &Variant::Bstr(String::new())]);
     drop(installer);
     let code = if result.is_err() { engine_result(&log) } else { None };
