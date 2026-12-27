@@ -766,11 +766,12 @@ fn a_card_keeps_its_font_until_the_next_one_is_here() {
     page.settle("vôtre é");
     let asked = page.asked().len();
     assert_eq!(page.draw("vôtre é", 5.0), own);
-    // Back on, the subset is not held back as a failed one.
+    // Back on, the subset is asked for at once, not held back as a failed one.
     page.service.enabled.store(true, std::sync::atomic::Ordering::SeqCst);
     page.draw("vôtre é", 5.0);
-    page.load("vôtre é");
+    page.settle("vôtre é");
     assert_eq!(page.asked().len(), asked + 1);
+    page.load("vôtre é");
 }
 
 #[test]

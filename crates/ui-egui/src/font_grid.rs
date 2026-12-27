@@ -238,11 +238,13 @@ struct Sample {
     edited: Option<f64>,
 }
 
-/// Chooses the preview subset for `sample`: printable ASCII when it holds only ASCII text,
-/// otherwise the characters of `sample`, those a letter and its marks compose to (a font can have
-/// the one without the other) and the ellipsis a cut line ends in. The service takes at most
-/// [`MAX_CODEPOINTS`], so a longer sample is asked for by its first characters.
+/// Chooses the preview subset for the part of `sample` a card can show ([`specimen::reachable`]):
+/// printable ASCII when it holds only ASCII text, otherwise the characters of `sample`, those a
+/// letter and its marks compose to (a font can have the one without the other) and the ellipsis a
+/// cut line ends in. The service takes at most [`MAX_CODEPOINTS`], so a longer sample is asked for
+/// by its first characters.
 fn sample_subset(sample: &str) -> Subset {
+    let sample = specimen::reachable(sample);
     if sample.is_ascii() {
         return Subset::Ascii;
     }
