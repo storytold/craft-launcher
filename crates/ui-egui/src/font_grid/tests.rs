@@ -1,5 +1,6 @@
 use super::*;
-use craft_font_manager::store::{Call, FakeStore};
+use craft_font_manager::index::Family;
+use craft_font_manager::store::{Call, Downloaded, FakeStore, NoStore, Progress, RemoveRequest, StoreError};
 
 /// Installs Abel from the grid into a fake store in a folder named for `name`, after `prepare`
 /// sets the store up, and returns the store and the job's result.
@@ -156,7 +157,6 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// the installed fonts. The page leaves that scan to its thread and takes the result in after.
 #[test]
 fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() {
-    use craft_font_manager::store::NoStore;
     let root = std::env::temp_dir().join(format!("font-grid-first-scan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -184,7 +184,6 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
 /// look like the whole library.
 #[test]
 fn the_page_takes_in_the_indexes_once_their_read_has_ended() {
-    use craft_font_manager::store::NoStore;
     let root = std::env::temp_dir().join(format!("font-grid-index-read-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -369,7 +368,7 @@ fn cached_shown_and_facets_match_fresh_computation_and_skip_unchanged_recomputes
     let (tx, rx) = mpsc::channel();
     tx.send(Ok(index)).unwrap();
     let mut indexed_grid = FontGrid { initialized: true, index_job: Some(rx), ..FontGrid::default() };
-    let store: Arc<dyn Installer> = Arc::new(craft_font_manager::store::NoStore);
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
     indexed_grid.take_index(&store);
     assert_facets_and_shown(&mut indexed_grid, &settings, true);
     if !lang_id.is_empty() {
@@ -461,7 +460,6 @@ fn a_settings_read_keeps_an_unchanged_grid_warm_and_adopts_changed_sources() {
 
 #[test]
 fn waiting_for_font_indexes_does_not_schedule_polling_repaints() {
-    use craft_font_manager::store::NoStore;
     let root = std::env::temp_dir().join(format!("font-grid-no-poll-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -574,19 +572,23 @@ const ASCII_FONT: &[u8] = include_bytes!("../../../../docs/preview-fonts/dmsans.
 
 /// A stand-in for the preview service and the store's preview settings.
 struct Service {
+    /// The preview service that is set.
+    url: std::sync::Mutex<Option<String>>,
     enabled: std::sync::atomic::AtomicBool,
     failing: std::sync::atomic::AtomicBool,
+    /// While set, the service has no font for a new request.
+    lacking: std::sync::atomic::AtomicBool,
     /// While set, requests wait, until they are cancelled.
     held: std::sync::atomic::AtomicBool,
     /// The font sent for a sample's own characters. ASCII is always [`ASCII_FONT`].
     font: &'static [u8],
-    /// The subset part of each URL asked for.
-    asked: std::sync::Mutex<Vec<String>>,
+    /// The service and the subset part of each URL asked for.
+    asked: std::sync::Mutex<Vec<(String, String)>>,
 }
 
 impl craft_font_store::PreviewStore for Service {
     fn preview_service(&self) -> Option<String> {
-        Some("https://fonts.example.com".into())
+        self.url.lock().unwrap().clone()
     }
 
     fn previews_enabled(&self) -> bool {
@@ -594,19 +596,49 @@ impl craft_font_store::PreviewStore for Service {
     }
 }
 
+/// The grid asks this store only about previews; the rest is a store with no folder.
+impl Installer for Service {
+    fn downloads_allowed(&self) -> bool {
+        false
+    }
+    fn allow_downloads(&self, allow: bool) -> Result<(), StoreError> {
+        NoStore.allow_downloads(allow)
+    }
+    fn install(&self, index: &Index, family: &Family, progress: &mut dyn FnMut(Progress)) -> Result<(), StoreError> {
+        NoStore.install(index, family, progress)
+    }
+    fn install_file(&self, index: &Index, family: &Family, file: &str, progress: &mut dyn FnMut(Progress)) -> Result<(), StoreError> {
+        NoStore.install_file(index, family, file, progress)
+    }
+    fn remove(&self, request: &RemoveRequest) -> Result<(), StoreError> {
+        NoStore.remove(request)
+    }
+    fn download(&self, index: &Index, family: &Family, progress: &mut dyn FnMut(Progress)) -> Result<Vec<Downloaded>, StoreError> {
+        NoStore.download(index, family, progress)
+    }
+}
+
+const FIRST_SERVICE: &str = "https://fonts.example.com";
+const OTHER_SERVICE: &str = "https://other.example.com";
+
 /// [`Service`] as the pool's way to download.
 struct Requests(Arc<Service>);
 
 impl craft_font_store::preview::Fetch for Requests {
     fn get(&self, url: &str, _max: u64, cancel: &craft_font_store::Cancel) -> Result<Vec<u8>, craft_font_store::FetchError> {
         use std::sync::atomic::Ordering::SeqCst;
-        let subset = url.split_once("/list/").unwrap().1.to_owned();
-        self.0.asked.lock().unwrap().push(subset.clone());
+        let lacking = self.0.lacking.load(SeqCst);
+        let (service, path) = url.split_once("/v1/").unwrap();
+        let subset = path.split_once("/list/").unwrap().1.to_owned();
+        self.0.asked.lock().unwrap().push((service.to_owned(), subset.clone()));
         while self.0.held.load(SeqCst) && !cancel.is_cancelled() {
             std::thread::yield_now();
         }
         if self.0.failing.load(SeqCst) {
             return Err(craft_font_store::FetchError::Failed("HTTP 429".into()));
+        }
+        if lacking {
+            return Err(craft_font_store::FetchError::Failed("HTTP 404".into()));
         }
         Ok(woff2(if subset == "ascii.woff2" { ASCII_FONT } else { self.0.font }))
     }
@@ -628,7 +660,15 @@ impl Page {
     }
 
     fn with_catalog(font: &'static [u8], family: &str, catalog: Arc<Catalog>) -> Self {
-        let service = Arc::new(Service { enabled: true.into(), failing: false.into(), held: false.into(), font, asked: std::sync::Mutex::default() });
+        let service = Arc::new(Service {
+            url: std::sync::Mutex::new(Some(FIRST_SERVICE.into())),
+            enabled: true.into(),
+            failing: false.into(),
+            lacking: false.into(),
+            held: false.into(),
+            font,
+            asked: std::sync::Mutex::default(),
+        });
         let index = Arc::new(craft_font_manager::index::bundled().unwrap());
         let item = load::families(&index).into_iter().find(|item| item.family == family).unwrap();
         let pool = Previews::new(service.clone()).with_fetcher(Arc::new(Requests(service.clone()))).with_cache(None);
@@ -639,7 +679,7 @@ impl Page {
     /// Draws the card with `sample`, `after` seconds later, and returns the font it is drawn in.
     fn draw(&mut self, sample: &str, after: f64) -> FontFamily {
         self.time += after;
-        let store: Arc<dyn Installer> = Arc::new(craft_font_manager::store::NoStore);
+        let store: Arc<dyn Installer> = self.service.clone();
         let mut family = FontFamily::Proportional;
         let input = egui::RawInput { time: Some(self.time), ..Default::default() };
         self.ctx
@@ -668,8 +708,14 @@ impl Page {
         });
     }
 
+    /// The subset part of each URL asked for.
     fn asked(&self) -> Vec<String> {
-        self.service.asked.lock().unwrap().clone()
+        self.service.asked.lock().unwrap().iter().map(|(_, subset)| subset.clone()).collect()
+    }
+
+    /// Waits until each request has its answer, without drawing, so the grid has not read it.
+    fn answered(&self) {
+        wait_until("a request was never answered", || self.grid.previews.as_ref().unwrap().pending() == 0);
     }
 
     /// The characters of `sample` that show nothing in `family`.
@@ -722,6 +768,106 @@ fn a_preview_that_failed_is_asked_for_again_after_a_while() {
     assert_eq!(page.asked().len(), failed, "a failed preview was asked for again at once");
     page.draw("vôtre", PREVIEW_RETRY);
     page.load("vôtre");
+}
+
+#[test]
+fn a_preview_the_service_does_not_have_is_asked_for_again_after_a_longer_while() {
+    let mut page = Page::new(epaint_default_fonts::UBUNTU_LIGHT);
+    page.service.lacking.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Another sample in between does not end the wait.
+    for sample in ["vôtre", "Hello", "vôtre"] {
+        page.draw(sample, PREVIEW_RETRY * 2.0);
+        page.settle(sample);
+        page.draw(sample, PREVIEW_RETRY * 2.0);
+        page.settle(sample);
+    }
+    assert_eq!(page.asked().len(), 2, "a preview the service does not have was asked for again: {:?}", page.asked());
+    page.service.lacking.store(false, std::sync::atomic::Ordering::SeqCst);
+    page.draw("vôtre", PREVIEW_MISSING_RETRY);
+    page.load("vôtre");
+}
+
+#[test]
+fn a_new_service_is_asked_at_once_for_what_the_old_one_did_not_have() {
+    use std::sync::atomic::Ordering::SeqCst;
+    // When the service changes, the old one's 404 is still to come, is here but not read, or is read.
+    for old in ["to come", "here", "read"] {
+        for changes in [&[Some(OTHER_SERVICE)][..], &[None, Some(OTHER_SERVICE)], &[None, Some(FIRST_SERVICE)]] {
+            let case = format!("the 404 is {old}, the service changes to {changes:?}");
+            let mut page = Page::new(epaint_default_fonts::UBUNTU_LIGHT);
+            page.service.lacking.store(true, SeqCst);
+            page.service.held.store(old == "to come", SeqCst);
+            page.draw("vôtre", 0.0);
+            wait_until("the request never started", || !page.asked().is_empty());
+            match old {
+                "here" => page.answered(),
+                "read" => page.settle("vôtre"),
+                _ => {}
+            }
+            page.service.lacking.store(false, SeqCst);
+            for service in changes {
+                *page.service.url.lock().unwrap() = service.map(str::to_owned);
+                // The next look at the store's settings.
+                page.draw("vôtre", 3.0);
+            }
+            page.service.held.store(false, SeqCst);
+            page.settle("vôtre");
+            let services: Vec<String> = page.service.asked.lock().unwrap().iter().map(|(service, _)| service.clone()).collect();
+            assert_eq!(services, [FIRST_SERVICE, changes.last().unwrap().unwrap()], "{case}");
+            page.load("vôtre");
+        }
+    }
+}
+
+#[test]
+fn a_font_that_fits_only_in_place_of_its_cards_last_one_takes_its_bytes() {
+    let new = epaint_default_fonts::UBUNTU_LIGHT;
+    let mut page = Page::new(new);
+    let old = page.load("Hello");
+    // Two more cards on screen leave too little room for the new font, even in place of the old one.
+    // Without the small one there is just enough.
+    let (small, large) = ("library-preview/small", "library-preview/large");
+    let slack = ASCII_FONT.len() / 2;
+    page.grid.preview_fonts.hold(small, slack * 2, 0);
+    page.grid.preview_fonts.hold(large, preview_fonts::BUDGET - new.len() - slack, 0);
+    let draw = |page: &mut Page, sample: &str, others: &[&str]| {
+        for other in others {
+            page.grid.preview_fonts.drawn(other, page.ctx.cumulative_pass_nr(), true);
+        }
+        page.draw(sample, TYPING_PAUSE)
+    };
+    for _ in 0..3 {
+        assert_eq!(draw(&mut page, "vôtre", &[small, large]), old);
+    }
+    page.answered();
+    for _ in 0..10 {
+        assert_eq!(draw(&mut page, "vôtre", &[small, large]), old, "the card lost its font to one that does not fit");
+    }
+    page.answered();
+    assert_eq!(page.asked().len(), 2, "a font that does not fit is loaded again and again");
+
+    // The small one scrolls away.
+    let own = |sample: &str| FontFamily::Name(format!("library-preview/DM Sans#{}", subset_tag(&sample_subset(sample))).into());
+    for _ in 0..10 {
+        let drawn = draw(&mut page, "vôtre", &[large]);
+        assert!(drawn == old || drawn == own("vôtre"), "the card was drawn in {drawn:?} in between");
+        page.answered();
+    }
+    assert_eq!(draw(&mut page, "vôtre", &[large]), own("vôtre"), "the font never took the place of the last one");
+
+    // The sample changes on the pass that takes in the font for the last one, or goes back.
+    for (typed, then) in [("vôtre é", "vôtre éà"), ("vôtre à", "vôtre éà")] {
+        // Typed, then asked for: the answer is not read before the sample changes.
+        for _ in 0..2 {
+            draw(&mut page, typed, &[large]);
+        }
+        page.answered();
+        for _ in 0..10 {
+            assert_ne!(draw(&mut page, then, &[large]), FontFamily::Proportional, "{typed}, then {then}: the card lost its font");
+            page.answered();
+        }
+        assert_eq!(draw(&mut page, then, &[large]), own(then));
+    }
 }
 
 #[test]

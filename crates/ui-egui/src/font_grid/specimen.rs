@@ -34,9 +34,16 @@ pub(super) fn composed(text: &str) -> std::borrow::Cow<'_, str> {
 /// reach it before the line is full.
 const REACH: usize = 4096;
 
-/// The start of `sample` that a line can show.
+/// The start of `sample` that a line can show: all of it up to [`REACH`], else what comes before the
+/// grapheme cluster at the limit, which may have lost some of its marks. A single cluster longer
+/// than the limit is cut between two characters.
 pub(super) fn reachable(sample: &str) -> &str {
-    &sample[..sample.floor_char_boundary(REACH)]
+    let start = &sample[..sample.floor_char_boundary(REACH)];
+    if start.len() == sample.len() {
+        return sample;
+    }
+    let last = start.graphemes(true).next_back().map_or(0, str::len);
+    if last < start.len() { &start[..start.len() - last] } else { start }
 }
 
 /// How far past the line's width the sample is read, in ems. The letters after a cut can make the
@@ -143,7 +150,8 @@ impl Pen {
     fn line(&self, fonts: &mut FontsView<'_>, sample: &str, width: f32) -> LayoutJob {
         let formats = self.formats(fonts);
         let mut clusters = Clusters::default();
-        let mut rest = reachable(sample).graphemes(true);
+        let reach = reachable(sample);
+        let mut rest = reach.graphemes(true);
         // Most lines are full after one step: few scripts average less than a third of an em.
         let mut step = ((width / self.ui.size + SLACK) as usize).saturating_mul(3).max(1);
         let ended = loop {
@@ -152,7 +160,7 @@ impl Pen {
                 self.read(fonts, cluster, &mut clusters);
             }
             if clusters.ends.len() - before < step {
-                break reachable(sample).len() == sample.len();
+                break reach.len() == sample.len();
             }
             if fonts.layout_job(self.job(&formats, &clusters, clusters.ends.len(), None, width + SLACK * self.ui.size)).elided {
                 break false;
@@ -407,6 +415,15 @@ pub(super) mod tests {
         }
         ctx.set_fonts(egui::FontDefinitions::default());
         assert_ne!(draw(other, &FontFamily::Proportional, 40, 90.0, Color32::RED).0, 0, "the line is not made again for new fonts");
+    }
+
+    #[test]
+    fn a_long_sample_is_not_cut_between_a_letter_and_its_accent() {
+        let before = "x".repeat(REACH - 1);
+        assert_eq!(reachable(&format!("{before}e\u{301} and more")), before);
+        // One letter with more accents than are read still shows.
+        let accents = format!("e{}", "\u{301}".repeat(REACH));
+        assert!(!reachable(&accents).is_empty() && reachable(&accents).len() <= REACH);
     }
 
     #[test]
