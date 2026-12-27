@@ -378,7 +378,8 @@ impl FontsTab {
         self.fresh_preview(ui);
         let Some(field) = self.preview.as_mut() else { return };
         let mut enabled = field.enabled;
-        let help = tl!("Fonts you haven't installed show a preview from the font server.");
+        let help =
+            tl!("Fonts you haven't installed, and very large ones, show previews from the font server. The characters you type are sent to it.");
         if !switch_row(ui, &mut enabled, tl!("Show font previews"), help).changed() {
             return;
         }

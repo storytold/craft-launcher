@@ -1,6 +1,8 @@
 //! The preview typefaces the Fonts page registers with egui, held under one byte budget.
 //!
-//! Each card draws its family in that family's own font, registered as `library-preview/<name>`.
+//! Each card draws its family in that family's own font. The whole font is registered as
+//! `library-preview/<name>`, and a preview subset as `library-preview/<name>#<subset>`, so the
+//! subsets for different samples stay apart.
 //! egui keeps every registered font in memory, so the page holds at most [`BUDGET`] bytes of them.
 //! When a new font does not fit, the fonts not drawn for the longest time are dropped, all at once
 //! down to [`REFILL`], so egui rebuilds its fonts once rather than once per card. A dropped family
@@ -74,7 +76,7 @@ impl PreviewFonts {
         self.asked.insert(key.to_owned());
     }
 
-    /// A worker retired before this request finished. A visible card can ask again.
+    /// The request for `key` ended without a font: a visible card can ask again.
     pub(super) fn cancel(&mut self, key: &str) {
         self.asked.remove(key);
     }

@@ -15,7 +15,7 @@ use craft_font_manager::Catalog;
 use craft_font_manager::store::Installer;
 use egui::{Align, Layout, Rangef, Rect, RichText, Ui, UiBuilder, vec2};
 
-use super::{FontGrid, LibraryFamily, scroll};
+use super::{FontGrid, LibraryFamily, scroll, specimen};
 use crate::settings::FontSettings;
 use crate::table::HEADER_H;
 use crate::theme::Tokens;
@@ -218,10 +218,7 @@ impl FontGrid {
             let family = self.typeface(ui, catalog, item, sample);
             let rect = Rect::from_x_y_ranges(cols.preview, area.y_range());
             cell(ui, rect, Layout::left_to_right(Align::Center), "preview", |ui| {
-                let mut specimen =
-                    egui::text::LayoutJob::simple_singleline(sample.to_owned(), egui::FontId::new(f32::from(settings.size), family), t.ink);
-                specimen.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
-                ui.add(crate::controls::Caption::new(specimen)).on_hover_text(sample);
+                specimen::show(ui, sample, family, settings.size, t.ink);
             });
         }
 
