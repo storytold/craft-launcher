@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-native",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-core"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek 2.2.0",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-helper"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "artcraft-launcher-native",
  "log",
@@ -376,14 +376,14 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-mcp"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "craft-ai-mcp",
 ]
 
 [[package]]
 name = "artcraft-launcher-native"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "artcraft-launcher-core",
  "craft-ai-agents",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-ui-egui"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-native",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-launcher-web"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "artcraft-launcher-core",
  "artcraft-launcher-ui-egui",
@@ -8355,7 +8355,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.21.1"
+version = "0.21.3"
 dependencies = [
  "image",
  "jiff",
