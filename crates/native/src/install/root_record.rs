@@ -87,7 +87,8 @@ fn contained(rel: &Path) -> bool {
 
 /// Writes the list for `app_id` into the staging `tree` that is about to be copied into the prefix,
 /// naming every file in `files` (relative to the tree) and the list itself. Returns the list's
-/// path relative to the tree, which the caller records with the other files.
+/// path relative to the tree, which the caller records with the other files. The root step unpacks
+/// the download again and writes the same list there (see `root_step::unpack_into`).
 pub(super) fn stage(tree: &Path, app_id: &str, files: &[PathBuf]) -> Result<PathBuf, String> {
     let rel = relative(app_id);
     let mut text = Vec::new();
