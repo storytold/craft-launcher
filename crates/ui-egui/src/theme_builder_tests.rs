@@ -36,7 +36,7 @@ fn launcher() -> (LauncherUi, ThemeDef) {
     let settings = Settings { language: "en".into(), theme_source: ThemeSource::ArtCraft, ..Settings::default() };
     let mut ui = LauncherUi::new(&egui::Context::default(), Box::new(NoBackend), settings);
     frame(&mut ui);
-    let shown = ui.theme_to_edit(true).expect("the ArtCraft theme");
+    let shown = (*ui.theme_to_edit(true).expect("the ArtCraft theme")).clone();
     (ui, shown)
 }
 
@@ -458,4 +458,90 @@ fn a_save_conflict_reopens_the_leave_question_on_display() {
     assert!(matches!(ui.theme_build.asking, Some(Next::Header(None))));
     assert!(ui.theme_build.ask_error.as_ref().is_some_and(|error| !error.is_empty()));
     assert!(ui.theme_has_unsaved_changes() && !ui.nightly.active);
+}
+
+fn assert_cached_matches_fresh(ui: &mut LauncherUi, ui_dark: bool, mode: Mode, context: &str) -> ResolvedCustomize {
+    let shown = ui.theme_to_edit(ui_dark).expect(context);
+    let cached = ui.customize_resolved(ui_dark, mode).expect(context);
+    assert_eq!(cached, ResolvedCustomize::resolve(&shown, mode), "{context}");
+    cached
+}
+
+#[test]
+fn customize_cache_reuses_steady_state_and_invalidates_on_every_change() {
+    use crate::theme_draft::{Corners, Edges, Part, Swatch, release_part_in, set_exact, set_part_in, set_roundness};
+    use craft_theme::Rgba;
+    use craft_theme::edit::Seed;
+
+    let (mut ui, shown) = launcher();
+    let initial = assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "initial dark");
+    let resolves_after_first = ui.theme_build.customize_resolves;
+    assert_eq!(resolves_after_first, 1);
+
+    // Repeated reads with unchanged state must reuse the cache without recomputing.
+    for _ in 0..5 {
+        assert_eq!(ui.customize_resolved(true, Mode::Dark), Some(initial));
+    }
+    assert_eq!(ui.theme_build.customize_resolves, resolves_after_first, "steady state must hit cache");
+
+    // Mode flip invalidates and resolves for Light, then caches steady state in Light.
+    let light = assert_cached_matches_fresh(&mut ui, false, Mode::Light, "flip to light");
+    assert_ne!(light, initial);
+    let resolves_light = ui.theme_build.customize_resolves;
+    assert!(resolves_light > resolves_after_first);
+    assert_eq!(ui.customize_resolved(false, Mode::Light), Some(light));
+    assert_eq!(ui.theme_build.customize_resolves, resolves_light);
+
+    // Draft edits (seed pick, base pick, part picks, lock Base, release pin, Exact, shape) all invalidate.
+    let mut current = crate::theme_draft::copy_named(&shown, "Cache Test").expect("copy id");
+    let apply = |ui: &mut LauncherUi, label: &str, next: ThemeDef| {
+        let before = ui.theme_build.customize_resolves;
+        ui.suite.set_draft(Some(next.clone()));
+        let resolved = assert_cached_matches_fresh(ui, true, Mode::Dark, label);
+        assert!(ui.theme_build.customize_resolves > before, "{label} must invalidate cache");
+        let after = ui.theme_build.customize_resolves;
+        assert_eq!(ui.customize_resolved(true, Mode::Dark), Some(resolved), "{label} steady state must hit cache");
+        assert_eq!(ui.theme_build.customize_resolves, after, "{label} steady state must not recompute");
+        next
+    };
+    current =
+        apply(&mut ui, "accent pick", Swatch::Seed(Seed::Accent).set(&current, Mode::Dark, Rgba([0x22, 0x99, 0x55, 0xff]), false).expect("accent"));
+    current =
+        apply(&mut ui, "base pick", Swatch::Seed(Seed::Neutral).set(&current, Mode::Dark, Rgba([0x18, 0x24, 0x38, 0xff]), false).expect("base"));
+    current = apply(&mut ui, "exact on", set_exact(&current, true).expect("exact"));
+    current = apply(&mut ui, "cards pick", set_part_in(&current, Mode::Dark, Part::Cards, Rgba([0x66, 0x22, 0x88, 0xff])).expect("cards"));
+    current = apply(&mut ui, "rounded", Corners::Rounded.apply(&current).and_then(|t| set_roundness(&t, 14.0)).expect("round"));
+    current = apply(&mut ui, "bevel", Edges::Bevel.apply(&current).expect("bevel"));
+
+    // Covering all 10 parts locks Base; releasing one unlocks it.
+    let all_picked =
+        Part::ALL.into_iter().fold(current, |theme, part| set_part_in(&theme, Mode::Dark, part, Rgba([0x40, 0x50, 0x60, 0xff])).expect("part"));
+    ui.suite.set_draft(Some(all_picked.clone()));
+    assert!(assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "all picked").base_is_covered());
+
+    let released = release_part_in(&all_picked, Mode::Dark, Part::Cards).expect("release");
+    ui.suite.set_draft(Some(released));
+    assert!(!assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "released").base_is_covered());
+
+    // Discarding the draft reverts to the preset and invalidates the draft cache entry.
+    ui.discard_theme_changes();
+    frame(&mut ui);
+    assert_eq!(assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "after discard"), initial);
+
+    // Switching preset invalidates the Look cache entry.
+    let before_switch = ui.theme_build.customize_resolves;
+    ui.pick_theme(ThemePick::built_in(ThemeSource::Legacy));
+    frame(&mut ui);
+    let legacy = assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "legacy preset");
+    assert_ne!(legacy, initial);
+    assert!(ui.theme_build.customize_resolves > before_switch);
+
+    // Saving a draft and settling (clearing the held draft) stays in sync with the loaded library theme.
+    draft(&mut ui, &shown);
+    let draft_resolved = assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "before save");
+    assert_eq!(ui.save_theme(&shown, true), Ok(()));
+    settle(&mut ui);
+    assert!(ui.suite.draft().is_none());
+    let saved_resolved = assert_cached_matches_fresh(&mut ui, true, Mode::Dark, "after save settle");
+    assert_eq!(saved_resolved, draft_resolved);
 }

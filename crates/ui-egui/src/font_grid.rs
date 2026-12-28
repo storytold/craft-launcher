@@ -94,9 +94,64 @@ enum FontOrder {
     Styles,
 }
 
+/// Derived per-family metadata recomputed only when `families` or `index` changes.
+#[derive(Default)]
+struct FamilyFacets {
+    installed_count: usize,
+    categories: Vec<String>,
+    scripts: Vec<(String, String)>,
+    languages: Vec<(String, String)>,
+    sources: Vec<(String, String)>,
+    /// Lowercased family names parallel to `FontGrid::families` for allocation-free filter and sort.
+    family_lower: Vec<String>,
+}
+
+/// Inputs that produced the cached `FontGrid::shown` slice.
+struct ShownKey {
+    section: Section,
+    sort: FontOrder,
+    variable_only: bool,
+    category: String,
+    source: String,
+    script: String,
+    language: String,
+    query: String,
+    /// Captured only when `section == Section::Favourites`, the only section that reads favourites.
+    favourites: Option<BTreeSet<String>>,
+}
+
+impl ShownKey {
+    fn matches(&self, grid: &FontGrid, settings: &FontSettings) -> bool {
+        self.section == grid.section
+            && self.sort == grid.sort
+            && self.variable_only == grid.variable_only
+            && self.category == grid.category
+            && self.source == grid.source
+            && self.script == grid.script
+            && self.language == grid.language
+            && self.query == grid.query
+            && (self.section != Section::Favourites || self.favourites.as_ref() == Some(&settings.favourites))
+    }
+
+    fn capture(grid: &FontGrid, settings: &FontSettings) -> Self {
+        Self {
+            section: grid.section,
+            sort: grid.sort,
+            variable_only: grid.variable_only,
+            category: grid.category.clone(),
+            source: grid.source.clone(),
+            script: grid.script.clone(),
+            language: grid.language.clone(),
+            query: grid.query.clone(),
+            favourites: (grid.section == Section::Favourites).then(|| settings.favourites.clone()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct FontGrid {
     families: Vec<LibraryFamily>,
+    facets: FamilyFacets,
     index: Option<Arc<Index>>,
     initialized: bool,
     fixture: bool,
@@ -108,10 +163,18 @@ pub(crate) struct FontGrid {
     to_drop: Vec<String>,
     previews: Option<Previews>,
     pending_previews: HashMap<PreviewKey, String>,
+    installed_loader: Option<load::InstalledLoader>,
+    pending_installed: BTreeSet<String>,
     preview_available: bool,
     check_preview_after: f64,
     /// The indexes being read on their thread ([`load`]); `None` once they are taken in.
     index_job: Option<load::IndexJob>,
+    /// The window context to wake when the index read or initial installed-font scan finishes.
+    wake: Arc<std::sync::Mutex<Option<egui::Context>>>,
+    /// Whether `Catalog::notify_when_ready` has already been registered for the initial scan.
+    scan_wake_registered: bool,
+    /// Whether a `Catalog::notify_scan_failure` retry wakeup is currently armed.
+    scan_retry_armed: Arc<std::sync::atomic::AtomicBool>,
     /// The download consent as the Fonts tab last read it (it rereads every few seconds). The
     /// Install buttons ask this, not the store, whose answer is a file read; a click asks the store.
     pub(crate) downloads_allowed: bool,
@@ -131,14 +194,15 @@ pub(crate) struct FontGrid {
     /// The family being installed, and the install's result.
     job: Option<(String, mpsc::Receiver<Result<Installed, String>>)>,
     message: Option<String>,
-    /// The families that pass the filters, in the chosen order, as indexes into `families`. The
-    /// toolbar works it out each frame (it shows the count) and the body draws from it.
-    shown: Vec<usize>,
+    /// The inputs that produced [`Self::shown`]; `None` until first computed or after families change.
+    shown_key: Option<ShownKey>,
+    /// The families that pass the filters, in the chosen order, as indexes into `families`. Cached
+    /// until `families`, `index` or a filter/sort input changes, and shared cheaply with the body.
+    shown: Arc<[usize]>,
 }
 
-/// How soon the page, or the header's search, looks again while the indexes are read or the
-/// installed fonts are first scanned.
-pub(crate) const SCAN_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// Backoff before retrying a failed initial catalog scan (paced via `motion::tick`).
+const SCAN_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
 /// apply here too whenever the user has not supplied a custom sample.
@@ -151,12 +215,48 @@ fn preset_sample(preset: &str) -> &'static str {
 }
 
 impl FontGrid {
+    fn on_families_changed(&mut self) {
+        self.shown_key = None;
+        let installed_count = self.families.iter().filter(|f| f.installed).count();
+        let categories = self
+            .families
+            .iter()
+            .map(|f| f.category.as_str())
+            .filter(|s| !s.is_empty())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let scripts = self
+            .index
+            .iter()
+            .flat_map(|idx| idx.scripts())
+            .map(|script| (script.id.as_str(), script.name.as_str()))
+            .chain(self.families.iter().filter(|family| !family.script.is_empty()).map(|family| (family.script.as_str(), family.script.as_str())))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .collect();
+        let languages = self.index.iter().flat_map(|idx| idx.languages()).map(|lang| (lang.id.clone(), lang.name.clone())).collect();
+        let sources = self
+            .families
+            .iter()
+            .map(|family| family.source.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|s| (s.to_owned(), s.to_owned()))
+            .collect();
+        let family_lower = self.families.iter().map(|f| f.family.to_lowercase()).collect();
+        self.facets = FamilyFacets { installed_count, categories, scripts, languages, sources, family_lower };
+    }
+
     pub fn fixture(&mut self, families: Vec<LibraryFamily>) {
         self.families = families;
         self.initialized = true;
         self.fixture = true;
         // A warm-up may have started reading the real indexes: the fixture stands in for them.
         self.index_job = None;
+        self.on_families_changed();
     }
 
     /// Reads the font indexes again on the next frame the page shows: the user's sources changed.
@@ -167,24 +267,93 @@ impl FontGrid {
             // The rows stay until the new read ends, but nothing installs from the old index: it
             // may list a source the user has just removed.
             self.index = None;
+            self.on_families_changed();
         }
     }
 
-    fn refresh(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
+    /// Reuse a successful Settings read without taking the current index out of service
+    /// or scheduling another read. Ignore an older read already running for the grid.
+    pub(crate) fn reconcile_index(&mut self, index: &Arc<Index>) {
+        if self.fixture || !self.initialized {
+            return;
+        }
+        self.index_job = None;
+        if self.index.as_ref().is_some_and(|old| {
+            old.sources() == index.sources()
+                && old.languages() == index.languages()
+                && old.scripts() == index.scripts()
+                && old.families() == index.families()
+        }) {
+            return;
+        }
+        self.set_index(Arc::clone(index));
+    }
+
+    fn set_index(&mut self, index: Arc<Index>) {
+        self.families = load::families(&index);
+        self.index = Some(index);
+        self.installed_generation = None;
+        self.on_families_changed();
+    }
+
+    /// Updates the window context woken when background index/catalog workers complete.
+    fn set_wake(&self, ctx: Option<&egui::Context>) {
+        *self.wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ctx.cloned();
+    }
+
+    /// A wakeup callback for a background font worker (`load::start` or `Catalog::notify_when_ready`).
+    fn wake_callback(&self) -> impl Fn() + Send + 'static {
+        let wake = Arc::clone(&self.wake);
+        move || {
+            let target = wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            if let Some(ctx) = target {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Ensures the catalog's initial background scan wakes the window when it completes, or
+    /// schedules a paced retry wakeup if the scan thread fails without setting readiness.
+    fn watch_initial_scan(&mut self, catalog: &Arc<Catalog>) {
+        if !self.scan_wake_registered {
+            self.scan_wake_registered = true;
+            catalog.notify_when_ready(self.wake_callback());
+        }
+        if !self.scan_retry_armed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            let wake = Arc::clone(&self.wake);
+            let armed = Arc::clone(&self.scan_retry_armed);
+            catalog.notify_scan_failure(move || {
+                armed.store(false, std::sync::atomic::Ordering::Release);
+                let target = wake.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                if let Some(ctx) = target {
+                    ctx.request_repaint_after(crate::motion::tick(&ctx, SCAN_RETRY));
+                }
+            });
+        }
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
         if self.fixture {
             return;
         }
+        if !self.warm() {
+            self.set_wake(Some(ctx));
+        }
         if !self.initialized {
             self.initialized = true;
+            if !catalog.is_ready() {
+                self.watch_initial_scan(catalog);
+            }
             crate::perf::span("fonts.scan", || catalog.scan_in_background());
-            self.index_job = Some(load::start(store));
+            self.index_job = Some(load::start(store, self.wake_callback()));
         }
         self.take_index(store);
         // A catalog lookup waits for the whole first scan of the installed fonts, and this runs on
-        // the UI thread. Until the scan ends the page shows the index alone; `toolbar` asks for
-        // the frame that takes the installed fonts in. Asking again starts a scan that could not
-        // start or did not finish, and does nothing while one runs.
+        // the UI thread. Until the scan ends the page shows the index alone; `watch_initial_scan`
+        // wakes the window once the scan finishes. Asking again starts a scan that could not start
+        // or did not finish, and does nothing while one runs.
         if !catalog.is_ready() {
+            self.watch_initial_scan(catalog);
             catalog.scan_in_background();
             return;
         }
@@ -198,7 +367,10 @@ impl FontGrid {
         if self.installed_generation == Some(generation) {
             return;
         }
+        // Discard queued faces from the previous catalog before accepting any more previews.
+        self.retire_installed_loader();
         self.installed_generation = Some(generation);
+        self.set_wake(None);
         let faces = crate::perf::span("fonts.faces", || catalog.faces());
         let installed = crate::perf::span("fonts.group", || craft_font_manager::installed::group(&faces));
         let names: BTreeSet<_> = installed.iter().map(|f| f.name.as_str()).collect();
@@ -223,6 +395,7 @@ impl FontGrid {
                 });
             }
         }
+        self.on_families_changed();
     }
 
     /// Takes in the indexes once their read has ended. The installed marks are worked out again
@@ -237,11 +410,7 @@ impl FontGrid {
         };
         self.index_job = None;
         match result {
-            Ok(index) => {
-                self.families = load::families(&index);
-                self.index = Some(Arc::new(index));
-                self.installed_generation = None;
-            }
+            Ok(index) => self.set_index(Arc::new(index)),
             Err(error) => self.message = Some(error),
         }
     }
@@ -258,12 +427,19 @@ impl FontGrid {
 
     /// Starts, or takes in, the index read and the scan of the installed fonts while another page
     /// is shown, so the Fonts page has them when it opens.
-    pub(crate) fn warm_up(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
-        self.refresh(catalog, store);
+    pub(crate) fn warm_up(&mut self, ctx: &egui::Context, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>) {
+        self.refresh(ctx, catalog, store);
     }
 
-    pub(crate) fn search(&mut self, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, query: &str, limit: usize) -> Vec<(String, String)> {
-        self.refresh(catalog, store);
+    pub(crate) fn search(
+        &mut self,
+        ctx: &egui::Context,
+        catalog: &Arc<Catalog>,
+        store: &Arc<dyn Installer>,
+        query: &str,
+        limit: usize,
+    ) -> Vec<(String, String)> {
+        self.refresh(ctx, catalog, store);
         let mut hits: Vec<_> = self
             .families
             .iter()
@@ -279,10 +455,13 @@ impl FontGrid {
 
     /// Drops resources and clocks tied to a destroyed `egui::Context` (e.g. reopening from tray on Wayland).
     pub(crate) fn detach_context(&mut self) {
+        self.set_wake(None);
         self.preview_fonts.clear();
         self.to_drop.clear();
         self.previews = None;
         self.pending_previews.clear();
+        self.installed_loader = None;
+        self.pending_installed.clear();
         self.preview_available = false;
         self.check_preview_after = 0.0;
     }
@@ -295,6 +474,9 @@ impl FontGrid {
         self.preview_fonts.clear();
         self.to_drop.clear();
         for key in self.pending_previews.values() {
+            self.preview_fonts.ask(key);
+        }
+        for key in &self.pending_installed {
             self.preview_fonts.ask(key);
         }
     }
@@ -318,13 +500,50 @@ impl FontGrid {
             || !self.to_drop.is_empty()
             || self.previews.is_some()
             || !self.pending_previews.is_empty()
+            || self.installed_loader.is_some()
+            || !self.pending_installed.is_empty()
             || self.preview_available
             || self.check_preview_after > 0.0
     }
 
+    fn retire_installed_loader(&mut self) {
+        self.installed_loader = None;
+        for key in std::mem::take(&mut self.pending_installed) {
+            self.preview_fonts.cancel(&key);
+        }
+    }
+
+    fn request_installed_preview(&mut self, ui: &Ui, catalog: &Arc<Catalog>, key: &str, family: &str) {
+        if self.installed_loader.is_none() {
+            self.installed_loader = load::InstalledLoader::start(ui.ctx().clone());
+        }
+        if let Some(loader) = &self.installed_loader {
+            match loader.request(catalog, key.to_owned(), family.to_owned()) {
+                Ok(()) => {
+                    // Asked for even when the file is too large to show, so it is not read again.
+                    self.preview_fonts.ask(key);
+                    self.pending_installed.insert(key.to_owned());
+                    return;
+                }
+                Err(mpsc::TrySendError::Full(())) => {
+                    // Bounded queue is full during fast scroll: leave unasked so visible cards retry later.
+                    return;
+                }
+                Err(mpsc::TrySendError::Disconnected(())) => {
+                    self.retire_installed_loader();
+                }
+            }
+        }
+        // Fallback only when no worker thread could be started.
+        self.preview_fonts.ask(key);
+        if let Some((bytes, index)) = load::load_installed_preview(catalog, family) {
+            self.register(ui, key, bytes, index);
+        }
+    }
+
     fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
-        let key = format!("library-preview/{}", item.family);
-        let family = FontFamily::Name(key.clone().into());
+        let key: Arc<str> = format!("library-preview/{}", item.family).into();
+        let family = FontFamily::Name(Arc::clone(&key));
         let pass = ui.ctx().cumulative_pass_nr();
         let in_context = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
         self.preview_fonts.drawn(&key, pass, in_context);
@@ -340,14 +559,7 @@ impl FontGrid {
             return FontFamily::Proportional;
         }
         if item.installed {
-            // Asked for even when the file is too large to show, so it is not read again.
-            self.preview_fonts.ask(&key);
-            let faces = catalog.load_family(&item.family);
-            if let Some(face) = faces.first()
-                && face.data.bytes.len() <= 4 * 1024 * 1024
-            {
-                self.register(ui, &key, face.data.bytes.to_vec(), face.data.index);
-            }
+            self.request_installed_preview(ui, catalog, &key, &item.family);
         } else if self.preview_available
             && let Some(pool) = &self.previews
             && let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&item.source_id, &item.family))
@@ -356,7 +568,7 @@ impl FontGrid {
             && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
         {
             self.preview_fonts.ask(&key);
-            self.pending_previews.insert(preview.clone(), key);
+            self.pending_previews.insert(preview.clone(), key.to_string());
             pool.request(preview, 0);
         }
         FontFamily::Proportional
@@ -407,7 +619,37 @@ impl FontGrid {
         // The new set only applies at the start of the next pass.
         ctx.request_repaint();
     }
+
+    fn poll_installed_previews(&mut self, ui: &Ui) {
+        let mut ready = Vec::new();
+        let mut disconnected = false;
+        if let Some(loader) = &self.installed_loader {
+            loop {
+                match loader.try_recv() {
+                    Ok(loaded) => ready.push(loaded),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for loaded in ready {
+            self.pending_installed.remove(&loaded.key);
+            if let Some((bytes, index)) = loaded.face {
+                self.register(ui, &loaded.key, bytes, index);
+                // A queued font change may only take effect on the next pass.
+                ui.ctx().request_repaint();
+            }
+        }
+        if disconnected {
+            self.retire_installed_loader();
+        }
+    }
+
     fn poll_previews(&mut self, ui: &Ui, store: &Arc<dyn Installer>) {
+        self.poll_installed_previews(ui);
         if self.fixture {
             return;
         }
@@ -483,14 +725,41 @@ impl FontGrid {
                 || indexed.is_some_and(|(index, record)| record.languages(index).any(|language| language.id == self.language)))
     }
 
-    fn matches(&self, item: &LibraryFamily, settings: &FontSettings, needle: &str) -> bool {
+    fn matches(&self, index: usize, item: &LibraryFamily, settings: &FontSettings, needle: &str) -> bool {
         (self.section != Section::Installed || item.installed)
             && (self.section != Section::Favourites || settings.favourites.contains(&item.family))
             && (self.category.is_empty() || item.category == self.category)
             && (self.source.is_empty() || self.source == item.source)
             && self.locale_matches(item)
             && (!self.variable_only || item.variable)
-            && (needle.is_empty() || item.family.to_lowercase().contains(needle))
+            && (needle.is_empty()
+                || self.facets.family_lower.get(index).map_or_else(|| item.family.to_lowercase().contains(needle), |lower| lower.contains(needle)))
+    }
+
+    /// Recomputes [`Self::shown`] only when `families`, `index`, any filter/sort input, or
+    /// (on the Favourites tab) `settings.favourites` changed. Returns whether it recomputed.
+    fn ensure_shown(&mut self, settings: &FontSettings) -> bool {
+        if self.shown_key.as_ref().is_some_and(|key| key.matches(self, settings)) {
+            return false;
+        }
+        let needle = self.query.trim().to_lowercase();
+        let shown = crate::perf::span("fonts.filter", || {
+            let mut shown: Vec<usize> =
+                self.families.iter().enumerate().filter(|(i, family)| self.matches(*i, family, settings, &needle)).map(|(i, _)| i).collect();
+            match self.sort {
+                FontOrder::Catalog => {}
+                FontOrder::Name => shown.sort_by(|a, b| {
+                    let ka = self.facets.family_lower.get(*a).map_or("", String::as_str);
+                    let kb = self.facets.family_lower.get(*b).map_or("", String::as_str);
+                    ka.cmp(kb)
+                }),
+                FontOrder::Styles => shown.sort_by_key(|i| std::cmp::Reverse(self.families.get(*i).map_or(0, |f| f.styles_count))),
+            }
+            shown
+        });
+        self.shown = Arc::from(shown);
+        self.shown_key = Some(ShownKey::capture(self, settings));
+        true
     }
 
     /// The shared View button: one click moves between the grid and the list.
@@ -504,15 +773,10 @@ impl FontGrid {
     /// The page's toolbar. It runs first in a frame: it also takes in the catalog, the previews
     /// and a finished install, and works out which families the body shows.
     pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
-        crate::perf::span("fonts.refresh", || self.refresh(catalog, store));
-        // Pending until the indexes are read and the installed fonts are marked on them. Asking the
-        // catalog instead would miss a scan that ended after `refresh` looked: the marks would be
-        // missing and nothing would ask for the frame that makes them. Neither the scan's thread
-        // nor the index read's can wake the window, so look again shortly.
+        crate::perf::span("fonts.refresh", || self.refresh(ui.ctx(), catalog, store));
+        // Pending until the indexes are read and the installed fonts are marked on them. The index
+        // read thread and the catalog's initial scan wake the window when they finish.
         let pending = !self.warm();
-        if pending {
-            ui.ctx().request_repaint_after(SCAN_POLL);
-        }
         self.drop_previews(ui.ctx());
         crate::perf::span("fonts.poll_previews", || self.poll_previews(ui, store));
         if let Some((_, rx)) = &self.job {
@@ -536,21 +800,8 @@ impl FontGrid {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        // Filtered before the toolbar, which shows how many match; a filter changed below applies
-        // on the next frame.
-        let needle = self.query.trim().to_lowercase();
-        let shown = crate::perf::span("fonts.filter", || {
-            let mut shown: Vec<_> =
-                self.families.iter().enumerate().filter(|(_, family)| self.matches(family, settings, &needle)).map(|(i, _)| i).collect();
-            match self.sort {
-                FontOrder::Catalog => {}
-                FontOrder::Name => shown.sort_by_cached_key(|i| self.families[*i].family.to_lowercase()),
-                FontOrder::Styles => shown.sort_by_key(|i| std::cmp::Reverse(self.families[*i].styles_count)),
-            }
-            shown
-        });
         ui.horizontal_wrapped(|ui| {
-            let count = self.families.iter().filter(|f| f.installed).count();
+            let count = self.facets.installed_count;
             crate::bar::tabs(
                 ui,
                 &mut self.section,
@@ -569,24 +820,27 @@ impl FontGrid {
                 let active = usize::from(self.variable_only)
                     + [&self.source, &self.script, &self.language, &self.query].iter().filter(|v| !v.is_empty()).count();
                 crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
-                let kinds: BTreeSet<_> = self.families.iter().map(|f| f.category.clone()).filter(|s| !s.is_empty()).collect();
+                self.ensure_shown(settings);
                 let all = tl!("All categories");
-                let count = if shown.len() == self.families.len() {
+                let shown_len = self.shown.len();
+                let count = if shown_len == self.families.len() {
                     crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
                 } else {
-                    let (matched, total) = (shown.len().to_string(), self.families.len().to_string());
+                    let (matched, total) = (shown_len.to_string(), self.families.len().to_string());
                     crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
                 };
                 // No count until the installed fonts are marked: the list is not whole before that.
                 // The dropdown leaves the count its room, so the count stays clear of the tabs.
                 let after = if pending { 0.0 } else { crate::bar::count_width(ui, &count) };
-                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, kinds.iter().map(String::as_str), after);
+                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, self.facets.categories.iter().map(String::as_str), after);
+                if self.ensure_shown(settings) {
+                    ui.ctx().request_discard("font category changed the count and its width");
+                }
                 if !pending {
                     crate::bar::count(ui, &count);
                 }
             });
         });
-        self.shown = shown;
     }
 
     fn script_label(&self) -> String {
@@ -606,7 +860,8 @@ impl FontGrid {
     /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
     /// The page shell owns the scrolling.
     pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
-        let shown = self.shown.clone();
+        self.ensure_shown(settings);
+        let shown = Arc::clone(&self.shown);
         font_preview_bar(ui, settings);
         if let Some(message) = &self.message {
             let response = ui.label(message);
