@@ -81,7 +81,7 @@ impl Gather {
 struct Waiting {
     id: u64,
     command: Vec<OsString>,
-    target: OsString,
+    target: Vec<OsString>,
 }
 
 struct State {
@@ -201,6 +201,21 @@ impl Queue {
         turn: &mut dyn FnMut(bool),
         exec: &Exec<'_>,
     ) -> Outcome {
+        self.batched_args(gather, command, vec![target], cancelled, turn, exec)
+    }
+
+    /// Like batched_when, with a fixed number of arguments per member. The callback receives
+    /// the argument groups in order and returns one outcome per member.
+    pub(super) fn batched_args(
+        &self,
+        gather: Option<Gather>,
+        command: Vec<OsString>,
+        target: Vec<OsString>,
+        cancelled: &dyn Fn() -> bool,
+        turn: &mut dyn FnMut(bool),
+        exec: &Exec<'_>,
+    ) -> Outcome {
+        let width = target.len();
         let mut state = self.lock();
         let id = state.next_id;
         state.next_id = state.next_id.wrapping_add(1);
@@ -239,7 +254,8 @@ impl Queue {
                 state = self.wait(state);
             }
         }
-        let (batch, rest): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut state.waiting).into_iter().partition(|w| w.command == command);
+        let (batch, rest): (Vec<Waiting>, Vec<Waiting>) =
+            std::mem::take(&mut state.waiting).into_iter().partition(|w| w.command == command && w.target.len() == width);
         state.waiting = rest;
         state.busy = true;
         state.running = batch.iter().map(|w| w.id).collect();
@@ -251,7 +267,7 @@ impl Queue {
         let mine = batch.iter().position(|w| w.id == id);
         let others = batch.iter().filter(|w| w.id != id).map(|w| (w.id, Err(INTERRUPTED.to_string()))).collect();
         let mut call = Turn { queue: self, others };
-        let targets: Vec<OsString> = batch.iter().map(|w| w.target.clone()).collect();
+        let targets: Vec<OsString> = batch.iter().flat_map(|w| w.target.iter().cloned()).collect();
         let outcomes = exec(&command, &targets);
         for (at, waiting) in batch.iter().enumerate() {
             if waiting.id != id

@@ -367,12 +367,13 @@ fn install_at_with_profile(
                         job.paths,
                         &mut || {
                             linux::install_package(
-                                kind,
-                                verified_file,
-                                installation,
-                                previous.is_some_and(|p| p.version == version),
-                                // A Nightly profile keeps its own channel.
-                                None,
+                                linux::PackageInstall {
+                                    kind,
+                                    file: verified_file,
+                                    installation,
+                                    reinstall: previous.is_some_and(|p| p.version == version),
+                                    onto: None,
+                                },
                                 None,
                                 job.stop,
                                 &mut *job.phase,
@@ -514,11 +515,18 @@ fn install_at_with_profile(
         }
         #[cfg(target_os = "linux")]
         PackageKind::Deb | PackageKind::Rpm | PackageKind::ArchPkg | PackageKind::Flatpak => linux::install_package(
-            kind,
-            &file,
-            existing.and_then(|installed| installed.installation.as_deref()),
-            existing.is_some_and(|installed| installed.version.is_some() && installed.version == release.version),
-            linux::OntoRepo::of(app, release.version.as_ref(), release.prerelease),
+            linux::PackageInstall {
+                kind,
+                file: &file,
+                installation: existing.and_then(|installed| installed.installation.as_deref()),
+                reinstall: existing.is_some_and(|installed| installed.version.is_some() && installed.version == release.version),
+                onto: if kind == PackageKind::Flatpak && existing.is_some_and(|i| i.origin.as_deref() == Some(craft_update::repo::FLATPAK_REMOTE)) {
+                    // A pinned bundle returning from our remote must stay off the remote.
+                    None
+                } else {
+                    linux::OntoRepo::of(app, release.version.as_ref(), release.prerelease)
+                },
+            },
             batch.take(),
             job.stop,
             &mut *job.phase,
@@ -1536,12 +1544,59 @@ pub(crate) mod linux {
         phase: &mut dyn FnMut(JobPhase),
         working: JobPhase,
     ) -> Result<(), String> {
-        let command = command.iter().map(OsString::from).collect();
-        root.queue.batched_when(batch, command, target.to_os_string(), &cancelled(stop), &mut turn(phase, working), &|command, targets| {
-            let args: Vec<&OsStr> = command.iter().chain(targets).map(OsString::as_os_str).collect();
-            let outcome = shared_outcome((root.run)(&args), targets.len());
-            vec![outcome; targets.len()]
+        // The setup wrapper's hold and package belong with the file. They must not split
+        // otherwise identical install commands into separate permission prompts.
+        let mut command: Vec<OsString> = command.iter().map(OsString::from).collect();
+        let mut member = Vec::new();
+        if command.len() > 7 && command[2] == craft_update::repo::SETUP_SCRIPT {
+            member.extend(command.drain(5..7));
+        }
+        member.push(target.to_os_string());
+        let width = member.len();
+        root.queue.batched_args(batch, command, member, &cancelled(stop), &mut turn(phase, working), &|command, targets| {
+            let count = targets.len() / width;
+            let args = if width == 1 { command.iter().chain(targets).cloned().collect() } else { repository_batch(command, targets) };
+            let args: Vec<_> = args.iter().map(OsString::as_os_str).collect();
+            let outcome = shared_outcome((root.run)(&args), count);
+            vec![outcome; count]
         })
+    }
+
+    // Keep the setup script once in argv. Each member gets its own hold and file in the
+    // same privileged call. Only positional argument numbers enter shell source.
+    fn repository_batch(command: &[OsString], targets: &[OsString]) -> Vec<OsString> {
+        if targets.len() == 3 {
+            return command[..5].iter().chain(&targets[..2]).chain(&command[5..]).chain(&targets[2..]).cloned().collect();
+        }
+        let width = command.len() - 5 + 3;
+        let positions = (1..=width).map(|i| format!(r#" "${{{i}}}""#)).collect::<String>();
+        let script = format!(
+            r#"setup=$1; format=$2; shift 2
+while [ "$#" -gt 0 ]; do
+    /bin/sh -c "$setup" sh "$format"{positions} || exit $?
+    shift {width}
+done"#
+        );
+        let mut args = vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into(), command[2].clone(), command[4].clone()];
+        for member in targets.as_chunks::<3>().0 {
+            args.extend(member[..2].iter().chain(&command[5..]).chain(&member[2..]).cloned());
+        }
+        args
+    }
+
+    #[test]
+    fn repository_batch_preserves_hold_and_filename_pairs() -> Result<(), Box<dyn std::error::Error>> {
+        // A stand-in for setup.sh prints its arguments. Run as this user without installing anything.
+        let command = ["/bin/sh", "-c", r#"printf '%s\n' "$@""#, "sh", "deb", "/usr/bin/apt-get", "install"].map(OsString::from);
+        let targets = ["free", "a", "/a b.deb", "hold", "b", "/$file; b.deb"].map(OsString::from);
+        let args = repository_batch(&command, &targets);
+        let output = std::process::Command::new(&args[0]).args(&args[1..]).output()?;
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout)?.lines().collect::<Vec<_>>(),
+            ["deb", "free", "a", "/usr/bin/apt-get", "install", "/a b.deb", "deb", "hold", "b", "/usr/bin/apt-get", "install", "/$file; b.deb"]
+        );
+        Ok(())
     }
 
     /// Runs `command target` as root in its own queue turn (not batched with other waiting jobs).
@@ -1732,7 +1787,6 @@ pub(crate) mod linux {
         kinds
     }
 
-    /// Installs (or upgrades/reinstalls) a downloaded package with the system's own tools.
     /// A stable release of a storytold app: installing it also moves the app onto the ArtCraft
     /// package repository for its format (`craft_update::repo`), so the system's own updates keep
     /// it current from then on. Nightly builds and pre-releases are installed without it.
@@ -1749,7 +1803,7 @@ pub(crate) mod linux {
     impl<'a> OntoRepo<'a> {
         /// The move for `release` of `app`, when it is a stable release of a storytold app.
         pub fn of(app: &'a CraftApp, version: Option<&'a artcraft_launcher_core::version::Version>, prerelease: bool) -> Option<Self> {
-            let version = version.filter(|_| !prerelease && app.repo.starts_with("storytold/"))?;
+            let version = version.filter(|v| !prerelease && artcraft_launcher_core::version::is_stable(v) && app.repo.starts_with("storytold/"))?;
             // The shared version-choice file the launcher keeps in step with its settings.
             let pinned = matches!(
                 craft_update::pins::Pins::load_default().choice(app.id),
@@ -1766,17 +1820,14 @@ pub(crate) mod linux {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn install_package(
-        kind: PackageKind,
-        file: &Path,
-        installation: Option<&str>,
-        reinstall: bool,
-        onto: Option<OntoRepo<'_>>,
+    /// Installs (or upgrades/reinstalls) a downloaded package with the system's own tools.
+    pub(super) fn install_package(
+        request: PackageInstall<'_>,
         batch: Option<crate::queue::Gather>,
         stop: &Stop,
         phase: &mut dyn FnMut(JobPhase),
     ) -> Result<(), String> {
+        let kind = request.kind;
         let missing = if kind == PackageKind::Deb && system_tool("apt-get").is_none() {
             Some("this system has no apt-get to install a Debian package with")
         } else if kind == PackageKind::ArchPkg && system_tool("pacman").is_none() {
@@ -1792,15 +1843,15 @@ pub(crate) mod linux {
             }
             return Err(error.into());
         }
-        install_package_mode_via(&SYSTEM, PackageInstall { kind, file, installation, reinstall, onto }, batch, stop, phase)
+        install_package_mode_via(&SYSTEM, request, batch, stop, phase)
     }
 
-    struct PackageInstall<'a> {
-        kind: PackageKind,
-        file: &'a Path,
-        installation: Option<&'a str>,
-        reinstall: bool,
-        onto: Option<OntoRepo<'a>>,
+    pub(super) struct PackageInstall<'a> {
+        pub(super) kind: PackageKind,
+        pub(super) file: &'a Path,
+        pub(super) installation: Option<&'a str>,
+        pub(super) reinstall: bool,
+        pub(super) onto: Option<OntoRepo<'a>>,
     }
 
     #[cfg(test)]
@@ -1878,7 +1929,7 @@ pub(crate) mod linux {
         match kind {
             PackageKind::Flatpak => {
                 let scope = installation.map_or_else(|| "--user".to_string(), |name| crate::packages::flatpak_scope(Some(name)));
-                if let Some(OntoRepo { app, version, .. }) = onto {
+                if let Some(OntoRepo { app, version, keep: false }) = onto {
                     let id = app.bundle_id();
                     if scope != "--user" {
                         // Moves onto the ArtCraft remote, or else installs the bundle: one root step.
@@ -1893,6 +1944,7 @@ pub(crate) mod linux {
                         Err(e) => log::warn!("{id}: staying on its bundle this time: {e}"),
                     }
                 }
+                stop.check()?;
                 let install_one = || {
                     log::info!("executing flatpak install --reinstall --bundle for {}", file.display());
                     let system = scope != "--user";
@@ -4636,7 +4688,12 @@ mod tests {
         let installation = std::env::var("ARTCRAFT_E2E_INSTALLATION").ok();
         let app = CraftApp::by_id("texturecraft").unwrap();
         let onto = linux::OntoRepo::of(app, Some(&version), false);
-        let result = linux::install_package(kind, &file, installation.as_deref(), false, onto, None, &Stop::default(), &mut |_| ());
+        let result = linux::install_package(
+            linux::PackageInstall { kind, file: &file, installation: installation.as_deref(), reinstall: false, onto },
+            None,
+            &Stop::default(),
+            &mut |_| (),
+        );
         println!("ARTCRAFT-E2E-RESULT {result:?}");
         result.unwrap();
     }
@@ -4670,6 +4727,8 @@ mod tests {
             assert!(!call.iter().any(|a| a == craft_update::repo::SETUP_SCRIPT), "{call:?}");
         }
         assert!(linux::OntoRepo::of(app, Some(&version), true).is_none(), "a pre-release stays off the repository");
+        let candidate = "0.8.0-rc.1".parse().unwrap();
+        assert!(linux::OntoRepo::of(app, Some(&candidate), false).is_none());
         assert!(linux::OntoRepo::of(app, None, false).is_none());
     }
 

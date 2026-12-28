@@ -116,7 +116,10 @@ fn apply_repository_switch(verified_catalog: &str) {
     }
     match toml::from_str::<Document>(verified_catalog) {
         Ok(document) => craft_update::repo::set_switch(document.linux_repositories),
-        Err(why) => log::warn!("the catalog's repository switch can't be read: {why}"),
+        Err(why) => {
+            craft_update::repo::set_switch(craft_update::repo::Switch { all: Some(false), ..Default::default() });
+            log::warn!("repository migration disabled because the catalog switch could not be read: {why}");
+        }
     }
 }
 

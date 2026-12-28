@@ -1745,6 +1745,14 @@ fn downgrade_previous(
     }
 }
 
+/// Only a pin may replace a copy from our own remote with a release bundle.
+fn restore_bundle(app: &CraftApp, inst: &Installed, options: &BackendOptions) -> bool {
+    inst.source == artcraft_launcher_core::InstallSource::Flatpak
+        && inst.externally_managed
+        && inst.origin.as_deref() == Some(craft_update::repo::FLATPAK_REMOTE)
+        && matches!(options.versions.get(app.id), Some(VersionTrack::Pinned(_)))
+}
+
 /// What an install does with a Flatpak its repository updates: `flatpak update`, on Linux, and
 /// only on the stable track (it follows the repository's latest build, never a pinned or nightly
 /// one). `None` for any other copy, which [`install_plan`] decides; else the copy, or why the
@@ -1755,7 +1763,7 @@ fn repository_update<'a>(app: &CraftApp, existing: Option<&'a Installed>, option
     // An app the launcher moved onto the ArtCraft remote and that is now pinned goes back to its
     // release bundle, as before the move: a bundle origin gets no updates behind the pin's back.
     // Back on stable, its next update moves it onto the remote again.
-    if !stable && inst.origin.as_deref() == Some(craft_update::repo::FLATPAK_REMOTE) {
+    if restore_bundle(app, inst, options) {
         return None;
     }
     Some(if !stable {
@@ -2151,7 +2159,7 @@ fn install_plan(
     (existing, record): (Option<&Installed>, Option<&crate::manifest::Record>),
     asking: Asking<'_>,
 ) -> Result<InstallPlan, String> {
-    let managed = existing.and_then(|e| match asking {
+    let managed = existing.filter(|e| !restore_bundle(app, e, options)).and_then(|e| match asking {
         Asking::Install => install::managed_elsewhere(app, e, false),
         // No pacman lookup for the wording of a refusal: only yes or no is wanted.
         Asking::Answer(_) => install::is_managed_elsewhere(app, e).then(String::new),
@@ -2185,6 +2193,9 @@ fn install_plan(
             format!("{} {} has no download for {}", app.name, release.version_label(), platform.label())
         }
     })?;
+    if kind != PackageKind::Flatpak && existing.is_some_and(|e| restore_bundle(app, e, options)) {
+        return Err("The pinned release has no replacement Flatpak bundle.".into());
+    }
     Ok(InstallPlan { release, platform, asset, kind })
 }
 
@@ -2390,6 +2401,10 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
+    // Only this validated, pinned bundle may replace an externally managed installation.
+    // Leave the detected copy unchanged for subsequent operations.
+    let replacement = existing.filter(|e| restore_bundle(app, e, options)).map(|e| Installed { externally_managed: false, ..e.clone() });
+    let existing = replacement.as_ref().or(existing);
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
@@ -6194,6 +6209,10 @@ prerelease = true
         assert_eq!(repository_update(app, Some(&moved), &options).map(|u| u.is_ok()), Some(cfg!(target_os = "linux")));
         options.versions.insert(APP.to_string(), VersionTrack::Pinned("v0.4.0".into()));
         assert!(repository_update(app, Some(&moved), &options).is_none(), "the install plan takes it");
+        assert!(restore_bundle(app, &moved, &options));
+        options.versions.insert(APP.to_string(), VersionTrack::Nightly);
+        assert!(!restore_bundle(app, &moved, &options));
+        options.versions.insert(APP.to_string(), VersionTrack::Pinned("v0.4.0".into()));
         let flatpark = Installed { origin: Some("flatpark".into()), ..moved };
         assert!(repository_update(app, Some(&flatpark), &options).is_some_and(|u| u.is_err()));
     }
