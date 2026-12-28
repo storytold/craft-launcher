@@ -1,4 +1,11 @@
 <p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/craft-apps-still.webp">
+    <img src="docs/images/craft-apps.webp" alt="Craft apps: PhotoCraft, LightCraft, VectorCraft, FilmCraft, FigCraft, EffectCraft, DesignCraft and AniCraft, each with the animal of its icon. Open source creative apps, in Rust." width="100%">
+  </picture>
+</p>
+
+<p align="center">
   <a href="https://getartcraft.com/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/brand/artcraft-logo-white.svg">
