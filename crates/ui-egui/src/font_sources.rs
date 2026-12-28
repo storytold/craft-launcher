@@ -199,12 +199,14 @@ impl FontsTab {
 
     fn add_source(&mut self, ctx: &egui::Context, now: f64, allowed: bool) {
         let url = self.sources.url.trim().to_owned();
+        // Asked of the store: another app can have removed the source since this list was read.
+        let listed = self.installer.user_sources().iter().any(|source| source.url == url);
         match self.installer.add_user_source(&url) {
             Ok(()) => {
                 self.sources.url.clear();
                 // A source that was removed doesn't come back with its old reason. One still in the
                 // list keeps its own.
-                if !self.sources.user_sources.iter().flatten().any(|source| source.url == url) {
+                if !listed {
                     self.sources.fetch_problems.retain(|problem| problem.source != url);
                 }
                 self.sources.message = (!allowed).then(|| (false, tl!("Added. It downloads once downloads are allowed.").to_owned()));
@@ -444,13 +446,20 @@ mod tests {
         let catalog = Catalog::new(FontEnv { root: dir.clone(), ..Default::default() }).with_font_service(false);
         let store = Arc::new(FakeStore::new(&dir, Default::default()));
         let mut tab = FontsTab::with_options(super::super::Options::new(Arc::new(catalog), store, Ok(Index::default())));
-        let (kept, removed) = ("https://a.example/index.json", "https://b.example/index.json");
+        let (kept, removed, elsewhere) = ("https://a.example/index.json", "https://b.example/index.json", "https://c.example/index.json");
         let problem = |url: &str| craft_font_store::SourceProblem { source: url.into(), name: url.into(), error: "HTTP 404".into() };
-        for url in [kept, removed] {
+        for url in [kept, removed, elsewhere] {
             tab.installer.add_user_source(url).unwrap();
         }
         tab.sources.user_sources = Some(tab.installer.user_sources());
-        tab.sources.fetch_problems = [kept, removed].map(problem).to_vec();
+        tab.sources.fetch_problems = [kept, removed, elsewhere].map(problem).to_vec();
+        // Another app removes one. It is added again first, while this list still has it.
+        tab.installer.remove_user_source(elsewhere).unwrap();
+        for url in [elsewhere, kept] {
+            tab.sources.url = url.to_owned();
+            tab.add_source(&ctx, 0.0, false);
+        }
+        assert_eq!(tab.sources.fetch_problems, [kept, removed].map(problem));
         tab.remove_source(&ctx, removed);
         for url in [kept, removed] {
             tab.sources.url = url.to_owned();
