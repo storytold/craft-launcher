@@ -422,7 +422,7 @@ fn draw(ui: &mut Ui, block: &ParsedBlock, t: &Tokens, scale: f32) {
             ui.painter().vline(row.left() + 1.0, row.y_range(), egui::Stroke::new(2.0, t.line_strong));
         }
         ParsedBlock::Code(text) => {
-            ui.caption(RichText::new(text).size(body).monospace().color(t.ink));
+            ui.add(egui::Label::new(RichText::new(text).size(body).monospace().color(t.ink)).selectable(true));
         }
         ParsedBlock::Rule => {
             ui.rule();

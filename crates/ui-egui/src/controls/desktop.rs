@@ -36,7 +36,10 @@ impl Controls for Ui {
     }
 
     fn web_link(&mut self, text: impl Into<WidgetText>, url: impl Into<String>) -> Response {
-        craft_ui::buttons::Link::new(text.into().text().to_owned()).url(url.into()).show(self).response
+        match text.into() {
+            WidgetText::Text(text) => craft_ui::buttons::Link::new(text.to_string()).url(url.into()).show(self).response,
+            formatted => self.hyperlink_to(formatted, url.into()),
+        }
     }
     fn menu_rule(&mut self, spacing: f32) {
         let width = if self.is_sizing_pass() { 0.0 } else { self.available_width() };
@@ -75,6 +78,16 @@ impl Widget for Caption {
 
 fn caption(ui: &mut Ui, text: WidgetText, mode: TextWrapMode) -> Response {
     let galley = text.into_galley(ui, Some(mode), ui.available_width(), TextStyle::Body);
+    // Document spans cannot retain all of a galley's spacing. Keep
+    // spaced samples in one label with the original accessible value.
+    if galley.job.sections.iter().any(|s| s.leading_space != 0.0 || s.format.extra_letter_spacing != 0.0) {
+        let response = ui.add(egui::Label::new(galley.clone()).selectable(false));
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.clear_label();
+            node.set_value(galley.text().to_owned());
+        });
+        return response;
+    }
     let runs: Vec<_> = galley
         .job
         .sections
@@ -133,6 +146,9 @@ impl Action {
 
 impl Widget for Action {
     fn ui(self, ui: &mut Ui) -> Response {
+        // Plain labels use the theme's normal face. A rich label already has
+        // a layout, so let Craft handle the button and paint that layout once.
+        let formatted = ui.is_enabled() && !matches!(&self.label, WidgetText::Text(_));
         let label = self.label.text().to_owned();
         let face = TextStyle::Button;
         let pad = ui.spacing().button_padding;
@@ -144,7 +160,19 @@ impl Widget for Action {
         }
         let (id, rect) = ui.allocate_space(size.max(self.minimum));
         let (mut response, activated) = if let Some(selected) = self.selected {
-            let result = ToggleButton::new(label, Bind::given(selected)).active_look(ActiveLook::Solid).id(id).show_at(ui, rect);
+            let mut button = ToggleButton::new(label, Bind::given(selected)).active_look(ActiveLook::Solid).id(id);
+            if formatted {
+                button = button.painted("");
+            }
+            let result = button.show_at(ui, rect);
+            if formatted {
+                let start = rect.center() - text.size() * 0.5;
+                ui.painter().with_clip_rect(rect).galley(
+                    start,
+                    text,
+                    ui.style().interact_selectable(&result.edit.response, selected).fg_stroke.color,
+                );
+            }
             (result.edit.response, result.clicks > 0)
         } else {
             let mut button = Button::new(label).tight().id(id);
@@ -162,10 +190,14 @@ impl Widget for Action {
                 && ui.is_enabled()
                 && ui.memory(|m| m.has_focus(id))
                 && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+            if formatted && !menu {
+                button = button.painted("");
+            }
             let result = button.show_at(ui, rect);
-            if menu {
-                let start = egui::pos2(rect.left() + pad.x, rect.center().y - text.size().y * 0.5);
-                ui.painter().galley(start, text, ui.style().interact(&result.response).text_color());
+            if menu || formatted {
+                let x = if menu { rect.left() + pad.x } else { rect.center().x - text.size().x * 0.5 };
+                let start = egui::pos2(x, rect.center().y - text.size().y * 0.5);
+                ui.painter().with_clip_rect(rect).galley(start, text, ui.style().interact(&result.response).text_color());
             }
             let activated = menu_key || result.clicked();
             (result.response, activated)

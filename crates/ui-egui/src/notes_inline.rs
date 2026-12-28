@@ -153,11 +153,13 @@ pub(crate) fn show_spans(ui: &mut Ui, spans: &[OwnedSpan], color: Color32, size:
             text = text.family(theme::semibold());
         }
         match &span.kind {
+            // A selectable label allocates each wrapped row separately, so
+            // the first row can start beside a bullet or another span.
             OwnedKind::Plain => {
-                ui.caption(text);
+                ui.add(egui::Label::new(text).selectable(true));
             }
             OwnedKind::Code => {
-                ui.caption(text.monospace().color(t.ink));
+                ui.add(egui::Label::new(text.monospace().color(t.ink)).selectable(true));
             }
             OwnedKind::Link(url) => {
                 ui.web_link(text.color(t.accent_ink), url);
