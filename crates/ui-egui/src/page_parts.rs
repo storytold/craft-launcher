@@ -17,7 +17,11 @@ const STAND_IN_TOP: f32 = 40.0;
 /// One active filter as a removable chip: `text` and a "×". Returns whether it was pressed, which
 /// removes the filter. The one place a page rounds a corner: 2 px.
 pub(crate) fn chip(ui: &mut Ui, text: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(format!("{text} ×")).size(12.0)).corner_radius(2.0)).clicked()
+    ui.scope(|ui| {
+        crate::theme::text_on_controls(ui);
+        ui.add(egui::Button::new(RichText::new(format!("{text} ×")).size(12.0)).corner_radius(2.0)).clicked()
+    })
+    .inner
 }
 
 /// The link after the chips that removes every filter. Returns whether it was pressed.
@@ -38,7 +42,7 @@ pub(crate) fn empty(ui: &mut Ui, text: &str) {
 pub(crate) fn loading(ui: &mut Ui) {
     ui.add_space(STAND_IN_TOP);
     ui.vertical_centered(|ui| {
-        ui.spinner();
+        crate::widgets::busy_spinner(ui, None, None);
     });
 }
 
