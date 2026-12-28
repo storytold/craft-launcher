@@ -4,60 +4,96 @@ use artcraft_launcher_core::Platform;
 use artcraft_launcher_core::protocol::{Backend, BackendOptions, Command, Event, JobPhase, LatestRelease, NightlyOperation, NightlyStatus};
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::app::{LauncherUi, UiAction};
 use crate::model::AppEntry;
 use crate::settings::Settings;
 use crate::theme::Tokens;
 
-// Nightly tags encode a build calendar day, not a publication instant. Do not pass this
-// through local_time: changing time zones must never change a build's identity.
+/// Validated metadata from a well-formed nightly version (`X.Y.Z-nightly.YYYYMMDD.<run>.<attempt>.g<12hex>`).
+///
+/// Nightly tags encode a build calendar day, not a publication instant. Do not pass this
+/// through `local_time`: changing time zones must never change a build's identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NightlyBuild {
+    year: i64,
+    month: u32,
+    day: u32,
+    /// 7-character short revision id (after the leading `g`), stored inline with no allocation.
+    short_id: [u8; 7],
+}
+
+impl NightlyBuild {
+    fn parse_version(version: &artcraft_launcher_core::version::Version) -> Option<Self> {
+        let mut parts = version.pre.as_str().split('.');
+        let (Some(channel), Some(date), Some(run), Some(attempt), Some(revision), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        if channel != "nightly"
+            || date.len() != 8
+            || !date.bytes().all(|c| c.is_ascii_digit())
+            || !run.parse::<u64>().is_ok_and(|n| n > 0)
+            || !attempt.parse::<u64>().is_ok_and(|n| n > 0)
+            || revision.len() != 13
+            || !revision.starts_with('g')
+            || !revision.get(1..)?.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let year: i64 = date.get(..4)?.parse().ok()?;
+        let month: u32 = date.get(4..6)?.parse().ok()?;
+        let day: u32 = date.get(6..)?.parse().ok()?;
+        if year == 0 || !artcraft_launcher_core::time::is_valid_civil_date(year, month, day) {
+            return None;
+        }
+        let short_id: [u8; 7] = revision.as_bytes().get(1..8)?.try_into().ok()?;
+        Some(Self { year, month, day, short_id })
+    }
+
+    /// "ace4bfc": the build's short id, which a card shows in the app's colour. The word "Build"
+    /// stays muted, as "Current Version" does on an Apps card (Jeremy, 05/12).
+    fn short_id(&self) -> &str {
+        std::str::from_utf8(&self.short_id).unwrap_or_default()
+    }
+
+    /// "Build ace4bfc": the part of the build line that names the build.
+    fn name(&self) -> String {
+        crate::i18n::fmt(tl!("Build {id}"), &[("id", self.short_id())])
+    }
+}
+
+/// Parses an immutable release tag once into its semver version and optional nightly metadata.
+fn parse_nightly_tag(tag: &str) -> (Option<artcraft_launcher_core::version::Version>, Option<NightlyBuild>) {
+    let parsed = artcraft_launcher_core::version::parse(tag);
+    let build = parsed.as_ref().and_then(NightlyBuild::parse_version);
+    (parsed, build)
+}
+
+#[cfg(test)]
 fn nightly_build_date(text: &str) -> Option<(i64, u32, u32)> {
-    let version = artcraft_launcher_core::version::parse(text)?;
-    let parts: Vec<_> = version.pre.as_str().split('.').collect();
-    let [channel, date, run, attempt, revision] = parts.as_slice() else { return None };
-    if *channel != "nightly"
-        || date.len() != 8
-        || !date.bytes().all(|c| c.is_ascii_digit())
-        || !run.parse::<u64>().is_ok_and(|n| n > 0)
-        || !attempt.parse::<u64>().is_ok_and(|n| n > 0)
-        || revision.len() != 13
-        || !revision.starts_with('g')
-        || !revision[1..].bytes().all(|c| c.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    let year: i64 = date.get(..4)?.parse().ok()?;
-    let month: u32 = date.get(4..6)?.parse().ok()?;
-    let day: u32 = date.get(6..)?.parse().ok()?;
-    if year == 0 {
-        return None;
-    }
-    let at = artcraft_launcher_core::time::parse_rfc3339(&format!("{year:04}-{month:02}-{day:02}T00:00:00Z"))?;
-    // The shared parser tolerates days beyond a month's length; reject their rollover.
-    (artcraft_launcher_core::time::civil_from_unix(at) == (year, month, day)).then_some((year, month, day))
+    parse_nightly_tag(text).1.map(|build| (build.year, build.month, build.day))
 }
 
 /// "Nov 20, 2026 · Build ace4bfc": the tag's build day, written like every other date, then its
 /// short revision. The build comes last so its id ends the line, where an Apps card has its
 /// version (Jeremy, 05/12). None for a tag that is not a well-formed nightly.
+#[cfg(test)]
 fn nightly_build_label(version: &str) -> Option<String> {
-    let (year, month, day) = nightly_build_date(version)?;
-    Some(format!("{} · {}", crate::views::civil_date_text(year, month, day), nightly_build_name(version)?))
+    let build = parse_nightly_tag(version).1?;
+    Some(format!("{} · {}", crate::views::civil_date_text(build.year, build.month, build.day), build.name()))
 }
 
-/// "Build ace4bfc": the part of the build line that names the build. None for a tag that is not
-/// a well-formed nightly.
+#[cfg(test)]
 fn nightly_build_name(version: &str) -> Option<String> {
-    Some(crate::i18n::fmt(tl!("Build {id}"), &[("id", &nightly_build_id(version)?)]))
+    parse_nightly_tag(version).1.map(|build| build.name())
 }
 
-/// "ace4bfc": the build's short id, which a card shows in the app's colour. The word "Build"
-/// stays muted, as "Current Version" does on an Apps card (Jeremy, 05/12).
+#[cfg(test)]
 fn nightly_build_id(version: &str) -> Option<String> {
-    nightly_build_date(version)?;
-    let parsed = artcraft_launcher_core::version::parse(version)?;
-    Some(parsed.pre.as_str().rsplit('.').next()?.strip_prefix('g')?.get(..7)?.to_owned())
+    parse_nightly_tag(version).1.map(|build| build.short_id().to_owned())
 }
 
 /// What a card's bottom row shows: the build line, its full version for hover, and which
@@ -112,7 +148,16 @@ fn table_headings(ui: &mut Ui, head: egui::Rect, version: f32, stacked: bool, la
 
 /// The width a card's build line needs to show all of its text.
 fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
-    ui.painter().layout_no_wrap(footer.meta.clone(), egui::FontId::proportional(12.0), tokens.muted).size().x.ceil()
+    ui.painter().layout_no_wrap(footer.meta.clone(), build_line_font(ui), tokens.muted).size().x.ceil()
+}
+
+/// The build line's type: the strip's on a Classic card, as written, so the build's id stays exact.
+fn build_line_font(ui: &Ui) -> egui::FontId {
+    if crate::card_type::is_classic(ui) {
+        egui::FontId::new(crate::theme::HUD_SIZE, crate::card_type::label(ui).0)
+    } else {
+        egui::FontId::proportional(12.0)
+    }
 }
 
 /// The build line, starting at the left of a `size` slot and cut short when it does not fit. With
@@ -122,8 +167,8 @@ fn build_line_width(ui: &Ui, footer: &Footer, tokens: &Tokens) -> f32 {
 /// whole line muted.
 fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, ink: Option<egui::Color32>) {
     let text: egui::WidgetText = match (ink, &footer.build) {
-        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted).into(),
-        _ => RichText::new(footer.meta.as_str()).size(12.0).color(tokens.muted).into(),
+        (Some(ink), Some(build)) => crate::card_parts::two_tone(&footer.meta, build.clone(), ink, tokens.muted, build_line_font(ui)).into(),
+        _ => RichText::new(footer.meta.as_str()).font(build_line_font(ui)).color(tokens.muted).into(),
     };
     // Left to right inside its room, so the text starts at the slot's left edge. `add_sized`
     // centred it, which left the build line floating mid-card (Jeremy, 05/12).
@@ -148,13 +193,84 @@ fn build_line(ui: &mut Ui, footer: &Footer, tokens: &Tokens, size: egui::Vec2, i
     }
 }
 
-/// A card's build line: an optional state ("Last seen"), then the build. No download size and no
-/// lifetime download total: Nightly does not need them (Jeremy, 04/12 and 05/12).
-fn build_meta(state: Option<&str>, version: Option<&str>) -> String {
-    let build = version.map(|v| nightly_build_label(v).unwrap_or_else(|| v.to_owned()));
-    state.map(str::to_owned).into_iter().chain(build).collect::<Vec<_>>().join(" · ")
+/// A card's build line (`meta`) and the byte range of its highlighted build id (`build`), built
+/// from an optional state ("Last seen") and an already-parsed [`NightlyBuild`]. No download size
+/// and no lifetime download total: Nightly does not need them (Jeremy, 04/12 and 05/12).
+fn build_meta_and_highlight(state: Option<&str>, full: Option<&str>, parsed: Option<NightlyBuild>) -> (String, Option<std::ops::Range<usize>>) {
+    const SEP: &str = " · ";
+    let Some(full) = full else {
+        return (state.unwrap_or_default().to_owned(), None);
+    };
+    match parsed {
+        Some(build) => {
+            let date = crate::views::civil_date_text(build.year, build.month, build.day);
+            let name = build.name();
+            let mut meta = String::with_capacity(state.map_or(0, |s| s.len() + SEP.len()) + date.len() + SEP.len() + name.len());
+            if let Some(state) = state {
+                meta.push_str(state);
+                meta.push_str(SEP);
+            }
+            meta.push_str(&date);
+            meta.push_str(SEP);
+            let name_start = meta.len();
+            meta.push_str(&name);
+            let short_id = build.short_id();
+            let highlight = name.find(short_id).map(|offset| {
+                let at = name_start + offset;
+                at..at + short_id.len()
+            });
+            (meta, highlight)
+        }
+        None => {
+            let mut meta = String::with_capacity(state.map_or(0, |s| s.len() + SEP.len()) + full.len());
+            if let Some(state) = state {
+                meta.push_str(state);
+                meta.push_str(SEP);
+            }
+            let start = meta.len();
+            meta.push_str(full);
+            (meta, Some(start..start + full.len()))
+        }
+    }
 }
 
+/// Builds a card's footer metadata, install eligibility, and blocked flag while parsing the
+/// release tag at most once per card draw.
+fn nightly_card_footer(entry: &AppEntry, status: Option<&NightlyStatus>, enabled: bool, now: i64) -> (Footer, bool) {
+    let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
+    let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
+    let latest_tag = match &entry.latest {
+        Some(LatestRelease::Found(release)) => Some(release.tag.as_str()),
+        _ => None,
+    };
+    let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref());
+    let installed = entry.installed.is_some();
+    let maybe_can_install = enabled && latest_tag.is_some() && entry.installable == Some(true) && !needs_verification && !verification_held;
+    let needs_latest = (enabled && !installed) || maybe_can_install;
+    let (parsed_latest, latest_build) = needs_latest.then_some(latest_tag).flatten().map(parse_nightly_tag).unwrap_or((None, None));
+    let can_install = maybe_can_install && nightly_update_available_parsed(installed_version, parsed_latest.as_ref(), latest_build) != Some(false);
+    let show_candidate = enabled && (!installed || can_install) && latest_tag.is_some();
+    let blocked = !installed && !can_install && !needs_verification && !verification_held && show_candidate;
+    let (state, full, build_info) = if show_candidate {
+        let state = (!installed && !can_install).then_some(tl!("Last seen"));
+        let full = parsed_latest.as_ref().map_or_else(|| latest_tag.unwrap_or_default().to_owned(), ToString::to_string);
+        (state, Some(full), latest_build)
+    } else if let Some(installed) = installed_version {
+        (None, Some(installed.to_string()), NightlyBuild::parse_version(installed))
+    } else {
+        (None, None, None)
+    };
+    let (meta, build) = build_meta_and_highlight(state, full.as_deref(), build_info);
+    (Footer { meta, build, full, can_install, installed }, blocked)
+}
+
+#[cfg(test)]
+fn build_meta(state: Option<&str>, version: Option<&str>) -> String {
+    let parsed = version.and_then(|v| parse_nightly_tag(v).1);
+    build_meta_and_highlight(state, version, parsed).0
+}
+
+#[cfg(test)]
 fn nightly_release_version(entry: &AppEntry) -> Option<String> {
     let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
     // The immutable tag is authoritative; a cached parsed field is only a convenience.
@@ -279,13 +395,23 @@ fn nightly_status_times(ui: &mut Ui, status: &NightlyStatus, now: i64) {
 
 // Compare the immutable tag, not the cached parsed version. An unknown build is
 // neither a known redundant install nor a proven upgrade.
+fn nightly_update_available_parsed(
+    installed: Option<&artcraft_launcher_core::version::Version>,
+    latest: Option<&artcraft_launcher_core::version::Version>,
+    latest_build: Option<NightlyBuild>,
+) -> Option<bool> {
+    let installed = installed?;
+    let latest = latest?;
+    latest_build?;
+    NightlyBuild::parse_version(installed)?;
+    Some(artcraft_launcher_core::version::is_update(latest, installed))
+}
+
 fn nightly_update_available(entry: &AppEntry) -> Option<bool> {
     let installed = entry.installed.as_ref()?.version.as_ref()?;
     let Some(LatestRelease::Found(release)) = &entry.latest else { return None };
-    let latest = artcraft_launcher_core::version::parse(&release.tag)?;
-    nightly_build_date(&release.tag)?;
-    nightly_build_date(&installed.to_string())?;
-    Some(artcraft_launcher_core::version::is_update(&latest, installed))
+    let (latest, latest_build) = parse_nightly_tag(&release.tag);
+    nightly_update_available_parsed(Some(installed), latest.as_ref(), latest_build)
 }
 
 fn nightly_install_is_redundant(entry: &AppEntry) -> bool {
@@ -299,6 +425,8 @@ fn nightly_failure(app: &str, reason: &str, template: &str) -> String {
 
 pub(crate) struct NightlyState {
     backend: Option<Box<dyn Backend>>,
+    /// Whether the Nightly backend has been requested from the stable backend yet.
+    initialized: bool,
     /// New builds can be discovered and installed here: the platform's signing trust is
     /// configured. Copies already installed are managed either way.
     available: bool,
@@ -308,7 +436,7 @@ pub(crate) struct NightlyState {
     return_focus: Option<egui::Id>,
     return_settings: bool,
     pub(crate) focus_tab: bool,
-    pub entries: Vec<AppEntry>,
+    pub entries: Vec<Arc<AppEntry>>,
     options: Option<BackendOptions>,
     checked_at: Option<i64>,
     /// When the launcher's own GitHub budget will let the next sweep ask again, from the backend's
@@ -319,6 +447,8 @@ pub(crate) struct NightlyState {
     requested_at: Option<i64>,
     statuses: BTreeMap<String, NightlyStatus>,
     checking: bool,
+    catalog_refresh_pending: bool,
+    catalog_added_apps: Vec<&'static str>,
     // Only live check failures, never replayed statuses, should raise a toast.
     // Keep per-app failures until CheckFinished so an unreleased app's "no current candidate"
     // error can be suppressed when other apps in the same signed catalog loaded cleanly.
@@ -333,8 +463,19 @@ impl NightlyState {
     pub fn new(backend: Option<Box<dyn Backend>>, platform: Option<Platform>) -> Self {
         // Without a nightly context the page already says installation is unavailable.
         let available = backend.as_ref().is_none_or(|backend| backend.nightly_available());
+        Self::with_state(backend, available, true, platform)
+    }
+
+    /// Builds Nightly UI state without constructing the separate Nightly backend yet.
+    /// `LauncherUi::ensure_nightly_backend` attaches the real context on first demand.
+    pub fn deferred(available: bool, platform: Option<Platform>) -> Self {
+        Self::with_state(None, available, false, platform)
+    }
+
+    fn with_state(backend: Option<Box<dyn Backend>>, available: bool, initialized: bool, platform: Option<Platform>) -> Self {
         Self {
             backend,
+            initialized,
             available,
             active: false,
             consent_open: false,
@@ -345,7 +486,7 @@ impl NightlyState {
             entries: artcraft_launcher_core::hosted_catalog::apps()
                 .iter()
                 .filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os)))
-                .map(AppEntry::new)
+                .map(|app| Arc::new(AppEntry::new(app)))
                 .collect(),
             options: None,
             checked_at: None,
@@ -354,11 +495,70 @@ impl NightlyState {
             requested_at: None,
             statuses: BTreeMap::new(),
             checking: false,
+            catalog_refresh_pending: false,
+            catalog_added_apps: Vec::new(),
             check_failures: Vec::new(),
             storage_notices: Vec::new(),
             scheduling_error: None,
             uninstall: None,
             uninstall_focus: false,
+        }
+    }
+
+    fn entry_mut(&mut self, id: &str) -> Option<&mut AppEntry> {
+        self.entries.iter_mut().find(|entry| entry.app.id == id).map(Arc::make_mut)
+    }
+
+    /// Whether the separate Nightly backend has already been created (or injected by a test).
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.initialized || self.backend.is_some()
+    }
+
+    /// Attaches the lazily created Nightly backend and refreshes availability from it.
+    pub(crate) fn attach_backend(&mut self, backend: Option<Box<dyn Backend>>) {
+        self.available = backend.as_ref().is_none_or(|backend| backend.nightly_available());
+        self.backend = backend;
+        self.initialized = true;
+        self.options = None;
+    }
+
+    pub(crate) fn set_available(&mut self, available: bool) {
+        self.available = available;
+    }
+
+    /// Brings Nightly's roster in step after `hosted_catalog` activates a newer signed catalog.
+    /// Existing entries keep their detected/latest/job state; newly added official apps trigger
+    /// detection and a follow-up check (or replay once any in-flight check finishes) so their
+    /// cards appear without restarting or waiting for the next hourly sweep.
+    pub fn sync_catalog(&mut self, platform: Option<Platform>, settings: &Settings) {
+        let catalog = artcraft_launcher_core::hosted_catalog::apps();
+        let mut added = false;
+        for app in catalog.iter().filter(|app| app.has_separate_nightly_channel() && platform.is_none_or(|p| app.runs_on(p.os))) {
+            if let Some(entry) = self.entry_mut(app.id) {
+                entry.app = app;
+            } else {
+                self.entries.push(Arc::new(AppEntry::new(app)));
+                if !self.catalog_added_apps.contains(&app.id) {
+                    self.catalog_added_apps.push(app.id);
+                }
+                added = true;
+            }
+        }
+        self.entries.sort_by_key(|entry| catalog.iter().position(|app| app.id == entry.app.id));
+        if !added {
+            return;
+        }
+        self.catalog_refresh_pending = true;
+        if self.backend.is_none() {
+            return;
+        }
+        self.configure(settings);
+        let Some(backend) = &mut self.backend else { return };
+        backend.send(Command::Detect);
+        if self.available && settings.nightly_enabled && !self.checking {
+            self.catalog_refresh_pending = false;
+            self.requested_at = Some(backend.now());
+            backend.send(Command::CheckForUpdates { force: false });
         }
     }
 
@@ -373,6 +573,11 @@ impl NightlyState {
     /// Whether new builds are looked for and offered: consent, on a platform that can verify them.
     fn discovering(&self, enabled: bool) -> bool {
         enabled && self.available
+    }
+
+    /// Whether Nightly runs background discovery checks that need periodic ticks.
+    pub(crate) fn has_scheduled_checks(&self, settings: &Settings) -> bool {
+        self.backend.is_some() && self.discovering(settings.nightly_enabled)
     }
 
     pub(crate) fn available(&self) -> bool {
@@ -432,7 +637,7 @@ impl NightlyState {
         Some(nightly_failure(&app, &why, tl!("Couldn’t check {app} for updates: {reason}")))
     }
 
-    pub(crate) fn can_install(&self, entry: &AppEntry, enabled: bool, now: i64) -> bool {
+    fn can_install_precheck(&self, entry: &AppEntry, enabled: bool, now: i64) -> bool {
         let status = enabled.then(|| self.statuses.get(entry.app.id)).flatten();
         // A date, cached result or retained copy is not an installation capability.
         // The existing UI offer gate is unchanged and Native still revalidates.
@@ -441,11 +646,14 @@ impl NightlyState {
         // package answer, so Install returns at the deadline without another event.
         let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
         enabled
-            && !nightly_install_is_redundant(entry)
-            && matches!(entry.latest, Some(LatestRelease::Found(_)))
             && entry.installable == Some(true)
+            && matches!(entry.latest, Some(LatestRelease::Found(_)))
             && !needs_verification
             && !verification_held
+    }
+
+    pub(crate) fn can_install(&self, entry: &AppEntry, enabled: bool, now: i64) -> bool {
+        self.can_install_precheck(entry, enabled, now) && !nightly_install_is_redundant(entry)
     }
 
     /// Installed developer builds that are currently eligible to update automatically.
@@ -459,10 +667,10 @@ impl NightlyState {
         self.entries
             .iter()
             .filter(|entry| {
-                nightly_update_available(entry) == Some(true)
-                    && entry.job.is_none()
+                entry.job.is_none()
                     && self.uninstall.as_deref() != Some(entry.app.id)
-                    && self.can_install(entry, enabled, now)
+                    && self.can_install_precheck(entry, enabled, now)
+                    && nightly_update_available(entry) == Some(true)
             })
             .filter_map(|entry| {
                 let Some(LatestRelease::Found(offer)) = &entry.latest else { return None };
@@ -478,10 +686,9 @@ impl NightlyState {
             simultaneous_downloads: settings.simultaneous_downloads,
             ..Default::default()
         };
+        let Some(backend) = &mut self.backend else { return };
         if self.options.as_ref() != Some(&options) {
-            if let Some(backend) = &mut self.backend {
-                backend.send(Command::Configure(options.clone()));
-            }
+            backend.send(Command::Configure(options.clone()));
             self.options = Some(options);
         }
     }
@@ -527,14 +734,22 @@ impl NightlyState {
                     // Only a launcher-budget hold is worth saying out loud on this page: a server's
                     // own backoff arrives through each app's status.
                     self.held_back_until = rate_limited_until;
-                }
-                Event::NightlyStatus { app, mut status } => {
-                    if self.entries.iter().any(|entry| entry.app.id == app) {
-                        status.message = status.message.map(|message| message.chars().take(512).collect());
-                        self.statuses.insert(app, status);
-                        self.attempted_at = self.statuses.values().filter_map(|status| status.attempted_at).max();
-                        self.checked_at = self.statuses.values().filter_map(|status| status.verified_at).max();
+                    // If a pre-catalog sweep was already in flight on the backend when CatalogUpdated
+                    // arrived (before CheckStarted reached the UI), our immediate CheckForUpdates
+                    // was coalesced into it. Ask once more now that the sweep has ended.
+                    if !self.catalog_added_apps.is_empty() {
+                        self.catalog_added_apps.clear();
+                        self.catalog_refresh_pending = true;
                     }
+                }
+                Event::NightlyStatus { app, mut status } if self.entries.iter().any(|entry| entry.app.id == app) => {
+                    if status.attempted_at.is_some() || status.verified_at.is_some() || status.retry_at.is_some() || status.message.is_some() {
+                        self.catalog_added_apps.retain(|id| *id != app);
+                    }
+                    status.message = status.message.map(|message| message.chars().take(512).collect());
+                    self.statuses.insert(app, status);
+                    self.attempted_at = self.statuses.values().filter_map(|status| status.attempted_at).max();
+                    self.checked_at = self.statuses.values().filter_map(|status| status.verified_at).max();
                 }
                 Event::Latest { app, mut latest, from } => {
                     // An in-flight check can finish after consent is withdrawn. It must not
@@ -543,6 +758,7 @@ impl NightlyState {
                         && settings.nightly_enabled
                         && let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app)
                     {
+                        let entry = Arc::make_mut(entry);
                         if let LatestRelease::Failed(why) = &mut latest {
                             *why = why.chars().take(512).collect();
                             if self.checking && !self.check_failures.iter().any(|(failed_app, _)| failed_app == &app) {
@@ -560,18 +776,19 @@ impl NightlyState {
                     }
                 }
                 Event::Detected { app, installed } => {
-                    if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app) {
+                    if let Some(entry) = self.entry_mut(&app) {
                         entry.installed = installed;
                         entry.detected = true;
                     }
                 }
                 Event::Installable { app, installable } => {
-                    if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app) {
-                        entry.installable = Some(self.available && settings.nightly_enabled && installable);
+                    let eligible = self.available && settings.nightly_enabled && installable;
+                    if let Some(entry) = self.entry_mut(&app) {
+                        entry.installable = Some(eligible);
                     }
                 }
                 Event::Progress { app, phase } => {
-                    if let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app) {
+                    if let Some(entry) = self.entry_mut(&app) {
                         entry.job = Some(phase);
                     }
                 }
@@ -579,7 +796,7 @@ impl NightlyState {
                     // Reserved completions are queued before the next job can report progress.
                     // Open never reports a phase of its own.
                     if operation != NightlyOperation::Open
-                        && let Some(entry) = self.entries.iter_mut().find(|entry| entry.app.id == app)
+                        && let Some(entry) = self.entry_mut(&app)
                     {
                         entry.job = None;
                     }
@@ -631,11 +848,15 @@ impl NightlyState {
         // A future request permits one replacement, which resets this baseline to now.
         let request_allowed = self.requested_at.is_none_or(|at| now < at || now.saturating_sub(at) >= 60);
         let retry_allowed = self.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
-        if self.available && settings.nightly_enabled && !self.checking && due && request_allowed && retry_allowed {
+        let scheduled = due && request_allowed && retry_allowed;
+        if self.available && settings.nightly_enabled && !self.checking && (self.catalog_refresh_pending || scheduled) {
+            self.catalog_refresh_pending = false;
             // A request is not a successful verification, including when Native coalesces it.
             self.requested_at = Some(now);
-            // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
-            self.held_back_until = None;
+            if scheduled {
+                // The hold has been answered: a fresh hold, if any, arrives with the next CheckFinished.
+                self.held_back_until = None;
+            }
             backend.send(Command::CheckForUpdates { force: false });
         }
         failure_toasts
@@ -662,6 +883,9 @@ impl LauncherUi {
     /// Whether the Nightly tab belongs in the top bar.
     /// Clearing stale active state here also handles removal of the final retained copy.
     pub(crate) fn nightly_tab_visible(&mut self) -> bool {
+        if self.settings.nightly_enabled {
+            self.ensure_nightly_backend();
+        }
         if !self.nightly.destination_visible(self.settings.nightly_enabled) {
             self.nightly.active = false;
             self.nightly.focus_tab = false;
@@ -677,7 +901,7 @@ impl LauncherUi {
         let discovering = self.nightly.discovering(self.settings.nightly_enabled);
         let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
         let retry_allowed = self.nightly.statuses.values().all(|status| status.retry_at.is_none_or(|at| now >= at));
-        let mut updates = if discovering { self.nightly_updates(now) } else { Vec::new() };
+        let update_count = if discovering { self.nightly_update_count(now) } else { 0 };
         let mut second_row = false;
         ui.horizontal(|ui| {
             // No column headers in the Nightly list, so Sort stays in both views.
@@ -688,7 +912,7 @@ impl LauncherUi {
             // Update all does on Apps (`views::toolbar_compact_row`); the view button and refresh
             // stay.
             let gap = ui.spacing().item_spacing.x;
-            let check = if discovering { 36.0 + if updates.is_empty() { 0.0 } else { 104.0 } + gap } else { 0.0 };
+            let check = if discovering { 36.0 + if update_count == 0 { 0.0 } else { 104.0 } + gap } else { 0.0 };
             let needed = 36.0 + 12.0 + check + crate::widgets::button_width(ui, tl!("Nightly settings"), 0.0);
             second_row = ui.available_width() < needed;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -704,9 +928,9 @@ impl LauncherUi {
                         if check.clicked() {
                             self.act(UiAction::NightlyCommand(Command::CheckForUpdates { force: true }));
                         }
-                        if !updates.is_empty() && !second_row {
+                        if update_count > 0 && !second_row {
                             ui.add_space(-crate::widgets::JOINED_OVERLAP);
-                            self.nightly_update_all(ui, std::mem::take(&mut updates));
+                            self.nightly_update_all(ui, update_count, now);
                         }
                     });
                 }
@@ -718,18 +942,19 @@ impl LauncherUi {
         if second_row {
             ui.add_space(6.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if !updates.is_empty() {
-                    self.nightly_update_all(ui, std::mem::take(&mut updates));
+                if update_count > 0 {
+                    self.nightly_update_all(ui, update_count, now);
                 }
                 self.nightly_settings_button(ui);
             });
         }
     }
 
-    /// The toolbar's Update all: one install per command in `updates` ([`Self::nightly_updates`]).
-    fn nightly_update_all(&mut self, ui: &mut Ui, updates: Vec<Command>) {
-        if crate::bar::update_all_button(ui, updates.len()).clicked() {
-            for update in updates {
+    /// The toolbar's Update all: one install per eligible update ([`Self::nightly_updates`]),
+    /// materialized only when clicked so steady frames never clone release offers.
+    fn nightly_update_all(&mut self, ui: &mut Ui, count: usize, now: i64) {
+        if crate::bar::update_all_button(ui, count).clicked() {
+            for update in self.nightly_updates(now) {
                 self.act(UiAction::NightlyCommand(update));
             }
         }
@@ -742,6 +967,20 @@ impl LauncherUi {
             self.settings_category = crate::settings_dialog::Category::Advanced;
             self.dialog = Some(crate::app::Dialog::Settings);
         }
+    }
+
+    /// Count of installed Nightly copies eligible for Update all, without cloning their offers.
+    fn nightly_update_count(&self, now: i64) -> usize {
+        self.nightly
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.installed.is_some()
+                    && entry.job.is_none()
+                    && matches!(&entry.latest, Some(LatestRelease::Found(_)))
+                    && self.nightly.can_install(entry, true, now)
+            })
+            .count()
     }
 
     /// One install command per installed Nightly copy with a newer build on offer and no job
@@ -1024,7 +1263,7 @@ impl LauncherUi {
             let enabled = self.nightly.discovering(self.settings.nightly_enabled);
             let now = self.nightly.backend.as_ref().map_or(0, |backend| backend.now());
             let entries = self.nightly.entries.clone();
-            let mut visible: Vec<_> = entries.iter().filter(|e| NightlyState::entry_visible(e, enabled)).collect();
+            let mut visible: Vec<&AppEntry> = entries.iter().map(Arc::as_ref).filter(|e| NightlyState::entry_visible(e, enabled)).collect();
             // The same order the toolbar's Sort caption names.
             crate::nightly_sort::apply(&mut visible, &self.settings);
             self.cards_on_screen = visible.iter().map(|entry| entry.app.id).collect();
@@ -1210,32 +1449,8 @@ impl LauncherUi {
     fn nightly_card_body(&mut self, ui: &mut Ui, entry: &AppEntry, enabled: bool, now: i64, icon_size: f32, list: bool) {
         let tokens = &Tokens::get(ui.ctx());
         let status = enabled.then(|| self.nightly.statuses.get(entry.app.id)).flatten();
-        let needs_verification = status.and_then(|status| status.current_verified_at(now)).is_none();
-        let verification_held = status.and_then(|status| status.verification_retry_at).is_some_and(|until| now < until);
-        let can_install = self.nightly.can_install(entry, enabled, now);
-        let installed = entry.installed.is_some();
-        let installed_version = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()).map(ToString::to_string);
-        let candidate = (enabled && (!installed || can_install)).then(|| nightly_release_version(entry)).flatten();
-        let blocked = !installed && !can_install && !needs_verification && !verification_held && candidate.is_some();
-        let (state, shown) = match candidate.as_deref() {
-            // No "Update available": the Update button already says it (Jeremy, 05/12).
-            Some(candidate) if installed => (None, Some(candidate)),
-            Some(candidate) if can_install => (None, Some(candidate)),
-            Some(candidate) => (Some(tl!("Last seen")), Some(candidate)),
-            // No "Installed": the Open button already says it (Jeremy, 06/12).
-            None if installed => (None, installed_version.as_deref()),
-            None => (None, None),
-        };
-        let meta = build_meta(state, shown);
-        // The build's id inside the line, or the whole tag when it is not a well-formed nightly.
-        // Looked for inside the build's name, so text before it can never match.
-        let build = shown.and_then(|v| {
-            let name = nightly_build_name(v).unwrap_or_else(|| v.to_owned());
-            let id = nightly_build_id(v).unwrap_or_else(|| v.to_owned());
-            let at = meta.find(&name)? + name.find(&id)?;
-            Some(at..at + id.len())
-        });
-        let footer = Footer { meta, build, full: shown.map(str::to_owned), can_install, installed };
+        let (footer, blocked) = nightly_card_footer(entry, status, enabled, now);
+        let (can_install, installed) = (footer.can_install, footer.installed);
         let nightly_only = self.entry(entry.app.id).is_some_and(|stable| self.is_nightly_only(stable));
         let name = |ui: &mut Ui, size: f32| {
             ui.horizontal_wrapped(|ui| {
@@ -1466,6 +1681,11 @@ impl LauncherUi {
     }
 
     pub(crate) fn nightly_consent_modal(&mut self, ctx: &egui::Context) {
+        crate::theme::with_readable_text(ctx, || self.nightly_prompt(ctx));
+    }
+
+    /// The developer build's removal or Nightly's consent, the one that is open.
+    fn nightly_prompt(&mut self, ctx: &egui::Context) {
         if self.nightly.uninstall.is_none() && !self.nightly.consent_open {
             if let Some(id) = self.nightly.return_focus.take() {
                 ctx.memory_mut(|m| m.request_focus(id));
@@ -1619,7 +1839,7 @@ mod tests {
         let sent = Rc::new(RefCell::new(Vec::new()));
         let mut state = NightlyState::new(Some(Box::new(Recorder(sent.clone()))), None);
         let mut settings = Settings { nightly_enabled: true, ..Default::default() };
-        state.entries[0].installed = Some(artcraft_launcher_core::Installed {
+        Arc::make_mut(&mut state.entries[0]).installed = Some(artcraft_launcher_core::Installed {
             version: None,
             source: artcraft_launcher_core::InstallSource::Launcher,
             location: "/nightly/photo".into(),
@@ -1795,11 +2015,11 @@ mod discovery_tests {
             origin: None,
             installation: None,
         };
-        state.entries[0].installed = Some(copy.clone());
+        Arc::make_mut(&mut state.entries[0]).installed = Some(copy.clone());
         assert!(state.destination_visible(false));
         assert!(!Settings::default().nightly_enabled);
         assert_eq!(state.entries[0].installed, Some(copy));
-        state.entries[0].installed = None;
+        Arc::make_mut(&mut state.entries[0]).installed = None;
         assert!(!state.destination_visible(false));
     }
 }
@@ -1815,26 +2035,44 @@ mod build_date_tests {
     fn build_date_is_a_validated_calendar_day_not_a_local_timestamp() {
         assert_eq!(nightly_build_date(VERSION), Some((2026, 11, 20)));
         assert_eq!(nightly_build_date(&format!("v{VERSION}")), Some((2026, 11, 20)));
+        assert_eq!(nightly_build_date(&format!("artcraft-v{VERSION}")), Some((2026, 11, 20)));
+        assert_eq!(nightly_build_date(&format!("{VERSION}+commit.99")), Some((2026, 11, 20)));
         assert_eq!(nightly_build_date("0.23.1-nightly.20240229.1.1.gace4bfc68195"), Some((2024, 2, 29)));
+        assert_eq!(nightly_build_date("0.23.1-nightly.20000229.1.1.gACE4BFC68195"), Some((2000, 2, 29)));
+        assert_eq!(nightly_build_id(VERSION).as_deref(), Some("ace4bfc"));
+        assert_eq!(nightly_build_id(&format!("v{VERSION}+meta")).as_deref(), Some("ace4bfc"));
+        assert_eq!(nightly_build_id("0.23.1-nightly.20000229.1.1.gACE4BFC68195").as_deref(), Some("ACE4BFC"));
+        assert_eq!(nightly_build_name(VERSION), Some(crate::i18n::fmt(tl!("Build {id}"), &[("id", "ace4bfc")])));
     }
     #[test]
     fn malformed_and_non_calendar_tags_never_invent_a_build_day() {
         for bad in [
             "",
             "nightly",
+            "nightly-2026-11-20",
+            "0.23.1-nightly-2026-11-20",
             "v0.23.1",
+            "0.23.1",
             "0.23.1-beta.20261120.1.1.gace4bfc68195",
+            "0.23.1-nightly.00000101.1.1.gace4bfc68195",
+            "0.23.1-nightly.19000229.1.1.gace4bfc68195",
             "0.23.1-nightly.20260229.1.1.gace4bfc68195",
             "0.23.1-nightly.20260230.1.1.gace4bfc68195",
+            "0.23.1-nightly.20260431.1.1.gace4bfc68195",
             "0.23.1-nightly.20261301.1.1.gace4bfc68195",
             "0.23.1-nightly.20261100.1.1.gace4bfc68195",
             "0.23.1-nightly.20261120.0.1.gace4bfc68195",
             "0.23.1-nightly.20261120.1.0.gace4bfc68195",
             "0.23.1-nightly.20261120.1.1.gbad",
+            "0.23.1-nightly.20261120.1.1.gace4bfc681950",
+            "0.23.1-nightly.20261120.1.1.ace4bfc681950",
+            "0.23.1-nightly.20261120.1.1.gace4bfc68195.extra",
             "0.23.1-nightly.20261120.1.1.gxxxxxxxxxxxx",
         ] {
             assert_eq!(nightly_build_date(bad), None, "{bad}");
-            assert_eq!(nightly_build_label(bad), None);
+            assert_eq!(nightly_build_label(bad), None, "{bad}");
+            assert_eq!(nightly_build_name(bad), None, "{bad}");
+            assert_eq!(nightly_build_id(bad), None, "{bad}");
         }
     }
     #[test]
@@ -1843,6 +2081,7 @@ mod build_date_tests {
         assert!(label.ends_with("· Build ace4bfc") && label.contains("2026"), "{label}");
         // An unrecognised tag is still shown, whole, rather than dropped.
         assert!(build_meta(Some("Installed"), Some("v1.2.3")).ends_with("v1.2.3"));
+        assert!(build_meta(Some("Last seen"), Some("nightly-2026-11-20")).ends_with("nightly-2026-11-20"));
     }
     #[test]
     fn build_day_comes_from_the_tag_not_publication_or_a_stale_parsed_version() {
@@ -1857,6 +2096,78 @@ mod build_date_tests {
         assert_eq!(full, VERSION);
         assert_eq!(nightly_build_label(&full), nightly_build_label(VERSION));
         assert!(nightly_build_label(&full).is_some_and(|label| label.contains("20")));
+    }
+    #[test]
+    fn update_available_and_card_footer_match_across_tag_formats() {
+        const NEWER: &str = "0.23.1-nightly.20261121.20261121033640.1.gf0e5170d529c";
+        const SAME_DAY_LATER_RUN: &str = "0.23.1-nightly.20261120.20261120211930.1.gace4bfc68195";
+        let installed = |ver: &str| artcraft_launcher_core::Installed {
+            version: artcraft_launcher_core::version::parse(ver),
+            source: artcraft_launcher_core::InstallSource::Launcher,
+            location: "/nightly/photo".into(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let release = |tag: &str| {
+            LatestRelease::Found(artcraft_launcher_core::Release {
+                tag: tag.into(),
+                // Stale cached version must never override the immutable tag.
+                version: artcraft_launcher_core::version::parse("0.1.0"),
+                ..Default::default()
+            })
+        };
+        let mut app = entry();
+        app.installed = Some(installed(VERSION));
+        app.latest = Some(release(&format!("v{NEWER}")));
+        assert_eq!(nightly_update_available(&app), Some(true));
+        app.latest = Some(release(SAME_DAY_LATER_RUN));
+        assert_eq!(nightly_update_available(&app), Some(true));
+        app.latest = Some(release(&format!("v{VERSION}")));
+        assert_eq!(nightly_update_available(&app), Some(false));
+        for non_nightly in ["v0.24.0", "nightly-2026-11-21", "0.23.1-nightly-2026-11-21", "0.23.1-beta.1"] {
+            app.latest = Some(release(non_nightly));
+            assert_eq!(nightly_update_available(&app), None, "{non_nightly}");
+        }
+
+        // Card footer parses once and slices the exact highlight range for both nightly and fallback tags.
+        let status = NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() };
+        app.installed = Some(installed(VERSION));
+        app.latest = Some(release(&format!("v{NEWER}")));
+        app.installable = Some(true);
+        let (footer, blocked) = nightly_card_footer(&app, Some(&status), true, 1000);
+        assert!(footer.can_install && footer.installed && !blocked);
+        assert_eq!(footer.full.as_deref(), Some(NEWER));
+        let range = footer.build.clone().unwrap();
+        assert_eq!(&footer.meta[range], "f0e5170");
+
+        // Uninstalled fallback tags highlight the full version/tag after "Last seen · ".
+        app.installed = None;
+        app.installable = Some(false);
+        for (raw, expected_full) in [("nightly-2026-11-20", "nightly-2026-11-20"), ("v1.2.3", "1.2.3")] {
+            app.latest = Some(release(raw));
+            let (footer, blocked) = nightly_card_footer(&app, Some(&status), true, 1000);
+            assert!(!footer.can_install && blocked, "{raw}");
+            assert_eq!(footer.full.as_deref(), Some(expected_full), "{raw}");
+            let prefix = format!("{} · ", tl!("Last seen"));
+            assert!(footer.meta.starts_with(&prefix), "{raw}: {}", footer.meta);
+            let range = footer.build.clone().unwrap();
+            assert_eq!(&footer.meta[range], expected_full, "{raw}");
+        }
+    }
+    #[test]
+    fn nightly_entries_share_arc_allocations_on_clone_and_copy_on_write_on_event() {
+        let mut state = NightlyState::new(None, None);
+        assert!(state.entries.len() >= 2);
+        let snapshot = state.entries.clone();
+        for (a, b) in state.entries.iter().zip(&snapshot) {
+            assert!(Arc::ptr_eq(a, b), "per-frame entries clone must only bump Arc refcounts");
+        }
+        let target_id = state.entries[0].app.id;
+        state.entry_mut(target_id).unwrap().detected = true;
+        assert!(!Arc::ptr_eq(&state.entries[0], &snapshot[0]), "mutated entry copies on write");
+        assert!(Arc::ptr_eq(&state.entries[1], &snapshot[1]), "untouched entries remain shared");
     }
 }
 
@@ -1958,7 +2269,7 @@ mod layout_tests {
                             Settings { language: "en".into(), notify: false, nightly_enabled: true, ..Default::default() },
                         );
                         launcher.nightly.active = true;
-                        let photo = launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap();
+                        let photo = Arc::make_mut(launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap());
                         photo.latest =
                             Some(LatestRelease::Found(artcraft_launcher_core::Release { tag: format!("v{VERSION}"), ..Default::default() }));
                         *state = Some(launcher);
@@ -2103,7 +2414,8 @@ mod layout_tests {
     #[test]
     fn the_build_line_leaves_out_the_apps_download_total() {
         let mut harness = page(1180.0);
-        harness.state_mut().as_mut().unwrap().entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap().downloads = Some(1_250_000);
+        std::sync::Arc::make_mut(harness.state_mut().as_mut().unwrap().entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap()).downloads =
+            Some(1_250_000);
         harness.run_steps(3);
         harness.get_by_label_contains("Build ace4bfc");
         assert!(harness.query_by_label_contains("downloads").is_none(), "download totals belong to Apps cards not yet installed");
@@ -3014,15 +3326,16 @@ mod status_tests {
 
         // If the app already has an installed nightly copy on disk, it stays visible and errors
         // are not suppressed.
-        state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap().installed = Some(artcraft_launcher_core::Installed {
-            version: artcraft_launcher_core::version::parse("0.23.1-nightly.20261120.1.1.gace4bfc68195"),
-            source: artcraft_launcher_core::InstallSource::Launcher,
-            location: "/apps/GridCraft Nightly".into(),
-            package: None,
-            externally_managed: false,
-            origin: None,
-            installation: None,
-        });
+        Arc::make_mut(state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap()).installed =
+            Some(artcraft_launcher_core::Installed {
+                version: artcraft_launcher_core::version::parse("0.23.1-nightly.20261120.1.1.gace4bfc68195"),
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: "/apps/GridCraft Nightly".into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            });
         fake.events.borrow_mut().extend([
             Event::CheckStarted,
             Event::Latest { app: "gridcraft".into(), latest: LatestRelease::Failed(NO_CANDIDATE.into()), from: Origin::ArtCraftApi },
@@ -3137,7 +3450,7 @@ mod polish_tests {
                             launcher.nightly.checked_at = status.verified_at;
                             launcher.nightly.attempted_at = status.attempted_at;
                         }
-                        let photo = launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap();
+                        let photo = Arc::make_mut(launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap());
                         photo.detected = true;
                         photo.latest = card.latest.clone();
                         photo.installable = card.installable;
@@ -3452,6 +3765,7 @@ mod polish_tests {
         assert!(harness.query_by_label("Check details").is_none(), "healthy answers need no disclosure");
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
         for entry in &mut state.entries {
+            let entry = Arc::make_mut(entry);
             entry.latest = Some(LatestRelease::None);
             state.statuses.insert(entry.app.id.into(), NightlyStatus { verified_at: Some(1000), ..Default::default() });
         }
@@ -3459,7 +3773,7 @@ mod polish_tests {
         harness.get_by_label("No developer builds available · checked just now");
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
         for entry in &mut state.entries {
-            entry.latest = None;
+            Arc::make_mut(entry).latest = None;
         }
         harness.run_steps(4);
         assert!(harness.query_by_label("No developer builds available · checked just now").is_none());
@@ -3478,7 +3792,7 @@ mod polish_tests {
         let card = Card { installed: None, installable: Some(true), ..current() };
         let mut harness = page(1120.0, ThemeChoice::Dark, card, Rc::default());
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-        let grid = state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap();
+        let grid = Arc::make_mut(state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap());
         grid.latest = Some(LatestRelease::Failed("Offline fixture".into()));
         state.statuses.insert(
             "gridcraft".into(),
@@ -3542,6 +3856,7 @@ mod polish_tests {
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
         let mut names = vec!["PhotoCraft"];
         for entry in state.entries.iter_mut().filter(|entry| entry.app.id != "photocraft").take(2) {
+            let entry = Arc::make_mut(entry);
             entry.latest = Some(release(CURRENT));
             names.push(entry.app.name);
         }
@@ -3583,6 +3898,7 @@ mod polish_tests {
         let reason =
             format!("{}\n{}", "The development release service could not be reached. ".repeat(4), "No fresh result is available. ".repeat(4));
         for (index, entry) in state.entries.iter_mut().enumerate() {
+            let entry = Arc::make_mut(entry);
             entry.latest = Some(release(CURRENT));
             state
                 .statuses
@@ -3730,6 +4046,7 @@ mod polish_tests {
             let nightly = &mut harness.state_mut().as_mut().unwrap().nightly;
             let status = nightly.statuses.get("photocraft").cloned().unwrap();
             for entry in &mut nightly.entries {
+                let entry = Arc::make_mut(entry);
                 entry.detected = true;
                 entry.latest = card.latest.clone();
                 entry.installable = Some(true);
@@ -3792,6 +4109,7 @@ mod polish_tests {
             state.settings.icon_size = crate::settings::IconSize::Small;
             state.settings.compact_density = true;
             for entry in &mut state.entries {
+                let entry = std::sync::Arc::make_mut(entry);
                 entry.detected = true;
                 entry.installed = None;
                 entry.latest = Some(LatestRelease::None);
@@ -3853,6 +4171,27 @@ mod polish_tests {
         assert!(menu_by_open(&harness), "the menu is in the row of actions");
         let (menu, open) = (more_actions(&harness, egui::accesskit::Role::Button).rect(), harness.get_by_label("Open").rect());
         assert!(open.right() <= menu.left(), "Open keeps clear of the menu: {open:?} {menu:?}");
+    }
+
+    /// At the largest Text size a Classic Nightly card still holds its texts and its row of
+    /// actions, on a narrow and on a wide card.
+    #[test]
+    fn a_classic_nightly_card_holds_its_parts_at_the_largest_text_size() {
+        use crate::card_style::CardLook;
+        for width in [720.0, 1180.0] {
+            let mut harness = page(width, ThemeChoice::Dark, current(), Rc::default());
+            let settings = &mut harness.state_mut().as_mut().unwrap().settings;
+            (settings.card_look, settings.text_scale_pct) = (CardLook::Classic, Some(125));
+            let ctx = harness.ctx.clone();
+            harness.state_mut().as_mut().unwrap().apply_text_scale(&ctx);
+            harness.run_steps(6);
+            let icon = harness.get_by_label_contains("PhotoCraft · Developer Build icon").rect();
+            let open = harness.get_by_label("Open").rect();
+            let headline = artcraft_launcher_core::details::AppDetails::by_id("photocraft").expect("PhotoCraft has details").headline;
+            let text = harness.query_all_by_label(headline).map(|node| node.rect()).find(|text| text.top() >= icon.bottom()).expect("the headline");
+            assert!(text.bottom() <= open.top(), "{width}: the headline {text:?} is above Open {open:?}");
+            assert!(open.left() >= 0.0 && open.right() <= width, "{width}: {open:?}");
+        }
     }
 
     /// Compact cards on a Classic Nightly card, as on Apps: the strip stays, with its link above
@@ -3942,6 +4281,95 @@ mod polish_tests {
         assert!(!sent.borrow().iter().any(|cmd| matches!(cmd, Command::Uninstall { .. })));
     }
 
+    /// The contrast of each text painted in the open prompt, which holds `title` and `button`, on
+    /// what is painted under it.
+    fn prompt_contrasts(harness: &Harness<'static, Option<LauncherUi>>, title: &str, button: &str) -> Vec<(String, f64)> {
+        fn flat<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            if let egui::Shape::Vec(shapes) = shape { shapes.iter().for_each(|shape| flat(shape, out)) } else { out.push(shape) }
+        }
+        let mut shapes = Vec::new();
+        harness.output().shapes.iter().for_each(|clipped| flat(&clipped.shape, &mut shapes));
+        let holds = harness.get_by_label(title).rect().union(harness.get_by_label(button).rect());
+        // A blurred one is the prompt's shadow, under its fill.
+        let fill = |shape: &egui::Shape| match shape {
+            egui::Shape::Rect(rect) if rect.blur_width == 0.0 => Some((rect.rect, rect.fill)),
+            _ => None,
+        };
+        let start = shapes.iter().rposition(|shape| fill(shape).is_some_and(|(rect, _)| rect.contains_rect(holds))).expect("the prompt's fill");
+        let (mut fills, mut found) = (Vec::new(), Vec::new());
+        for shape in &shapes[start..] {
+            fills.extend(fill(shape));
+            if let egui::Shape::Text(text) = shape {
+                let at = text.visual_bounding_rect().center();
+                let under = fills.iter().filter(|(rect, _)| rect.contains(at)).fold(egui::Color32::BLACK, |under, (_, fill)| under.blend(*fill));
+                let own = text.galley.job.sections[0].format.color;
+                let own = if own == egui::Color32::PLACEHOLDER { text.fallback_color } else { own };
+                let color = text.override_text_color.unwrap_or(own);
+                found.push((text.galley.text().to_owned(), craft_theme::contrast_ratio(color.into(), under.into())));
+            }
+        }
+        found
+    }
+
+    /// Exact colors keeps a picked text colour that is hard to read on every page, but not in a
+    /// prompt that is answered on what it says, nor on its buttons.
+    #[test]
+    fn prompts_read_with_text_colours_kept_as_picked() {
+        use crate::app::Dialog;
+        use crate::theme_draft::{Part, copy_named, set_exact, set_part};
+        use artcraft_launcher_core::protocol::WayBack;
+        type Open = fn(&mut LauncherUi);
+        let prompts: [(&str, [&str; 2], Open); 7] = [
+            ("Enable Nightly builds?", ["Cancel", "Enable Nightly builds"], |ui| ui.open_nightly_consent(egui::Id::unique("prompt"))),
+            ("Uninstall developer build?", ["Cancel", "Uninstall developer build"], |ui| {
+                ui.nightly_uninstall_prompt("photocraft", egui::Id::unique("prompt"));
+            }),
+            ("Uninstall PhotoCraft?", ["Cancel", "Uninstall"], |ui| ui.dialog = Some(Dialog::ConfirmUninstall("photocraft".into()))),
+            ("Replace what's there?", ["Cancel", "Replace"], |ui| {
+                ui.dialog = Some(Dialog::Replace { app: "photocraft".into(), path: "/apps/PhotoCraft".into() });
+            }),
+            ("Go back to 0.1.0?", ["Cancel", "Go back"], |ui| {
+                ui.dialog = Some(Dialog::GoBackFallback {
+                    app: "photocraft".into(),
+                    installed: "v0.2.0".into(),
+                    chosen: "v0.1.0".into(),
+                    fallback: WayBack::Nothing,
+                });
+            }),
+            ("Unlock version?", ["Cancel", "Unlock"], |ui| {
+                ui.dialog = Some(Dialog::UnlockVersion { app: "photocraft".into(), tag: "v0.1.0".into() });
+            }),
+            ("The old copy could not be removed.", ["OK", "OK"], |ui| {
+                ui.to_acknowledge.push(("photocraft".into(), "The old copy could not be removed.".into()))
+            }),
+        ];
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            for (title, buttons, open) in prompts {
+                let mut harness = page(1180.0, theme, current(), Rc::default());
+                let surface = Tokens::get(&harness.ctx).surface;
+                let own = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft).unwrap();
+                let draft = [Part::Text, Part::Muted]
+                    .into_iter()
+                    .fold(copy_named(own, "Lost").unwrap(), |draft, part| set_part(&draft, part, surface.into()).unwrap());
+                let launcher = harness.state_mut().as_mut().unwrap();
+                launcher.suite.set_draft(Some(set_exact(&draft, true).unwrap()));
+                open(launcher);
+                harness.run_steps(5);
+                let t = Tokens::get(&harness.ctx);
+                assert_eq!((t.ink, t.muted), (surface, surface), "{title}: the page keeps the picks");
+                for hovered in buttons {
+                    harness.get_by_label(hovered).hover();
+                    harness.run_steps(3);
+                    let texts = prompt_contrasts(&harness, title, hovered);
+                    assert!(texts.len() >= 3, "{title}: a title, what it says and its buttons: {texts:?}");
+                    for (text, ratio) in texts {
+                        assert!(ratio >= 4.5, "{theme:?}, {title}, over {hovered}: {text:?} is {ratio:.2}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn uninstall_modal_keeps_safe_keyboard_confirmation_and_responsive_layout() {
         for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
@@ -4015,7 +4443,7 @@ mod polish_tests {
         assert!(harness.query_by_label("Install").is_some(), "precondition: an installable build offers the install action");
         let set_job = |harness: &mut Harness<'static, Option<LauncherUi>>, job: Option<JobPhase>| {
             let launcher = harness.state_mut().as_mut().unwrap();
-            launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap().job = job;
+            Arc::make_mut(launcher.nightly.entries.iter_mut().find(|entry| entry.app.id == "photocraft").unwrap()).job = job;
         };
         for (phase, caption) in [
             (JobPhase::Downloading { done: 0, total: 0 }, "Downloading…"),
@@ -4045,6 +4473,7 @@ mod polish_tests {
                 if entry.app.id == "photocraft" {
                     continue;
                 }
+                let entry = Arc::make_mut(entry);
                 if entry.app.id == "gridcraft" {
                     entry.latest = Some(LatestRelease::Failed(NO_CANDIDATE.into()));
                     state.statuses.insert(
@@ -4072,13 +4501,13 @@ mod polish_tests {
 
         // If the last visible build is withdrawn, the verified catalog is still healthy.
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-        state.entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap().latest = Some(LatestRelease::None);
+        Arc::make_mut(state.entries.iter_mut().find(|e| e.app.id == "photocraft").unwrap()).latest = Some(LatestRelease::None);
         harness.run_steps(4);
         harness.get_by_label("No developer builds are available right now.");
 
         // A failed partial sweep can also arrive through status alone.
         let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-        state.entries.iter_mut().find(|e| e.app.id == "gridcraft").unwrap().latest = None;
+        Arc::make_mut(state.entries.iter_mut().find(|e| e.app.id == "gridcraft").unwrap()).latest = None;
         state.statuses.get_mut("gridcraft").unwrap().message = Some("The signed Developer Builds catalog is unavailable.".into());
         harness.run_steps(4);
         harness.get_by_label("Couldn’t load developer builds. Check your connection and try again.");
@@ -4103,7 +4532,7 @@ mod polish_tests {
         let mut harness = page(1120.0, ThemeChoice::Dark, indeterminate, Rc::default());
         {
             let state = &mut harness.state_mut().as_mut().unwrap().nightly;
-            let grid = state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap();
+            let grid = Arc::make_mut(state.entries.iter_mut().find(|entry| entry.app.id == "gridcraft").unwrap());
             grid.latest = Some(release(CURRENT));
             grid.installable = Some(true);
             state.statuses.insert("gridcraft".into(), NightlyStatus { attempted_at: Some(1000), verified_at: Some(1000), ..Default::default() });
@@ -4207,7 +4636,7 @@ mod trust_gate_tests {
         assert!(state.entries[0].latest.is_none(), "no discovery is shown");
         assert_eq!(state.entries[0].installable, Some(false));
         assert!(!state.destination_visible(true), "no Developer Builds page without a copy to manage");
-        state.entries[0].installed = Some(installed_copy());
+        Arc::make_mut(&mut state.entries[0]).installed = Some(installed_copy());
         assert!(state.destination_visible(true) && state.destination_visible(false), "a retained copy keeps its page");
         sent.borrow_mut().clear();
         for command in [
@@ -4569,7 +4998,7 @@ mod native_bridge_tests {
     use egui_kittest::kittest::Queryable;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     struct Host;
     impl crate::Host for Host {}

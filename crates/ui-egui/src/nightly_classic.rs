@@ -18,10 +18,11 @@ use egui::{Rect, RichText, Ui, pos2, vec2};
 
 use super::{Footer, build_line, build_line_width, nightly_job_progress};
 use crate::app::LauncherUi;
+use crate::card_parts::{CLASSIC_ICON_TOP, CLASSIC_PAD, CLASSIC_TEXTS_CLEAR, CLASSIC_TEXTS_TOP, classic_icon};
 use crate::i18n::{current, fmt, tr_ctx};
 use crate::model::AppEntry;
 use crate::theme::Tokens;
-use crate::widgets;
+use crate::{card_type, widgets};
 
 /// The strip along the top of the card: the Classic Apps card's.
 const STRIP_H: f32 = crate::card_parts::CLASSIC_STRIP_H;
@@ -39,9 +40,10 @@ impl LauncherUi {
     pub(super) fn nightly_card_classic(&mut self, ui: &mut Ui, entry: &AppEntry, footer: &Footer, at: At, blocked: bool, nightly_only: bool) {
         let At { rect, icon_size, lit } = at;
         let (app, id) = (entry.app, entry.app.id);
+        let ui = &mut ui.new_child(card_type::mark(egui::UiBuilder::new().id_salt("classic-card").max_rect(rect), true));
         let t = Tokens::get(ui.ctx());
         let style = crate::card_style::CardStyle::get(ui.ctx());
-        let content = rect.shrink2(vec2(20.0, 0.0));
+        let content = rect.shrink2(vec2(CLASSIC_PAD, 0.0));
         let part = |ui: &mut Ui, salt: &'static str, rect: Rect, layout: egui::Layout| {
             ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout))
         };
@@ -66,33 +68,33 @@ impl LauncherUi {
 
         // The icon, and beside it the name with its badge over the tagline, the two lines centred
         // on the icon. A Compact card has the name alone there.
-        let icon_rect = Rect::from_min_size(pos2(content.left() + 4.0, strip.bottom() + 16.0), egui::Vec2::splat(icon_size));
+        let icon_rect = Rect::from_min_size(pos2(content.left(), strip.bottom() + CLASSIC_ICON_TOP), egui::Vec2::splat(classic_icon(icon_size)));
         let mut icon = part(ui, "classic-icon", style.icon(icon_rect, lit), egui::Layout::top_down(egui::Align::Min));
         crate::icons::nightly_icon(&mut icon, id, app.name, icon_rect.width());
         // An app with no stable release says so where an Apps card names the publisher.
         let by = if nightly_only { tl!("Nightly only").to_owned() } else { fmt(tl!("By {name}"), &[("name", app.publisher)]) };
         let top_down = egui::Layout::top_down(egui::Align::Min);
-        let (beside, tagline_h) = crate::card_parts::classic_identity(ui, app, icon_rect, content.right(), &by, true, |ui, rect| {
+        let (beside, _) = crate::card_parts::classic_identity(ui, app, icon_rect, content.right(), &by, true, |ui, rect| {
             part(ui, "classic-identity", rect, top_down)
         });
 
-        let action_h = if entry.job.is_some() { crate::density::control_h(ui) } else { crate::card_parts::card_action_h(ui) };
-        let footer_rect = Rect::from_min_size(content.left_bottom() + vec2(0.0, -16.0 - action_h), vec2(content.width(), action_h));
+        let action_h = crate::density::control_h(ui);
+        let footer_rect = Rect::from_min_size(content.left_bottom() + vec2(0.0, -CLASSIC_PAD - action_h), vec2(content.width(), action_h));
 
         // Under the icon: the details page's headline in the lines there is room for.
         let under = Rect::from_min_max(
-            pos2(content.left() + 4.0, icon_rect.bottom().max(beside.bottom()) + 14.0),
-            pos2(content.right(), footer_rect.top() - 8.0),
+            pos2(content.left(), icon_rect.bottom().max(beside.bottom()) + CLASSIC_TEXTS_TOP),
+            pos2(content.right(), footer_rect.top() - CLASSIC_TEXTS_CLEAR),
         );
         if !style.minimal
-            && under.height() >= tagline_h
+            && under.is_positive()
             && let Some(details) = AppDetails::by_id(id)
         {
             let mut texts = part(ui, "classic-texts", under, egui::Layout::top_down(egui::Align::Min));
             texts.set_clip_rect(under.intersect(ui.clip_rect()));
             texts.spacing_mut().interact_size.y = 0.0;
-            let rows = ((under.height() / tagline_h) as usize).clamp(1, 12);
-            crate::card_parts::blurb(&mut texts, tr_ctx(current(), details.id, details.headline), t.ink, rows);
+            let rows = ((under.height() / crate::card_parts::classic_line_h(&texts)) as usize).clamp(1, 12);
+            crate::card_parts::blurb(&mut texts, tr_ctx(current(), details.id, details.headline), t.muted, rows);
         }
 
         // One row of actions: the buttons, then the menu, as wide as the row is tall.
@@ -105,7 +107,7 @@ impl LauncherUi {
             crate::widgets::progress(&mut actions, fraction, &caption, t.accent, footer_rect.width());
             return;
         }
-        let side = crate::density::control_h(&actions).max(action_h);
+        let side = action_h;
         let main = (footer_rect.width() - side - 8.0).max(0.0);
         let (installed, offer_install) = (footer.installed, footer.can_install);
         if installed {
