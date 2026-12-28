@@ -1021,7 +1021,7 @@ pub struct Checked {
     pub file: PathBuf,
     /// The published SHA-256, as 64 hexadecimal digits.
     pub sha256: String,
-    /// The download's size in bytes.
+    /// The file's size in bytes after the check: the most that a root step copies of it.
     pub size: u64,
 }
 
@@ -4234,6 +4234,7 @@ mod tests {
         assert!(!phases.contains(&JobPhase::Installing));
     }
 
+    /// Writes a `.tar.gz` to `path` with a small executable file for each of `entries`.
     #[cfg(unix)]
     pub(super) fn tarball(path: &Path, entries: &[&str]) {
         let f = std::fs::File::create(path).unwrap();

@@ -19,7 +19,8 @@ pub(super) const NOT_COPIED: i32 = 73;
 /// checked copies as its last arguments; each copy keeps its file name, which package tools read the
 /// format from. Bytes added after the checked size are left out. Copies become readable to apt's
 /// own user after verification. Exits with [`CHANGED`] for a different copy and [`NOT_COPIED`] if
-/// preparing a copy fails. `sha256` is FreeBSD's own tool.
+/// preparing a copy fails, and otherwise with the command's own code (1 when the command ends with
+/// one of those two). `sha256` is FreeBSD's own tool.
 ///
 /// The user can still replace the download between the `-f` test and the copy, and opening a named
 /// pipe waits for a writer. So `head` opens the file itself, under a limit of ten minutes; with
@@ -51,6 +52,11 @@ while [ "$n" -lt "$count" ]; do
 done
 chmod -R a+rX "$dir" || exit 73
 "$@"
+code=$?
+case $code in
+    65 | 73) exit 1 ;;
+    *) exit "$code" ;;
+esac
 "#;
 
 /// `download` as [`COPY_CHECKED`] reads it: its SHA-256, its size and its path, with a space between.
@@ -95,7 +101,8 @@ new=$work/new
 mkdir "$new"
 tar --no-same-permissions -xzof "$archive" -C "$new"
 # Only files and folders, as in `tree::unpack`.
-[ -z "$(find "$new" ! -type d ! -type f)" ] || exit 1
+other=$(find "$new" ! -type d ! -type f)
+[ -z "$other" ] || exit 1
 top=$new
 # Quote nonprintable characters so each entry occupies one line.
 listing=$(ls -Aq "$new")
@@ -187,9 +194,11 @@ mod tests {
             assert!(path.starts_with("/var/tmp/") && path.ends_with("/app.deb"), "{path}");
             assert!(!Path::new(path).exists(), "{path}");
         }
-        // The command's own failure stays readable.
-        let failed = run_step(&with_checked_copies(&["/bin/sh", "-c", "exit 7"], &targets));
-        assert_eq!(failed, root_outcome(Some(7)));
+        // The command's own failure stays readable, and isn't taken for a failed copy.
+        for (code, expected) in [(7, 7), (CHANGED, 1), (NOT_COPIED, 1)] {
+            let command = ["/bin/sh".to_string(), "-c".into(), format!("exit {code}")];
+            assert_eq!(run_step(&with_checked_copies(&command, &targets)), root_outcome(Some(expected)));
+        }
     }
 
     #[test]
