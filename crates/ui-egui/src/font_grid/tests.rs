@@ -517,3 +517,45 @@ fn waiting_for_font_indexes_does_not_schedule_polling_repaints() {
     assert!(delay > std::time::Duration::from_secs(1), "waiting on font index read polled for repaints: {delay:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The chosen tab's label is bold, so the row of tabs is not as wide for every choice. In a window
+/// where the controls only just fit beside it, they stay in their row all the same.
+#[test]
+fn choosing_a_tab_leaves_the_controls_in_their_row() {
+    use craft_font_manager::store::NoStore;
+    let env = craft_font_manager::FontEnv { root: std::env::temp_dir().join("font-grid-no-fonts"), ..Default::default() };
+    let catalog = Arc::new(Catalog::new(env).with_font_service(false));
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
+    let (_tx, job) = mpsc::channel();
+    let mut grid = FontGrid { initialized: true, index_job: Some(job), ..FontGrid::default() };
+    let mut settings = FontSettings::default();
+    let ctx = egui::Context::default();
+    crate::framework::install_headless(&ctx);
+    crate::theme::install_fonts(&ctx, None);
+    let mut height = |section: Section, width: f32| {
+        grid.section = section;
+        let mut height = 0.0;
+        for _ in 0..2 {
+            let input =
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                grid.toolbar(ui, &catalog, &store, &mut settings);
+                height = ui.min_rect().height();
+            });
+            output.textures_delta.clear();
+        }
+        height
+    };
+    let (mut two_rows, mut one_row) = (300.0, 2000.0);
+    let (tall, low) = (height(Section::All, two_rows), height(Section::All, one_row));
+    assert!(tall > low, "{tall} in a narrow window, {low} in a wide one");
+    while one_row - two_rows > 0.5 {
+        let middle = (two_rows + one_row) / 2.0;
+        if height(Section::All, middle) > low { two_rows = middle } else { one_row = middle }
+    }
+    for step in -12..=12 {
+        let width = one_row + step as f32 * 0.5;
+        let heights = [Section::All, Section::Installed, Section::NotInstalled, Section::Favourites].map(|section| height(section, width));
+        assert!(heights.iter().all(|height| *height == heights[0]), "the toolbar's height for each tab at {width}: {heights:?}");
+    }
+}

@@ -25,6 +25,12 @@ pub(crate) fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(
     crate::widgets::cells_with_focus(ui, value, options, 0.0, false, &sizes)
 }
 
+/// The most room [`tabs`] takes, whichever tab is chosen. The chosen one's label is bold, so the
+/// row's own width changes with the choice.
+pub(crate) fn tabs_width<T>(ui: &Ui, options: &[(T, crate::widgets::Cell<'_>)]) -> f32 {
+    options.iter().map(|(_, cell)| crate::widgets::chosen_cell_width(ui, cell)).sum()
+}
+
 /// The View button: a square holding `glyph`, the icon of the view shown now. Its accessible
 /// name is "View" with `current` as its value; the hover text names `current` and `next`, the
 /// view a click moves to. The caller changes the view on a click.

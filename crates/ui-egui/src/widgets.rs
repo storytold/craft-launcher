@@ -841,6 +841,13 @@ pub(crate) fn cells_width(ui: &Ui, labels: &[&str]) -> f32 {
     labels.iter().map(|label| button_label(ui, label).size().x + cell_pad(ui)).sum()
 }
 
+/// The width [`cells_with_focus`] gives `cell` at a size of its own while it is the chosen one,
+/// when its label is bold and at its widest.
+pub(crate) fn chosen_cell_width(ui: &Ui, cell: &Cell<'_>) -> f32 {
+    let count = cell.count.map_or(0.0, |(n, _)| hud_galley(ui, &n.to_string(), Color32::PLACEHOLDER).size().x + 8.0);
+    button_label(ui, cell.label).size().x + count + 24.0
+}
+
 /// Paints one cell: its label and count over a hairline box, and its hover/click behaviour.
 /// Returns the cell's rect (for the row's hairlines) and whether the click chose it.
 fn paint_cell<T: PartialEq + Copy>(

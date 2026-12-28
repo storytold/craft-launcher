@@ -252,6 +252,9 @@ fn the_toolbar_keeps_its_controls_clear_of_the_tabs_in_a_narrow_window() {
     let tabs = ["Все шрифты", "Установлено", "Не установлены", "Избранное"].map(|name| tab(&h, name).rect());
     let named = |role, label| h.get_by_role_and_label(role, label).rect();
     let controls = [named(Role::Button, "Вид"), named(Role::Button, "Фильтры"), named(Role::ComboBox, "Все категории"), count];
+    for (i, tab) in tabs.iter().enumerate() {
+        assert!(tab.left() >= 0.0 && tab.right() <= 720.0, "tab {i} runs out of the window: {tab:?}");
+    }
     for (i, control) in controls.iter().enumerate() {
         assert!(control.left() >= 0.0 && control.right() <= 720.0, "control {i} runs out of the window: {control:?}");
         for other in tabs.iter().chain(&controls[i + 1..]) {

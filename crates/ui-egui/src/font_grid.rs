@@ -778,7 +778,8 @@ impl FontGrid {
     }
 
     /// The room the toolbar's controls need beside the tabs; with less, they take a row of their
-    /// own. The count is measured at its longest, so choosing a tab or a filter moves nothing.
+    /// own. The count is measured at its longest, as the tabs are ([`crate::bar::tabs_width`]), so
+    /// choosing a tab or a filter moves nothing.
     fn controls_width(&self, ui: &Ui) -> f32 {
         let total = self.families.len().to_string();
         let count = crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &total), ("total", &total)]);
@@ -822,21 +823,18 @@ impl FontGrid {
         let mut narrow = false;
         ui.horizontal_wrapped(|ui| {
             let count = self.facets.installed_count;
-            crate::bar::tabs(
-                ui,
-                &mut self.section,
-                &[
-                    (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
-                    // No count until the installed fonts are marked: zero would be wrong.
-                    (
-                        Section::Installed,
-                        crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
-                    ),
-                    (Section::NotInstalled, crate::widgets::Cell { label: tl!("Not installed"), count: None, tip: tl!("Not installed") }),
-                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favorites"), count: None, tip: tl!("Favorites") }),
-                ],
-            );
-            narrow = ui.available_size_before_wrap().x < self.controls_width(ui);
+            let tabs = [
+                (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
+                // No count until the installed fonts are marked: zero would be wrong.
+                (
+                    Section::Installed,
+                    crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
+                ),
+                (Section::NotInstalled, crate::widgets::Cell { label: tl!("Not installed"), count: None, tip: tl!("Not installed") }),
+                (Section::Favourites, crate::widgets::Cell { label: tl!("Favorites"), count: None, tip: tl!("Favorites") }),
+            ];
+            narrow = ui.available_width() < crate::bar::tabs_width(ui, &tabs) + ui.spacing().item_spacing.x + self.controls_width(ui);
+            crate::bar::tabs(ui, &mut self.section, &tabs);
             if !narrow {
                 self.controls(ui, settings, pending);
             }
