@@ -450,6 +450,24 @@ fn polish_locales_resolve() {
 }
 
 #[test]
+fn vietnamese_locales_and_counts_work() {
+    for tag in ["vi", "vi-VN", "vi_VN.UTF-8", "VI_vn"] {
+        assert_eq!(lang_from_tag(tag), Some(Lang::VI), "{tag}");
+    }
+    assert_eq!(super::detect::first_supported(["xx-XX", "vi-VN", "en-US"]), Some(Lang::VI));
+    // Vietnamese has one plural form.
+    for n in [0, 1, 2, 11, 100] {
+        assert_eq!(trn(Lang::VI, n, "{n} app", "{n} apps"), format!("{n} ứng dụng"));
+        assert_eq!(trn(Lang::VI, n, "{n} day ago", "{n} days ago"), format!("{n} ngày trước"));
+    }
+    assert_eq!(trn(Lang::VI, 2, "{n} unknown item", "{n} unknown items"), "2 unknown items");
+    assert_eq!(tr(Lang::VI, "Untranslated diagnostic"), "Untranslated diagnostic");
+    assert_eq!(super::tr_ctx(Lang::VI, "month", "Mar"), "Thg 3");
+    assert_eq!(tr(Lang::VI, "{month} {day}, {year}"), "{day} {month}, {year}");
+    assert_eq!(message(Lang::VI, "PhotoCraft updated to 0.5.0"), "Đã cập nhật PhotoCraft lên 0.5.0");
+}
+
+#[test]
 fn chinese_locales_respect_the_script() {
     for tag in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-HK", "ZH_cn"] {
         assert_eq!(lang_from_tag(tag), Some(Lang::ZH_CN), "{tag}");
