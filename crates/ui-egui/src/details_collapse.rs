@@ -159,7 +159,7 @@ impl LauncherUi {
                 self.hero_top_row(ui, around, t, true);
             });
             ui.horizontal(|ui| {
-                let status = entry.status(self.platform, self.caps.manage_apps);
+                let status = self.entry_status(entry);
                 self.actions_in(ui, entry, &status, ui.available_width(), crate::views::Place::Details)
             });
         });
@@ -169,7 +169,7 @@ impl LauncherUi {
     /// at the right the hero's plain buttons, or a download's Cancel, Open and Pause, then the
     /// close. A download adds a status line and a progress bar under the row.
     fn wide_compact_bar(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
-        let status = entry.status(self.platform, self.caps.manage_apps);
+        let status = self.entry_status(entry);
         let area = ui.max_rect().shrink(16.0);
         let row = Rect::from_min_size(area.min, vec2(area.width(), crate::density::control_h(ui)));
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));

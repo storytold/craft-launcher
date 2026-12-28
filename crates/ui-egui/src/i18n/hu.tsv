@@ -1154,3 +1154,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	Green	Green
 	Blue	Blue
 	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%
+
+# Per-app ignore updates (English fallback until translated in craft-i18n).
+	Ignore updates	Ignore updates
+	Stop ignoring updates	Stop ignoring updates
+	Ignored	Ignored
+	Updates ignored for {app}. Click to stop ignoring updates.	Updates ignored for {app}. Click to stop ignoring updates.
