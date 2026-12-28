@@ -93,7 +93,12 @@ artcraft_put() {
 artcraft_mentioned() {
   channel=$1
   shift
-  grep -qsE "(^|[[:space:]#=:,])https?://getartcraft[.]com/$channel/?([[:space:],#]|$)" "$@"
+  # Schemes and hosts ignore case, paths do not. Accept explicit default ports
+  # and quoted URI tokens in commented-out sources and disabled repositories.
+  http='[Hh][Tt][Tt][Pp]'
+  host='[Gg][Ee][Tt][Aa][Rr][Tt][Cc][Rr][Aa][Ff][Tt][.][Cc][Oo][Mm]'
+  origin="($http://$host(:80)?|${http}[Ss]://$host(:443)?)"
+  LC_ALL=C grep -qsE "(^|[[:space:]#=:,\"'])$origin/$channel/?([[:space:],#\"']|$)" "$@"
 }
 
 artcraft_apt() {
@@ -121,19 +126,20 @@ artcraft_apt_key() {
   artcraft_key_gpg >"$1" && [ -s "$1" ] || return 1
   keys="$R/etc/apt/keyrings"
   [ -d "$keys" ] || install -d -m 0755 "$keys" || return 1
-  # Root can read a private keyring that _apt cannot. Keep admin permissions intact.
-  for parent in "$R/etc" "$R/etc/apt" "$keys"; do
-    case "$(stat -Lc %a "$parent")" in *[1357]) ;; *) return 0 ;; esac
-  done
   ring="$keys/artcraft.gpg"
   if [ ! -e "$ring" ]; then
     artcraft_put "$ring" <"$1" || return 1
   fi
   [ -f "$ring" ] && [ ! -L "$ring" ] && cmp -s "$1" "$ring" || return 0
-  case "$(stat -Lc %a "$ring")" in *[4567]) ;; *) return 0 ;; esac
-  # Also check the effective access when possible, including ACLs on the path.
+  # Check effective access first. ACLs or ownership can grant _apt access even
+  # where the other-mode bits alone do not. Never widen existing permissions.
   if [ -z "$R" ] && command -v setpriv >/dev/null 2>&1; then
     setpriv --reuid=_apt --regid=nogroup --clear-groups test -r "$ring" || return 0
+  else
+    for parent in "$R/etc" "$R/etc/apt" "$keys"; do
+      case "$(stat -Lc %a "$parent")" in *[1357]) ;; *) return 0 ;; esac
+    done
+    case "$(stat -Lc %a "$ring")" in *[4567]) ;; *) return 0 ;; esac
   fi
   artcraft_apt_sources | artcraft_put "$dest"
 }
@@ -186,7 +192,11 @@ artcraft_rpm_needed() {
 
 # A persistent inode and a kernel lock. Killing the worker cannot strand a lock directory.
 artcraft_rpm_later() {
-  flock -n 9 || return 0
+  # Wait through the previous worker's retry window and metadata refresh.
+  # An upgrade can invalidate that worker's identity while the new one waits.
+  wait_seconds=900
+  [ -n "$R" ] && wait_seconds=5
+  flock -w "$wait_seconds" 9 || return 1
   artcraft_rpm_needed || return 0
   deadline=$(($(date +%s) + 600))
   [ -n "$R" ] && deadline=0
