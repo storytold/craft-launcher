@@ -6,20 +6,18 @@
 # Source: storytold/craft-common-actions scripts/linux-postinst.sh. Apps copy it unchanged to
 # packaging/linux/postinst.sh; the packaging-lint action fails when a copy differs.
 #
-# The files are byte for byte those at https://getartcraft.com/apt/artcraft.sources,
-# /rpm/artcraft.repo, /keys/artcraft.gpg and /keys/artcraft.asc, the same files ArtCraft Launcher
-# writes. A source or .repo that names the URL under any name, enabled or not, means it is
-# already set up, and nothing changes. The key is embedded, and nothing is fetched while
-# installing; on dnf, the job's one refresh fetches the repository's metadata afterwards. To opt out, disable
-# the source (Enabled: no, enabled=0) rather than delete it: a deleted one comes back with the
-# next Craft package install or upgrade.
+# A source or .repo that names the URL under any name, enabled or not, means it is already
+# set up. To opt out, disable it (Enabled: no, enabled=0). A deleted one comes back with the
+# next stable install. The embedded key lets the install run offline. After the transaction,
+# dnf's one refresh fetches the repository metadata.
 #
-# rpm: rpm holds its lock until the transaction that runs this script ends, so the key can't be
-# imported from here, and zypper refuses to refresh a repository whose key rpm doesn't know. The
-# rpm side therefore, when a stable package signed by the ArtCraft key is installed, leaves a job
-# behind that imports the key once rpm's lock is free, and only then writes the .repo and lets
-# dnf trust the key for metadata. Should the job never get there (an image build that ends, a
-# reboot), it writes no .repo, and ArtCraft Launcher still sets the repository up.
+# package.sh stamps only the staged postinstall copy with the exact stable RPM identity.
+# rpm supplies a count, so the hook alone cannot distinguish %post from %postun or identify
+# the package. Unstamped RPM hooks (including removals) only refresh desktop caches.
+artcraft_package='@ARTCRAFT_PACKAGE@'
+
+# A chrootless dpkg transaction must never update caches or repository files on the host.
+[ -z "${DPKG_ROOT:-}" ] || [ "$DPKG_ROOT" = / ] || exit 0
 
 # Every cache tool is optional; missing ones are skipped.
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -79,7 +77,7 @@ EOF
 # same directory, so FILE is either absent or complete. Never replaces an existing FILE, nor a
 # link of that name, even one created while this runs.
 artcraft_put() {
-  [ -e "$1" ] || [ -L "$1" ] && return 0
+  if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
   tmp=$(mktemp "${1%/*}/.artcraft.XXXXXX") || return 1
   # ln, not mv: it refuses a FILE that appeared meanwhile, a dangling link included.
   if cat >"$tmp" && [ -s "$tmp" ] && chmod 0644 "$tmp" && ln -T "$tmp" "$1" 2>/dev/null; then
@@ -90,17 +88,25 @@ artcraft_put() {
   return 1
 }
 
-# artcraft_mentioned URL FILE...: whether any FILE names URL, enabled or not.
+# Match whole URI tokens, including in commented or disabled entries. A beta repository
+# or a mirror with a similar hostname must not prevent stable updates.
 artcraft_mentioned() {
-  url=$1
+  channel=$1
   shift
-  grep -qsF "$url" "$@"
+  grep -qsE "(^|[[:space:]#=:,])https?://getartcraft[.]com/$channel/?([[:space:],#]|$)" "$@"
 }
 
 artcraft_apt() {
-  [ -d "$R/etc/apt/sources.list.d" ] || return 0
-  artcraft_mentioned getartcraft.com/apt "$R/etc/apt/sources.list" \
-    "$R"/etc/apt/sources.list.d/*.list "$R"/etc/apt/sources.list.d/*.sources && return 0
+  sources="$R/etc/apt/sources.list.d"
+  [ -d "$sources" ] || return 0
+  artcraft_mentioned apt "$R/etc/apt/sources.list" "$sources"/*.list "$sources"/*.sources && return 0
+  dest="$sources/artcraft.sources"
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    # A link may be an intentional opt-out. Never bypass it.
+    [ -f "$dest" ] && [ ! -L "$dest" ] || return 0
+    dest="$sources/artcraft-stable.sources"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then return 0; fi
+  fi
   key=$(mktemp) || return 1
   artcraft_apt_key "$key"
   rc=$?
@@ -113,10 +119,23 @@ artcraft_apt() {
 # only when the keyring holds exactly this key.
 artcraft_apt_key() {
   artcraft_key_gpg >"$1" && [ -s "$1" ] || return 1
-  [ -d "$R/etc/apt/keyrings" ] || install -d -m 0755 "$R/etc/apt/keyrings" || return 1
-  artcraft_put "$R/etc/apt/keyrings/artcraft.gpg" <"$1" || return 1
-  cmp -s "$1" "$R/etc/apt/keyrings/artcraft.gpg" || return 0
-  artcraft_apt_sources | artcraft_put "$R/etc/apt/sources.list.d/artcraft.sources"
+  keys="$R/etc/apt/keyrings"
+  [ -d "$keys" ] || install -d -m 0755 "$keys" || return 1
+  # Root can read a private keyring that _apt cannot. Keep admin permissions intact.
+  for parent in "$R/etc" "$R/etc/apt" "$keys"; do
+    case "$(stat -Lc %a "$parent")" in *[1357]) ;; *) return 0 ;; esac
+  done
+  ring="$keys/artcraft.gpg"
+  if [ ! -e "$ring" ]; then
+    artcraft_put "$ring" <"$1" || return 1
+  fi
+  [ -f "$ring" ] && [ ! -L "$ring" ] && cmp -s "$1" "$ring" || return 0
+  case "$(stat -Lc %a "$ring")" in *[4567]) ;; *) return 0 ;; esac
+  # Also check the effective access when possible, including ACLs on the path.
+  if [ -z "$R" ] && command -v setpriv >/dev/null 2>&1; then
+    setpriv --reuid=_apt --regid=nogroup --clear-groups test -r "$ring" || return 0
+  fi
+  artcraft_apt_sources | artcraft_put "$dest"
 }
 
 # The .repo directory of zypper or dnf, whichever this system uses.
@@ -138,74 +157,73 @@ artcraft_rpm_repo() {
 name=ArtCraft Linux Packages
 baseurl=https://getartcraft.com/rpm
 enabled=1
+EOF
+  if [ "$dir" = "$R/etc/zypp/repos.d" ]; then echo autorefresh=1; fi
+  cat <<'EOF'
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://getartcraft.com/keys/artcraft.asc
 EOF
 }
 
-# Whether a stable (not -nightly) package signed by the ArtCraft signing subkey is installed.
-# rpm adds a package to its database before it runs the package's %post, so this sees its own.
-artcraft_rpm_stable() {
-  rpm -qa --qf '%{NAME} %{DSAHEADER:pgpsig} %{RSAHEADER:pgpsig}\n' 2>/dev/null \
-    | grep -v -- '-nightly ' | grep -qi 'key id 006daf6bb0ef334e'
+# Every check is about the invoking build, including during an upgrade where an older
+# signed version may still be installed. Ambiguous matches are not enough.
+artcraft_rpm_needed() {
+  [ ! -e "$dir/artcraft.repo" ] && [ ! -L "$dir/artcraft.repo" ] || return 1
+  if artcraft_mentioned rpm "$dir"/*.repo ||
+     grep -qsE '^[[:space:]]*\[artcraft\]' "$dir"/*.repo; then
+    return 1
+  fi
+  format='%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH} %{DSAHEADER:pgpsig} %{RSAHEADER:pgpsig}\n'
+  signature=$(LC_ALL=C rpm -q --qf "$format" "$artcraft_package" 2>/dev/null) || return 1
+  case "$signature " in
+    *'
+'*) return 1 ;;
+    "$artcraft_package "*'Key ID 006daf6bb0ef334e '*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
-# The job: the key, imported as soon as rpm's lock is free (within ten minutes), and only then the
-# .repo, so the .repo never names a key rpm doesn't know. One job at a time: an upgrade runs this
-# script as %post and as %postun.
+# A persistent inode and a kernel lock. Killing the worker cannot strand a lock directory.
 artcraft_rpm_later() {
-  lock="$R/run/artcraft-rpm-setup"
-  mkdir "$lock" 2>/dev/null || return 0
-  # The lock goes however the job ends, or every later install would skip setup until a reboot.
-  trap 'rmdir "$lock" 2>/dev/null' EXIT
-  trap 'exit 1' INT TERM
-  artcraft_rpm_setup
-}
-
-artcraft_rpm_setup() {
+  flock -n 9 || return 0
+  artcraft_rpm_needed || return 0
   deadline=$(($(date +%s) + 600))
   [ -n "$R" ] && deadline=0
   [ -d "$R/etc/pki/rpm-gpg" ] || install -d -m 0755 "$R/etc/pki/rpm-gpg" || return 1
-  key=$(mktemp) || return 1
-  artcraft_key_asc >"$key" && [ -s "$key" ] && artcraft_put "$R/etc/pki/rpm-gpg/RPM-GPG-KEY-artcraft" <"$key"
-  rc=$?
-  # Not cmp: diffutils is not on every rpm system. The armour is text.
-  [ "$(cat "$key")" = "$(cat "$R/etc/pki/rpm-gpg/RPM-GPG-KEY-artcraft")" ] || rc=1
-  rm -f "$key"
-  [ "$rc" -eq 0 ] || return 0
-  # rpm refuses the import while a transaction holds its lock: again until it is free.
-  until timeout 60 rpm --import "$R/etc/pki/rpm-gpg/RPM-GPG-KEY-artcraft" 2>/dev/null; do
+  key="$R/etc/pki/rpm-gpg/RPM-GPG-KEY-artcraft"
+  if [ ! -e "$key" ]; then
+    artcraft_key_asc | artcraft_put "$key" || return 1
+  fi
+  # Minimal rpm images do not always include cmp.
+  [ -f "$key" ] && [ ! -L "$key" ] && [ "$(artcraft_key_asc)" = "$(cat "$key")" ] || return 0
+  # rpm holds the transaction lock during %post. Stop retrying if the package disappears
+  # or an administrator configures or disables the repository in the meantime.
+  while artcraft_rpm_needed; do
+    if timeout 60 rpm --import "$key" 2>/dev/null; then
+      artcraft_rpm_needed || return 0
+      artcraft_rpm_repo | artcraft_put "$dir/artcraft.repo" || return 1
+      # dnf has a separate metadata keyring. The launcher retries a failed refresh.
+      if [ "$dir" = "$R/etc/yum.repos.d" ] && command -v dnf >/dev/null 2>&1; then
+        timeout 120 dnf -y -q makecache --repo artcraft || true
+      fi
+      return 0
+    fi
     [ "$(date +%s)" -lt "$deadline" ] || return 1
     sleep 2
   done
-  # Checked again: the package may have been erased, or a .repo added, during the wait.
-  artcraft_rpm_stable || return 0
-  dir=$(artcraft_rpm_dir) || return 0
-  artcraft_mentioned getartcraft.com/rpm "$dir"/*.repo && return 0
-  [ -e "$dir/artcraft.repo" ] || [ -L "$dir/artcraft.repo" ] && return 0
-  artcraft_rpm_repo | artcraft_put "$dir/artcraft.repo" || return 1
-  # dnf trusts metadata keys from a keyring of its own: one refresh with -y puts the key there.
-  # Should it fail, dnf asks about the key on its next interactive run, and ArtCraft Launcher
-  # retries it on each update.
-  if [ "$dir" = "$R/etc/yum.repos.d" ] && command -v dnf >/dev/null 2>&1; then
-    timeout 120 dnf -y -q makecache --repo artcraft || true
-  fi
 }
 
 artcraft_rpm() {
+  case "$artcraft_package" in ''|@*|skip|*-nightly-*) return 0 ;; esac
   dir=$(artcraft_rpm_dir) || return 0
-  artcraft_mentioned getartcraft.com/rpm "$dir"/*.repo && return 0
-  # Some other file by that name: leave it, and dnf, alone.
-  [ -e "$dir/artcraft.repo" ] || [ -L "$dir/artcraft.repo" ] && return 0
-  command -v rpm >/dev/null 2>&1 || return 0
-  # A Nightly alone, or an unsigned local build: nothing to set up, and no job.
-  artcraft_rpm_stable || return 0
+  command -v flock >/dev/null 2>&1 || return 0
+  artcraft_rpm_needed || return 0
   if [ -n "$R" ]; then
-    artcraft_rpm_later
+    artcraft_rpm_later 9>>"$R/run/artcraft-rpm-setup.lock"
   else
     # In the background, so the transaction this waits for can end.
-    (trap '' HUP && artcraft_rpm_later) </dev/null >/dev/null 2>&1 &
+    (trap '' HUP && artcraft_rpm_later 9>>/run/artcraft-rpm-setup.lock) </dev/null >/dev/null 2>&1 &
   fi
 }
 
@@ -217,6 +235,7 @@ artcraft_rpm() {
 case "${1:-}:${DPKG_MAINTSCRIPT_PACKAGE:-}" in
   *-nightly) ;;
   configure:*)
+    [ "$artcraft_package" != skip ] || exit 0
     (umask 022 && artcraft_apt) >/dev/null || true
     ;;
   [1-9]*:)
