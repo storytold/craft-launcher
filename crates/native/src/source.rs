@@ -85,7 +85,7 @@ pub trait ReleaseSource: Send + Sync {
     fn save(&self);
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
     etag: Option<String>,
     /// `None`: the repo has no releases.
@@ -100,6 +100,10 @@ struct CacheFile {
     /// Each repo's version list and when it was fetched (Unix seconds).
     #[serde(default)]
     versions: BTreeMap<String, (i64, Vec<Release>)>,
+    /// Incremented whenever the cache changes in memory, so [`GitHubSource::save`] skips
+    /// serializing and fsyncing an unchanged `releases.json`.
+    #[serde(skip)]
+    generation: u64,
 }
 
 /// How long a version list stands in for asking GitHub again (#713).
@@ -123,12 +127,6 @@ const VERSIONS_PAGE: usize = 100;
 /// [`VERSIONS_PAGE`] releases a page in both the lookup and the version list, so both reach as far.
 const ORDINARY_PAGES: usize = release::ORDINARY_PAGES;
 
-/// The number of entries GitHub returned on one list page, drafts included.
-fn page_len(text: &str) -> Result<usize, String> {
-    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("unreadable answer from GitHub ({e})"))?;
-    value.as_array().map(Vec::len).ok_or_else(|| "unexpected answer from GitHub".into())
-}
-
 pub struct GitHubSource {
     http: Http,
     cache: Mutex<CacheFile>,
@@ -142,7 +140,8 @@ pub struct GitHubSource {
     pages_quiet_until: Mutex<Option<i64>>,
     /// Held across taking a snapshot of `cache` and writing it, so writes from several worker
     /// threads land in the order they were taken and an older snapshot never replaces a newer one.
-    saving: Mutex<()>,
+    /// Stores the last `CacheFile::generation` persisted to disk.
+    saving: Mutex<Option<u64>>,
 }
 
 /// The cache key for `repo` under one pre-release setting. Stable keeps the repo as the key
@@ -161,7 +160,7 @@ impl GitHubSource {
             limited_until: Mutex::new(None),
             over_budget_until: Mutex::new(None),
             pages_quiet_until: Mutex::new(None),
-            saving: Mutex::new(()),
+            saving: Mutex::new(Some(0)),
         }
     }
 
@@ -176,17 +175,26 @@ impl GitHubSource {
     fn store(&self, repo: &str, entry: Entry) {
         let key = cache_key(repo, entry.prereleases);
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
         // An old file kept one row under `repo`. If that row is for the other setting, move it
         // to that setting's key so this write cannot evict it.
         if key == repo
             && let Some(old) = cache.entries.get(repo).cloned().filter(|old| old.prereleases != entry.prereleases)
         {
             cache.entries.insert(cache_key(repo, old.prereleases), old);
+            changed = true;
         }
         if key != repo && cache.entries.get(repo).is_some_and(|old| old.prereleases == entry.prereleases) {
             cache.entries.remove(repo);
+            changed = true;
         }
-        cache.entries.insert(key, entry);
+        if cache.entries.get(&key) != Some(&entry) {
+            cache.entries.insert(key, entry);
+            changed = true;
+        }
+        if changed {
+            cache.generation = cache.generation.wrapping_add(1);
+        }
     }
 
     fn limited(&self) -> bool {
@@ -218,7 +226,7 @@ impl GitHubSource {
             Fetched::Body { text, etag } => {
                 let mut multi_page = false;
                 let release = if prereleases {
-                    let mut release = release::parse_github_release_list(&text, repo, true)?;
+                    let (mut release, first_page_len) = release::parse_github_release_list_page(&text, repo, true)?;
                     // A Nightly is never an ordinary release for any app, so a page full of them
                     // proves nothing: look further, and report an incomplete answer rather than
                     // caching "no release" when the bounded search ends early.
@@ -226,7 +234,7 @@ impl GitHubSource {
                         // Page 1's ETag does not cover later pages: a 304 on it could replay an
                         // answer whose page has since changed, so a multi-page answer keeps none.
                         multi_page = true;
-                        let mut full = page_len(&text)? >= per_page;
+                        let mut full = first_page_len >= per_page;
                         let mut page = 2;
                         while release.is_none() && full {
                             if page > ORDINARY_PAGES {
@@ -236,8 +244,9 @@ impl GitHubSource {
                             }
                             match fetch(&format!("{url}&page={page}"), None)? {
                                 Fetched::Body { text, .. } => {
-                                    release = release::parse_github_release_list(&text, repo, true)?;
-                                    full = page_len(&text)? >= per_page;
+                                    let (found, len) = release::parse_github_release_list_page(&text, repo, true)?;
+                                    release = found;
+                                    full = len >= per_page;
                                 }
                                 Fetched::RateLimited { reset } => {
                                     *self.limited_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(retry_at(reset, crate::now()));
@@ -306,8 +315,9 @@ impl GitHubSource {
             let url = if page == 1 { base.clone() } else { format!("{base}&page={page}") };
             let full = match fetch(&url, None)? {
                 Fetched::Body { text, .. } => {
-                    list.extend(release::parse_github_versions(&text, repo)?);
-                    page_len(&text)? >= VERSIONS_PAGE
+                    let (releases, raw_len) = release::parse_github_versions_page(&text, repo)?;
+                    list.extend(releases);
+                    raw_len >= VERSIONS_PAGE
                 }
                 Fetched::NotFound if page == 1 => false,
                 Fetched::RateLimited { reset } => {
@@ -477,7 +487,14 @@ impl GitHubSource {
             return Err("GitHub's request limit was reached. Try again later.".into());
         }
         let list = self.versions_with(query, |url, etag| self.http.get_api_as(url, etag, query.priority))?;
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner).versions.insert(query.repo.clone(), (crate::now(), list.clone()));
+        {
+            let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+            let value = (crate::now(), list.clone());
+            if cache.versions.get(&query.repo) != Some(&value) {
+                cache.versions.insert(query.repo.clone(), value);
+                cache.generation = cache.generation.wrapping_add(1);
+            }
+        }
         // Kept on disk at once: a restart shouldn't ask for the list again within the hour.
         self.save();
         Ok(list)
@@ -559,16 +576,24 @@ impl ReleaseSource for GitHubSource {
     }
 
     fn save(&self) {
-        let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
-        let json = {
+        let mut saved_gen = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+        let (generation, json) = {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            serde_json::to_vec(&*cache)
+            if Some(cache.generation) == *saved_gen && ((cache.entries.is_empty() && cache.versions.is_empty()) || self.cache_path.is_file()) {
+                return;
+            }
+            (cache.generation, serde_json::to_vec(&*cache))
         };
         match json {
             Ok(bytes) => {
-                if let Err(e) = crate::paths::write_atomic(&self.cache_path, &bytes) {
-                    log::warn!("release cache: {e}");
-                }
+                *saved_gen = match crate::paths::write_atomic_saved(&self.cache_path, &bytes) {
+                    Ok(crate::paths::Saved::Lasting) => Some(generation),
+                    Ok(crate::paths::Saved::MayRevert) => None,
+                    Err(e) => {
+                        log::warn!("release cache: {e}");
+                        None
+                    }
+                };
             }
             Err(e) => log::warn!("release cache: {e}"),
         }
@@ -1159,6 +1184,41 @@ mod tests {
     }
 
     #[test]
+    fn a_first_page_of_drafts_still_advances_to_the_next_page() {
+        let (_temp, source) = fresh_source();
+        let drafts = |count: usize| {
+            let items: Vec<_> = (0..count).map(|i| serde_json::json!({"tag_name": format!("v9.0.{i}"), "draft": true})).collect();
+            serde_json::to_string(&items).unwrap()
+        };
+        let mut asked = 0;
+        let answer = source
+            .ask_api_with(&q(REPO), true, |url, _| {
+                asked += 1;
+                Ok(Fetched::Body {
+                    text: if url.ends_with("&page=2") { r#"[{"tag_name":"v1.0.0","prerelease":false}]"#.into() } else { drafts(VERSIONS_PAGE) },
+                    etag: None,
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(tag_of(&answer), Some("v1.0.0"));
+        assert_eq!(asked, 2);
+
+        let mut versions_asked = 0;
+        let list = source
+            .versions_with(&q(REPO), |url, _| {
+                versions_asked += 1;
+                Ok(Fetched::Body {
+                    text: if url.ends_with("&page=2") { r#"[{"tag_name":"v1.0.0","prerelease":false}]"#.into() } else { drafts(VERSIONS_PAGE) },
+                    etag: None,
+                })
+            })
+            .unwrap();
+        assert_eq!(list.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["v1.0.0"]);
+        assert_eq!(versions_asked, 2);
+    }
+
+    #[test]
     fn a_failed_lookup_is_not_retried_under_the_former_name() {
         // A rate limit or network error says nothing about which name holds the release.
         let app = artcraft_launcher_core::CraftApp::by_id("mailcraft").unwrap();
@@ -1173,5 +1233,49 @@ mod tests {
         );
         assert!(matches!(answer.latest, LatestRelease::Failed(_)));
         assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn save_skips_rewriting_releases_cache_when_unchanged() {
+        use std::time::{Duration, SystemTime};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("releases.json");
+        let source = GitHubSource::new(Http::new().unwrap(), path.clone());
+
+        // Nothing mutated since load: save skips creating or fsyncing releases.json.
+        source.save();
+        assert!(!path.exists(), "unchanged empty cache should not write releases.json");
+
+        // Storing an entry marks the cache dirty and writes releases.json once.
+        let v1 = Entry { etag: Some("\"e1\"".into()), release: None, prereleases: false, fetched_at: 10 };
+        source.store(REPO, v1.clone());
+        source.save();
+        assert!(path.is_file());
+
+        // Rewind mtime well into the past so any rewrite visibly advances it.
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old_mtime).unwrap();
+        let before_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        // Repeated save and identical store skip rewriting disk.
+        source.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+        source.store(REPO, v1);
+        source.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+
+        // Reloading from disk starts clean: save without mutations does not rewrite disk.
+        let reloaded = GitHubSource::new(Http::new().unwrap(), path.clone());
+        reloaded.save();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+
+        // A real change rewrites releases.json and persists on disk.
+        let v2 = Entry { etag: Some("\"e2\"".into()), release: None, prereleases: false, fetched_at: 20 };
+        reloaded.store(REPO, v2);
+        reloaded.save();
+        assert_ne!(std::fs::metadata(&path).unwrap().modified().unwrap(), before_mtime);
+        let verified = GitHubSource::new(Http::new().unwrap(), path);
+        assert_eq!(verified.cache.lock().unwrap().entries.get(REPO).and_then(|e| e.etag.as_deref()), Some("\"e2\""));
     }
 }
