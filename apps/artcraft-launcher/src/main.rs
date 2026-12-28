@@ -1368,7 +1368,7 @@ impl eframe::App for Shell<'_> {
         }
         for request in requests {
             match request {
-                Request::Toggle if self.visible => self.put_away(ctx),
+                Request::Toggle if self.visible && self.launcher.rely_on_tray() => self.put_away(ctx),
                 Request::Toggle | Request::Show => self.show(ctx),
                 Request::TrayLost if !self.visible => self.show(ctx),
                 Request::TrayLost => {}
