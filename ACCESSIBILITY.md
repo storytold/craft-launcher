@@ -62,9 +62,10 @@ Maintained by the `craft-app-team` maintainers in [`storytold`](https://github.c
 
 **ArtCraft Launcher** (`storytold/craft-launcher`) is the desktop and web launcher for installing, updating, and opening applications in the Craft App Suite.
 
+- The launcher has no headless installation CLI. The general command-line workaround above applies only to apps that provide one.
 - **Published application builds:** macOS, Windows, Linux, FreeBSD, and Web (WebAssembly)
-- **Alternative download route:** Every application installed by ArtCraft Launcher can also be downloaded directly from its GitHub Releases page under [`storytold`](https://github.com/storytold)
+- **Alternative download route:** Visit the Releases page of the application's own repository. Check [Storytold](https://github.com/storytold) for suite apps and the respective community repositories for other apps, such as [SolidCraft](https://github.com/tangency-labs/solidcraft/releases).
 - **Report an accessibility barrier:** [Open an issue in `storytold/craft-launcher`](https://github.com/storytold/craft-launcher/issues/new)
 - **Tracked accessibility issues:** [Open issues labelled `accessibility` in `storytold/craft-launcher`](https://github.com/storytold/craft-launcher/issues?q=is%3Aissue+state%3Aopen+label%3Aaccessibility)
-- **Pull requests awaiting assistive-technology verification:** [Pull requests labelled `needs screen reader test` in `storytold/craft-launcher`](https://github.com/storytold/craft-launcher/pulls?q=is%3Apr+label%3A%22needs+screen+reader+test%22)
+- **Pull requests awaiting assistive-technology verification:** [Pull requests labelled `needs screen reader test` in `storytold/craft-launcher`](https://github.com/storytold/craft-launcher/pulls?q=is%3Apr+state%3Aopen+label%3A%22needs+screen+reader+test%22)
 - **Contributor and agent rules for this repository:** [`AGENTS.md`](AGENTS.md)
