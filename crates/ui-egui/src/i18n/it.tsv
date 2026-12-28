@@ -1126,3 +1126,4 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio per vinile, stencil e ta
 	Green	Verde
 	Blue	Blu
 	Saturation {saturation}%, brightness {brightness}%	Saturazione {saturation}%, luminosità {brightness}%
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher non è riuscito ad aprire la sua finestra con {backend}: {e}

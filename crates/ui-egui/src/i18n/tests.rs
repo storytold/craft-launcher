@@ -383,6 +383,11 @@ fn italian_locales_and_plurals_work() {
     assert_eq!(super::tr_ctx(Lang::IT, "month", "May"), "mag");
     assert_eq!(tr(Lang::IT, "{month} {day}, {year}"), "{day} {month} {year}");
     assert_eq!(message(Lang::IT, "PhotoCraft updated to 0.5.0"), "PhotoCraft aggiornata a 0.5.0");
+    // The desktop shell builds this one, so the literal scan doesn't cover it.
+    assert_eq!(
+        message(Lang::IT, "ArtCraft Launcher couldn't start its window on Direct3D 12: boom"),
+        "ArtCraft Launcher non è riuscito ad aprire la sua finestra con Direct3D 12: boom"
+    );
 }
 
 #[test]
