@@ -1,5 +1,6 @@
 //! Versions: release tags (`v0.5.0`), installed versions from many sources, and ordering.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 pub use semver::Version;
@@ -16,21 +17,26 @@ pub fn parse(text: &str) -> Option<Version> {
         return None;
     }
     // Debian/RPM spell pre-releases with `~` and append a package revision after `-`.
-    let debianish = t.contains('~');
-    let t = if debianish { t.split_once('-').map_or(t, |(v, _)| v).replace('~', "-") } else { t.to_string() };
+    let t: Cow<'_, str> = if t.contains('~') { Cow::Owned(t.split_once('-').map_or(t, |(v, _)| v).replace('~', "-")) } else { Cow::Borrowed(t) };
     if let Ok(v) = Version::parse(&t) {
         return Some(v);
     }
     // `0.5` → `0.5.0`
     let (core, rest) = match t.find(['-', '+']) {
         Some(i) => t.split_at(i),
-        None => (t.as_str(), ""),
+        None => (t.as_ref(), ""),
     };
-    let parts: Vec<&str> = core.split('.').collect();
-    if parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+    if let Some((major, minor)) = core.split_once('.')
+        && is_ascii_digits(major)
+        && is_ascii_digits(minor)
+    {
         return Version::parse(&format!("{core}.0{rest}")).ok();
     }
     None
+}
+
+fn is_ascii_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Reads a version as a system package manager reports it, dropping what the packaging adds:
@@ -143,6 +149,27 @@ mod tests {
         assert_eq!(v("0.2.0~rc.1-1").to_string(), "0.2.0-rc.1");
         assert_eq!(v("0.2.0-rc.1").to_string(), "0.2.0-rc.1");
         for bad in ["", "v", "latest", "1", "1.x.0", "0.5.", &"9".repeat(80)] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_prerelease_tilde_and_two_part_variants_with_and_without_v_prefix() {
+        // Plain and leading-v/V pre-release versions (no `~`, borrowed path).
+        assert_eq!(v("V1.4.0"), Version::new(1, 4, 0));
+        assert_eq!(v("v0.2.0-rc.1").to_string(), "0.2.0-rc.1");
+        assert_eq!(v("V0.2.0-alpha.2+meta").to_string(), "0.2.0-alpha.2+meta");
+        assert_eq!(v("0.5-rc.1").to_string(), "0.5.0-rc.1");
+        assert_eq!(v("0.5+build.7").to_string(), "0.5.0+build.7");
+
+        // Debian/RPM `~` pre-release markers, with and without package revision or leading `v`.
+        assert_eq!(v("0.2.0~rc.1").to_string(), "0.2.0-rc.1");
+        assert_eq!(v("v0.2.0~rc.1").to_string(), "0.2.0-rc.1");
+        assert_eq!(v("V0.2.0~beta.2-3").to_string(), "0.2.0-beta.2");
+        assert_eq!(v("0.5~rc.1-1").to_string(), "0.5.0-rc.1");
+
+        // Two-part fallback rejects extra dots, leading zeros, and malformed pre-releases.
+        for bad in [".5", "0.5.0.1", "01.5", "0.5~", "~-1"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
     }
