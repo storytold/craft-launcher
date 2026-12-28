@@ -135,7 +135,15 @@ artcraft_apt_key() {
   # where the other-mode bits alone do not. Never widen existing permissions.
   if [ -z "$R" ] && command -v setpriv >/dev/null 2>&1; then
     setpriv --reuid=_apt --regid=nogroup --clear-groups test -r "$ring" || return 0
+  elif [ -z "$R" ] && command -v runuser >/dev/null 2>&1; then
+    runuser -u _apt -- test -r "$ring" || return 0
+  elif [ -z "$R" ] && command -v su >/dev/null 2>&1; then
+    su -s /bin/sh -c 'test -r /etc/apt/keyrings/artcraft.gpg' _apt || return 0
+  elif [ -z "$R" ]; then
+    # No way to verify effective access. Never infer it from mode bits alone.
+    return 0
   else
+    # The isolated fixture root is not traversable by system accounts.
     for parent in "$R/etc" "$R/etc/apt" "$keys"; do
       case "$(stat -Lc %a "$parent")" in *[1357]) ;; *) return 0 ;; esac
     done
