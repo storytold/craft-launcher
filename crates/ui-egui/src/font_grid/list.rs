@@ -113,7 +113,7 @@ impl FontGrid {
         if item.installed {
             ui.label(RichText::new(tl!("Installed")).small().color(Tokens::get(ui.ctx()).muted));
         } else if self.job.as_ref().is_some_and(|(name, _)| name == &item.family) {
-            ui.spinner();
+            crate::widgets::busy_spinner(ui, None, None);
         } else {
             let enabled = self.job.is_none() && self.index.is_some() && self.downloads_allowed;
             let install =
@@ -168,6 +168,8 @@ impl FontGrid {
                 for row in rows.range.clone() {
                     let Some(item) = shown.get(row).and_then(|i| self.families.get(*i)).cloned() else { continue };
                     let area = rows.rect(row);
+                    let hover_id = ui.scope_id().with(("font-list-hover", &item.family, &item.source));
+                    let _ = ui.interact(area, hover_id, egui::Sense::hover());
                     crate::table::row_hover(ui, area);
                     if row + 1 < shown.len() {
                         crate::table::rule(ui, area.x_range(), area.bottom());

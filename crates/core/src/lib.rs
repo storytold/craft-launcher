@@ -14,6 +14,7 @@ pub mod distro;
 pub mod download_counts;
 pub mod extensions;
 pub mod feed;
+pub mod format_switch;
 pub mod hosted_catalog;
 pub mod mcp_config;
 pub mod nightly;

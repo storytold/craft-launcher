@@ -76,7 +76,7 @@ fn category_tile(ui: &mut Ui, section: Category, size: egui::Vec2, active: bool)
     let fill = if active {
         t.segment_selected
     } else if response.hovered() {
-        t.hover
+        t.hover_on(t.sunken)
     } else {
         t.sunken
     };
