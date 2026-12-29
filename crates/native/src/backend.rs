@@ -1,6 +1,6 @@
 //! [`NativeBackend`]: the desktop implementation of the UI's [`Backend`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -260,6 +260,8 @@ struct Shared {
     catalog: Mutex<CatalogSignature>,
     /// A command made a newer observation of the host while the background scan ran.
     mcp_refreshed: AtomicBool,
+    /// AI agents commands not yet run, oldest first.
+    mcp_queue: Mutex<VecDeque<Command>>,
 }
 
 #[derive(Clone, Copy)]
@@ -779,6 +781,7 @@ impl NativeBackend {
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
             catalog: Mutex::new(CatalogSignature::current()),
             mcp_refreshed: AtomicBool::new(false),
+            mcp_queue: Mutex::new(VecDeque::new()),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
             reusing_forced: AtomicBool::new(false),
@@ -4841,7 +4844,9 @@ impl Backend for NativeBackend {
                 // Detection can run package-manager queries for seconds (flatpak on Linux):
                 // never on the UI thread that sends commands.
                 let shared = self.shared.clone();
-                std::thread::spawn(move || run_mcp(&shared, cmd));
+                // Queued here, in the order the person made them: the threads can start in any order.
+                shared.mcp_queue.lock().unwrap_or_else(PoisonError::into_inner).push_back(cmd);
+                std::thread::spawn(move || run_next_mcp(&shared));
             }
         }
     }
@@ -4921,10 +4926,18 @@ fn mcp_state_for(detected: &[crate::agents::AppEntry]) -> Event {
 /// command can't arrive after that command's own (newer) state.
 static MCP_WORK: Mutex<()> = Mutex::new(());
 
-/// One AI agents command, on a worker thread: detection can run package-manager queries for
+/// The oldest AI agents command that waits. Each queued command has one worker, so every one runs.
+fn run_next_mcp(shared: &Shared) {
+    let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+    let next = shared.mcp_queue.lock().unwrap_or_else(PoisonError::into_inner).pop_front();
+    if let Some(cmd) = next {
+        run_mcp(shared, cmd);
+    }
+}
+
+/// One AI agents command, under MCP_WORK on a worker thread: detection can run package-manager queries for
 /// seconds (flatpak on Linux). Commands run one at a time; the new state is sent when done.
 fn run_mcp(shared: &Shared, cmd: Command) {
-    let _guard = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
     let apps = detected_apps(shared);
     shared.mcp_refreshed.store(true, Ordering::SeqCst);
     let result = match cmd {
@@ -5487,6 +5500,7 @@ mod tests {
             pictures_busy: Mutex::new(std::collections::HashSet::new()),
             catalog: Mutex::new(CatalogSignature::current()),
             mcp_refreshed: AtomicBool::new(false),
+            mcp_queue: Mutex::new(VecDeque::new()),
         }
     }
 

@@ -43,7 +43,7 @@ fn default_folder() -> Option<PathBuf> {
 impl Workspace {
     /// The folder in use, before each app's own one.
     pub fn root(&self) -> Option<PathBuf> {
-        self.folder.clone().filter(|folder| folder.is_absolute()).or_else(default_folder)
+        self.folder.clone().or_else(default_folder)
     }
 
     /// The folder the app called `name` works in.
@@ -102,11 +102,15 @@ fn with_roots(app: &AppEntry, folder: &str) -> AppEntry {
     app
 }
 
-/// The choice saved in `dir`.
+/// The choice saved in `dir`. A folder that is not absolute counts as none chosen, so what
+/// Settings shows is what is used; the other part of the choice is kept.
 pub fn load(dir: &Path) -> Workspace {
     let file = dir.join(FILE);
-    let small = std::fs::metadata(&file).is_ok_and(|meta| meta.len() <= MAX_BYTES);
-    small.then(|| std::fs::read(&file).ok()).flatten().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    let readable = std::fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_BYTES);
+    let saved = readable.then(|| std::fs::read(&file).ok()).flatten().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let mut workspace: Workspace = saved.unwrap_or_default();
+    workspace.folder = workspace.folder.filter(|folder| folder.is_absolute());
+    workspace
 }
 
 /// Save the choice in `dir` (made if missing), replaced in one step.
@@ -182,6 +186,7 @@ mod tests {
         std::fs::write(dir.path().join(FILE), "{").unwrap();
         assert_eq!(load(dir.path()), Workspace::default());
         // A relative folder would depend on where the gateway was started.
-        assert_eq!(Workspace { folder: Some("work".into()), per_app: true }.root(), Workspace::default().root());
+        std::fs::write(dir.path().join(FILE), r#"{"folder":"work","per_app":false}"#).unwrap();
+        assert_eq!(load(dir.path()), Workspace { folder: None, per_app: false });
     }
 }
