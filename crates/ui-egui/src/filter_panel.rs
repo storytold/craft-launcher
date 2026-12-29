@@ -193,7 +193,7 @@ pub(crate) fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, choices:
         let (fill, ink) = if selected {
             (tokens.segment_selected, tokens.ink)
         } else if response.hovered() {
-            (tokens.hover, tokens.ink)
+            (tokens.hover_on(tokens.table_header), tokens.ink)
         } else {
             (tokens.table_header, tokens.muted)
         };

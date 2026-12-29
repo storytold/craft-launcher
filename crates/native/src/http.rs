@@ -17,6 +17,29 @@ const USER_AGENT: &str = concat!("ArtCraftLauncher/", env!("CARGO_PKG_VERSION"))
 const MAX_SMALL: u64 = 4 << 20;
 /// Largest GitHub API answer we read: 100 releases of an app with 49 assets are about 10 MB.
 const MAX_API: u64 = 16 << 20;
+/// Largest HTTP `ETag` header cached or sent back in `If-None-Match`.
+pub(crate) const MAX_ETAG_BYTES: usize = 256;
+
+/// Sanitizes an HTTP `ETag` value before caching or echoing it in `If-None-Match`.
+pub(crate) fn valid_etag(etag: Option<&str>) -> Option<String> {
+    let tag = etag?.trim();
+    let quoted = tag.strip_prefix("W/").unwrap_or(tag);
+    let opaque = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    (tag.len() <= MAX_ETAG_BYTES && opaque.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b))).then(|| tag.to_owned())
+}
+
+/// What a conditional GET of a catalog byte resource produced.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CatalogFetch {
+    Body {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
+    /// `If-None-Match` matched (HTTP 304): the saved verified copy is current.
+    NotModified,
+    /// HTTP 404.
+    NotFound,
+}
 
 /// What a GET of a small resource produced.
 #[derive(Debug, PartialEq, Eq)]
@@ -588,15 +611,28 @@ impl Http {
     }
 
     pub(crate) fn get_catalog_feed_bytes(&self, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
+        match self.get_catalog_feed_bytes_conditional(url, max, None)? {
+            CatalogFetch::Body { bytes, .. } => Ok(Some(bytes)),
+            CatalogFetch::NotFound => Ok(None),
+            CatalogFetch::NotModified => Err(FeedError::failed(format!("{} answered HTTP 304", host(url)))),
+        }
+    }
+
+    /// Conditional GET for a catalog resource on the pinned HTTPS website, revalidating with
+    /// `etag` (`If-None-Match`) when given. Redirect responses are refused.
+    pub(crate) fn get_catalog_feed_bytes_conditional(&self, url: &str, max: usize, etag: Option<&str>) -> Result<CatalogFetch, FeedError> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(transport) = &self.test_transport {
             transport.requests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(url.into());
-            return (transport.get)(url, max);
+            return match (transport.get)(url, max)? {
+                Some(bytes) => Ok(CatalogFetch::Body { bytes, etag: None }),
+                None => Ok(CatalogFetch::NotFound),
+            };
         }
         if !url.starts_with("https://getartcraft.com/") {
             return Err(FeedError::failed("catalog resources must use the pinned HTTPS website"));
         }
-        Self::get_bytes_with(&self.no_redirect, url, max)
+        Self::get_bytes_conditional(&self.no_redirect, url, max, etag).map_err(|(error, _)| error)
     }
 
     fn get_bytes_with(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, FeedError> {
@@ -609,7 +645,20 @@ impl Http {
     /// "timed out" (408) and "too many requests" (429). Anything else is the network's or the
     /// server's failure.
     fn get_bytes_scoped(agent: &ureq::Agent, url: &str, max: usize) -> Result<Option<Vec<u8>>, (FeedError, bool)> {
-        let mut resp = agent.get(url).call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
+        match Self::get_bytes_conditional(agent, url, max, None)? {
+            CatalogFetch::Body { bytes, .. } => Ok(Some(bytes)),
+            CatalogFetch::NotFound => Ok(None),
+            CatalogFetch::NotModified => Err((FeedError::failed(format!("{} answered HTTP 304", host(url))), true)),
+        }
+    }
+
+    fn get_bytes_conditional(agent: &ureq::Agent, url: &str, max: usize, etag: Option<&str>) -> Result<CatalogFetch, (FeedError, bool)> {
+        let etag = valid_etag(etag);
+        let mut req = agent.get(url);
+        if let Some(tag) = etag.as_deref() {
+            req = req.header("If-None-Match", tag);
+        }
+        let mut resp = req.call().map_err(|e| (FeedError::failed(format!("{UNREACHABLE} {} ({e})", host(url))), false))?;
         match resp.status().as_u16() {
             200 => {
                 let announced = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
@@ -617,12 +666,14 @@ impl Http {
                 if announced.is_some_and(|n| n > max as u64) {
                     return Err(too_big());
                 }
+                let response_etag = valid_etag(resp.headers().get("etag").and_then(|v| v.to_str().ok()));
                 let body = read_bytes_capped(&mut resp, max).map_err(|e| {
                     if e.contains("larger than") { too_big() } else { (FeedError::failed(format!("unreadable answer ({e})")), false) }
                 })?;
-                Ok(Some(body))
+                Ok(CatalogFetch::Body { bytes: body, etag: response_etag })
             }
-            404 => Ok(None),
+            304 if etag.is_some() => Ok(CatalogFetch::NotModified),
+            404 => Ok(CatalogFetch::NotFound),
             s => Err((
                 FeedError {
                     why: format!("{} answered HTTP {s}", host(url)),
@@ -645,45 +696,6 @@ impl Http {
         }
     }
 
-    /// Tells the Hub a managed download starts. `true` when it enrolled the attempt for
-    /// `signed_url`; anything else leaves the download uncounted. It never refuses the download:
-    /// the caller fetches `signed_url` itself and checks it against its published checksum, and the
-    /// Hub answers 409 for a release that is merely newer there than in this launcher's catalog.
-    pub(crate) fn catalog_download_attempt(&self, url: &str, token: &str, signed_url: &str, cached: bool) -> bool {
-        if self.intercept_test_request(url).is_err() {
-            return false;
-        }
-        let response = self
-            .no_redirect
-            .get(url)
-            .config()
-            .timeout_global(Some(Duration::from_secs(3)))
-            .build()
-            .header("X-Craft-Download-Attempt", token)
-            .header("X-Craft-Download-Cache", if cached { "1" } else { "0" })
-            .call();
-        let Ok(response) = response else { return false };
-        let status = response.status().as_u16();
-        let enrolled = status == 307 && response.headers().get("location").and_then(|v| v.to_str().ok()) == Some(signed_url);
-        if !enrolled {
-            log::info!("the Hub did not enroll this download (HTTP {status}); it goes on uncounted");
-        }
-        enrolled
-    }
-
-    pub(crate) fn catalog_download_stage(&self, url: &str, token: &str, stage: &str) {
-        if self.intercept_test_request(url).is_ok() {
-            let _ = self
-                .no_redirect
-                .post(url)
-                .config()
-                .timeout_global(Some(Duration::from_secs(3)))
-                .build()
-                .header("X-Craft-Download-Attempt", token)
-                .send(stage);
-        }
-    }
-
     /// Downloads `url` to `dest`, checking it against `sha256` when a checksum is published (and
     /// always against `size`, when known).
     ///
@@ -693,46 +705,35 @@ impl Http {
     /// giving up. When the connection stays down, the download ends paused (`PAUSED`), never
     /// losing what it has. `stop` pauses or cancels it between reads.
     pub fn download(&self, url: &str, dest: &Path, size: u64, sha256: &str, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
-        self.download_observed(url, dest, size, sha256, stop, progress, |_| ())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn download_observed(
-        &self,
-        url: &str,
-        dest: &Path,
-        size: u64,
-        sha256: &str,
-        stop: &Stop,
-        progress: &mut dyn FnMut(Transfer),
-        observe: impl FnOnce(bool),
-    ) -> Result<(), String> {
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {} ({e})", dir.display()))?;
         }
         // A finished copy from an earlier attempt that never got installed. Marking it as just
         // used, before checking it, keeps `clean_downloads` away from it while it's installed.
         if dest.is_file() && touch(dest) && matches_published(dest, sha256) {
-            observe(true);
             progress(Transfer::Bytes { done: size, total: size });
             return Ok(());
         }
         // The partial file is named after the release file and its size; if it still turns out
         // to belong to something else, the checksum catches it and the download starts over.
         stop.check()?;
-        observe(false);
         let part = part_path(dest, size);
         let mut fresh_start_used = false;
         loop {
-            if let Err(e) = self.fetch_resuming(url, &part, size, stop, progress) {
-                if e == CANCELLED {
-                    let _ = std::fs::remove_file(&part);
-                } else if e != PAUSED {
-                    log::warn!("download of {url} failed: {e}");
+            let streamed_sha = match self.fetch_resuming(url, &part, size, stop, progress) {
+                Ok(sha) => sha,
+                Err(e) => {
+                    if e == CANCELLED {
+                        let _ = std::fs::remove_file(&part);
+                    } else if e != PAUSED {
+                        log::warn!("download of {url} failed: {e}");
+                    }
+                    return Err(e);
                 }
-                return Err(e);
-            }
-            if matches_published(&part, sha256) {
+            };
+            // Reject bad transfers early, but verify the actual saved bytes before promotion.
+            let matches = streamed_sha.is_none_or(|hash| hash.eq_ignore_ascii_case(sha256)) && matches_published(&part, sha256);
+            if matches {
                 if let Err(e) = rename_retrying(&part, dest, stop) {
                     if e == CANCELLED {
                         let _ = std::fs::remove_file(&part);
@@ -754,7 +755,10 @@ impl Http {
     /// Fetches `url` into `part`, resuming from whatever `part` already holds. Retries while the
     /// transfer keeps making progress; after several attempts in a row get nowhere, it stops and
     /// reports `PAUSED` so the user can resume later.
-    fn fetch_resuming(&self, url: &str, part: &Path, size: u64, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), String> {
+    ///
+    /// Returns the SHA-256 hex digest computed inline when the full file was streamed from byte 0
+    /// in one attempt, or `None` when a partial file was resumed and must be hashed from disk.
+    fn fetch_resuming(&self, url: &str, part: &Path, size: u64, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<Option<String>, String> {
         let mut fruitless = 0u32;
         loop {
             stop.check()?;
@@ -774,14 +778,14 @@ impl Http {
                 }
             }
             if size > 0 && have == size {
-                return Ok(());
+                return Ok(None);
             }
             if size > 0 && have > size {
                 std::fs::remove_file(part).map_err(|e| format!("couldn't save the download ({e})"))?;
                 continue;
             }
             match self.attempt(url, part, have, size, stop, progress) {
-                Ok(()) => return Ok(()),
+                Ok(sha) => return Ok(sha),
                 Err(AttemptError::Stopped(e)) => return Err(e),
                 Err(AttemptError::Fatal(e)) => return Err(e),
                 Err(AttemptError::Retry { error, progressed }) => {
@@ -792,8 +796,17 @@ impl Http {
         }
     }
 
-    /// One request: appends to `part` from byte `have`.
-    fn attempt(&self, url: &str, part: &Path, have: u64, size: u64, stop: &Stop, progress: &mut dyn FnMut(Transfer)) -> Result<(), AttemptError> {
+    /// One request: appends to `part` from byte `have`. Returns `Some(sha256_hex)` when the
+    /// complete file was written from byte 0 in this attempt, so invalid transfers can be rejected before reading back the file.
+    fn attempt(
+        &self,
+        url: &str,
+        part: &Path,
+        have: u64,
+        size: u64,
+        stop: &Stop,
+        progress: &mut dyn FnMut(Transfer),
+    ) -> Result<Option<String>, AttemptError> {
         let retry = |error: String, progressed: bool| AttemptError::Retry { error, progressed };
         // Binaries are already compressed; ask for the bytes exactly as published.
         let agent = if is_loopback(url) { &self.direct_download } else { &self.download };
@@ -817,7 +830,7 @@ impl Http {
             },
             // The range is past the end: the part file is already complete (or wrong; the
             // checksum decides).
-            416 if have > 0 => return Ok(()),
+            416 if have > 0 => return Ok(None),
             404 | 410 => return Err(AttemptError::Fatal("the file is no longer on the release page".into())),
             401 | 403 => return Err(retry(format!("the server refused the download (HTTP {status})"), false)),
             s => return Err(retry(format!("HTTP {s}"), false)),
@@ -836,17 +849,15 @@ impl Http {
             return Err(AttemptError::Fatal(format!("the download exceeds the permitted size of {limit} bytes")));
         }
         // Open the part file at the right place: a 200 restarts it, a 206 continues it.
-        let mut file = match (status, start) {
-            (206, s) if s == have => std::fs::OpenOptions::new().append(true).open(part),
-            _ => std::fs::File::create(part),
-        }
-        .map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
-        let mut done = if status == 206 && start == have { have } else { 0 };
+        let mut file = if appends { std::fs::OpenOptions::new().append(true).open(part) } else { std::fs::File::create(part) }
+            .map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e})")))?;
+        let mut done = if appends { have } else { 0 };
+        let mut hasher = (!appends).then(Sha256::new);
         // We check the length and checksum ourselves; the reader's limit is only a backstop
         // against an endless body. (ureq errors once the limit is *reached*, so leave headroom.)
         let remaining = limit.saturating_sub(done);
         let mut reader = resp.body_mut().with_config().limit(remaining.saturating_add(1 << 20)).reader();
-        let mut buf = vec![0u8; 256 * 1024];
+        let mut buf = vec![0u8; DOWNLOAD_BUF_SIZE];
         let at_start = done;
         progress(Transfer::Bytes { done, total });
         loop {
@@ -867,6 +878,9 @@ impl Http {
             }
             let chunk = buf.get(..n).ok_or_else(|| AttemptError::Fatal("read past the buffer".into()))?;
             file.write_all(chunk).map_err(|e| AttemptError::Fatal(format!("couldn't save the download ({e}). Is the disk full?")))?;
+            if let Some(hasher) = &mut hasher {
+                hasher.update(chunk);
+            }
             done = next_done;
             progress(Transfer::Bytes { done, total });
         }
@@ -874,9 +888,12 @@ impl Http {
         if total > 0 && done < total {
             return Err(retry(format!("the connection closed early ({done} of {total} bytes)"), done > at_start));
         }
-        Ok(())
+        Ok(hasher.map(|h| hex(&h.finalize())))
     }
 }
+
+/// Chunk size for streaming downloads and file hashing.
+const DOWNLOAD_BUF_SIZE: usize = 256 * 1024;
 
 /// Attempts in a row without any new bytes before pausing (about two minutes of backoff).
 const MAX_FRUITLESS_ATTEMPTS: u32 = 8;
@@ -1042,7 +1059,8 @@ pub fn hex(bytes: &[u8]) -> String {
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = std::fs::File::open(path).map_err(|e| format!("couldn't read {} ({e})", path.display()))?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).map_err(|e| format!("couldn't read {} ({e})", path.display()))?;
+    let mut buf = vec![0u8; DOWNLOAD_BUF_SIZE];
+    crate::paths::copy_buffered(&mut file, &mut hasher, &mut buf).map_err(|e| format!("couldn't read {} ({e})", path.display()))?;
     Ok(hex(&hasher.finalize()))
 }
 
@@ -1651,55 +1669,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn catalog_gateway_accepts_the_signed_redirect_and_reports_with_the_same_attempt() {
-        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
-        let redirect = format!("Location: {signed_url}\r\nContent-Length: 0\r\n");
-        let (base, seen, worker) = nightly_fixture(vec![
-            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
-            (Duration::ZERO, nightly_response("307 Temporary Redirect", &redirect, b"")),
-            (Duration::ZERO, nightly_response("204 No Content", "Content-Length: 0\r\n", b"")),
-        ]);
-        let http = Http::new().unwrap();
-        let token = "0123456789abcdef0123456789abcdef";
-
-        assert!(http.catalog_download_attempt(&base, token, signed_url, false));
-        assert!(http.catalog_download_attempt(&base, token, signed_url, true));
-        http.catalog_download_stage(&base, token, "installed");
-
-        let fresh = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
-        let cached = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
-        let installed = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
-        assert!(fresh.starts_with("get / "));
-        assert!(fresh.contains("x-craft-download-cache: 0"));
-        assert!(cached.starts_with("get / "));
-        assert!(cached.contains("x-craft-download-cache: 1"));
-        assert!(installed.starts_with("post / "));
-        assert!([fresh, cached, installed].iter().all(|request| request.contains(&format!("x-craft-download-attempt: {token}"))));
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn catalog_gateway_enrolls_nothing_for_another_build_a_refusal_or_an_outage() {
-        let signed_url = "https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft.msi";
-        let (base, _seen, worker) = nightly_fixture(vec![
-            (
-                Duration::ZERO,
-                nightly_response("307 Temporary Redirect", "Location: http://127.0.0.1:9/different-build\r\nContent-Length: 0\r\n", b""),
-            ),
-            (Duration::ZERO, nightly_response("409 Conflict", "Content-Length: 0\r\n", b"")),
-            (Duration::ZERO, nightly_response("503 Service Unavailable", "Content-Length: 0\r\n", b"")),
-        ]);
-        let http = Http::new().unwrap();
-        let token = "0123456789abcdef0123456789abcdef";
-
-        for answer in ["another build's address", "409", "503"] {
-            assert!(!http.catalog_download_attempt(&base, token, signed_url, false), "{answer}");
-        }
-        worker.join().unwrap();
-        assert!(!http.catalog_download_attempt(&base, token, signed_url, false), "no Hub at all");
-    }
-
-    #[test]
     fn catalog_byte_transport_preserves_429_and_retry_after() {
         let (base, seen, worker) =
             nightly_fixture(vec![(Duration::ZERO, nightly_response("429 Too Many Requests", "Retry-After: 1800\r\nContent-Length: 0\r\n", b""))]);
@@ -1711,6 +1680,38 @@ pub(crate) mod tests {
         worker.join().unwrap();
         // Test transport never changes the production catalog's pinned origin policy.
         assert!(http.get_catalog_feed_bytes(&base, 1024).is_err());
+    }
+
+    #[test]
+    fn conditional_catalog_get_sends_etag_and_handles_not_modified() {
+        let (base, seen, worker) = nightly_fixture(vec![
+            (Duration::ZERO, nightly_response("200 OK", "ETag: \"cat-v1\"\r\nContent-Length: 5\r\n", b"hello")),
+            (Duration::ZERO, nightly_response("304 Not Modified", "ETag: \"cat-v1\"\r\nContent-Length: 0\r\n", b"")),
+            (Duration::ZERO, nightly_response("304 Not Modified", "Content-Length: 0\r\n", b"")),
+        ]);
+        let http = Http::new().unwrap();
+        let first = Http::get_bytes_conditional(&http.direct, &base, 1024, None).unwrap();
+        assert_eq!(first, CatalogFetch::Body { bytes: b"hello".to_vec(), etag: Some("\"cat-v1\"".into()) });
+        let req1 = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(!req1.contains("if-none-match:"));
+
+        let second = Http::get_bytes_conditional(&http.direct, &base, 1024, Some("\"cat-v1\"")).unwrap();
+        assert_eq!(second, CatalogFetch::NotModified);
+        let req2 = seen.recv_timeout(Duration::from_secs(2)).unwrap().to_ascii_lowercase();
+        assert!(req2.contains("if-none-match: \"cat-v1\""), "{req2}");
+
+        let unexpected = Http::get_bytes_conditional(&http.direct, &base, 1024, None).unwrap_err();
+        assert!(unexpected.0.why.contains("HTTP 304"), "{}", unexpected.0.why);
+        seen.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+
+        assert_eq!(valid_etag(Some("  \"abc\"  ")), Some("\"abc\"".into()));
+        assert_eq!(valid_etag(Some("")), None);
+        assert_eq!(valid_etag(Some("*")), None);
+        assert_eq!(valid_etag(Some(r#""a", "b""#)), None);
+        assert_eq!(valid_etag(Some(r#"W/"abc""#)).as_deref(), Some(r#"W/"abc""#));
+        assert_eq!(valid_etag(Some("\"bad\"\r\nX-Injected: 1")), None);
+        assert_eq!(valid_etag(Some(&"a".repeat(MAX_ETAG_BYTES + 1))), None);
     }
 
     #[test]
@@ -2245,5 +2246,36 @@ pub(crate) mod tests {
         let result = http.get_bytes(&format!("http://127.0.0.1:{port}/test.bin"), 100);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("more than 100 bytes"));
+    }
+
+    #[test]
+    fn streaming_sha256_matches_buffered_sha256_file_and_resumed_falls_back() {
+        let (body, expected) = body();
+        assert!(body.len() > DOWNLOAD_BUF_SIZE, "exercises multiple chunks");
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new().unwrap();
+
+        // Fresh download computes the digest inline without a second read.
+        let fresh_part = dir.path().join("fresh.part");
+        let (url, _) = serve(body.clone(), vec![Reply::Full]);
+        let streamed = http.fetch_resuming(&url, &fresh_part, body.len() as u64, &Stop::default(), &mut |_| {}).unwrap();
+        assert_eq!(streamed.as_deref(), Some(expected.as_str()));
+        assert_eq!(sha256_file(&fresh_part).unwrap(), expected);
+
+        // Resumed download returns None so download() verifies the combined file from disk.
+        let resumed_part = dir.path().join("resumed.part");
+        std::fs::write(&resumed_part, &body[..300_000]).unwrap();
+        let (url, _) = serve(body.clone(), vec![Reply::Ranged]);
+        let resumed = http.fetch_resuming(&url, &resumed_part, body.len() as u64, &Stop::default(), &mut |_| {}).unwrap();
+        assert_eq!(resumed, None);
+        assert_eq!(sha256_file(&resumed_part).unwrap(), expected);
+
+        // Empty file hashes identically via streaming and sha256_file.
+        let empty_sha = hex(&Sha256::digest([]));
+        let empty_part = dir.path().join("empty.part");
+        let (url, _) = serve(Vec::new(), vec![Reply::Full]);
+        let empty_streamed = http.fetch_resuming(&url, &empty_part, 0, &Stop::default(), &mut |_| {}).unwrap();
+        assert_eq!(empty_streamed.as_deref(), Some(empty_sha.as_str()));
+        assert_eq!(sha256_file(&empty_part).unwrap(), empty_sha);
     }
 }
