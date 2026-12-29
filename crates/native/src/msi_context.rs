@@ -156,6 +156,11 @@ fn packed_code(code: &str) -> Option<String> {
 /// Windows Installer's own keys: no other account, and never `Win32_Product` (which repairs).
 #[cfg(windows)]
 pub(crate) fn probe(product_code: &str) -> Result<MsiScope, ProbeError> {
+    registered_scope(product_code)?.ok_or(ProbeError::Unknown)
+}
+
+#[cfg(windows)]
+pub(crate) fn registered_scope(product_code: &str) -> Result<Option<MsiScope>, ProbeError> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
 
@@ -175,7 +180,7 @@ pub(crate) fn probe(product_code: &str) -> Result<MsiScope, ProbeError> {
             Err(e) => return Err(ProbeError::Unavailable(format!("couldn't read the Windows Installer registration ({e})"))),
         }
     }
-    scope_of(&contexts)
+    if contexts.is_empty() { Ok(None) } else { scope_of(&contexts).map(Some) }
 }
 
 /// This account's SID, which names its managed (policy-installed) registrations.

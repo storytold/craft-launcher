@@ -134,7 +134,7 @@ installed by hand (and the launcher finds apps you installed yourself):
 | System | Where | How |
 |---|---|---|
 | macOS | `/Applications/<App>.app` | Copied from the signed, notarized release DMG |
-| Windows | `%LOCALAPPDATA%\Programs\ArtCraft\<App>` | By default, when no custom folder is selected. The release MSI installs through Windows Installer for your account (with Start menu entry and Apps & features entry). Dual-scope installers (every current ArtCraft release) do not need administrator permission for a new install in this folder. A package that only installs for everyone uses the Program Files folder authored in its MSI (`C:\Program Files\ArtCraft\<App>`, or `C:\Program Files (x86)\ArtCraft\<App>` for a 32-bit build on 64-bit Windows), and Windows asks for administrator permission. Updates of an all-users MSI offer a choice: keep its folder and administrator prompts, or explicitly migrate to the current account. Migration verifies both installers before removal, requires consent, rejects portable data and occupied destinations, and attempts to restore the previous version if installation fails (restoration may ask for administrator permission again). Profile settings stay in place; manually installed program-folder add-ons need a backup and may need reinstalling. Other Windows users lose access to the shared copy. To install for everyone, use the app's standalone MSI. Organization policies may still restrict installation |
+| Windows | `%LOCALAPPDATA%\Programs\ArtCraft\<App>` | By default, when no custom folder is selected. The release MSI installs through Windows Installer for your account (with Start menu entry and Apps & features entry). Dual-scope installers (every current ArtCraft release) do not need administrator permission for a new install in this folder. A package that only installs for everyone uses the Program Files folder authored in its MSI (`C:\Program Files\ArtCraft\<App>`, or `C:\Program Files (x86)\ArtCraft\<App>` for a 32-bit build on 64-bit Windows), and Windows asks for administrator permission. Updates of an all-users MSI offer a choice: keep its folder and administrator prompts, or explicitly migrate to the current account. Migration requires consent, rejects portable data and occupied destinations, installs the copy for your account first, and removes the shared copy only after Windows confirms both. If the install fails or needs a restart, the launcher doesn't remove the shared copy; if the removal is refused, both copies stay until you remove the shared one. Profile settings stay in place; manually installed program-folder add-ons need a backup and may need reinstalling. Other Windows users lose access to the shared copy. To install for everyone, use the app's standalone MSI. Organization policies may still restrict installation |
 | Linux | `/usr/bin`, `/usr/share/applications` | The release `.deb` (apt) or `.rpm` (dnf, zypper), with your system's password prompt. Without those, a Flatpak, or an AppImage in `~/Applications` |
 | Linux, inside the launcher's Flatpak, with no Flatpak on the host | `~/.var/app/ai.storyteller.artcraft-launcher/data/artcraft-launcher/apps/<app>` | The release tarball, unpacked into the launcher's own folder and run inside the same sandbox, with its settings in a `home/` folder beside it. Nothing is installed on the host, and each app's configuration stays in the sandbox |
 | FreeBSD | `/usr/local` | The native `.pkg` for your architecture, with dependencies installed by `pkg`. Older tarball-only releases use the release tree. Without polkit, tarballs install under `~/.local`. |
@@ -143,7 +143,7 @@ ArtCraft Launcher keeps itself current too: when a new version is out, **Update 
 downloads it, verifies it, puts it where this copy is installed (the `.app`, the Windows Installer
 package or portable folder, the AppImage, or the `.deb`/`.rpm`) and reopens it.
 
-On FreeBSD, the launcher also upgrades its tarball installs to native packages when a release offers one. Other platforms keep the installed format. Every download is checked against the
+On FreeBSD, the launcher also upgrades its tarball installs to native packages when a release offers one. Other platforms keep the installed format. On Linux, an app the launcher installed as an AppImage or a Flatpak bundle can move to the format chosen under Settings > **Install new apps as** once its latest release offers that format: **Switch to Flatpak…** (or **Switch to AppImage…**) in the app's menu installs the new format, checks it is there, and only then removes the old copy. The app's settings are not moved: a Flatpak keeps its own under `~/.var/app/<id>`. Every download is checked against the
 release's published SHA-256 before it is installed, and a running app is never replaced.
 
 The launcher writes its log to `logs/artcraft-launcher.log` in its data folder
@@ -229,6 +229,13 @@ cd craft-launcher
 cargo run --release -p artcraft-launcher   # the desktop app
 cargo xtask ci                             # fmt, clippy, tests and the wasm check
 ```
+
+On Windows, the launcher tries hardware Direct3D 12, then hardware OpenGL, then Microsoft's
+CPU-based WARP renderer, and finally software OpenGL. A missing adapter or a renderer/surface
+initialization failure advances to the next attempt, so broken legacy drivers still fall back
+to software without forcing working GPUs onto CPU rendering. `WGPU_BACKEND` overrides this
+selection, and the launcher's log records failures and the selected graphics adapter. macOS,
+Linux, FreeBSD and web retain their existing renderers.
 
 The web version builds with [trunk](https://trunk-rs.github.io/trunk/):
 

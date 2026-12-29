@@ -213,6 +213,15 @@ pub fn app_icon_png(id: &str) -> Option<&'static [u8]> {
     bundled_app_icon_png(id)
 }
 
+/// A Craft App's darkened Developer Build icon (PNG), fetched from the signed hosted catalog
+/// (or build-time cache): used on the Developer Builds page.
+pub fn nightly_icon_png(id: &str) -> Option<&'static [u8]> {
+    if let Some(icon) = crate::hosted_catalog::nightly_icon(id) {
+        return Some(icon);
+    }
+    bundled_nightly_icon_png(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +233,17 @@ mod tests {
             assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{} icon isn't a PNG", app.id);
         }
         assert!(app_icon_png("notacraft").is_none());
+    }
+
+    #[test]
+    fn every_official_app_has_a_distinct_nightly_icon() {
+        for app in SUITE.iter().filter(|app| app.kind == AppKind::Official) {
+            let nightly = nightly_icon_png(app.id).unwrap_or_else(|| panic!("no nightly icon for {}", app.id));
+            assert!(nightly.starts_with(b"\x89PNG\r\n\x1a\n"), "{} nightly icon isn't a PNG", app.id);
+            let stable = app_icon_png(app.id).unwrap_or_else(|| panic!("no stable icon for {}", app.id));
+            assert!(nightly != stable, "{} nightly icon must differ from its stable icon", app.id);
+        }
+        assert!(nightly_icon_png("notacraft").is_none());
     }
 
     /// Every catalog entry must have a distinct lookup key.
