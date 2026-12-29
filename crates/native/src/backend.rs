@@ -4587,6 +4587,7 @@ impl Backend for NativeBackend {
                 | Command::McpState
                 | Command::McpSetAgents { .. }
                 | Command::McpSetAccess { .. }
+                | Command::McpSetWorkspace { .. }
                 | Command::McpSetClient { .. }
                 | Command::McpRestartClient { .. }
                 | Command::ListVersions { .. } => return,
@@ -4834,6 +4835,7 @@ impl Backend for NativeBackend {
             cmd @ (Command::McpState
             | Command::McpSetAgents { .. }
             | Command::McpSetAccess { .. }
+            | Command::McpSetWorkspace { .. }
             | Command::McpSetClient { .. }
             | Command::McpRestartClient { .. }) => {
                 // Detection can run package-manager queries for seconds (flatpak on Linux):
@@ -4930,6 +4932,7 @@ fn run_mcp(shared: &Shared, cmd: Command) {
         // Refused here too, so no other sender of the command can change what the page cannot.
         Command::McpSetAccess { .. } if !crate::agents::ACCESS_EDITABLE => Err("App access cannot be changed yet.".to_owned()),
         Command::McpSetAccess { all, apps: chosen } => crate::agents::set_access(all, chosen, &apps),
+        Command::McpSetWorkspace { folder, per_app } => crate::agents::set_workspace(folder.map(std::path::PathBuf::from), per_app, &apps),
         Command::McpSetClient { client, added } => crate::agents::set_client(client, added),
         Command::McpRestartClient { client } => crate::agents::restart_client(client),
         _ => Ok(()),

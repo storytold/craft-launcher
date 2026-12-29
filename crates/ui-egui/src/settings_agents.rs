@@ -12,10 +12,11 @@ use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
 use artcraft_launcher_core::protocol::{Command, McpClientState};
 use egui::{RichText, Ui, vec2};
 
-use crate::app::LauncherUi;
+use crate::app::{Host, LauncherUi};
 use crate::i18n::fmt;
 use crate::settings_dialog::{context_card, note, stacked_row};
 use crate::settings_general::{card_scroll, row_divider, rows_card, switch_row};
+use crate::settings_storage::{StorageFolder, location_row, open_button};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
@@ -33,7 +34,7 @@ fn snippet_plate(ui: &mut Ui, text: &str) {
 }
 
 impl LauncherUi {
-    pub(crate) fn settings_agents(&mut self, ui: &mut Ui) {
+    pub(crate) fn settings_agents(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         // Behind the `AI-MCP` feature flag, set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
         if !self.caps.manage_apps || !self.mcp_agents.flag_on {
             return;
@@ -101,9 +102,52 @@ impl LauncherUi {
                 });
             }
         });
+        self.agent_workspace_rows(ui, host);
         self.agent_access_row(ui);
         crate::theme::with_readable_text(ui.ctx(), || self.agent_access_modal(ui.ctx()));
         ui.add_space(14.0);
+    }
+
+    /// "Agent workspace": the folder the apps open and save files in for agents, and whether each
+    /// app gets its own in it.
+    fn agent_workspace_rows(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+        let t = Tokens::get(ui.ctx());
+        let workspace = self.mcp_agents.workspace.clone();
+        let chosen = workspace.custom.then(|| workspace.folder.clone());
+        ui.add_space(24.0);
+        ui.label(widgets::heading(tl!("Agent workspace"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+        ui.add_space(4.0);
+        note(ui, tl!("Craft apps open and save files for MCP clients only in this folder. Restart the client after a change."));
+        ui.add_space(10.0);
+        let mut change = None;
+        let mut failure = None;
+        rows_card(ui, |ui| {
+            let name = tl!("Workspace folder");
+            location_row(ui, name, &workspace.folder, "", |ui| {
+                if widgets::labelled_button(ui, tl!("Change"), tl!("Change workspace folder"), Kind::Secondary, 96.0).clicked()
+                    && let Some(picked) = host.pick_folder(Some(workspace.folder.as_str()))
+                {
+                    change = Some((Some(picked), workspace.per_app));
+                }
+                if workspace.custom && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                    change = Some((None, workspace.per_app));
+                }
+                failure = open_button(ui, name, !workspace.folder.is_empty(), || {
+                    host.open_storage_folder(StorageFolder::AgentWorkspace, Some(&workspace.folder))
+                });
+            });
+            let mut per_app = workspace.per_app;
+            let help = tl!("Each app works in its own folder inside the workspace. While this is off, all apps share one folder.");
+            if switch_row(ui, &mut per_app, tl!("Subfolder for each app"), help).changed() {
+                change = Some((chosen.clone(), per_app));
+            }
+        });
+        if let Some((folder, per_app)) = change {
+            self.act_command(Command::McpSetWorkspace { folder, per_app });
+        }
+        if let Some(message) = failure {
+            self.toast(message, true);
+        }
     }
 
     /// One MCP client: its name and state, and Add or Remove at the right. Add is offered
