@@ -22,10 +22,19 @@ impl LauncherUi {
         if self.dialog.is_none() && !self.nightly.consent_open {
             self.dialog = self.quit_prompts.pop_front();
         }
-        // These ask before something is removed, replaced or changed back: what they say has to be read.
+        // These ask before something is removed, replaced or changed back, or an app is quit with
+        // work unsaved: what they say has to be read.
         let asks = matches!(
             self.dialog,
-            Some(Dialog::ConfirmUninstall(_) | Dialog::Replace { .. } | Dialog::GoBackFallback { .. } | Dialog::UnlockVersion { .. })
+            Some(
+                Dialog::ConfirmUninstall(_)
+                    | Dialog::Replace { .. }
+                    | Dialog::GoBackFallback { .. }
+                    | Dialog::UnlockVersion { .. }
+                    | Dialog::ConfirmQuit(_)
+                    | Dialog::AppRunning { .. }
+                    | Dialog::NotResponding { .. }
+            )
         );
         if asks {
             theme::with_readable_text(ctx, || self.dialog(ctx, host));

@@ -1501,8 +1501,16 @@ impl LauncherUi {
         match (result, install) {
             (Err(_), install) if !forced && installed => self.ask_about_running(Dialog::NotResponding { app, install }),
             (Err(e), _) => self.toast(crate::i18n::fmt(tl!("Couldn't quit {name}: {error}"), &[("name", name), ("error", &e)]), true),
-            (Ok(_), Some(Command::InstallChosen { tag, fallback, .. })) => self.install_chosen(&app, tag, fallback),
-            (Ok(_), Some(_)) => self.install_app(&app),
+            // Removed meanwhile: a first install may ask for its folder.
+            (Ok(_), Some(Command::Install { .. })) if !installed => self.install_app(&app),
+            // Sent here, not queued for the next drawn frame: the window may be hidden in the tray.
+            (Ok(_), Some(install)) => {
+                self.keep_version_choice(&app);
+                if matches!(install, Command::InstallChosen { .. }) {
+                    self.chosen_installs.insert(app, install.clone());
+                }
+                self.backend.send(install);
+            }
             (Ok(true), None) => self.toast(crate::i18n::fmt(tl!("{name} has quit"), &[("name", name)]), false),
             (Ok(false), None) => self.toast(crate::i18n::fmt(tl!("{name} isn't running"), &[("name", name)]), false),
         }
@@ -2701,7 +2709,7 @@ mod tests {
         for id in ["photocraft", "lightcraft"] {
             launcher.handle(quit_finished(id, false, true));
         }
-        frame(&mut launcher, &ctx, 2.0);
+        // No frame is drawn: the window may be hidden in the tray by now.
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::Install { app } if app == "photocraft")));
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::InstallChosen { app, tag, .. } if app == "lightcraft" && tag == "v0.1.0")));
     }

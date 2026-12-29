@@ -1109,20 +1109,24 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
         Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
         let pattern = pgrep_pattern(path.to_str()?);
-        // pgrep exits 0 when something matches. It never matches itself, and the pattern
-        // doesn't match the command line that carries it (flatpak-spawn's).
-        if in_sandbox() {
-            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
-            if sure {
-                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
-                // found". The count is in the same call's output, and only `pgrep` writes one.
-                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
-            } else {
-                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
-            }
-        } else {
-            pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
+        if sure || !in_sandbox() {
+            return pgrep_checked(&pattern);
         }
+        pgrep_answer(run_with_output("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
+    }
+}
+
+/// Whether a command line matches `pattern`, or `None` when the system gave no answer. pgrep
+/// never matches itself, and the patterns here don't match the command line that carries them
+/// (flatpak-spawn's).
+fn pgrep_checked(pattern: &str) -> Option<bool> {
+    let timeout = Duration::from_secs(5);
+    if in_sandbox() {
+        // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none found".
+        // The count is in the same call's output, and only `pgrep` writes one.
+        pgrep_count(&run_with_output("flatpak-spawn", &["--host", "pgrep", "-c", "-f", "--", pattern], timeout).ok()?.stdout)
+    } else {
+        pgrep_answer(run_with_output("pgrep", &["-f", "--", pattern], timeout).ok()?.code)
     }
 }
 
@@ -1134,14 +1138,22 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
 /// carries the AppImage's path only serves its files. Also `false` for a Flatpak, whose location
 /// is an app ID.
 pub fn can_quit(path: &Path) -> bool {
+    can_quit_checked(path).unwrap_or(false)
+}
+
+/// [`can_quit`], with `None` when the system gave no answer (see [`is_running_checked`]).
+fn can_quit_checked(path: &Path) -> Option<bool> {
     #[cfg(windows)]
-    return !windows_processes(path).is_empty();
+    return Some(!windows_processes(path).is_empty());
     #[cfg(not(windows))]
-    program_pattern(path).is_some_and(|pattern| on_host("pgrep", &["-f", "--", &pattern]).is_some())
+    match program_pattern(path) {
+        Some(pattern) => pgrep_checked(&pattern),
+        None => Some(false),
+    }
 }
 
 /// Ends the processes [`can_quit`] finds. `Ok(false)` when there were none, `Ok(true)` once none is
-/// left, `Err` when one is still running afterwards.
+/// left, `Err` when one is still running afterwards or the system doesn't say.
 ///
 /// Without `force` they are asked to end: SIGTERM, or a close request to each window on Windows
 /// (a worker without a window can't be asked and stays). With `force` they end at once.
@@ -1150,10 +1162,11 @@ pub fn quit(path: &Path, force: bool) -> Result<bool, String> {
 }
 
 fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, String> {
-    if !can_quit(path) {
+    const NO_ANSWER: &str = "the running programs couldn't be checked";
+    if !can_quit_checked(path).ok_or(NO_ANSWER)? {
         return Ok(false);
     }
-    // Neither tool's exit code says whether everything ended; can_quit does.
+    // Neither tool's exit code says whether everything ended; can_quit_checked does.
     #[cfg(windows)]
     {
         let processes = windows_processes(path);
@@ -1171,13 +1184,16 @@ fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, Str
         let _ = on_host("pkill", &[if force { "-KILL" } else { "-TERM" }, "-f", "--", &pattern]);
     }
     let deadline = Instant::now() + patience;
-    while can_quit(path) {
+    loop {
+        let running = can_quit_checked(path);
+        if running == Some(false) {
+            return Ok(true);
+        }
         if Instant::now() >= deadline {
-            return Err("it is still running".into());
+            return Err(running.map_or(NO_ANSWER, |_| "it is still running").into());
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Ok(true)
 }
 
 /// The running processes whose program is the file at `path`, not another copy with the same name.
