@@ -3904,7 +3904,8 @@ fn track_answer(
         }
     }
     let answer = source.chosen(&query, track);
-    let used = live_source(&answer);
+    // This lookup may use a recently saved version list, so a miss doesn't show that GitHub answered.
+    let used = live_source(&answer).filter(|_| answer.latest != LatestRelease::None);
     (Some(answer.latest), Origin::GitHub, used)
 }
 
@@ -6102,6 +6103,22 @@ prerelease = true
         let (latest, _, used) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, true, NOW + 120);
         assert!(matches!(latest, Some(LatestRelease::Failed(_))), "a pressed check asked GitHub: {latest:?}");
         assert_eq!(used, None, "a failed lookup is not an answer from GitHub");
+    }
+
+    #[test]
+    fn a_pin_missing_from_a_recently_saved_list_is_not_a_live_github_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("releases.json");
+        let word = CraftApp::by_id("wordcraft").unwrap();
+        let list = vec![Release { tag: "v0.5.0".into(), version: version::parse("v0.5.0"), ..Default::default() }];
+        let cache = serde_json::json!({ "entries": {}, "versions": { word.repo: [crate::now() - 60, list] } });
+        std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
+        let http = Http::new().unwrap().with_budget(crate::github_budget::GitHubBudget::in_memory(0)).without_token();
+        let source = crate::source::GitHubSource::new(http, path);
+        let pin = VersionTrack::Pinned("v9.9.9".into());
+        let (latest, _, used) = track_answer(word, &pin, None, &source, &shared(), false, NOW);
+        assert!(matches!(latest, Some(LatestRelease::None)), "{latest:?}");
+        assert_eq!(used, None);
     }
 
     /// A pinned version saved earlier is never asked about again, so it must not turn a check the
