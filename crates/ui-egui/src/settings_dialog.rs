@@ -271,7 +271,7 @@ impl LauncherUi {
                 }
             },
             Storage => self.settings_storage(ui, host),
-            Agents => self.settings_agents(ui),
+            Agents => self.settings_agents(ui, host),
             AiConnections => self.settings_ai_connections(ui, host),
             Fonts => {
                 #[cfg(not(target_arch = "wasm32"))]

@@ -12,10 +12,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState};
+use artcraft_launcher_core::protocol::{McpAccess, McpAgents, McpAppAccess, McpClient, McpClientState, McpWorkspace, McpWorkspaceChange};
 use serde_json::{Map, Value, json};
 
 use artcraft_launcher_core::CraftApp;
+
+use crate::agents_workspace::Workspace;
 
 /// The key our entry has in a client's `mcpServers`.
 pub use artcraft_launcher_core::mcp_config::SERVER_KEY;
@@ -45,15 +47,19 @@ pub fn write_apps(dir: &Path, services: &[AppEntry]) -> Result<(), String> {
 /// last found.
 const FOUND_DIR: &str = "found";
 
-/// Write the app list agents read: the apps `access` allows, and no others. Every app found is
+/// Write the app list agents read: the apps `access` allows, and no others, each kept to its folder
+/// of `workspace`. An app whose folder cannot be made is left out, and the error says why, with the
+/// other apps written. Every app found is
 /// written beside it first ([`found_before`]), because the list no longer names an app that is
 /// left out, and discovery reads a Flatpak app's last known CLI back from what was written.
-fn write_allowed(dir: &Path, access: &crate::agents_access::Access, services: &[AppEntry]) -> Result<(), String> {
+fn write_allowed(dir: &Path, access: &crate::agents_access::Access, workspace: &Workspace, services: &[AppEntry]) -> Result<(), String> {
     // Only Linux reads it back. A failed write costs that fallback and nothing else.
     if cfg!(any(test, target_os = "linux")) {
         let _ = craft_ai_agents::write(&dir.join(FOUND_DIR), services);
     }
-    write_apps(dir, &access.filter(services))
+    let (apps, problem) = workspace.apply(&access.filter(services));
+    write_apps(dir, &apps)?;
+    problem.map_or(Ok(()), Err)
 }
 
 /// Every entry last written for an app, allowed or not: those of the list agents read, then those
@@ -274,7 +280,9 @@ fn flatpak_entry(
         // invalidate its last known CLI. Rebuild the arguments with today's registry settings.
         _ => {
             let prior = previous.iter().find(|entry| {
-                entry.command == flatpak && entry.args.starts_with(&["run".into(), scope.clone()]) && entry.args.ends_with(&[id.into(), "mcp".into()])
+                entry.command == flatpak
+                    && entry.args.starts_with(&["run".into(), scope.clone()])
+                    && entry.args.windows(2).any(|pair| pair == [id, "mcp"])
             })?;
             let command = prior.args.get(2)?;
             app.stems().any(|stem| *command == format!("--command={stem}-cli")).then(|| command.clone())?
@@ -302,6 +310,14 @@ pub(crate) fn flatpak_agent_args(app: &CraftApp) -> Result<Vec<String>, &'static
     let config = dirs::config_local_dir().ok_or(FLATPAK_REGISTRY_SETUP_FAILED)?;
     let flags = std::env::var(craft_flags::ENV).ok();
     flatpak_registry_args(&config, &dir, flags.as_deref())
+}
+
+/// Show a Flatpak app's window the folder agents work in, while agents may use the app: its CLI is
+/// given the same folder, and the window opens and saves the files.
+#[cfg(target_os = "linux")]
+pub(crate) fn flatpak_workspace_arg(app: &CraftApp) -> Option<String> {
+    let dir = mcp_dir().filter(|dir| flag_on() && enabled(dir) && crate::agents_access::load(dir).allows(app.id))?;
+    crate::agents_workspace::load(&dir).flatpak_arg(app.name)
 }
 
 #[cfg(target_os = "linux")]
@@ -513,19 +529,24 @@ fn lock() -> MutexGuard<'static, ()> {
 pub fn state(services: &[AppEntry]) -> McpAgents {
     let flag_on = flag_on();
     let dir = mcp_dir();
-    let (on, access) = {
+    let (on, access, workspace, problem) = {
         let _guard = lock();
         // Read under the lock: a choice `set_access` is saving must not be written over here
         // with the one from before it.
         let access = dir.as_deref().map(crate::agents_access::load).unwrap_or_default();
+        let workspace = dir.as_deref().map(crate::agents_workspace::load).unwrap_or_default();
         let on = flag_on && dir.as_deref().is_some_and(enabled);
+        let mut problem = None;
         if on && let Some(d) = &dir {
-            let _ = write_allowed(d, &access, services);
+            problem = write_allowed(d, &access, &workspace, services).err();
+            if let Some(e) = &problem {
+                log::warn!("couldn't refresh the list of apps agents can use: {e}");
+            }
             if let Some(src) = locate_gateway() {
                 let _ = install_gateway(&src, d);
             }
         }
-        (on, access)
+        (on, access, workspace, problem)
     };
     let clients = CLIENTS
         .iter()
@@ -550,6 +571,12 @@ pub fn state(services: &[AppEntry]) -> McpAgents {
         gateway,
         apps: access.apps.iter().filter(|a| a.allowed).count(),
         access,
+        workspace: McpWorkspace {
+            folder: workspace.root().map(|root| root.to_string_lossy().into_owned()).unwrap_or_default(),
+            custom: workspace.folder.is_some(),
+            per_app: workspace.per_app,
+            problem,
+        },
         clients,
     }
 }
@@ -581,7 +608,7 @@ pub fn set_enabled(on: bool, services: &[AppEntry]) -> Result<(), String> {
         }
         let src = locate_gateway().ok_or(NO_GATEWAY)?;
         install_gateway(&src, &dir)?;
-        return write_allowed(&dir, &crate::agents_access::load(&dir), services);
+        return write_allowed(&dir, &crate::agents_access::load(&dir), &crate::agents_workspace::load(&dir), services);
     }
     let mut first_error = remove_apps(&dir).err();
     for c in CLIENTS {
@@ -611,7 +638,30 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
     let access = crate::agents_access::Access::new(all, apps);
     crate::agents_access::save(&dir, &access)?;
     if flag_on() && enabled(&dir) {
-        return write_allowed(&dir, &access, services);
+        return write_allowed(&dir, &access, &crate::agents_workspace::load(&dir), services);
+    }
+    Ok(())
+}
+
+/// Change one part of the agent workspace and keep the other as saved. A workspace that can't be
+/// used is refused. While agents are on, the app list is written again. As with
+/// [`set_access`], a gateway already running keeps the folders it started with.
+pub fn set_workspace(change: McpWorkspaceChange, services: &[AppEntry]) -> Result<(), String> {
+    let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
+    let _guard = lock();
+    let mut workspace = crate::agents_workspace::load(&dir);
+    match change {
+        McpWorkspaceChange::Folder(folder) => workspace.folder = folder.map(PathBuf::from),
+        McpWorkspaceChange::PerApp(per_app) => workspace.per_app = per_app,
+    }
+    if workspace.folder.as_deref().is_some_and(|folder| !folder.is_absolute()) {
+        return Err("the agent workspace must be a full folder path".into());
+    }
+    let access = crate::agents_access::load(&dir);
+    workspace.check(&access.filter(services))?;
+    crate::agents_workspace::save(&dir, &workspace)?;
+    if flag_on() && enabled(&dir) {
+        return write_allowed(&dir, &access, &workspace, services);
     }
     Ok(())
 }

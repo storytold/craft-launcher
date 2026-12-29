@@ -12,6 +12,8 @@ use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings, TitleBar, framework,
 use serde::Deserialize;
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// The agent workspace the preview starts with.
+const MOCK_WORKSPACE: &str = "C:\\Users\\you\\Documents\\ArtCraft\\Agents";
 const PREVIEW_TIME: i64 = 1_796_256_000;
 
 #[derive(Deserialize)]
@@ -287,6 +289,18 @@ impl Backend for PreviewBackend {
                 self.agents.apps = self.agents.access.apps.iter().filter(|app| app.allowed).count();
                 self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
+            Command::McpSetWorkspace(change) => {
+                use artcraft_launcher_core::protocol::McpWorkspaceChange;
+                let workspace = &mut self.agents.workspace;
+                match change {
+                    McpWorkspaceChange::Folder(folder) => {
+                        workspace.custom = folder.is_some();
+                        workspace.folder = folder.unwrap_or_else(|| MOCK_WORKSPACE.into());
+                    }
+                    McpWorkspaceChange::PerApp(per_app) => workspace.per_app = per_app,
+                }
+                self.events.push(Event::Mcp { agents: self.agents.clone() });
+            }
             Command::McpSetClient { client, added } if self.agents.enabled => {
                 if let Some(row) = self.agents.clients.iter_mut().find(|row| row.client == client) {
                     row.added = added;
@@ -519,7 +533,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         .collect();
     backend.events.push(Event::Notices { announcements, alerts: Vec::new() });
     use artcraft_launcher_core::extensions::{CatalogPage, Compatibility, Listing, Publisher};
-    use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
+    use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState, McpWorkspace};
     let installed_count = backend.events.iter().filter(|e| matches!(e, Event::Detected { installed: Some(_), .. })).count();
     backend.agents = McpAgents {
         flag_on: true,
@@ -527,6 +541,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         gateway_found: true,
         apps: installed_count,
         access: Default::default(),
+        workspace: McpWorkspace { folder: MOCK_WORKSPACE.into(), custom: false, per_app: true, problem: None },
         gateway: Some("craft-ai-mcp".into()),
         clients: [
             (McpClient::ClaudeDesktop, "Claude"),

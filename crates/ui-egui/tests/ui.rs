@@ -6751,6 +6751,35 @@ fn app_access_modal_sends_only_the_apps_left_ticked() {
     );
 }
 
+/// Settings › AI agents › Agent workspace: each control sends only its own part, so two quick
+/// changes don't undo each other. It is there while agents are off too: a folder that can't be
+/// used is changed there, and says why.
+#[test]
+fn agent_workspace_controls_send_only_their_own_change() {
+    use artcraft_launcher_core::protocol::{McpAgents, McpWorkspace, McpWorkspaceChange};
+    for enabled in [true, false] {
+        let workspace = McpWorkspace { folder: "D:/Work".into(), custom: true, per_app: true, problem: Some("no drive D".into()) };
+        let agents = McpAgents { flag_on: true, gateway_found: true, enabled, workspace, ..Default::default() };
+        let mut evs = events();
+        evs.push(Event::Mcp { agents });
+        let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "MCP connections");
+        h.get_by_label_contains("no drive D");
+        h.get_by_label("Subfolder for each app").scroll_to_me();
+        h.run_steps(6);
+        h.get_by_label("Subfolder for each app").click();
+        h.run_steps(3);
+        h.get_by_label("Use default").click();
+        h.run_steps(3);
+        snapshot(&mut h, if enabled { "agent-workspace" } else { "agent-workspace-off" });
+        let sent = sent.borrow();
+        let changes: Vec<_> =
+            sent.iter().filter_map(|c| if let Command::McpSetWorkspace(change) = c { Some(change.clone()) } else { None }).collect();
+        assert_eq!(changes, [McpWorkspaceChange::PerApp(false), McpWorkspaceChange::Folder(None)]);
+    }
+}
+
 /// Settings › AI agents: the switch, and Add / Remove per MCP client, each sending one command.
 #[test]
 fn ai_agents_switch_and_client_buttons_send_their_commands() {
@@ -6764,6 +6793,7 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
             enabled: true,
             apps: 3,
             access: Default::default(),
+            workspace: Default::default(),
             clients: vec![
                 client(McpClient::ClaudeDesktop, "Claude Desktop", true, false),
                 client(McpClient::Cursor, "Cursor", true, true),
@@ -6815,6 +6845,7 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
         enabled: true,
         apps: 3,
         access: Default::default(),
+        workspace: Default::default(),
         clients: vec![
             McpClientState { client: McpClient::ClaudeDesktop, name: "Claude Desktop".into(), installed: true, added, restartable: true },
             McpClientState { client: McpClient::ClaudeCode, name: "Claude Code".into(), installed: true, added, restartable: false },
@@ -6869,6 +6900,7 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
             enabled: true,
             apps: 2,
             access: Default::default(),
+            workspace: Default::default(),
             clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
             gateway: None,
         },
@@ -6895,7 +6927,16 @@ fn ai_agents_stay_hidden_until_their_flag_is_on() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
     evs.push(Event::Mcp {
-        agents: McpAgents { flag_on: false, gateway_found: true, enabled: true, apps: 3, access: Default::default(), clients: vec![], gateway: None },
+        agents: McpAgents {
+            flag_on: false,
+            gateway_found: true,
+            enabled: true,
+            apps: 3,
+            access: Default::default(),
+            workspace: Default::default(),
+            clients: vec![],
+            gateway: None,
+        },
     });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
