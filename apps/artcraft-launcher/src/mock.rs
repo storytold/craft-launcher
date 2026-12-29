@@ -289,12 +289,16 @@ impl Backend for PreviewBackend {
                 self.agents.apps = self.agents.access.apps.iter().filter(|app| app.allowed).count();
                 self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
-            Command::McpSetWorkspace { folder, per_app } => {
-                self.agents.workspace = artcraft_launcher_core::protocol::McpWorkspace {
-                    custom: folder.is_some(),
-                    folder: folder.unwrap_or_else(|| MOCK_WORKSPACE.into()),
-                    per_app,
-                };
+            Command::McpSetWorkspace(change) => {
+                use artcraft_launcher_core::protocol::McpWorkspaceChange;
+                let workspace = &mut self.agents.workspace;
+                match change {
+                    McpWorkspaceChange::Folder(folder) => {
+                        workspace.custom = folder.is_some();
+                        workspace.folder = folder.unwrap_or_else(|| MOCK_WORKSPACE.into());
+                    }
+                    McpWorkspaceChange::PerApp(per_app) => workspace.per_app = per_app,
+                }
                 self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
             Command::McpSetClient { client, added } if self.agents.enabled => {
@@ -537,7 +541,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         gateway_found: true,
         apps: installed_count,
         access: Default::default(),
-        workspace: McpWorkspace { folder: MOCK_WORKSPACE.into(), custom: false, per_app: true },
+        workspace: McpWorkspace { folder: MOCK_WORKSPACE.into(), custom: false, per_app: true, problem: None },
         gateway: Some("craft-ai-mcp".into()),
         clients: [
             (McpClient::ClaudeDesktop, "Claude"),

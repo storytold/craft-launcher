@@ -6750,33 +6750,33 @@ fn app_access_modal_sends_only_the_apps_left_ticked() {
     );
 }
 
-/// Settings › AI agents › Agent workspace: the picked folder, the per-app switch and Use default
-/// each send the whole choice, so changing one never resets the other.
+/// Settings › AI agents › Agent workspace: each control sends only its own part, so two quick
+/// changes don't undo each other. It is there while agents are off too: a folder that can't be
+/// used is changed there, and says why.
 #[test]
-fn agent_workspace_controls_keep_each_others_choice() {
-    use artcraft_launcher_core::protocol::{McpAgents, McpWorkspace};
-    let workspace = McpWorkspace { folder: "D:/Work".into(), custom: true, per_app: true };
-    let agents = McpAgents { flag_on: true, gateway_found: true, enabled: true, workspace, ..Default::default() };
-    let mut evs = events();
-    evs.push(Event::Mcp { agents });
-    let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
-    h.run_steps(6);
-    open_settings_category(&mut h, "MCP connections");
-    h.get_by_label("Subfolder for each app").scroll_to_me();
-    h.run_steps(6);
-    h.get_by_label("Subfolder for each app").click();
-    h.run_steps(3);
-    h.get_by_label("Use default").click();
-    h.run_steps(3);
-    let sent = sent.borrow();
-    let choices: Vec<_> = sent
-        .iter()
-        .filter_map(|c| match c {
-            Command::McpSetWorkspace { folder, per_app } => Some((folder.as_deref(), *per_app)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(choices, [(Some("D:/Work"), false), (None, true)]);
+fn agent_workspace_controls_send_only_their_own_change() {
+    use artcraft_launcher_core::protocol::{McpAgents, McpWorkspace, McpWorkspaceChange};
+    for enabled in [true, false] {
+        let workspace = McpWorkspace { folder: "D:/Work".into(), custom: true, per_app: true, problem: Some("no drive D".into()) };
+        let agents = McpAgents { flag_on: true, gateway_found: true, enabled, workspace, ..Default::default() };
+        let mut evs = events();
+        evs.push(Event::Mcp { agents });
+        let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "MCP connections");
+        h.get_by_label_contains("no drive D");
+        h.get_by_label("Subfolder for each app").scroll_to_me();
+        h.run_steps(6);
+        h.get_by_label("Subfolder for each app").click();
+        h.run_steps(3);
+        h.get_by_label("Use default").click();
+        h.run_steps(3);
+        snapshot(&mut h, if enabled { "agent-workspace" } else { "agent-workspace-off" });
+        let sent = sent.borrow();
+        let changes: Vec<_> =
+            sent.iter().filter_map(|c| if let Command::McpSetWorkspace(change) = c { Some(change.clone()) } else { None }).collect();
+        assert_eq!(changes, [McpWorkspaceChange::PerApp(false), McpWorkspaceChange::Folder(None)]);
+    }
 }
 
 /// Settings › AI agents: the switch, and Add / Remove per MCP client, each sending one command.

@@ -46,20 +46,48 @@ impl Workspace {
         self.folder.clone().filter(|folder| folder.is_absolute()).or_else(default_folder)
     }
 
-    /// `services` with their automation roots, each folder made if it is missing.
-    pub fn apply(&self, services: &[AppEntry]) -> Result<Vec<AppEntry>, String> {
-        let root = self.root().ok_or("couldn't find the Documents folder for the agent workspace")?;
-        services
-            .iter()
-            .map(|app| {
-                let folder = if self.per_app { root.join(&app.name) } else { root.clone() };
-                std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create the agent workspace {} ({e})", folder.display()))?;
-                // The app list is JSON text: a path it cannot hold exactly would name another folder.
-                let path = folder.to_str().ok_or_else(|| format!("the agent workspace {} has a name apps can't be given", folder.display()))?;
-                Ok(with_roots(app, path))
-            })
-            .collect()
+    /// The folder the app called `name` works in.
+    fn folder_for(&self, name: &str) -> Option<PathBuf> {
+        self.root().map(|root| if self.per_app { root.join(name) } else { root })
     }
+
+    /// The `flatpak run` option that shows the app called `name` its folder.
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn flatpak_arg(&self, name: &str) -> Option<String> {
+        self.folder_for(name)?.to_str().map(filesystem_arg)
+    }
+
+    /// `services` with their automation roots, each folder made if it is missing. An app whose
+    /// folder cannot be used is left out, because it could only fail to start; the first reason
+    /// comes back beside the others.
+    pub fn apply(&self, services: &[AppEntry]) -> (Vec<AppEntry>, Option<String>) {
+        let mut problem = None;
+        let apps = services
+            .iter()
+            .filter_map(|app| match self.ready_folder(&app.name) {
+                Ok(folder) => Some(with_roots(app, &folder)),
+                Err(e) => {
+                    problem.get_or_insert(e);
+                    None
+                }
+            })
+            .collect();
+        (apps, problem)
+    }
+
+    /// The folder of the app called `name`, there and as text.
+    fn ready_folder(&self, name: &str) -> Result<String, String> {
+        let folder = self.folder_for(name).ok_or("couldn't find the Documents folder for the agent workspace")?;
+        std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create the agent workspace {} ({e})", folder.display()))?;
+        // The app list is JSON text: a path it cannot hold exactly would name another folder.
+        let path = folder.to_str().ok_or_else(|| format!("the agent workspace {} has a name apps can't be given", folder.display()))?;
+        Ok(path.to_owned())
+    }
+}
+
+/// `flatpak run`'s option to share `folder`, in which `:` starts a suffix such as `:ro`.
+fn filesystem_arg(folder: &str) -> String {
+    format!("--filesystem={}", folder.replace('\\', "\\\\").replace(':', "\\:"))
 }
 
 /// `app` with `folder` as its read and its write root, after its `mcp` command.
@@ -68,7 +96,7 @@ fn with_roots(app: &AppEntry, folder: &str) -> AppEntry {
     // `flatpak run <options> <package> mcp`: the sandbox sees the folder only when it is shared.
     if app.args.first().is_some_and(|arg| arg == "run") {
         let package = app.args.len().saturating_sub(2);
-        app.args.insert(package, format!("--filesystem={}", folder.replace('\\', "\\\\").replace(':', "\\:")));
+        app.args.insert(package, filesystem_arg(folder));
     }
     app.args.extend(["--automation-read-root", folder, "--automation-write-root", folder].map(str::to_owned));
     app
@@ -108,7 +136,7 @@ mod tests {
         let folder = dir.path().join("not made yet");
         let services = [entry("PhotoCraft", &["mcp"]), entry("VectorCraft", &["mcp"])];
         let mut workspace = Workspace { folder: Some(folder.clone()), per_app: true };
-        let own = workspace.apply(&services).unwrap();
+        let own = workspace.apply(&services).0;
         for app in &own {
             assert_eq!(app.args[0], "mcp");
             let read = root(app, "--automation-read-root");
@@ -117,7 +145,7 @@ mod tests {
         }
         assert_ne!(root(&own[0], "--automation-read-root"), root(&own[1], "--automation-read-root"));
         workspace.per_app = false;
-        for app in workspace.apply(&services).unwrap() {
+        for app in workspace.apply(&services).0 {
             assert_eq!(root(&app, "--automation-read-root"), folder);
         }
     }
@@ -127,18 +155,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace { folder: Some(dir.path().to_owned()), per_app: true };
         let app = entry("PhotoCraft", &["run", "--user", "--command=photocraft-cli", "ai.storyteller.photocraft", "mcp"]);
-        let args = workspace.apply(&[app]).unwrap().remove(0).args;
+        let args = workspace.apply(&[app]).0.remove(0).args;
         let at = |wanted: &str| args.iter().position(|arg| arg.starts_with(wanted)).unwrap();
         assert!(at("run") < at("--filesystem=") && at("--filesystem=") < at("ai.storyteller"), "{args:?}");
+        assert!(args.contains(&workspace.flatpak_arg("PhotoCraft").unwrap()), "the window is shown the same folder: {args:?}");
         assert!(at("mcp") < at("--automation-read-root"), "{args:?}");
     }
 
     #[test]
-    fn a_folder_that_cannot_be_made_is_an_error() {
+    fn an_app_whose_folder_cannot_be_made_leaves_the_others_listed() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("file");
-        std::fs::write(&file, []).unwrap();
-        assert!(Workspace { folder: Some(file), per_app: true }.apply(&[entry("PhotoCraft", &["mcp"])]).is_err());
+        std::fs::write(dir.path().join("FilmCraft"), []).unwrap();
+        let workspace = Workspace { folder: Some(dir.path().to_owned()), per_app: true };
+        let (apps, problem) = workspace.apply(&[entry("FilmCraft", &["mcp"]), entry("PhotoCraft", &["mcp"])]);
+        assert_eq!(apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(), ["PhotoCraft"]);
+        assert!(problem.unwrap().contains("FilmCraft"));
     }
 
     #[test]

@@ -139,12 +139,8 @@ pub enum Command {
         all: bool,
         apps: Vec<String>,
     },
-    /// Choose the folder agents work in (`None`: the default one), and whether each app gets its
-    /// own folder in it. The gateway's app list is written again to match.
-    McpSetWorkspace {
-        folder: Option<String>,
-        per_app: bool,
-    },
+    /// Change the folder agents work in. The gateway's app list is written again to match.
+    McpSetWorkspace(McpWorkspaceChange),
     /// Quit an MCP client and start it again, so it loads the entry just added.
     McpRestartClient {
         client: McpClient,
@@ -555,6 +551,17 @@ pub struct McpWorkspace {
     pub custom: bool,
     /// Each app works in a folder of its own inside it.
     pub per_app: bool,
+    /// Why some apps have no folder now, and so are left out of what agents can use.
+    pub problem: Option<String>,
+}
+
+/// One change to [`McpWorkspace`]. The other part stays as saved, so two quick changes don't undo
+/// each other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpWorkspaceChange {
+    /// The folder to use; `None` is the default one.
+    Folder(Option<String>),
+    PerApp(bool),
 }
 
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the

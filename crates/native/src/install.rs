@@ -1264,6 +1264,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             match crate::agents::flatpak_agent_args(app) {
                 Ok(agent_args) => {
                     cmd.args(agent_args);
+                    cmd.args(crate::agents::flatpak_workspace_arg(app));
                 }
                 Err(message) => notice = Some(message),
             }

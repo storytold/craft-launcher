@@ -9,7 +9,7 @@
 //! `settings_agents_access.rs`.
 
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
-use artcraft_launcher_core::protocol::{Command, McpClientState};
+use artcraft_launcher_core::protocol::{Command, McpClientState, McpWorkspaceChange};
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
@@ -59,6 +59,8 @@ impl LauncherUi {
             }
         });
         if !agents.enabled {
+            // Also while off: a folder that can't be used is changed here before turning on.
+            self.agent_workspace_rows(ui, host);
             return;
         }
         ui.add_space(24.0);
@@ -113,11 +115,19 @@ impl LauncherUi {
     fn agent_workspace_rows(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
         let workspace = self.mcp_agents.workspace.clone();
-        let chosen = workspace.custom.then(|| workspace.folder.clone());
         ui.add_space(24.0);
         ui.label(widgets::heading(tl!("Agent workspace"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(4.0);
-        note(ui, tl!("Craft apps open and save files for MCP clients only in this folder. Restart the client after a change."));
+        note(
+            ui,
+            tl!(
+                "Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same."
+            ),
+        );
+        if let Some(reason) = &workspace.problem {
+            ui.add_space(4.0);
+            ui.colored_label(t.warn, fmt(tl!("Some apps are left out: {reason}"), &[("reason", reason)]));
+        }
         ui.add_space(10.0);
         let mut change = None;
         let mut failure = None;
@@ -127,10 +137,10 @@ impl LauncherUi {
                 if widgets::labelled_button(ui, tl!("Change"), tl!("Change workspace folder"), Kind::Secondary, 96.0).clicked()
                     && let Some(picked) = host.pick_folder(Some(workspace.folder.as_str()))
                 {
-                    change = Some((Some(picked), workspace.per_app));
+                    change = Some(McpWorkspaceChange::Folder(Some(picked)));
                 }
                 if workspace.custom && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
-                    change = Some((None, workspace.per_app));
+                    change = Some(McpWorkspaceChange::Folder(None));
                 }
                 failure = open_button(ui, name, !workspace.folder.is_empty(), || {
                     host.open_storage_folder(StorageFolder::AgentWorkspace, Some(&workspace.folder))
@@ -139,11 +149,11 @@ impl LauncherUi {
             let mut per_app = workspace.per_app;
             let help = tl!("Each app works in its own folder inside the workspace. While this is off, all apps share one folder.");
             if switch_row(ui, &mut per_app, tl!("Subfolder for each app"), help).changed() {
-                change = Some((chosen.clone(), per_app));
+                change = Some(McpWorkspaceChange::PerApp(per_app));
             }
         });
-        if let Some((folder, per_app)) = change {
-            self.act_command(Command::McpSetWorkspace { folder, per_app });
+        if let Some(change) = change {
+            self.act_command(Command::McpSetWorkspace(change));
         }
         if let Some(message) = failure {
             self.toast(message, true);
