@@ -582,3 +582,13 @@ fn a_non_bundle_install_still_uses_its_sibling_cli() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].command, cli);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cli_beside_an_unrecorded_appimage_in_a_chosen_folder_is_not_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("photocraft-cli"), b"").unwrap();
+    let appimage = dir.path().join("photocraft.appimage");
+    assert!(native_entry(app("photocraft"), &detected_copy(&appimage, InstallSource::AppImage)).is_none());
+    assert!(native_entry(app("photocraft"), &detected_copy(&appimage, InstallSource::Launcher)).is_some());
+}

@@ -934,6 +934,11 @@ pub mod linux {
         vec![home.join("Applications"), home.join("AppImages"), home.join(".local").join("bin")]
     }
 
+    /// Whether `path` is directly in one of the usual AppImage folders.
+    pub(crate) fn in_appimage_dirs(path: &Path) -> bool {
+        path.parent().is_some_and(|dir| appimage_dirs().iter().any(|usual| usual == dir))
+    }
+
     /// Lists every `.appimage` file across `dirs`, preserving folder order and sorting by path
     /// within each folder. Read once per [`Snapshot::take`] and reused by every app's detection.
     pub(crate) fn scan_appimage_dirs(dirs: &[PathBuf]) -> Vec<(PathBuf, String)> {
@@ -1018,6 +1023,10 @@ pub mod linux {
         let found = appimages(app, &snapshot.chosen_dirs(app), snapshot.appimage_files.as_deref());
         if let Some((path, version)) = found.into_iter().find(|(path, _)| path.is_file()) {
             return Some(appimage_install(app, path, version, |bin, app| {
+                // A chosen folder can hold files the launcher didn't record: only a usual folder's copy is run.
+                if !in_appimage_dirs(bin) {
+                    return None;
+                }
                 let (program, args) = appimage_probe_command(bin, crate::process::in_sandbox())?;
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 let out = crate::process::capture(&program, &args, Duration::from_secs(5))?;
@@ -1696,6 +1705,23 @@ mod tests {
         let other = InstallLocations { per_app: [("pdfcraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
         let found = detect(app, &manifest, &Snapshot::default().with_install_locations(&other));
         assert!(found.is_none_or(|found| found.location != file.display().to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unrecorded_appimage_in_a_chosen_folder_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("ran");
+        let file = root.path().join("photocraft.appimage");
+        std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\necho 'photocraft 99.0.0'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let locations = InstallLocations { root: Some(root.path().display().to_string()), ..Default::default() };
+        let found = detect(app, &Manifest::default(), &Snapshot::default().with_install_locations(&locations)).unwrap();
+        assert_eq!((found.location, found.version), (file.display().to_string(), None));
+        assert!(!marker.exists());
     }
 
     const LEARNING_MACHINES: &str = "Learning Machines LLC";
