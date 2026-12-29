@@ -76,6 +76,8 @@ impl FontGrid {
                     };
                     let family = self.typeface(ui, catalog, &item);
                     let rect = Rect::from_min_size(area.min + vec2((width + gap) * column as f32, 0.0), vec2(width, height));
+                    let hover_id = ui.scope_id().with(("font-card-hit", &item.family, &item.source, &item.source_id));
+                    let _ = ui.interact(rect, hover_id, egui::Sense::hover());
                     let hover = crate::card_parts::hover(ui, rect, ("font-card-hover", &item.family, &item.source, &item.source_id));
                     crate::card_parts::surface(ui, rect, hover, false);
                     let mut card = ui.new_child(
@@ -118,7 +120,7 @@ impl FontGrid {
                 }
             }
         }
-        ui.add_space(24.0);
+        crate::sheet::end_space(ui, 24.0);
     }
 }
 

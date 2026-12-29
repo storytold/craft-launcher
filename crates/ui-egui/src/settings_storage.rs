@@ -10,7 +10,7 @@ use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
 use crate::i18n::fmt;
-use crate::settings_dialog::{context_card, note, setting_row};
+use crate::settings_dialog::{context_card, note, section_heading, setting_row};
 use crate::settings_general::{card_scroll, fill_height, folder, row_divider, rows_card};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind, human_bytes};
@@ -184,7 +184,6 @@ impl LauncherUi {
         if !self.caps.manage_apps {
             return;
         }
-        let t = Tokens::get(ui.ctx());
         let default_folder = self.suite_default_folder(host);
         let custom = self.settings.install_locations.root.clone();
         let apps_folder = custom.clone().or(default_folder);
@@ -233,13 +232,9 @@ impl LauncherUi {
                     }
                 });
             });
-            ui.add_space(24.0);
+            // Only under the cache card: with nothing above it the page opens with a card, as every page does.
+            section_heading(ui, tl!("Storage locations"), "");
         }
-
-        ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("Storage locations"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
-        });
-        ui.add_space(10.0);
         rows_card(ui, |ui| {
             if self.custom_install_folders() {
                 let path = apps_folder.clone().unwrap_or_else(|| tl!("System default").to_owned());
@@ -308,7 +303,6 @@ impl LauncherUi {
                 }
             }
         });
-        ui.add_space(14.0);
         // How new apps are packaged, as before: only where this system offers a choice.
         match self.platform.map(|p| p.os) {
             Some(artcraft_launcher_core::Os::Windows) => self.windows_kinds(ui),
@@ -317,9 +311,7 @@ impl LauncherUi {
         }
         // Last, so the list can take the rest of the page.
         if let Some(storage) = &storage {
-            ui.add_space(24.0);
             self.app_sizes(ui, storage, host);
-            ui.add_space(14.0);
         }
 
         if cleared {
@@ -334,8 +326,7 @@ impl LauncherUi {
     /// launcher can move also gets a Move button. Move asks for a folder and hands the work to the backend ([`Command::Move`]).
     fn app_sizes(&mut self, ui: &mut Ui, storage: &Storage, host: &mut dyn Host) {
         let t = Tokens::get(ui.ctx());
-        ui.label(widgets::heading(tl!("Space used by apps"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
-        ui.add_space(10.0);
+        section_heading(ui, tl!("Space used by apps"), "");
         let mut sizes: Vec<(&'static artcraft_launcher_core::CraftApp, u64)> =
             storage.app_bytes.iter().filter_map(|(id, bytes)| Some((self.entry(id)?.app, *bytes))).collect();
         sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.name.cmp(b.0.name)));
@@ -346,7 +337,7 @@ impl LauncherUi {
                 .new_child(egui::UiBuilder::new().id_salt("app-sizes-total").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             if storage.measuring {
                 // Folders are being walked off this thread: the list below is empty until then.
-                line.add(egui::Spinner::new().size(16.0).color(t.muted));
+                crate::widgets::busy_spinner(&mut line, Some(16.0), Some(t.muted));
                 line.label(RichText::new(tl!("Measuring…")).color(t.muted));
             } else {
                 let total = human_bytes(sizes.iter().map(|(_, bytes)| bytes).sum());

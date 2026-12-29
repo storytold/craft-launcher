@@ -13,7 +13,6 @@ pub mod ai_connections;
 pub mod ai_models;
 pub mod backend;
 pub mod cache_gate;
-mod catalog_downloads;
 #[cfg(any(windows, test))]
 mod claude_desktop;
 pub mod desktop_entry;
@@ -23,6 +22,7 @@ pub mod downloads;
 mod extension_cache;
 pub mod feed_throttle;
 pub mod flags;
+mod format_switch;
 mod github_budget;
 pub mod hosted_catalog;
 pub mod http;
