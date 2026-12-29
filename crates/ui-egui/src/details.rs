@@ -91,7 +91,9 @@ fn release_history_heights_id(app_id: &str) -> Id {
 fn render_release_section(ui: &mut Ui, idx: usize, release: &artcraft_launcher_core::release::Release, width: f32) -> Option<f32> {
     let section = ui.push_id((idx, &release.tag), |ui| {
         ui.set_width(width);
-        ui.caption(egui::RichText::from(&release.tag).heading());
+        // Keep the document heading's true position for AccessKit, even far above or below
+        // the viewport. Craft captions clamp those bounds to the edge of the scroll area.
+        ui.heading(&release.tag);
         if let Some(at) = release.published_at {
             ui.caption(date_text(at));
         }
