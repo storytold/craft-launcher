@@ -397,7 +397,8 @@ impl Settings {
 pub fn is_flatpak_sandbox() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::path::Path::new("/.flatpak-info").exists()
+        static FLATPAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *FLATPAK.get_or_init(|| std::path::Path::new("/.flatpak-info").exists())
     }
     #[cfg(not(target_os = "linux"))]
     false

@@ -168,6 +168,8 @@ impl FontGrid {
                 for row in rows.range.clone() {
                     let Some(item) = shown.get(row).and_then(|i| self.families.get(*i)).cloned() else { continue };
                     let area = rows.rect(row);
+                    let hover_id = ui.scope_id().with(("font-list-hover", &item.family, &item.source));
+                    let _ = ui.interact(area, hover_id, egui::Sense::hover());
                     crate::table::row_hover(ui, area);
                     if row + 1 < shown.len() {
                         crate::table::rule(ui, area.x_range(), area.bottom());

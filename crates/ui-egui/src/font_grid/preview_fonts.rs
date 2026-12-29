@@ -74,6 +74,11 @@ impl PreviewFonts {
         self.asked.insert(key.to_owned());
     }
 
+    /// A worker retired before this request finished. A visible card can ask again.
+    pub(super) fn cancel(&mut self, key: &str) {
+        self.asked.remove(key);
+    }
+
     /// Lets each waiting key be asked for again once its font would fit, in free bytes and those
     /// of idle fonts. A key that still would not fit keeps waiting, so its font is not loaded
     /// again only to be refused. Run once a pass.

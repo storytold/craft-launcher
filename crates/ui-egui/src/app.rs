@@ -282,7 +282,7 @@ impl Dialog {
 pub struct LauncherUi {
     pub(crate) backend: Box<dyn Backend>,
     pub settings: Settings,
-    pub(crate) entries: Vec<AppEntry>,
+    pub(crate) entries: Vec<std::sync::Arc<AppEntry>>,
     pub(crate) nightly: crate::nightly::NightlyState,
     /// AI agents: the gateway switch and the MCP clients.
     pub(crate) mcp_agents: McpAgents,
@@ -359,8 +359,8 @@ pub struct LauncherUi {
     /// Focus moves into the enlarged screenshot on the frame it opens.
     pub(crate) detail_zoom_focus: bool,
     pub(crate) detail_tab: crate::details::DetailTab,
-    /// The details pictures the backend has sent (or been asked for), by app and picture key.
-    pub(crate) pictures: std::collections::HashMap<(String, String), crate::details::Picture>,
+    /// The details pictures retained for the active/most-recently-viewed app.
+    pub(crate) pictures: crate::details::AppPictures,
     started: bool,
     /// The mode Customize shows and edits, while it is open: the Mode setting stays as it is, and
     /// is shown again once the person leaves the page.
@@ -393,10 +393,19 @@ pub struct LauncherUi {
     sent_options: Option<BackendOptions>,
     /// The apps on screen in their order, as last told to the backend (queued downloads go in it).
     sent_order: Vec<&'static str>,
+    /// Incremented whenever `entries` or any entry inside it is mutated, so `visible_ids_cache`
+    /// invalidates without cloning or hashing entries every frame.
+    entries_rev: u64,
+    /// Last computed `visible_ids()` and the inputs it depended on, reused across `configure()`,
+    /// `apps_page()`, and `neighbour_apps()`.
+    visible_ids_cache: Option<VisibleIdsCache>,
     /// Unix seconds of the last look at what's installed (startup counts).
     last_detect: i64,
     /// Whether the window had focus last frame, to re-check when the user comes back to it.
     was_focused: bool,
+    /// Whether the window is currently hidden in or closed to the tray, pausing periodic rescans
+    /// and the Fonts catalog watcher until it is shown again.
+    hidden_in_tray: bool,
     /// Versions of apps or the launcher already queued for auto-update during this session,
     /// preventing repeated install loops if an update fails or is in progress.
     pub(crate) auto_update_attempted: std::collections::BTreeSet<(String, String)>,
@@ -431,6 +440,82 @@ pub struct LauncherUi {
     pub(crate) cards_on_screen: Vec<&'static str>,
 }
 
+/// Cached inputs and result of [`LauncherUi::visible_ids`], compared in place without allocation
+/// so steady-state frames do not re-filter and re-sort the app catalog multiple times per frame.
+struct VisibleIdsCache {
+    entries_rev: u64,
+    entries_len: usize,
+    search: String,
+    search_open: bool,
+    filter: Filter,
+    hide_community_apps: bool,
+    origin_filter: Option<artcraft_launcher_core::catalog::AppKind>,
+    view: ViewMode,
+    sort: SortKey,
+    sort_descending: bool,
+    group_not_installed: bool,
+    pinned: Vec<String>,
+    hidden: std::collections::BTreeSet<String>,
+    card_order: Vec<String>,
+    launches: std::collections::BTreeMap<String, u32>,
+    lang: crate::i18n::Lang,
+    manage_apps: bool,
+    platform: Option<Platform>,
+    extensions: bool,
+    ids: Vec<&'static str>,
+}
+
+impl VisibleIdsCache {
+    fn capture(ui: &LauncherUi, ids: Vec<&'static str>) -> Self {
+        let (sort, sort_descending) = crate::views::effective_sort(&ui.settings);
+        Self {
+            entries_rev: ui.entries_rev,
+            entries_len: ui.entries.len(),
+            search: ui.search.clone(),
+            search_open: ui.search_open,
+            filter: ui.settings.filter,
+            hide_community_apps: ui.settings.hide_community_apps,
+            origin_filter: ui.origin_filter,
+            view: ui.settings.view,
+            sort,
+            sort_descending,
+            group_not_installed: ui.settings.group_not_installed,
+            pinned: ui.settings.pinned.clone(),
+            hidden: ui.settings.hidden.clone(),
+            card_order: ui.settings.card_order.clone(),
+            launches: ui.settings.launches.clone(),
+            lang: crate::i18n::current(),
+            manage_apps: ui.caps.manage_apps,
+            platform: ui.platform,
+            extensions: ui.flags.extensions,
+            ids,
+        }
+    }
+
+    fn matches(&self, ui: &LauncherUi) -> bool {
+        let (sort, sort_descending) = crate::views::effective_sort(&ui.settings);
+        self.entries_rev == ui.entries_rev
+            && self.entries_len == ui.entries.len()
+            && self.search == ui.search
+            && self.search_open == ui.search_open
+            && self.filter == ui.settings.filter
+            && self.hide_community_apps == ui.settings.hide_community_apps
+            && self.origin_filter == ui.origin_filter
+            && self.view == ui.settings.view
+            && self.sort == sort
+            && self.sort_descending == sort_descending
+            && self.group_not_installed == ui.settings.group_not_installed
+            && self.manage_apps == ui.caps.manage_apps
+            && self.platform == ui.platform
+            && self.extensions == ui.flags.extensions
+            && self.pinned == ui.settings.pinned
+            && self.hidden == ui.settings.hidden
+            && (sort != SortKey::Custom || self.card_order == ui.settings.card_order)
+            && (sort != SortKey::Frequent || self.launches == ui.settings.launches)
+            && (sort != SortKey::Description || self.lang == crate::i18n::current())
+    }
+}
+
 /// The language to draw in: the preference, or English where it needs a CJK font the system
 /// doesn't have (Settings says so), rather than boxes for every character. The only place the
 /// CJK font gets loaded: when such a language is selected, or Auto resolves to it.
@@ -452,6 +537,9 @@ pub(crate) fn drawable_lang(pref: &str, installed: Option<crate::i18n::Lang>) ->
 const RESCAN_EVERY: i64 = 5 * 60;
 /// Coming back to the window re-checks, but not more often than this.
 const RESCAN_ON_FOCUS_AFTER: i64 = 30;
+/// Fallback interval (seconds) when a scheduled check is already due or pending, or while Nightly's
+/// own scheduler is active.
+const SCHEDULED_WAKE_FALLBACK: i64 = 60;
 
 /// A periodic update check is due `every` seconds after the last one. The saved time is
 /// hostile (an edited `app.ron`, a clock that ran fast and was later corrected): a time in
@@ -470,27 +558,20 @@ pub(crate) struct PagePlace {
 }
 
 impl LauncherUi {
-    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
-    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
-    /// of any other script that text needs, plus image loaders; snapshots capabilities and
-    /// platform, and migrates the settings in memory. It does not save the migrated settings or
-    /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
-    /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
-    /// any action queued before it.
-    pub fn new(ctx: &egui::Context, backend: Box<dyn Backend>, settings: Settings) -> Self {
-        let lang = effective_lang(&settings.language);
-        let cjk_font = lang.needs_cjk_font().then_some(lang);
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("launcher-text-size"), settings.text_scale_pct.unwrap_or(100).clamp(90, 125)));
+    /// Builds the UI state around `backend` without installing fonts or image loaders on a
+    /// context yet. Use this before a window exists (the desktop shell's startup and tray-only
+    /// path), then call [`Self::attach`] once a window's context is ready.
+    pub fn new_detached(backend: Box<dyn Backend>, mut settings: Settings) -> Self {
         let flags = backend.feature_flags();
         let suite = crate::theme_suite::SuiteTheme::memory(&crate::theme_suite::Wanted::of(&settings, flags.themecraft_sync));
-        theme::set_palette(ctx, suite.look().palette);
-        theme::install_fonts(ctx, cjk_font);
-        egui_extras::install_image_loaders(ctx);
         let caps = backend.capabilities();
         let platform = backend.platform();
-        let mut settings = settings;
         settings.migrate();
-        let nightly = crate::nightly::NightlyState::new(backend.nightly_context(), platform);
+        let nightly = if settings.nightly_enabled || backend.has_nightly_records() {
+            crate::nightly::NightlyState::new(backend.nightly_context(), platform)
+        } else {
+            crate::nightly::NightlyState::deferred(backend.nightly_installs_available().unwrap_or(true), platform)
+        };
         Self {
             backend,
             settings,
@@ -498,7 +579,7 @@ impl LauncherUi {
             entries: artcraft_launcher_core::hosted_catalog::apps()
                 .iter()
                 .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(AppEntry::new)
+                .map(|app| std::sync::Arc::new(AppEntry::new(app)))
                 .collect(),
             mcp_agents: McpAgents::default(),
             mcp_requested: false,
@@ -545,7 +626,7 @@ impl LauncherUi {
             detail_zoom_from: None,
             detail_zoom_focus: false,
             detail_tab: Default::default(),
-            pictures: std::collections::HashMap::new(),
+            pictures: crate::details::AppPictures::default(),
             started: false,
             customize_mode: None,
             applied_theme: None,
@@ -558,11 +639,14 @@ impl LauncherUi {
             custom_icons_loaded: false,
             shortcut_icons: std::collections::HashMap::new(),
             shortcut_resets_unfinished: std::collections::HashSet::new(),
-            cjk_font,
+            cjk_font: None,
             sent_options: None,
             sent_order: Vec::new(),
+            entries_rev: 0,
+            visible_ids_cache: None,
             last_detect: 0,
             was_focused: true,
+            hidden_in_tray: false,
             auto_update_attempted: std::collections::BTreeSet::new(),
             discord_url: artcraft_launcher_core::catalog::DISCORD_URL,
             page: Page::Apps,
@@ -583,6 +667,19 @@ impl LauncherUi {
         }
     }
 
+    /// Builds the UI shell around `backend`: installs the bundled fonts, an available system
+    /// CJK face when the effective language needs it, and (on desktop) a loader for the system font
+    /// of any other script that text needs, plus image loaders; snapshots capabilities and
+    /// platform, and migrates the settings in memory. It does not save the migrated settings or
+    /// send `Configure`; [`Self::logic`] sends the configuration and the shell owns persistence.
+    /// `fonts_ready` starts false, so the first `ui` pass is a gate that draws nothing and flushes
+    /// any action queued before it.
+    pub fn new(ctx: &egui::Context, backend: Box<dyn Backend>, settings: Settings) -> Self {
+        let mut ui = Self::new_detached(backend, settings);
+        ui.attach(ctx);
+        ui
+    }
+
     /// Known in-launcher destinations attached to notices in the isolated preview.
     pub fn preview_notice_pages(&mut self, pages: std::collections::BTreeMap<String, Page>) {
         self.notice_pages = pages;
@@ -594,6 +691,7 @@ impl LauncherUi {
         use std::sync::Arc;
         self.entries.retain(|e| ids.iter().any(|id| id == e.app.id));
         self.entries.sort_by_key(|e| ids.iter().position(|id| id == e.app.id));
+        self.entries_rev = self.entries_rev.wrapping_add(1);
         let catalog = Catalog::new(FontEnv { os: Os::None, ..Default::default() }).with_font_service(false);
         let index = craft_font_manager::index::bundled().map_err(|error| error.to_string());
         self.use_font_options(Options::new(Arc::new(catalog), Arc::new(NoStore), index));
@@ -602,8 +700,9 @@ impl LauncherUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn preview_download_labels(&mut self, labels: &std::collections::BTreeMap<String, String>) {
         for entry in &mut self.entries {
-            entry.downloads_label = labels.get(entry.app.id).cloned();
+            std::sync::Arc::make_mut(entry).downloads_label = labels.get(entry.app.id).cloned();
         }
+        self.entries_rev = self.entries_rev.wrapping_add(1);
     }
 
     /// Select a documented visual-regression route in an isolated preview launcher.
@@ -688,13 +787,20 @@ impl LauncherUi {
     /// timings belong to a context, and toasts and the next look at the OS's animation setting are
     /// timed on its clock.
     pub fn attach(&mut self, ctx: &egui::Context) {
+        let lang = effective_lang(&self.settings.language);
+        self.cjk_font = lang.needs_cjk_font().then_some(lang);
+        theme::set_palette(ctx, self.suite.look().palette);
         self.apply_text_scale(ctx);
         egui_extras::install_image_loaders(ctx);
+        if self.settings.nightly_enabled || self.nightly.active {
+            self.ensure_nightly_backend();
+        }
         self.fonts_ready = false;
         self.custom_icons_loaded = false;
         self.applied_theme = None;
         self.applied_motion = None;
         self.motion_recheck = 0.0;
+        self.hidden_in_tray = false;
         self.extensions.attach();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -706,6 +812,15 @@ impl LauncherUi {
         self.pending.clear();
         self.frame = None;
         self.flushed.clear();
+    }
+
+    /// Initializes the separate Nightly backend on first demand (when Developer Builds are enabled,
+    /// retained Nightly records exist, or a backend without a cheap availability query is asked).
+    pub(crate) fn ensure_nightly_backend(&mut self) {
+        if !self.nightly.is_initialized() {
+            let context = self.backend.nightly_context();
+            self.nightly.attach_backend(context);
+        }
     }
 
     /// Input on its way to egui (the shell's `raw_input_hook`): with fewer animations asked for,
@@ -829,6 +944,9 @@ impl LauncherUi {
                     self.backend.send(command.clone());
                 }
                 UiAction::NightlyCommand(command) => {
+                    if self.settings.nightly_enabled || self.nightly.active {
+                        self.ensure_nightly_backend();
+                    }
                     if matches!(command, Command::CheckForUpdates { force: true }) {
                         self.auto_update_attempted.retain(|(id, _)| !id.ends_with(":nightly"));
                     }
@@ -843,6 +961,7 @@ impl LauncherUi {
                     self.settings.nightly_enabled = *enabled;
                     self.nightly.consent_open = false;
                     if *enabled {
+                        self.ensure_nightly_backend();
                         self.nightly.active = true;
                     }
                     self.nightly.configure(&self.settings);
@@ -897,11 +1016,21 @@ impl LauncherUi {
     }
 
     pub(crate) fn entry(&self, id: &str) -> Option<&AppEntry> {
-        self.entries.iter().find(|e| e.app.id == id)
+        self.entries.iter().find(|e| e.app.id == id).map(std::sync::Arc::as_ref)
+    }
+
+    /// Cheap O(1) handle to an entry for drawing passes that also mutate `self` (details, menus,
+    /// actions), avoiding deep-cloning release notes and asset lists on every card every frame.
+    pub(crate) fn entry_arc(&self, id: &str) -> Option<std::sync::Arc<AppEntry>> {
+        self.entries.iter().find(|e| e.app.id == id).cloned()
     }
 
     fn entry_mut(&mut self, id: &str) -> Option<&mut AppEntry> {
-        self.entries.iter_mut().find(|e| e.app.id == id)
+        let entry = self.entries.iter_mut().find(|e| e.app.id == id).map(std::sync::Arc::make_mut);
+        if entry.is_some() {
+            self.entries_rev = self.entries_rev.wrapping_add(1);
+        }
+        entry
     }
 
     /// Sends the backend the settings it needs and, when it changed, the order of the apps on
@@ -921,10 +1050,13 @@ impl LauncherUi {
             self.sent_options = Some(options);
         }
         // Only the apps on screen: the backend puts any other app after them, in suite order.
-        let order = self.visible_ids();
-        if order != self.sent_order {
-            self.backend.send(Command::DownloadOrder(order.iter().map(|id| id.to_string()).collect()));
-            self.sent_order = order;
+        self.refresh_visible_ids();
+        if let Some(cache) = &self.visible_ids_cache
+            && cache.ids != self.sent_order
+        {
+            let order = cache.ids.iter().map(|id| (*id).to_string()).collect();
+            self.sent_order.clone_from(&cache.ids);
+            self.backend.send(Command::DownloadOrder(order));
         }
     }
 
@@ -1005,8 +1137,13 @@ impl LauncherUi {
         // actually show: English where the system has no CJK face for the preference.
         set_current(effective_lang(&self.settings.language));
         self.configure();
-        for error in self.nightly.logic(&self.settings) {
-            self.toast(error, true);
+        if self.settings.nightly_enabled || self.nightly.active {
+            self.ensure_nightly_backend();
+        }
+        if self.nightly.is_initialized() {
+            for error in self.nightly.logic(&self.settings) {
+                self.toast(error, true);
+            }
         }
         // The suite's answer to a save, a delete or a Use in all apps choice reaches the settings
         // here, so it does with no window too: a window closed to the tray before the answer
@@ -1024,10 +1161,11 @@ impl LauncherUi {
             // The backend looks once at startup by itself.
             self.last_detect = now;
         }
-        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        let focused = !self.hidden_in_tray && ctx.input(|i| i.viewport().focused).unwrap_or(true);
         let came_back = focused && !self.was_focused && now.saturating_sub(self.last_detect) >= RESCAN_ON_FOCUS_AFTER;
         self.was_focused = focused;
-        if came_back || now.saturating_sub(self.last_detect) >= RESCAN_EVERY {
+        let periodic_rescan = !self.hidden_in_tray && now.saturating_sub(self.last_detect) >= RESCAN_EVERY;
+        if self.caps.manage_apps && (came_back || periodic_rescan) {
             self.last_detect = now;
             self.backend.send(Command::Detect);
         }
@@ -1056,8 +1194,39 @@ impl LauncherUi {
             self.restart_requested = false;
             host.quit();
         }
-        // Wake up now and then for scheduled checks, even in the tray.
-        ctx.request_repaint_after(Duration::from_secs(60));
+        // Wake up only when a scheduled rescan, update check, or Nightly discovery check is active.
+        if let Some(wait) = self.next_scheduled_wake(now) {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    /// How long until [`Self::logic`] has scheduled work to do (periodic installed-app rescan,
+    /// scheduled update check, or Nightly discovery). `None` when nothing is scheduled, so the
+    /// window or tray loop can sleep until input or a backend event wakes it.
+    fn next_scheduled_wake(&self, now: i64) -> Option<Duration> {
+        let mut wait: Option<i64> = None;
+        let mut consider = |secs: i64| {
+            wait = Some(wait.map_or(secs, |cur| cur.min(secs)));
+        };
+        if self.caps.manage_apps && !self.hidden_in_tray {
+            let remaining = if self.last_detect > now || now.saturating_sub(self.last_detect) >= RESCAN_EVERY {
+                SCHEDULED_WAKE_FALLBACK
+            } else {
+                RESCAN_EVERY - now.saturating_sub(self.last_detect)
+            };
+            consider(remaining);
+        }
+        if let Some(every) = self.settings.check_every.seconds() {
+            let remaining = match self.settings.last_check {
+                Some(last) if !update_check_due(Some(last), now, every) => every - now.saturating_sub(last),
+                _ => SCHEDULED_WAKE_FALLBACK,
+            };
+            consider(remaining);
+        }
+        if self.nightly.has_scheduled_checks(&self.settings) {
+            consider(SCHEDULED_WAKE_FALLBACK);
+        }
+        wait.map(|secs| Duration::from_secs(secs.max(1).unsigned_abs()))
     }
 
     /// Returns whether app state changed.
@@ -1066,13 +1235,17 @@ impl LauncherUi {
             Event::CatalogUpdated => {
                 for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| self.platform.is_none_or(|p| a.runs_on(p.os))) {
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.app.id == app.id) {
-                        entry.app = app;
+                        std::sync::Arc::make_mut(entry).app = app;
                     } else {
-                        self.entries.push(AppEntry::new(app));
+                        self.entries.push(std::sync::Arc::new(AppEntry::new(app)));
                     }
                 }
                 self.entries.sort_by_key(|entry| artcraft_launcher_core::hosted_catalog::apps().iter().position(|app| app.id == entry.app.id));
+                self.entries_rev = self.entries_rev.wrapping_add(1);
                 self.backend.send(Command::Detect);
+                if !self.nightly.is_initialized() {
+                    self.nightly.set_available(self.backend.nightly_installs_available().unwrap_or(true));
+                }
                 self.nightly.sync_catalog(self.platform, &self.settings);
                 true
             }
@@ -1092,7 +1265,7 @@ impl LauncherUi {
                 true
             }
             Event::Screenshot { app, key, result } => {
-                self.pictures.insert((app, key), crate::details::Picture::from_result(result));
+                self.pictures.receive(&app, key, result);
                 true
             }
             Event::Detected { app, installed } => {
@@ -1315,10 +1488,21 @@ impl LauncherUi {
         }
     }
 
-    /// The user closed the window and it went away in the tray. The first time, a notification
-    /// says so, with where to find it and how to quit: a window that vanishes with nothing to show
-    /// for it looks hung (#45, #215).
+    /// Records whether the window is hidden in the tray. While hidden, the Fonts catalog watcher
+    /// stops and periodic installed-app rescans pause until the window is shown again.
+    pub fn set_hidden_in_tray(&mut self, hidden: bool) {
+        self.hidden_in_tray = hidden;
+        if hidden {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.fonts.hidden();
+        }
+    }
+
+    /// The user closed the window and it went away in the tray. Stops background UI watchers, and
+    /// the first time shows a notification with where to find the launcher and how to quit: a
+    /// window that vanishes with nothing to show for it looks hung (#45, #215).
     pub fn hidden_to_tray(&mut self, host: &mut dyn Host) {
+        self.set_hidden_in_tray(true);
         if self.settings.tray_hint_shown {
             return;
         }
@@ -1419,6 +1603,7 @@ impl LauncherUi {
 
     /// Draws the launcher.
     pub fn ui(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
+        self.hidden_in_tray = false;
         let ctx = ui.ctx().clone();
         self.begin_ui_frame(&ctx);
         // Until a branch below draws content, this pass drew none (the font gate returns early).
@@ -1494,9 +1679,6 @@ impl LauncherUi {
         }
         self.discord_url = host.discord_url();
         let tokens = Tokens::get(&ctx);
-        if self.entries.iter().any(|e| e.job.is_some()) || self.checking {
-            ctx.request_repaint_after(motion::tick(&ctx, Duration::from_millis(50)));
-        }
 
         self.popup_open_before = self.bell_open || egui::Popup::is_any_open(&ctx);
 
@@ -1618,7 +1800,7 @@ impl LauncherUi {
 
     /// The Craft App Suite as cards or a table, below the toolbar.
     fn apps_page(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
-        let ids = self.visible_ids();
+        let ids = self.cached_visible_ids().to_vec();
         self.cards_on_screen.clone_from(&ids);
         // The table is wider than a narrow window: let it scroll sideways too.
         let scroll = match self.settings.view {
@@ -1795,11 +1977,11 @@ impl LauncherUi {
     /// Reads the font indexes and scans the installed fonts in the background, so the Fonts page
     /// has both when it opens. The desktop shell calls this every frame with the seconds since
     /// launch; it does nothing in the first moments after launch and once the page has them.
-    /// Until the page has them it returns how long until the next call has work to do: the shell
-    /// asks for a frame then, because an idle window draws none.
+    /// Before warm-up starts it returns how long until the first warm-up frame; once started, the
+    /// background workers wake `ctx` directly when they finish.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn warm_up_fonts(&mut self, now: f64) -> Option<std::time::Duration> {
-        self.fonts.warm_up(now).map(std::time::Duration::from_secs_f64)
+    pub fn warm_up_fonts(&mut self, ctx: &egui::Context, now: f64) -> Option<std::time::Duration> {
+        self.fonts.warm_up(ctx, now).map(std::time::Duration::from_secs_f64)
     }
 
     /// Whether the Fonts page is still reading the font indexes or scanning the installed fonts
@@ -1867,6 +2049,22 @@ impl LauncherUi {
         self.search = needle.to_string();
     }
 
+    /// Ensures `visible_ids_cache` is up to date for the current entries, filter, search, and sort.
+    fn refresh_visible_ids(&mut self) {
+        if self.visible_ids_cache.as_ref().is_some_and(|cache| cache.matches(self)) {
+            return;
+        }
+        let ids = self.visible_ids();
+        self.visible_ids_cache = Some(VisibleIdsCache::capture(self, ids));
+    }
+
+    /// Cached [`Self::visible_ids`], reused across `configure()`, `apps_page()`, and details
+    /// navigation while none of its inputs changed.
+    pub(crate) fn cached_visible_ids(&mut self) -> &[&'static str] {
+        self.refresh_visible_ids();
+        self.visible_ids_cache.as_ref().map_or(&[], |cache| cache.ids.as_slice())
+    }
+
     /// The ids to show, filtered and sorted. Pinned apps stay first in the user's pin order;
     /// the active sort applies only to the rest, installed or not, in one list (Jeremy, 03/12),
     /// unless "Group apps not installed" puts the apps not installed after the installed ones.
@@ -1878,9 +2076,10 @@ impl LauncherUi {
             (None | Some(crate::search_scope::Scope::Apps), query) => query.to_lowercase(),
             _ => String::new(),
         };
-        let mut list: Vec<(usize, &AppEntry)> = self
+        let list: Vec<(usize, &AppEntry)> = self
             .entries
             .iter()
+            .map(std::sync::Arc::as_ref)
             .enumerate()
             .filter(|(_, e)| {
                 self.in_filter(e, self.settings.filter)
@@ -1906,21 +2105,32 @@ impl LauncherUi {
         };
         let installed = |e: &AppEntry| e.installed.as_ref().and_then(|i| i.version.clone());
         let latest = |e: &AppEntry| e.release().and_then(|r| r.version.clone());
-        let (mut pinned, mut rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
+        let (mut pinned, rest) = list.into_iter().partition::<Vec<_>, _>(|(_, e)| self.settings.is_pinned(e.app.id));
         // Keep the user's pin order, skipping ids that are not in the filtered set.
         pinned.sort_by_key(|(_, e)| self.settings.pinned.iter().position(|p| p == e.app.id).unwrap_or(usize::MAX));
-        rest.sort_by(|(ia, a), (ib, b)| {
+        // Working out an app's full status picks a download from every asset of its latest
+        // release, so only do it when sorting by status (#2139); installed checks need no asset
+        // scan.
+        let needs_rank = sort == SortKey::Status;
+        let needs_installed = sort == SortKey::Installation || self.settings.group_not_installed;
+        let mut rest: Vec<(usize, &AppEntry, u8, bool)> = rest
+            .into_iter()
+            .map(|(i, e)| {
+                let rank = if needs_rank { crate::model::status_rank(&e.status(platform, manage)) } else { 0 };
+                let installed = if needs_installed { e.is_installed_here(manage) } else { false };
+                (i, e, rank, installed)
+            })
+            .collect();
+        rest.sort_by(|&(ia, a, rank_a, installed_a), &(ib, b, rank_b, installed_b)| {
             let ord = match sort {
-                SortKey::Suite => dir(ia.cmp(ib)),
+                SortKey::Suite => dir(ia.cmp(&ib)),
                 SortKey::Name => dir(a.app.name.cmp(b.app.name)),
                 SortKey::Description => {
                     let description = |e: &AppEntry| crate::i18n::tr_ctx(crate::i18n::current(), e.app.id, e.app.tagline);
                     dir(description(a).cmp(description(b)))
                 }
                 SortKey::Publisher => dir(a.app.publisher.cmp(b.app.publisher)),
-                SortKey::Status => {
-                    dir(crate::model::status_rank(&a.status(platform, manage)).cmp(&crate::model::status_rank(&b.status(platform, manage))))
-                }
+                SortKey::Status => dir(rank_a.cmp(&rank_b)),
                 SortKey::Installed => {
                     let (x, y) = (installed(a), installed(b));
                     opt(x.as_ref().zip(y.as_ref()).map(|(x, y)| x.cmp_precedence(y)), x.is_some(), y.is_some())
@@ -1938,10 +2148,7 @@ impl LauncherUi {
                     let (x, y) = (at(a), at(b));
                     opt(x.zip(y).map(|(x, y)| x.cmp(&y)), x.is_some(), y.is_some())
                 }
-                SortKey::Installation => {
-                    let missing = |e: &AppEntry| !e.status(platform, manage).is_installed();
-                    dir(missing(a).cmp(&missing(b))).then(a.app.name.cmp(b.app.name))
-                }
+                SortKey::Installation => dir((!installed_a).cmp(&!installed_b)).then(a.app.name.cmp(b.app.name)),
                 // The user's own order has no direction; cards it does not hold yet go last.
                 SortKey::Custom => {
                     let rank = |e: &AppEntry| crate::card_order::rank(&self.settings.card_order, e.app.id);
@@ -1949,17 +2156,15 @@ impl LauncherUi {
                 }
             };
             // Ties keep suite order.
-            ord.then(ia.cmp(ib))
+            ord.then(ia.cmp(&ib))
         });
         if self.settings.group_not_installed {
             // A stable partition, so each section keeps the sort in force.
-            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, e)| e.status(platform, manage).is_installed());
+            let (installed, mut missing): (Vec<_>, Vec<_>) = rest.into_iter().partition(|&(_, _, _, installed)| installed);
             rest = installed;
             rest.append(&mut missing);
         }
-        list = pinned;
-        list.append(&mut rest);
-        list.into_iter().map(|(_, e)| e.app.id).collect()
+        pinned.into_iter().map(|(_, e)| e.app.id).chain(rest.into_iter().map(|(_, e, _, _)| e.app.id)).collect()
     }
 
     /// Splits `ids` (as [`Self::visible_ids`] orders them) into the Apps page's sections: pinned,
@@ -1979,7 +2184,7 @@ impl LauncherUi {
 
     /// Whether the app on screen under `id` is installed on this computer.
     pub(crate) fn is_installed(&self, id: &str) -> bool {
-        self.entry(id).is_some_and(|e| e.status(self.platform, self.caps.manage_apps).is_installed())
+        self.entry(id).is_some_and(|e| e.is_installed_here(self.caps.manage_apps))
     }
 
     /// "ArtCraft API", "GitHub" or "ArtCraft API and GitHub": the services behind the releases on
@@ -2018,19 +2223,21 @@ impl LauncherUi {
         if !hidden && self.is_nightly_only(entry) {
             return false;
         }
-        let status = entry.status(self.platform, self.caps.manage_apps);
         match filter {
             Filter::Hidden => hidden,
             Filter::All => !hidden,
-            Filter::Installed => !hidden && status.is_installed(),
-            Filter::Updates => !hidden && status == AppStatus::UpdateAvailable,
-            Filter::NotInstalled => !hidden && !status.is_installed(),
+            Filter::Installed => !hidden && entry.is_installed_here(self.caps.manage_apps),
+            Filter::Updates => {
+                !hidden && entry.installed.is_some() && entry.status(self.platform, self.caps.manage_apps) == AppStatus::UpdateAvailable
+            }
+            Filter::NotInstalled => !hidden && !entry.is_installed_here(self.caps.manage_apps),
         }
     }
 
     /// Draws the toasts and dismisses a clicked one. Drains messages queued since the last drawing
     /// pass, starting each expiry on this pass, keeps at most four (dropping the oldest), removes
-    /// expired ones, and asks for another frame while any remain; call it once per visible frame.
+    /// expired ones, and schedules a redraw for the earliest expiry while any remain; call it once
+    /// per visible frame.
     fn draw_toasts(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         // Logic may have queued these while no UI ran, with an old input time. They start their
@@ -2045,9 +2252,9 @@ impl LauncherUi {
         if self.toasts.is_empty() {
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(250));
         let t = Tokens::get(ctx);
         let anchor = egui::vec2(-20.0, -(crate::views::FOOTER_H + 12.0));
+        let mut dismissed = false;
         egui::Area::new(egui::Id::unique("toasts"))
             .role(egui::Role::Alert)
             .anchor(egui::Align2::RIGHT_BOTTOM, anchor)
@@ -2076,8 +2283,16 @@ impl LauncherUi {
                 }
                 if let Some(i) = dismiss {
                     self.toasts.remove(i);
+                    dismissed = true;
                 }
             });
+        if dismissed {
+            ctx.request_repaint();
+        } else if let Some(wait) = self.toasts.iter().map(|t| (t.until - now).max(0.0)).reduce(f64::min)
+            && let Ok(delay) = Duration::try_from_secs_f64(wait)
+        {
+            ctx.request_repaint_after(delay);
+        }
     }
 }
 
@@ -2167,6 +2382,27 @@ mod tests {
         assert!(gpu_delay < software_delay && software_delay < Duration::MAX, "software {software_delay:?}, GPU {gpu_delay:?}");
         assert!(gpu_animation > 0.0);
         assert_eq!(software_animation, 0.0);
+    }
+
+    /// A download with a known percentage advances only when the backend delivers new bytes (and
+    /// wakes the window), so the UI must not schedule a 20 Hz polling timer while it waits.
+    #[test]
+    fn determinate_download_does_not_poll_for_repaints() {
+        let (mut launcher, _, ctx) = launcher();
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
+        std::sync::Arc::make_mut(&mut launcher.entries[0]).job = Some(JobPhase::Downloading { done: 50, total: 100 });
+        let mut delay = Duration::MAX;
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, &mut NoHost));
+            output.textures_delta.clear();
+            delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(delay, |v| v.repaint_delay);
+        }
+        assert!(delay > Duration::from_secs(1), "determinate download polled for repaints: {delay:?}");
     }
 
     #[test]
@@ -2309,7 +2545,7 @@ mod tests {
     fn catalog_event_adds_entries_in_suite_order_and_keeps_current_state() {
         let (mut ui, sent, _) = launcher();
         let id = ui.entries[0].app.id;
-        ui.entries[0].detected = true;
+        std::sync::Arc::make_mut(&mut ui.entries[0]).detected = true;
         ui.entries.pop();
         ui.entries.reverse();
         assert!(ui.handle(Event::CatalogUpdated));
@@ -2393,7 +2629,7 @@ mod tests {
             .map(|a| a.id)
             .collect();
         let kept_id = ui.nightly.entries[0].app.id;
-        ui.nightly.entries[0].detected = true;
+        std::sync::Arc::make_mut(&mut ui.nightly.entries[0]).detected = true;
 
         // First: catalog updates while a Nightly sweep is already in-flight.
         nightly_events.borrow_mut().push(Event::CheckStarted);
@@ -2524,6 +2760,50 @@ mod tests {
         launcher.configure();
         assert_eq!(last_order(&sent).expect("an order is sent"), launcher.visible_ids());
         assert_eq!(launcher.visible_ids().len(), launcher.entries.len());
+    }
+
+    #[test]
+    /// Cached visible ids stay equal to fresh `visible_ids()` across search, sort, pin, hide, and
+    /// entry-mutation changes while reusing the cached slice when inputs are unchanged.
+    fn cached_visible_ids_tracks_filter_sort_and_entry_changes() {
+        let (mut launcher, _sent, _ctx) = launcher();
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
+
+        // Pinning and sorting invalidate the cache immediately.
+        launcher.settings.pin_app("wordcraft");
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
+        assert_eq!(launcher.cached_visible_ids().first().copied(), Some("wordcraft"));
+
+        launcher.settings.sort = SortKey::Name;
+        launcher.settings.sort_descending = true;
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
+
+        // Search and hiding invalidate the cache.
+        launcher.search = "photo".into();
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
+        launcher.search.clear();
+        launcher.settings.hidden.insert("photocraft".into());
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
+        assert!(!launcher.cached_visible_ids().contains(&"photocraft"));
+
+        // Entry mutations via backend events invalidate the cache (`entries_rev`).
+        launcher.settings.hidden.clear();
+        launcher.settings.filter = Filter::Installed;
+        assert!(launcher.cached_visible_ids().is_empty());
+        launcher.handle(Event::Detected {
+            app: "photocraft".into(),
+            installed: Some(artcraft_launcher_core::Installed {
+                version: artcraft_launcher_core::version::parse("1.0.0"),
+                source: artcraft_launcher_core::InstallSource::Launcher,
+                location: "/apps/photocraft".into(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            }),
+        });
+        assert_eq!(launcher.cached_visible_ids().to_vec(), launcher.visible_ids());
+        assert_eq!(launcher.cached_visible_ids(), &["photocraft"]);
     }
 
     #[test]
@@ -2695,6 +2975,36 @@ mod tests {
         // Past the stale (0 + 4.5) deadline this would already be gone; it is still fresh at 1000.
         frame(&mut launcher, &ctx, 1004.6);
         assert!(launcher.toasts.is_empty(), "the toast goes at its real expiry");
+    }
+
+    #[test]
+    /// An active toast wakes the window when it expires instead of polling every quarter-second.
+    fn active_toast_schedules_redraw_at_expiry_not_polling() {
+        let (mut launcher, _sent, ctx) = launcher();
+        ctx.loaders().image.lock().retain(|loader| loader.id() != egui_extras::loaders::image_loader::ImageCrateLoader::ID);
+        launcher.started = true;
+        let run = |launcher: &mut LauncherUi, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| launcher.ui(ui, &mut NoHost));
+            output.textures_delta.clear();
+            output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay)
+        };
+        for time in [0.0, 0.1, 0.2, 0.3, 0.4] {
+            run(&mut launcher, time);
+        }
+        launcher.toast("PhotoCraft updated", false);
+        let mut delay = Duration::MAX;
+        for time in [1.0, 1.1, 1.2, 1.3, 1.4, 1.5] {
+            delay = run(&mut launcher, time);
+        }
+        assert!(delay > Duration::from_secs(1), "active toast should wait until expiry, not poll every {delay:?}");
+        assert!(delay < Duration::from_secs(5), "active toast must still wake to expire: {delay:?}");
+        run(&mut launcher, 6.0);
+        assert!(launcher.toasts.is_empty(), "the toast should disappear once its expiry passes");
     }
 
     #[test]
@@ -3218,5 +3528,244 @@ mod tests {
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
         assert_eq!(h.state().as_ref().expect("harness state").detail, third, "Enter in the next frame opens the third hit");
+    }
+
+    /// A backend with controllable clock and `manage_apps` capability for testing tray scheduling.
+    struct ClockBackend {
+        sent: Rc<RefCell<Vec<Command>>>,
+        clock: Rc<std::cell::Cell<i64>>,
+        manage_apps: bool,
+    }
+
+    impl Backend for ClockBackend {
+        fn send(&mut self, command: Command) {
+            self.sent.borrow_mut().push(command);
+        }
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: self.manage_apps, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            self.clock.get()
+        }
+    }
+
+    type ClockHarness = (LauncherUi, Rc<RefCell<Vec<Command>>>, Rc<std::cell::Cell<i64>>, egui::Context);
+
+    fn clock_launcher(manage_apps: bool, check_every: crate::settings::CheckEvery) -> ClockHarness {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let clock = Rc::new(std::cell::Cell::new(NOW));
+        let backend = ClockBackend { sent: sent.clone(), clock: clock.clone(), manage_apps };
+        let settings = Settings { language: "en".into(), notify: false, check_every, ..Settings::default() };
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        (LauncherUi::new(&ctx, Box::new(backend), settings), sent, clock, ctx)
+    }
+
+    #[test]
+    /// Hiding to the tray stops the Fonts catalog watcher (even on subsequent hides after the
+    /// one-time tray hint) and pauses periodic installed-app rescans until the window is shown.
+    fn hiding_to_tray_stops_fonts_watcher_and_pauses_periodic_rescans_until_shown() {
+        let (mut launcher, sent, clock, ctx) = clock_launcher(true, crate::settings::CheckEvery::Never);
+        let detects = || sent.borrow().iter().filter(|c| **c == Command::Detect).count();
+
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(detects(), 0, "startup relies on the backend's own initial detection");
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            launcher.fonts.seed_context_state_for_test(&ctx);
+            assert!(launcher.fonts.watching_catalog_for_test());
+        }
+        launcher.hidden_to_tray(&mut NoHost);
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(!launcher.fonts.watching_catalog_for_test(), "first hide stops the Fonts catalog watcher");
+
+        // Subsequent hides after the one-time tray notice must still stop the Fonts watcher.
+        assert!(launcher.settings.tray_hint_shown);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            launcher.fonts.seed_context_state_for_test(&ctx);
+            assert!(launcher.fonts.watching_catalog_for_test());
+        }
+        launcher.hidden_to_tray(&mut NoHost);
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(!launcher.fonts.watching_catalog_for_test(), "later hides must also stop the Fonts catalog watcher");
+
+        // While hidden in the tray, periodic RESCAN_EVERY does not fire even after many minutes.
+        clock.set(NOW + RESCAN_EVERY * 3);
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(detects(), 0, "periodic installed-app rescan must pause while hidden in the tray");
+
+        // Showing the window restores normal focus-return and periodic rescan behavior.
+        frame(&mut launcher, &ctx, 0.0);
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(detects(), 1, "returning to the window triggers a focus rescan");
+
+        clock.set(NOW + RESCAN_EVERY * 4);
+        launcher.logic(&ctx, &mut NoHost);
+        assert_eq!(detects(), 2, "periodic rescan resumes while the window is visible");
+    }
+
+    #[test]
+    /// `logic` schedules no periodic wakeup when no rescan or update check is active (hidden with
+    /// manual checks, or non-managing hosts like web with manual checks), and spaces scheduled
+    /// checks to their remaining interval rather than waking every minute.
+    fn logic_only_schedules_periodic_wakeups_when_background_work_is_configured() {
+        let next_delay = |launcher: &mut LauncherUi, ctx: &egui::Context| {
+            let input = egui::RawInput::default();
+            let mut output = ctx.run_ui(input, |ui| launcher.logic(ui.ctx(), &mut NoHost));
+            output.textures_delta.clear();
+            output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay)
+        };
+
+        // Desktop hidden in tray with manual checks: no periodic wakeups at all.
+        let (mut desktop, _, clock, ctx) = clock_launcher(true, crate::settings::CheckEvery::Never);
+        // Settle font installation and the immediate follow-up passes before
+        // measuring steady-state scheduling on each fresh context.
+        for _ in 0..4 {
+            let _ = next_delay(&mut desktop, &ctx);
+        }
+        desktop.set_hidden_in_tray(true);
+        assert_eq!(next_delay(&mut desktop, &ctx), Duration::MAX, "hidden desktop with manual checks needs no periodic wake");
+
+        // Showing the desktop window again restores periodic rescan wakes (longer than 60 s).
+        desktop.set_hidden_in_tray(false);
+        let visible_wait = next_delay(&mut desktop, &ctx);
+        assert!(visible_wait > Duration::from_secs(60) && visible_wait < Duration::MAX, "visible desktop waits for RESCAN_EVERY: {visible_wait:?}");
+
+        // Hidden desktop with automatic checks and a fresh check waits for the check interval.
+        desktop.set_hidden_in_tray(true);
+        desktop.settings.check_every = crate::settings::CheckEvery::Hour;
+        desktop.settings.last_check = Some(clock.get());
+        let check_wait = next_delay(&mut desktop, &ctx);
+        assert!(check_wait > Duration::from_secs(60) && check_wait < Duration::MAX, "hidden automatic check waits for its interval: {check_wait:?}");
+
+        // Web-like host (`manage_apps == false`) with manual checks needs no periodic wakeups.
+        let (mut web, _, _, web_ctx) = clock_launcher(false, crate::settings::CheckEvery::Never);
+        for _ in 0..4 {
+            let _ = next_delay(&mut web, &web_ctx);
+        }
+        assert_eq!(next_delay(&mut web, &web_ctx), Duration::MAX, "web host with manual checks needs no periodic wake");
+    }
+
+    #[test]
+    /// Nightly backend creation is skipped at startup when Developer Builds are off and no
+    /// retained Nightly records exist, and initialized once when enabled or when records exist.
+    fn nightly_backend_is_deferred_until_enabled_or_retained_records_exist() {
+        use std::cell::Cell;
+
+        struct NightlySpy {
+            sent: Rc<RefCell<Vec<Command>>>,
+        }
+        impl Backend for NightlySpy {
+            fn send(&mut self, command: Command) {
+                self.sent.borrow_mut().push(command);
+            }
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                None
+            }
+            fn now(&self) -> i64 {
+                1_000
+            }
+        }
+
+        struct CountingStable {
+            created: Rc<Cell<usize>>,
+            nightly_sent: Rc<RefCell<Vec<Command>>>,
+            retained: bool,
+        }
+        impl Backend for CountingStable {
+            fn nightly_installs_available(&self) -> Option<bool> {
+                Some(true)
+            }
+            fn has_nightly_records(&self) -> bool {
+                self.retained
+            }
+            fn nightly_context(&self) -> Option<Box<dyn Backend>> {
+                self.created.set(self.created.get() + 1);
+                Some(Box::new(NightlySpy { sent: Rc::clone(&self.nightly_sent) }))
+            }
+            fn send(&mut self, _command: Command) {}
+            fn poll(&mut self) -> Vec<Event> {
+                Vec::new()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { manage_apps: true, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+            }
+            fn platform(&self) -> Option<Platform> {
+                None
+            }
+            fn now(&self) -> i64 {
+                1_000
+            }
+        }
+
+        let settings = || Settings { language: "en".into(), notify: false, ..Settings::default() };
+
+        // Disabled with no retained records: Nightly context is never built at startup or during idle logic.
+        let created = Rc::new(Cell::new(0));
+        let nightly_sent = Rc::new(RefCell::new(Vec::new()));
+        let ctx = egui::Context::default();
+        let mut ui = LauncherUi::new(
+            &ctx,
+            Box::new(CountingStable { created: Rc::clone(&created), nightly_sent: Rc::clone(&nightly_sent), retained: false }),
+            settings(),
+        );
+        ui.logic(&ctx, &mut NoHost);
+        assert_eq!(created.get(), 0, "Nightly backend must not be constructed when nightly_enabled is false");
+
+        // Enabling Developer Builds constructs the Nightly context once and configures it with nightly_enabled = true.
+        ui.pending.push(UiAction::NightlyConsent(true));
+        ui.flush_actions();
+        ui.logic(&ctx, &mut NoHost);
+        ui.logic(&ctx, &mut NoHost);
+        assert_eq!(created.get(), 1, "Nightly backend must initialize exactly once when enabled");
+        assert!(
+            nightly_sent.borrow().iter().any(|c| matches!(c, Command::Configure(opts) if opts.nightly_enabled)),
+            "enabled Nightly backend must receive Configure(nightly_enabled: true): {:?}",
+            nightly_sent.borrow()
+        );
+
+        // Disabled with retained Nightly records on disk: initialized at startup so retained copies stay manageable.
+        let retained_created = Rc::new(Cell::new(0));
+        let retained_sent = Rc::new(RefCell::new(Vec::new()));
+        let _retained = LauncherUi::new(
+            &ctx,
+            Box::new(CountingStable { created: Rc::clone(&retained_created), nightly_sent: retained_sent, retained: true }),
+            settings(),
+        );
+        assert_eq!(retained_created.get(), 1, "retained Nightly records must initialize the Nightly backend");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    /// `new_detached` installs no fonts on a throwaway context; `attach` installs the font stack
+    /// once for the restored settings (including a saved CJK language).
+    fn detached_ui_defers_font_install_until_attach() {
+        let _cjk = crate::theme::CjkFontOverride::available(crate::i18n::Lang::JA);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let mut ui = LauncherUi::new_detached(Box::new(Recorder { sent }), Settings::default());
+        let windowless = egui::Context::default();
+        assert_eq!(crate::theme_fonts::fonts_installed_on(&windowless), None);
+        assert_eq!(ui.cjk_font, None);
+
+        // Simulate saved settings restored before the first window attaches.
+        ui.settings.language = "ja".into();
+        let window_ctx = egui::Context::default();
+        ui.attach(&window_ctx);
+        assert!(crate::theme_fonts::fonts_installed_on(&window_ctx).is_some(), "attach must install fonts on the window context");
+        assert_eq!(ui.cjk_font, Some(crate::i18n::Lang::JA), "attach must pick up the restored CJK language once");
     }
 }
