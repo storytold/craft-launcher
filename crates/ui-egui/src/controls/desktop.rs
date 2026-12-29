@@ -159,6 +159,13 @@ impl Widget for Action {
             size.x = size.x.min(ui.available_width());
         }
         let (id, rect) = ui.allocate_space(size.max(self.minimum));
+        let menu = egui::containers::menu::is_in_menu(ui);
+        // The popup owns keyboard focus, including focus moved to a
+        // menu item and activated during the same input pass.
+        let menu_key = menu
+            && ui.is_enabled()
+            && ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
         let (mut response, activated) = if let Some(selected) = self.selected {
             let mut button = ToggleButton::new(label, Bind::given(selected)).active_look(ActiveLook::Solid).id(id);
             if formatted {
@@ -173,10 +180,9 @@ impl Widget for Action {
                     ui.style().interact_selectable(&result.edit.response, selected).fg_stroke.color,
                 );
             }
-            (result.edit.response, result.clicks > 0)
+            (result.edit.response, menu_key || result.clicks > 0)
         } else {
             let mut button = Button::new(label).tight().id(id);
-            let menu = egui::containers::menu::is_in_menu(ui);
             if menu {
                 // Menu rows take the entire hit area, but their text follows
                 // the launcher's inset and the row's font and warning colour.
@@ -184,12 +190,6 @@ impl Widget for Action {
             } else if !self.frame {
                 button = button.variant(craft_theme::Variant::GHOST);
             }
-            // The popup owns keyboard focus, including focus moved to a
-            // menu item and activated during the same input pass.
-            let menu_key = menu
-                && ui.is_enabled()
-                && ui.memory(|m| m.has_focus(id))
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
             if formatted && !menu {
                 button = button.painted("");
             }
@@ -209,6 +209,32 @@ impl Widget for Action {
         response
     }
 }
+
+// The Craft focus service clears the host direction and can take the arrow
+// press before the popup runs. Restore only this open menu's navigation from
+// the original events. The host handles row order, disabled items and wrapping.
+fn restore_picker_navigation(ui: &Ui, anchor: egui::Id, list: egui::Id) {
+    use egui::{Event, FocusDirection, Key};
+    let direction = ui.input(|i| {
+        i.raw.events.iter().rev().find_map(|event| {
+            let Event::Key { key, pressed: true, modifiers, .. } = event else { return None };
+            match key {
+                Key::ArrowDown if !modifiers.any() => Some(FocusDirection::Down),
+                Key::ArrowUp if !modifiers.any() => Some(FocusDirection::Up),
+                Key::Tab if !modifiers.any() => Some(FocusDirection::Next),
+                Key::Tab if modifiers.shift_only() => Some(FocusDirection::Previous),
+                _ => None,
+            }
+        })
+    });
+    if let Some(direction) = direction {
+        let focused = ui.memory(|m| m.focused());
+        if focused.is_none_or(|id| id == anchor || ui.ctx().widget_rect_last_pass(id).is_some_and(|w| w.layer_id.id == list)) {
+            ui.memory_mut(|m| m.move_focus(direction));
+        }
+    }
+}
+
 /// The picker face belongs to Craft. The popup shares the host's menu stack so
 /// Escape closes the list before the underlying dialog.
 pub struct Picker {
@@ -245,6 +271,10 @@ impl Picker {
         if craft_ui::runtime::measure::active(ui.ctx()) || !ui.is_visible() {
             return egui::InnerResponse { inner: None, response: ui.allocate_response(size, egui::Sense::hover()) };
         }
+        let was_open = egui::Popup::is_id_open(ui.ctx(), list);
+        if was_open {
+            restore_picker_navigation(ui, id, list);
+        }
         let (_, rect) = ui.allocate_space(size);
         let button = Button::new(value.clone())
             .id(id)
@@ -252,7 +282,7 @@ impl Picker {
             .align(craft_ui::primitives::HAlign::Start)
             .trailing_icon(craft_ui::controls::disclosure::DisclosureGlyph::dropdown_of(craft_ui::controls::disclosure::DropdownArrow::Triangle))
             .popup(craft_ui::contract::PopupKind::Listbox)
-            .expanded(egui::Popup::is_id_open(ui.ctx(), list))
+            .expanded(was_open)
             .show_at(ui, rect);
         let activated = button.clicked() || button.response.clicked();
         let response = button.response;
@@ -274,7 +304,13 @@ impl Picker {
                     .inner
             })
             .map(|outer| outer.inner);
-        if inner.is_some() {
+        let open = egui::Popup::is_id_open(ui.ctx(), list);
+        if was_open && !open && !ui.input(|i| i.pointer.any_click()) {
+            // A keyboard close removes the focused row. Let the next key
+            // reopen the picker or move on from it in the normal tab order.
+            response.request_focus();
+        }
+        if open {
             ui.ctx().accesskit_node_builder(list, |node| node.set_role(egui::accesskit::Role::ListBox));
         }
         ui.ctx().accesskit_node_builder(id, |node| {
@@ -282,7 +318,7 @@ impl Picker {
             // The row supplies the label. The selected entry is only the current value.
             node.clear_label();
             node.set_value(value);
-            node.set_expanded(inner.is_some());
+            node.set_expanded(open);
         });
         egui::InnerResponse { response, inner }
     }

@@ -1160,6 +1160,7 @@ impl LauncherUi {
                         if ui.choice(current == choice, grid_sort_label(choice)).clicked() {
                             self.settings.sort = choice.0;
                             self.settings.sort_descending = choice.1;
+                            ui.close();
                         }
                     }
                 })

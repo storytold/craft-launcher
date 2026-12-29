@@ -321,6 +321,9 @@ impl LauncherUi {
                     crate::widgets::menu_rows(ui);
                     let latest = latest_tag.resolve(|| self.listed_latest(app));
                     picked = self.version_combo_rows(ui, id, app, &choice, latest);
+                    if picked.is_some() {
+                        ui.close();
+                    }
                 })
                 .response
                 .labelled_by(label);

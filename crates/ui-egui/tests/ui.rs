@@ -10806,3 +10806,72 @@ fn keyboard_selection_applies_the_language_and_closes_only_its_list() {
     assert!(!egui::Popup::is_any_open(&h.ctx), "close via Escape");
     h.get_by_role_and_label(Role::ComboBox, "Language");
 }
+
+fn navigate_picker(h: &mut Harness<'_, Option<LauncherUi>>, label: &str, nav: egui::Key, steps: usize, row: &str, accept: egui::Key) {
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, label).focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    for _ in 0..steps {
+        h.key_press(nav);
+        h.run_steps(3);
+    }
+    assert!(h.get_by_label(row).accesskit_node().is_focused(), "{label} should move focus to {row} via {nav:?}");
+    h.key_press(accept);
+    h.run_steps(5);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "{label} should close after {accept:?}");
+}
+
+#[test]
+fn keyboard_navigation_changes_the_grid_sort() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    use egui::Key;
+    for (nav, accept) in [(Key::ArrowDown, Key::Enter), (Key::Tab, Key::Space)] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.run_steps(6);
+        navigate_picker(&mut h, "Installed, Sort", nav, 2, "Name (Z–A)", accept);
+        assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort").accesskit_node().is_focused());
+        let settings = &h.state().as_ref().unwrap().settings;
+        assert_eq!((settings.sort, settings.sort_descending), (SortKey::Name, true));
+    }
+}
+
+#[test]
+fn keyboard_navigation_reaches_settings_choices() {
+    use egui::Key;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Light, true);
+    h.run_steps(6);
+    open_settings_category(&mut h, "General");
+    navigate_picker(&mut h, "Language", Key::ArrowDown, 2, "English", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en");
+    // Reopen without moving focus explicitly, then cancel a different choice.
+    for key in [Key::Enter, Key::Tab, Key::Tab] {
+        h.key_press(key);
+        h.run_steps(4);
+    }
+    h.key_press_modifiers(egui::Modifiers::SHIFT, Key::Tab);
+    h.run_steps(4);
+    assert!(h.get_by_label("Automatic").accesskit_node().is_focused());
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Language").accesskit_node().is_focused());
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en");
+}
+
+#[test]
+fn keyboard_navigation_applies_the_update_schedule_and_text_size() {
+    use egui::Key;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    open_settings_category(&mut h, "Updates");
+    navigate_picker(&mut h, "Check for updates", Key::ArrowDown, 2, "Only when I ask", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.check_every.label(), "Only when I ask");
+    navigate_picker(&mut h, "Launcher version", Key::ArrowDown, 1, "Latest release", Key::Enter);
+
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    open_settings_page(&mut h, "Appearance", "Display");
+    navigate_picker(&mut h, "Text size", Key::ArrowUp, 1, "125%", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
+}
