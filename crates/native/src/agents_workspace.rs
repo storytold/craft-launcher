@@ -75,14 +75,26 @@ impl Workspace {
         (apps, problem)
     }
 
+    /// Whether every app of `services` can work here, with the folders made. The workspace itself is
+    /// checked too: there may be no app yet.
+    pub fn check(&self, services: &[AppEntry]) -> Result<(), String> {
+        ready(self.root())?;
+        self.apply(services).1.map_or(Ok(()), Err)
+    }
+
     /// The folder of the app called `name`, there and as text.
     fn ready_folder(&self, name: &str) -> Result<String, String> {
-        let folder = self.folder_for(name).ok_or("couldn't find the Documents folder for the agent workspace")?;
-        std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create the agent workspace {} ({e})", folder.display()))?;
-        // The app list is JSON text: a path it cannot hold exactly would name another folder.
-        let path = folder.to_str().ok_or_else(|| format!("the agent workspace {} has a name apps can't be given", folder.display()))?;
-        Ok(path.to_owned())
+        ready(self.folder_for(name))
     }
+}
+
+/// `folder`, made if it is missing, as text.
+fn ready(folder: Option<PathBuf>) -> Result<String, String> {
+    let folder = folder.ok_or("couldn't find the Documents folder for the agent workspace")?;
+    std::fs::create_dir_all(&folder).map_err(|e| format!("couldn't create the agent workspace {} ({e})", folder.display()))?;
+    // The app list is JSON text: a path it cannot hold exactly would name another folder.
+    let path = folder.to_str().ok_or_else(|| format!("the agent workspace {} has a name apps can't be given", folder.display()))?;
+    Ok(path.to_owned())
 }
 
 /// `flatpak run`'s option to share `folder`, in which `:` starts a suffix such as `:ro`.
@@ -174,6 +186,10 @@ mod tests {
         let (apps, problem) = workspace.apply(&[entry("FilmCraft", &["mcp"]), entry("PhotoCraft", &["mcp"])]);
         assert_eq!(apps.iter().map(|app| app.name.as_str()).collect::<Vec<_>>(), ["PhotoCraft"]);
         assert!(problem.unwrap().contains("FilmCraft"));
+        assert!(workspace.check(&[entry("FilmCraft", &["mcp"])]).is_err());
+        assert!(workspace.check(&[]).is_ok());
+        let blocked = Workspace { folder: Some(dir.path().join("FilmCraft")), per_app: true };
+        assert!(blocked.check(&[]).is_err(), "refused with no app installed too");
     }
 
     #[test]

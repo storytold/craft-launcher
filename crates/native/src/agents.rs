@@ -643,8 +643,8 @@ pub fn set_access(all: bool, apps: Vec<String>, services: &[AppEntry]) -> Result
     Ok(())
 }
 
-/// Change one part of the agent workspace and keep the other as saved. While agents are on, a
-/// workspace that can't be used is refused, and the app list is written again. As with
+/// Change one part of the agent workspace and keep the other as saved. A workspace that can't be
+/// used is refused. While agents are on, the app list is written again. As with
 /// [`set_access`], a gateway already running keeps the folders it started with.
 pub fn set_workspace(change: McpWorkspaceChange, services: &[AppEntry]) -> Result<(), String> {
     let dir = mcp_dir().ok_or("couldn't find the per-user configuration folder")?;
@@ -657,15 +657,13 @@ pub fn set_workspace(change: McpWorkspaceChange, services: &[AppEntry]) -> Resul
     if workspace.folder.as_deref().is_some_and(|folder| !folder.is_absolute()) {
         return Err("the agent workspace must be a full folder path".into());
     }
-    if !(flag_on() && enabled(&dir)) {
-        return crate::agents_workspace::save(&dir, &workspace);
-    }
     let access = crate::agents_access::load(&dir);
-    if let (_, Some(problem)) = workspace.apply(&access.filter(services)) {
-        return Err(problem);
-    }
+    workspace.check(&access.filter(services))?;
     crate::agents_workspace::save(&dir, &workspace)?;
-    write_allowed(&dir, &access, &workspace, services)
+    if flag_on() && enabled(&dir) {
+        return write_allowed(&dir, &access, &workspace, services);
+    }
+    Ok(())
 }
 
 /// Add the gateway entry to `client`, or remove it. Adding needs agents on; the entry names the
