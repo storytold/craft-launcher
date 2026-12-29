@@ -214,7 +214,7 @@ fn pointer_motion_through_font_card_padding_updates_hover_at_the_gap() {
     let (mut h, store) = launcher("font-card-padding-hover", "en");
     craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
     fonts_page(&mut h);
-    let install = h.query_all_by_label("Install").next().expect("a visible font card").rect();
+    let install = h.query_all_by_label_contains("Install · ").next().expect("a visible font card").rect();
     // Install ends 14 points above the card's bottom edge, followed by the 16-point row gap.
     // Stay clear of Install's interact radius while crossing from card padding into the row gap.
     let padding = egui::pos2(install.center().x, install.bottom() + 8.0);
@@ -231,7 +231,7 @@ fn pointer_motion_between_blank_font_list_rows_updates_hover() {
     craft_font_manager::store::Installer::allow_downloads(&*store, true).unwrap();
     fonts_page(&mut h);
     click(&mut h, "View");
-    let install: Vec<_> = h.query_all_by_label("Install").take(2).map(|node| node.rect()).collect();
+    let install: Vec<_> = h.query_all_by_label_contains("Install · ").take(2).map(|node| node.rect()).collect();
     assert_eq!(install.len(), 2, "two visible font rows");
     // The right inset provides empty row space beyond the status buttons.
     let a = egui::pos2(install[0].right() + 20.0, install[0].center().y);
