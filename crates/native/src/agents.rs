@@ -241,13 +241,13 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
                     crate::process::run_command(info, "flatpak", std::time::Duration::from_secs(3))
                 });
             }
-            native_entry(app, &installed.location)
+            native_entry(app, &installed)
         })
         .collect()
 }
 
-fn native_entry(app: &CraftApp, location: &str) -> Option<AppEntry> {
-    let command = cli_path_for(location, app).filter(|path| path.is_absolute())?;
+fn native_entry(app: &CraftApp, installed: &artcraft_launcher_core::Installed) -> Option<AppEntry> {
+    let command = cli_path_for(installed, app).filter(|path| path.is_absolute())?;
     Some(AppEntry { id: app.id.into(), name: app.name.into(), command, args: vec!["mcp".into()] })
 }
 
@@ -349,19 +349,35 @@ fn flatpak_consent_args(config: &Path, dir: &Path, inherited_flags: Option<&str>
     Some(vec![format!("--filesystem={path}:ro"), format!("--env={DIR_ENV}={path}"), format!("--env={}={flags}", craft_flags::ENV)])
 }
 
-/// The `-cli` binary beside a detected main executable, under any name the app has shipped as
-/// (current first), with or without `.exe`.
-fn cli_path_for(location: &str, app: &CraftApp) -> Option<PathBuf> {
-    let dir = Path::new(location).parent()?;
+/// The `-cli` binary of a detected copy, under any name the app has shipped as (current first),
+/// with or without `.exe`. A macOS app bundle's CLI is inside it, in `Contents/MacOS`, and must be
+/// one this user can run; any other copy's is beside its main executable.
+fn cli_path_for(installed: &artcraft_launcher_core::Installed, app: &CraftApp) -> Option<PathBuf> {
+    let location = Path::new(&installed.location);
+    let bundle = installed.source == artcraft_launcher_core::InstallSource::MacApp;
+    let dir = if bundle { location.join("Contents").join("MacOS") } else { location.parent()?.to_path_buf() };
     for stem in app.stems() {
         for ext in ["", ".exe"] {
             let candidate = dir.join(format!("{stem}-cli{ext}"));
-            if candidate.is_file() {
+            if candidate.is_file() && (!bundle || is_executable(&candidate)) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+/// Whether this user may run the file at `path`; always on a system without execute permissions.
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
 }
 
 /// Names another `craft-ai-mcp` than the one beside the launcher (development, tests).
@@ -385,6 +401,59 @@ pub fn gateway_copy(dir: &Path) -> PathBuf {
     dir.join(GATEWAY_DIR).join(format!("craft-ai-mcp{}", std::env::consts::EXE_SUFFIX))
 }
 
+const COMPARE_BUF_SIZE: usize = 64 * 1024;
+
+fn read_chunk(reader: &mut impl std::io::Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match reader.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+fn read_exact_or_eof(reader: &mut impl std::io::Read, mut buf: &mut [u8]) -> std::io::Result<bool> {
+    while !buf.is_empty() {
+        match reader.read(buf) {
+            Ok(0) => return Ok(false),
+            Ok(n) => {
+                let Some(rest) = buf.get_mut(n..) else {
+                    return Err(std::io::Error::other("read past the buffer"));
+                };
+                buf = rest;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
+/// Compares two byte streams in 64 KiB chunks so large gateway binaries are not read wholly into RAM.
+fn readers_equal(mut a: impl std::io::Read, mut b: impl std::io::Read) -> std::io::Result<bool> {
+    let mut buf_a = vec![0u8; COMPARE_BUF_SIZE];
+    let mut buf_b = vec![0u8; COMPARE_BUF_SIZE];
+    loop {
+        let n = read_chunk(&mut a, &mut buf_a)?;
+        if n == 0 {
+            return Ok(read_chunk(&mut b, &mut buf_b)? == 0);
+        }
+        let Some(slice_a) = buf_a.get(..n) else {
+            return Err(std::io::Error::other("read past the buffer"));
+        };
+        let Some(slice_b) = buf_b.get_mut(..n) else {
+            return Err(std::io::Error::other("read past the buffer"));
+        };
+        if !read_exact_or_eof(&mut b, slice_b)? || slice_a != slice_b {
+            return Ok(false);
+        }
+    }
+}
+
+fn files_equal(a: &Path, b: &Path) -> std::io::Result<bool> {
+    readers_equal(std::fs::File::open(a)?, std::fs::File::open(b)?)
+}
+
 /// Copy the shipped gateway `src` into `dir`, so client configurations name a path that stays
 /// valid: not one inside an AppImage mount that goes away when the launcher quits, a Flatpak
 /// sandbox path host clients can't run, or a folder an update or a move replaces. An existing
@@ -393,8 +462,8 @@ pub fn gateway_copy(dir: &Path) -> PathBuf {
 pub fn install_gateway(src: &Path, dir: &Path) -> Result<PathBuf, String> {
     let dest = gateway_copy(dir);
     let current = match (std::fs::metadata(src), std::fs::metadata(&dest)) {
-        // Same size: compare the bytes (a shipped build can keep an older timestamp).
-        (Ok(a), Ok(b)) => a.len() == b.len() && matches!((std::fs::read(src), std::fs::read(&dest)), (Ok(x), Ok(y)) if x == y),
+        // Same size: compare the bytes in chunks (a shipped build can keep an older timestamp).
+        (Ok(a), Ok(b)) => a.len() == b.len() && files_equal(src, &dest).unwrap_or(false),
         (Err(e), _) => return Err(format!("couldn't read the Craft gateway at {} ({e})", src.display())),
         _ => false,
     };

@@ -83,7 +83,7 @@ impl LauncherUi {
                 if i == 0 {
                     // Only the lead is large enough for the words.
                     let failed = self.failure(details.id, shot.key);
-                    placeholder(ui, rect, Id::unique("gallery-placeholder"), failed.as_deref(), t, false);
+                    placeholder(ui, rect, Id::unique("gallery-placeholder"), failed, t, false);
                 } else {
                     ui.painter().rect_filled(rect, CornerRadius::ZERO, t.sunken);
                 }
@@ -96,9 +96,12 @@ impl LauncherUi {
             widgets::paint_focus(ui, &tile, t);
             let name = format!("{}: {}", tl!("Enlarge picture"), shot.caption);
             tile.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+            let from = tile.id;
             if tile.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(shot.caption).clicked() {
                 self.detail_shot = i;
                 self.detail_zoom = true;
+                self.detail_zoom_from = Some(from);
+                self.detail_zoom_focus = true;
             }
         }
     }

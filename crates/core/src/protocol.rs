@@ -70,6 +70,15 @@ pub enum Command {
         app: String,
         folder: String,
     },
+    /// Move an installed Linux app to the package format `to` (an AppImage to a Flatpak, or back),
+    /// when [`crate::format_switch::format_switch`] offers it: the latest release's `to` package is
+    /// downloaded, checked against its checksum and installed, then looked for, and only then is
+    /// the old copy removed the way `Uninstall` removes it. A failed install leaves the old copy
+    /// as it was. The app's settings are not moved. Refused where the switch isn't on offer.
+    SwitchFormat {
+        app: String,
+        to: PackageKind,
+    },
     /// Start an installed app, passing `args` (the user's launch flags) on its command line.
     Launch {
         app: String,
@@ -99,7 +108,9 @@ pub enum Command {
     FetchScreenshots {
         app: String,
     },
-    /// Report each app's lifetime download total, one [`Event::DownloadCount`] per app whose total
+    /// While download statistics are paused, the desktop backend ignores this command, emits no
+    /// events (including cached totals), and skips the automatic pass after update checks.
+    /// When enabled, report the lifetime total with one [`Event::DownloadCount`] per app whose total
     /// is known: saved totals at once, then any older than a day asked again from GitHub at the
     /// lowest priority, skipped while the GitHub budget is short. The desktop backend also does
     /// this by itself after each update check. Asking again while one is running does nothing.
@@ -206,6 +217,9 @@ pub struct NightlyStatus {
 }
 
 impl NightlyStatus {
+    /// Minimum seconds between two manual checks of the same app.
+    pub const MANUAL_COALESCE: i64 = 60;
+
     /// Fallback freshness window; a signed source may impose an earlier eligibility bound.
     pub const FRESH_FOR: i64 = 6 * 60 * 60;
 
@@ -441,6 +455,12 @@ pub enum Event {
         app: String,
         result: Result<String, String>,
     },
+    /// A message the person must not miss: it stays on screen until they acknowledge it. Sent
+    /// before the `JobFinished` of the job it belongs to, whose `Ok` text is the same message.
+    Acknowledge {
+        app: String,
+        message: String,
+    },
     /// Showing the installed Nightly copy failed. This side action does not own a job phase.
     NightlyRevealFailed {
         app: String,
@@ -571,9 +591,23 @@ pub struct Capabilities {
     pub desktop_shortcuts: bool,
 }
 
+/// Run a reply worker and wake its receiver after the sender has been dropped, even on unwind.
+/// A receiver that polls only on repaint needs to see disconnection on that very frame.
+pub fn run_reply_worker<S>(sender: S, wake: impl Fn(), work: impl FnOnce(S)) {
+    struct Wake<F: Fn()>(F);
+    impl<F: Fn()> Drop for Wake<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+    let _wake = Wake(wake);
+    work(sender);
+}
+
 /// The UI's view of a backend.
 pub trait Backend {
-    /// Fetch one read-only marketplace page when the user opens Extensions.
+    /// Fetch one read-only marketplace page when the user opens Extensions. Implementations that
+    /// run asynchronously wake the UI when the reply is sent or the channel closes.
     fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
@@ -589,13 +623,14 @@ pub trait Backend {
 
     /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
     /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
-    /// Must not block.
+    /// Must not block; wakes the UI when the reply arrives or the channel closes.
     fn extension_featured(&self) -> Option<crate::extensions::FeaturedReply> {
         None
     }
 
     /// Starts fetching listing thumbnails from `urls` ([`crate::extensions::Listing::thumbnail_url`]);
-    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not block.
+    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not
+    /// block; wakes the UI as replies arrive and when the channel closes.
     fn extension_thumbnails(&self, _urls: Vec<String>) -> Option<crate::extensions::ThumbnailReply> {
         None
     }
@@ -609,6 +644,20 @@ pub trait Backend {
     /// Create an independent context using the same backend implementation.
     fn nightly_context(&self) -> Option<Box<dyn Backend>> {
         None
+    }
+
+    /// Whether this stable backend already knows if new Nightly builds can be installed on this
+    /// platform, without constructing [`Backend::nightly_context`]. `None` defers to the nightly
+    /// context's [`Backend::nightly_available`].
+    fn nightly_installs_available(&self) -> Option<bool> {
+        None
+    }
+
+    /// Cheap local check for whether retained Nightly installs or pending recovery files exist on
+    /// disk, so the UI initializes [`Backend::nightly_context`] at startup even when
+    /// `nightly_enabled` is false. Must not construct HTTP clients or spawn background workers.
+    fn has_nightly_records(&self) -> bool {
+        false
     }
 
     /// Whether this (nightly) context can discover and install new pre-release builds: the

@@ -304,12 +304,54 @@ pub fn retarget(app: &CraftApp, old: &Path, new: &Path, scratch: &Path) -> usize
     }
 }
 
-/// The menu entry the launcher writes for `app`'s AppImage, and the system-wide one a package
-/// would install.
+/// The menu entry the launcher writes for `app`'s AppImage, and the system-wide ones a package
+/// or system Flatpak would install.
 #[cfg(target_os = "linux")]
-fn desktop_files(app: &CraftApp) -> (Option<PathBuf>, PathBuf) {
+fn desktop_files(app: &CraftApp) -> (Option<PathBuf>, [PathBuf; 2]) {
     let name = format!("{}.desktop", app.bundle_id());
-    (dirs::data_dir().map(|d| d.join("applications").join(&name)), Path::new("/usr/share/applications").join(name))
+    let own = crate::install::linux::host_data_dir().map(|d| d.join("applications").join(&name));
+    let shared = [Path::new("/usr/share/applications").join(&name), Path::new("/var/lib/flatpak/exports/share/applications").join(name)];
+    (own, shared)
+}
+
+#[cfg(target_os = "linux")]
+fn same_exec_program(exec: &str, program: &Path) -> bool {
+    let exec_path = Path::new(exec);
+    if exec_path == program {
+        return true;
+    }
+    matches!((std::fs::canonicalize(exec_path), std::fs::canonicalize(program)), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(target_os = "linux")]
+fn apply_linux(own: Option<&Path>, shared: &[PathBuf], app: &CraftApp, program: &Path, icon: &Path, backups: &Path) -> Result<Outcome, String> {
+    let icon = icon.to_str().filter(|s| !s.chars().any(char::is_control)).ok_or("the icon path can't be written in a menu entry")?;
+    let text = own.and_then(read_small).and_then(|bytes| String::from_utf8(bytes).ok());
+    match (own, text) {
+        // Only an entry the launcher wrote that still points at the currently installed program.
+        (Some(own), Some(text))
+            if crate::desktop_entry::is_ours(&text)
+                && crate::desktop_entry::exec_program(&text).is_some_and(|exec| same_exec_program(&exec, program)) =>
+        {
+            if desktop_icon(&text) != Some(icon) {
+                // What is kept and recorded is the `Icon=` value, not the whole entry: the
+                // launcher writes the entry again on every update, with a new `Exec=`.
+                keep_backup(backups, app, own, desktop_icon(&text).unwrap_or_default().as_bytes(), icon.as_bytes())?;
+                // A move or an update writes this entry too, with a new `Exec=`: text read
+                // before that must not go back over it. They hold the same lock for their
+                // write, so nothing is written between this check and the rename below.
+                let _entry = crate::desktop_entry::writing();
+                if read_small(own).and_then(|bytes| String::from_utf8(bytes).ok()).as_deref() != Some(text.as_str()) {
+                    return Err("the menu entry changed while the icon was being set. Try again.".into());
+                }
+                replace(own, with_desktop_icon(&text, Some(icon)).as_bytes())?;
+                settle_record(backups, app, own, icon.as_bytes());
+            }
+            Ok(Outcome::Updated)
+        }
+        _ if shared.iter().any(|path| path.exists()) => Ok(Outcome::Shared),
+        _ => Ok(Outcome::NoneFound),
+    }
 }
 
 /// Shows `icon` on the person's own shortcuts for `app`, installed at `program`. `icon` is an
@@ -321,32 +363,8 @@ pub fn apply(app: &CraftApp, program: &Path, icon: &Path, backups: &Path) -> Res
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = program;
         let (own, shared) = desktop_files(app);
-        let icon = icon.to_str().filter(|s| !s.chars().any(char::is_control)).ok_or("the icon path can't be written in a menu entry")?;
-        let text = own.as_deref().and_then(read_small).and_then(|bytes| String::from_utf8(bytes).ok());
-        match (own, text) {
-            // Only an entry the launcher wrote: an app's own or a package's entry is not ours to edit.
-            (Some(own), Some(text)) if crate::desktop_entry::is_ours(&text) => {
-                if desktop_icon(&text) != Some(icon) {
-                    // What is kept and recorded is the `Icon=` value, not the whole entry: the
-                    // launcher writes the entry again on every update, with a new `Exec=`.
-                    keep_backup(backups, app, &own, desktop_icon(&text).unwrap_or_default().as_bytes(), icon.as_bytes())?;
-                    // A move or an update writes this entry too, with a new `Exec=`: text read
-                    // before that must not go back over it. They hold the same lock for their
-                    // write, so nothing is written between this check and the rename below.
-                    let _entry = crate::desktop_entry::writing();
-                    if read_small(&own).and_then(|bytes| String::from_utf8(bytes).ok()).as_deref() != Some(text.as_str()) {
-                        return Err("the menu entry changed while the icon was being set. Try again.".into());
-                    }
-                    replace(&own, with_desktop_icon(&text, Some(icon)).as_bytes())?;
-                    settle_record(backups, app, &own, icon.as_bytes());
-                }
-                Ok(Outcome::Updated)
-            }
-            _ if shared.exists() => Ok(Outcome::Shared),
-            _ => Ok(Outcome::NoneFound),
-        }
+        apply_linux(own.as_deref(), &shared, app, program, icon, backups)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {

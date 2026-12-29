@@ -53,22 +53,46 @@ pub fn measured_path(location: &Path, layout: Layout, own_apps: &Path) -> PathBu
 
 /// The bytes held by the file at `path`, or by every file under the folder at `path`.
 pub fn tree_size(path: &Path) -> u64 {
+    walk_tree_size(path).0
+}
+
+/// Returns a size only if every entry was readable and the traversal stayed within its budget.
+pub fn tree_size_checked(path: &Path) -> Option<u64> {
+    let (total, complete) = walk_tree_size(path);
+    complete.then_some(total)
+}
+
+fn walk_tree_size(path: &Path) -> (u64, bool) {
     let mut total = 0;
+    let mut complete = true;
     let mut pending = vec![path.to_path_buf()];
     let mut seen = 0usize;
     while let Some(next) = pending.pop() {
-        let Ok(meta) = std::fs::symlink_metadata(&next) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&next) else {
+            complete = false;
+            continue;
+        };
         seen += 1;
         if seen > MAX_ENTRIES {
-            break;
+            return (total, false);
         }
         if meta.is_file() {
             total += meta.len();
         } else if meta.is_dir() {
-            pending.extend(std::fs::read_dir(&next).into_iter().flatten().flatten().map(|entry| entry.path()));
+            match std::fs::read_dir(&next) {
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry {
+                            Ok(entry) => pending.push(entry.path()),
+                            Err(_) => complete = false,
+                        }
+                    }
+                }
+                Err(_) => complete = false,
+            }
         }
     }
-    total
+    (total, complete)
 }
 
 /// The nearest folder at or above `path` that exists: a disk is asked about a folder on it, and
@@ -96,6 +120,30 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
         let _ = folder;
         None
     }
+}
+
+/// Whether `a` and `b` are on one disk, so that removing what is at one makes room at the other.
+/// Each is read by the nearest folder that exists.
+///
+/// A disk is known by where Windows says it is mounted, so a disk mounted as a folder of another
+/// (`C:\Mount\Data`) is told from the disk around it. Windows gives no answer for a disk that is
+/// not there, or a path too long for the call, and for a network share it names only the share,
+/// which can hold folders of several disks. Such a path is on no known disk, so it is never
+/// taken to share one: the caller then checks the free space as for two disks.
+#[cfg(windows)]
+pub fn same_disk(a: &Path, b: &Path) -> bool {
+    fn disk(path: &Path) -> Option<String> {
+        let real = existing_folder(path).and_then(|folder| dunce::canonicalize(folder).ok()).unwrap_or_else(|| path.to_path_buf());
+        // Asked only about a path that names its disk: Windows reads any other from the folder
+        // the launcher happens to run in. A drive letter mapped to a share reads as the share here.
+        let std::path::Component::Prefix(prefix) = real.components().next()? else { return None };
+        if !matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)) {
+            return None;
+        }
+        let mounted = winsafe::GetVolumePathName(real.to_str()?).ok()?;
+        Some(mounted.trim_end_matches('\\').to_uppercase())
+    }
+    matches!((disk(a), disk(b)), (Some(a), Some(b)) if a == b)
 }
 
 /// Removes the downloads the launcher is not writing right now: paused and unfinished files, and
@@ -218,6 +266,25 @@ pub fn remove_moved(from: &Path, names: &[std::ffi::OsString]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn folders_on_one_disk_are_told_from_folders_on_two() {
+        let root = tempfile::tempdir().unwrap();
+        let (app, picked) = (root.path().join("app"), root.path().join("picked"));
+        std::fs::create_dir_all(&app).unwrap();
+        assert!(same_disk(&app, &picked.join("not there yet")), "a folder that is not there yet is on its parent's disk");
+        // A drive letter this machine does not use, in either case, and a network share.
+        let used = winsafe::GetLogicalDrives();
+        let other = ('A'..='Z').zip(0..).find(|(_, bit)| used & (1 << bit) == 0).unwrap().0;
+        assert!(!same_disk(&app, Path::new(&format!(r"{other}:\Apps"))));
+        // Windows gives no answer about a disk that is not there: not known to be one disk.
+        assert!(!same_disk(Path::new(&format!(r"{other}:\Apps")), Path::new(&format!(r"{}:\Else", other.to_ascii_lowercase()))));
+        assert!(!same_disk(&app, Path::new(r"\\server\share\Apps")));
+        let share = Path::new(r"\\server\share\Apps");
+        assert!(!same_disk(share, share), "one share can hold folders of several disks");
+        assert!(!same_disk(Path::new("relative"), Path::new("relative")), "a path with no disk is on none");
+    }
 
     #[test]
     fn a_move_copies_first_and_removes_only_what_it_copied() {
