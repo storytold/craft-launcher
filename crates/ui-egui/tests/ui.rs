@@ -4433,6 +4433,21 @@ fn maximized_the_close_button_reaches_the_screens_corner() {
     assert!(asked.iter().any(|c| matches!(c, egui::ViewportCommand::BeginResize(_))), "{asked:?}");
 }
 
+#[test]
+fn moving_along_a_resize_edge_into_a_corner_updates_the_cursor() {
+    let (mut h, _) = harness_with_title_bar(events(), ViewMode::Grid, egui::Theme::Dark, true, 1.0, artcraft_launcher_ui_egui::TitleBar::Custom);
+    h.run_steps(4);
+    let edge = egui::pos2(40.0, 2.0);
+    let corner = egui::pos2(10.0, 2.0);
+    h.hover_at(edge);
+    h.step();
+    assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::ResizeNorth);
+    assert!(h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(edge), corner));
+    h.hover_at(corner);
+    h.step();
+    assert_eq!(h.output().platform_output.cursor_icon, egui::CursorIcon::ResizeNorthWest);
+}
+
 /// A quick drag on an edge only resizes: egui sees it as one spot, so nothing nearby may click (#571).
 #[test]
 fn a_press_on_the_window_edge_only_resizes() {
@@ -5772,6 +5787,19 @@ fn with_animations_on_the_wheel_glides() {
     assert!((moved - notch).abs() < 0.5, "moved {moved} of {notch}");
 }
 
+#[test]
+fn pointer_motion_within_a_card_skips_redraws_until_the_target_changes() {
+    let mut h = short_window(Rc::new(Cell::new(false)));
+    let label = h.get_by_label("Image editing").rect().center();
+    h.hover_at(label);
+    h.run();
+
+    let needs_pass = |to| h.ctx.pointer_move_needs_pass(egui::ViewportId::ROOT, Some(label), to);
+    assert!(!needs_pass(label + egui::vec2(2.0, 0.0)));
+    assert!(needs_pass(h.get_by_label("More actions for PhotoCraft").rect().center()));
+    assert!(needs_pass(h.get_by_label("Vector illustration").rect().center()));
+}
+
 /// Moves the pointer from one card to the next. Returns how many frames are drawn before the
 /// window is still again.
 fn frames_to_hover_the_next_card(h: &mut Harness<'_, Option<LauncherUi>>) -> u64 {
@@ -6722,6 +6750,35 @@ fn app_access_modal_sends_only_the_apps_left_ticked() {
     );
 }
 
+/// Settings › AI agents › Agent workspace: each control sends only its own part, so two quick
+/// changes don't undo each other. It is there while agents are off too: a folder that can't be
+/// used is changed there, and says why.
+#[test]
+fn agent_workspace_controls_send_only_their_own_change() {
+    use artcraft_launcher_core::protocol::{McpAgents, McpWorkspace, McpWorkspaceChange};
+    for enabled in [true, false] {
+        let workspace = McpWorkspace { folder: "D:/Work".into(), custom: true, per_app: true, problem: Some("no drive D".into()) };
+        let agents = McpAgents { flag_on: true, gateway_found: true, enabled, workspace, ..Default::default() };
+        let mut evs = events();
+        evs.push(Event::Mcp { agents });
+        let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "MCP connections");
+        h.get_by_label_contains("no drive D");
+        h.get_by_label("Subfolder for each app").scroll_to_me();
+        h.run_steps(6);
+        h.get_by_label("Subfolder for each app").click();
+        h.run_steps(3);
+        h.get_by_label("Use default").click();
+        h.run_steps(3);
+        snapshot(&mut h, if enabled { "agent-workspace" } else { "agent-workspace-off" });
+        let sent = sent.borrow();
+        let changes: Vec<_> =
+            sent.iter().filter_map(|c| if let Command::McpSetWorkspace(change) = c { Some(change.clone()) } else { None }).collect();
+        assert_eq!(changes, [McpWorkspaceChange::PerApp(false), McpWorkspaceChange::Folder(None)]);
+    }
+}
+
 /// Settings › AI agents: the switch, and Add / Remove per MCP client, each sending one command.
 #[test]
 fn ai_agents_switch_and_client_buttons_send_their_commands() {
@@ -6735,6 +6792,7 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
             enabled: true,
             apps: 3,
             access: Default::default(),
+            workspace: Default::default(),
             clients: vec![
                 client(McpClient::ClaudeDesktop, "Claude Desktop", true, false),
                 client(McpClient::Cursor, "Cursor", true, true),
@@ -6786,6 +6844,7 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
         enabled: true,
         apps: 3,
         access: Default::default(),
+        workspace: Default::default(),
         clients: vec![
             McpClientState { client: McpClient::ClaudeDesktop, name: "Claude Desktop".into(), installed: true, added, restartable: true },
             McpClientState { client: McpClient::ClaudeCode, name: "Claude Code".into(), installed: true, added, restartable: false },
@@ -6840,6 +6899,7 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
             enabled: true,
             apps: 2,
             access: Default::default(),
+            workspace: Default::default(),
             clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
             gateway: None,
         },
@@ -6866,7 +6926,16 @@ fn ai_agents_stay_hidden_until_their_flag_is_on() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
     evs.push(Event::Mcp {
-        agents: McpAgents { flag_on: false, gateway_found: true, enabled: true, apps: 3, access: Default::default(), clients: vec![], gateway: None },
+        agents: McpAgents {
+            flag_on: false,
+            gateway_found: true,
+            enabled: true,
+            apps: 3,
+            access: Default::default(),
+            workspace: Default::default(),
+            clients: vec![],
+            gateway: None,
+        },
     });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);

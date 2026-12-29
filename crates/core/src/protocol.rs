@@ -139,6 +139,8 @@ pub enum Command {
         all: bool,
         apps: Vec<String>,
     },
+    /// Change the folder agents work in. The gateway's app list is written again to match.
+    McpSetWorkspace(McpWorkspaceChange),
     /// Quit an MCP client and start it again, so it loads the entry just added.
     McpRestartClient {
         client: McpClient,
@@ -540,6 +542,28 @@ pub struct McpAccess {
     pub editable: bool,
 }
 
+/// The folder agents work in: the apps open and save files for them only there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpWorkspace {
+    /// The folder in use, as text; empty when the system names no Documents folder.
+    pub folder: String,
+    /// The person chose it (not the default folder).
+    pub custom: bool,
+    /// Each app works in a folder of its own inside it.
+    pub per_app: bool,
+    /// Why some apps have no folder now, and so are left out of what agents can use.
+    pub problem: Option<String>,
+}
+
+/// One change to [`McpWorkspace`]. The other part stays as saved, so two quick changes don't undo
+/// each other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpWorkspaceChange {
+    /// The folder to use; `None` is the default one.
+    Folder(Option<String>),
+    PerApp(bool),
+}
+
 /// AI agents and the Craft apps: the `craft-ai-mcp` gateway (found beside the launcher?), the
 /// switch, and the MCP clients.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -553,6 +577,7 @@ pub struct McpAgents {
     pub apps: usize,
     /// The installed apps with a CLI, and the person's choice among them.
     pub access: McpAccess,
+    pub workspace: McpWorkspace,
     pub clients: Vec<McpClientState>,
     /// The gateway clients start, while agents are on: what Copy puts in a configuration.
     pub gateway: Option<String>,
@@ -587,9 +612,23 @@ pub struct Capabilities {
     pub desktop_shortcuts: bool,
 }
 
+/// Run a reply worker and wake its receiver after the sender has been dropped, even on unwind.
+/// A receiver that polls only on repaint needs to see disconnection on that very frame.
+pub fn run_reply_worker<S>(sender: S, wake: impl Fn(), work: impl FnOnce(S)) {
+    struct Wake<F: Fn()>(F);
+    impl<F: Fn()> Drop for Wake<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+    let _wake = Wake(wake);
+    work(sender);
+}
+
 /// The UI's view of a backend.
 pub trait Backend {
-    /// Fetch one read-only marketplace page when the user opens Extensions.
+    /// Fetch one read-only marketplace page when the user opens Extensions. Implementations that
+    /// run asynchronously wake the UI when the reply is sent or the channel closes.
     fn extension_catalog(&self, _offset: u32) -> Result<crate::extensions::CatalogReply, String> {
         Err("Marketplace browsing is unavailable.".to_owned())
     }
@@ -605,13 +644,14 @@ pub trait Backend {
 
     /// Starts fetching craft.ing's featured list, which names the cover of each featured listing
     /// ([`crate::extensions::CatalogPage::apply_featured`]). `None` when this backend has none.
-    /// Must not block.
+    /// Must not block; wakes the UI when the reply arrives or the channel closes.
     fn extension_featured(&self) -> Option<crate::extensions::FeaturedReply> {
         None
     }
 
     /// Starts fetching listing thumbnails from `urls` ([`crate::extensions::Listing::thumbnail_url`]);
-    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not block.
+    /// each is answered once on the reply. `None` when this backend fetches no pictures. Must not
+    /// block; wakes the UI as replies arrive and when the channel closes.
     fn extension_thumbnails(&self, _urls: Vec<String>) -> Option<crate::extensions::ThumbnailReply> {
         None
     }
@@ -625,6 +665,20 @@ pub trait Backend {
     /// Create an independent context using the same backend implementation.
     fn nightly_context(&self) -> Option<Box<dyn Backend>> {
         None
+    }
+
+    /// Whether this stable backend already knows if new Nightly builds can be installed on this
+    /// platform, without constructing [`Backend::nightly_context`]. `None` defers to the nightly
+    /// context's [`Backend::nightly_available`].
+    fn nightly_installs_available(&self) -> Option<bool> {
+        None
+    }
+
+    /// Cheap local check for whether retained Nightly installs or pending recovery files exist on
+    /// disk, so the UI initializes [`Backend::nightly_context`] at startup even when
+    /// `nightly_enabled` is false. Must not construct HTTP clients or spawn background workers.
+    fn has_nightly_records(&self) -> bool {
+        false
     }
 
     /// Whether this (nightly) context can discover and install new pre-release builds: the

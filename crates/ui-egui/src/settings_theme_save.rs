@@ -208,7 +208,7 @@ impl LauncherUi {
         };
         // The theme the saves work on.
         let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
-        let shown = shown.as_ref();
+        let shown = shown.as_deref();
         let drops = match next {
             Next::Theme(_) => tl!("{name} has changes that are not saved. Choosing another theme without saving drops them."),
             Next::Leave(_) | Next::Header(_) => tl!("{name} has changes that are not saved. Leaving without saving drops them."),
