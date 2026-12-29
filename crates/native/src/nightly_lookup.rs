@@ -22,7 +22,7 @@ const INSTALLED_EVERY: i64 = 60 * 60;
 /// roster stays inside its six-hour cadence without spending an hour's GitHub budget at once.
 #[cfg(test)]
 pub(crate) const DISCOVERY_PER_SWEEP: usize = 3;
-const MANUAL_COALESCE: i64 = 60;
+const MANUAL_COALESCE: i64 = NightlyStatus::MANUAL_COALESCE;
 #[cfg(test)]
 const PER_PAGE: usize = 100;
 #[cfg(test)]

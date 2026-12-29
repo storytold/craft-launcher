@@ -60,14 +60,17 @@ impl Extensions {
             {
                 bounded(&mut saved, 0);
                 self.page = Some(Ok(saved));
+                self.bump_catalog();
                 self.refreshing = true;
             }
         }
         if self.covers.poll(ctx) {
-            for held in [&mut self.page, &mut self.incoming] {
-                if let Some(Ok(page)) = held {
-                    self.covers.apply(page);
-                }
+            if let Some(Ok(page)) = &mut self.page {
+                self.covers.apply(page);
+                self.bump_catalog();
+            }
+            if let Some(Ok(page)) = &mut self.incoming {
+                self.covers.apply(page);
             }
             // A whole catalog kept before the covers landed is kept again with them.
             if !self.refreshing && self.pending.is_none() {
@@ -98,10 +101,8 @@ impl Extensions {
         if let Some(rx) = &self.pending {
             let reply = match rx.try_recv() {
                 Ok(reply) => reply,
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                    return;
-                }
+                // The backend wakes the UI when the reply arrives or its channel closes.
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(tl!("Connection lost").to_owned()),
             };
             self.pending = None;
@@ -123,6 +124,7 @@ impl Extensions {
     /// Adds a reply to the window being loaded.
     fn take(&mut self, mut more: CatalogPage) {
         bounded(&mut more, self.asked);
+        let visible_changed = !self.refreshing;
         let held = if self.refreshing { &mut self.incoming } else { &mut self.page };
         match held {
             Some(Ok(page)) => {
@@ -134,6 +136,9 @@ impl Extensions {
         }
         if let Some(Ok(page)) = held {
             self.covers.apply(page);
+        }
+        if visible_changed {
+            self.bump_catalog();
         }
     }
 
@@ -153,6 +158,7 @@ impl Extensions {
             self.failure = Some(message);
         } else {
             self.page = Some(Err(message));
+            self.bump_catalog();
         }
     }
 
@@ -168,6 +174,7 @@ impl Extensions {
                 return;
             };
             self.page = Some(Ok(fresh));
+            self.bump_catalog();
         }
         // A window the request limit cut short is less than loading can hold, so it does not
         // replace the copy kept from a fuller load.
@@ -197,6 +204,7 @@ impl Extensions {
     pub(crate) fn retry(&mut self) {
         if matches!(self.page, Some(Err(_))) {
             self.page = None;
+            self.bump_catalog();
         }
         self.halted = false;
         self.failure = None;
@@ -221,6 +229,7 @@ impl Extensions {
     fn turn_to(&mut self, offset: u32) {
         self.offset = offset;
         self.page = None;
+        self.bump_catalog();
         self.incoming = None;
         self.refreshing = false;
         self.pending = None;
@@ -299,7 +308,7 @@ mod tests {
     }
 
     fn page(name: &str, next_offset: Option<u32>) -> CatalogPage {
-        CatalogPage { items: vec![listing(name)], next_offset, total: Some(1) }
+        CatalogPage { items: vec![listing(name)], next_offset, total: Some(1), apart: Vec::new() }
     }
 
     /// Calls `load` often enough for every reply already sent to land and be followed.
@@ -367,7 +376,7 @@ mod tests {
         let backend = Fake::default();
         backend.0.borrow_mut().saved = Some(page("Saved", None));
         let mut harness = shown(&backend);
-        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: None, total: Some(0) }));
+        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: None, total: Some(0), apart: Vec::new() }));
         harness.run_steps(3);
         assert!(!lists(&harness, "Saved"), "the listing that is gone leaves the page");
         assert_eq!(backend.0.borrow().kept, [Vec::<String>::new()], "and the empty page is handed back to keep");
@@ -398,7 +407,12 @@ mod tests {
     /// A catalog of 300 listings in pages of 24, named by their offsets.
     fn long(offset: u32) -> CatalogPage {
         let end = (offset + 24).min(300);
-        CatalogPage { items: (offset..end).map(|at| listing(&at.to_string())).collect(), next_offset: (end < 300).then_some(end), total: Some(300) }
+        CatalogPage {
+            items: (offset..end).map(|at| listing(&at.to_string())).collect(),
+            next_offset: (end < 300).then_some(end),
+            total: Some(300),
+            apart: Vec::new(),
+        }
     }
 
     #[test]
@@ -426,7 +440,7 @@ mod tests {
         let backend = Fake::default();
         let mut extensions = Extensions::default();
         loaded(&mut extensions, &backend);
-        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: Some(0), total: None }));
+        answer(&backend, 0, Ok(CatalogPage { items: Vec::new(), next_offset: Some(0), total: None, apart: Vec::new() }));
         loaded(&mut extensions, &backend);
         assert_eq!(offsets(&backend), [0], "the empty page is not asked for again");
         assert!(matches!(&extensions.page, Some(Ok(page)) if page.next_offset.is_none()), "and no Next is offered from it");
@@ -463,7 +477,7 @@ mod tests {
         let backend = Fake::default();
         // One listing a page, for ever.
         backend.0.borrow_mut().serve =
-            Some(|offset| CatalogPage { items: vec![listing(&offset.to_string())], next_offset: Some(offset + 1), total: None });
+            Some(|offset| CatalogPage { items: vec![listing(&offset.to_string())], next_offset: Some(offset + 1), total: None, apart: Vec::new() });
         let mut extensions = Extensions::default();
         loaded(&mut extensions, &backend);
         let asked = offsets(&backend).len();
@@ -508,5 +522,25 @@ mod tests {
         harness.get_by_label("Retry").click();
         harness.run_steps(3);
         assert_eq!(offsets(&backend), [0, 1, 1], "Retry asks for the failed page again");
+    }
+
+    #[test]
+    fn waiting_on_catalog_or_featured_replies_does_not_poll_for_repaints() {
+        let backend = Fake::default();
+        let mut extensions = Extensions::default();
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| extensions.load(ui.ctx(), &backend));
+            output.textures_delta.clear();
+            output.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay)
+        };
+        // Let initial layout and the frame that sends the request settle.
+        frame();
+        frame();
+        for _ in 0..3 {
+            let delay = frame();
+            assert!(delay > std::time::Duration::from_secs(1), "in-flight extension catalog polled for repaints: {delay:?}");
+        }
+        assert_eq!(offsets(&backend), [0]);
     }
 }
