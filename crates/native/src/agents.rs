@@ -249,8 +249,7 @@ pub fn installed_apps(detect: impl Fn(&CraftApp) -> Option<artcraft_launcher_cor
 fn native_entry(app: &CraftApp, installed: &artcraft_launcher_core::Installed) -> Option<AppEntry> {
     // A `-cli` beside an AppImage the launcher didn't record, outside the usual folders, is not offered to run.
     #[cfg(target_os = "linux")]
-    if installed.source == artcraft_launcher_core::InstallSource::AppImage
-        && !crate::detect::linux::in_appimage_dirs(Path::new(&installed.location))
+    if installed.source == artcraft_launcher_core::InstallSource::AppImage && !crate::detect::linux::in_appimage_dirs(Path::new(&installed.location))
     {
         return None;
     }
