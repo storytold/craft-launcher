@@ -93,3 +93,137 @@ fn an_apps_icon_is_never_changed() {
         assert_ne!(tinted(ink), ink, "a line icon on a white card");
     }
 }
+
+fn layout_job(job: egui::text::LayoutJob) -> Arc<egui::Galley> {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+    output.textures_delta.clear();
+    ctx.fonts_mut(|f| f.layout_job(job))
+}
+
+fn text_galley(text: &str, color: Color32) -> Arc<egui::Galley> {
+    let format = egui::TextFormat { color, ..Default::default() };
+    layout_job(egui::text::LayoutJob::single_section(text.to_owned(), format))
+}
+
+fn picture_rect(rect: Rect) -> Shape {
+    let mut icon = egui::epaint::RectShape::filled(rect, 0.0, Color32::WHITE);
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    icon.brush = Some(Arc::new(egui::epaint::Brush { fill_texture_id: egui::TextureId::User(9), uv }));
+    icon.into()
+}
+
+/// Already-readable text (opaque, faded, or over a picture) leaves the shared `Arc<Galley>` intact
+/// instead of cloning its mesh on every frame.
+#[test]
+fn already_readable_text_does_not_clone_shared_galley() {
+    let t = tokens();
+    let faded = t.ink.gamma_multiply_u8(128);
+    let opaque_galley = text_galley("Readable on page", t.ink);
+    let faded_galley = text_galley("Faded on page", faded);
+    let picture_galley = text_galley("Over picture", t.ink);
+    for (galley, expected) in [(&opaque_galley, t.ink), (&faded_galley, faded), (&picture_galley, t.ink)] {
+        assert!(!galley.rows.is_empty());
+        assert!(galley.rows.iter().flat_map(|r| &r.visuals.mesh.vertices).all(|v| v.color == expected));
+        assert!(galley.rows.iter().any(|r| !r.visuals.mesh.vertices.is_empty()));
+    }
+    let opaque_before = Arc::clone(&opaque_galley);
+    let opaque_row_before = Arc::clone(&opaque_galley.rows[0].row);
+    let faded_before = Arc::clone(&faded_galley);
+    let picture_before = Arc::clone(&picture_galley);
+
+    let pic_area = Rect::from_min_size(pos2(300.0, 0.0), vec2(200.0, 100.0));
+    let mut shapes = [
+        Shape::Text(TextShape::new(pos2(10.0, 10.0), opaque_galley, t.ink)),
+        Shape::Text(TextShape::new(pos2(10.0, 40.0), faded_galley, faded)),
+        Shape::rect_filled(pic_area, 0.0, Color32::WHITE),
+        picture_rect(pic_area),
+        Shape::Text(TextShape::new(pos2(310.0, 10.0), picture_galley, t.ink)),
+    ]
+    .map(|shape| ClippedShape::new(Rect::EVERYTHING, shape));
+
+    Pass::new(&t).shapes(&mut shapes);
+
+    let Shape::Text(opaque_after) = &shapes[0].shape else { panic!("missing opaque text") };
+    let Shape::Text(faded_after) = &shapes[1].shape else { panic!("missing faded text") };
+    let Shape::Text(picture_after) = &shapes[4].shape else { panic!("missing picture text") };
+    assert!(Arc::ptr_eq(&opaque_after.galley, &opaque_before), "opaque readable galley should stay shared");
+    assert!(Arc::ptr_eq(&opaque_after.galley.rows[0].row, &opaque_row_before), "opaque readable row should stay shared");
+    assert!(Arc::ptr_eq(&faded_after.galley, &faded_before), "faded readable galley should stay shared");
+    assert!(Arc::ptr_eq(&picture_after.galley, &picture_before), "text over a picture should stay shared");
+    assert_eq!(opaque_after.fallback_color, t.ink);
+    assert_eq!(faded_after.fallback_color, faded);
+    assert_eq!(picture_after.fallback_color, t.ink);
+}
+
+/// Unreadable text on a contrasting surface (including blended translucent layers) is still rewritten
+/// to read, while rows whose vertices do not change keep their shared `Arc<Row>`.
+#[test]
+fn text_on_contrasting_surface_rewrites_only_unreadable_rows() {
+    let t = tokens();
+    let own = Color32::from_rgb(0xff, 0xf0, 0x80);
+    let mut job = egui::text::LayoutJob::default();
+    job.append("own colour row\n", 0.0, egui::TextFormat { color: own, ..Default::default() });
+    job.append("shared ink row", 0.0, egui::TextFormat { color: t.ink, ..Default::default() });
+    let multi = layout_job(job);
+    assert_eq!(multi.rows.len(), 2);
+    assert!(multi.rows[0].visuals.mesh.vertices.iter().all(|v| v.color == own));
+    assert!(multi.rows[1].visuals.mesh.vertices.iter().all(|v| v.color == t.ink));
+    let multi_before = Arc::clone(&multi);
+    let row0_before = Arc::clone(&multi.rows[0].row);
+
+    let dark_veil = Color32::from_black_alpha(230);
+    let light_veil = Color32::from_black_alpha(20);
+    let dark_veil_galley = text_galley("Dark veil", t.ink);
+    let dark_veil_before = Arc::clone(&dark_veil_galley);
+    let light_veil_galley = text_galley("Light veil", t.ink);
+
+    let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(220.0, 100.0));
+    let pic_area = Rect::from_min_size(pos2(240.0, 0.0), vec2(220.0, 100.0));
+    let dark_area = Rect::from_min_size(pos2(480.0, 0.0), vec2(220.0, 100.0));
+    let light_area = Rect::from_min_size(pos2(720.0, 0.0), vec2(220.0, 100.0));
+
+    let mut shapes = [
+        Shape::rect_filled(card, 0.0, Color32::WHITE),
+        Shape::Text(TextShape::new(pos2(10.0, 10.0), multi, t.ink)),
+        // A translucent layer above a picture leaves the scratch buffer populated before returning None.
+        Shape::rect_filled(pic_area, 0.0, Color32::WHITE),
+        picture_rect(pic_area),
+        Shape::rect_filled(pic_area, 0.0, light_veil),
+        line(pos2(260.0, 20.0), t.ink),
+        // Dark translucent veil over white makes `t.ink` readable again.
+        Shape::rect_filled(dark_area, 0.0, Color32::WHITE),
+        Shape::rect_filled(dark_area, 0.0, dark_veil),
+        Shape::Text(TextShape::new(pos2(490.0, 10.0), dark_veil_galley, t.ink)),
+        // Light translucent veil over white still requires rewriting `t.ink`.
+        Shape::rect_filled(light_area, 0.0, Color32::WHITE),
+        Shape::rect_filled(light_area, 0.0, light_veil),
+        Shape::Text(TextShape::new(pos2(730.0, 10.0), light_veil_galley, t.ink)),
+    ]
+    .map(|shape| ClippedShape::new(Rect::EVERYTHING, shape));
+
+    Pass::new(&t).shapes(&mut shapes);
+
+    let expected_on_white = painted_on(&t, t.ink, Color32::WHITE);
+    assert_ne!(expected_on_white, t.ink);
+    assert!(craft_theme::contrast_ratio(expected_on_white.into(), Color32::WHITE.into()) >= 4.5);
+
+    let Shape::Text(multi_after) = &shapes[1].shape else { panic!("missing multi-row text") };
+    assert!(!Arc::ptr_eq(&multi_after.galley, &multi_before), "rewritten galley must copy-on-write");
+    assert!(Arc::ptr_eq(&multi_after.galley.rows[0].row, &row0_before), "unchanged row should stay shared");
+    assert!(multi_after.galley.rows[0].visuals.mesh.vertices.iter().all(|v| v.color == own));
+    assert!(multi_after.galley.rows[1].visuals.mesh.vertices.iter().all(|v| v.color == expected_on_white));
+    assert!(multi_before.rows[1].visuals.mesh.vertices.iter().all(|v| v.color == t.ink));
+    assert_eq!(multi_after.fallback_color, expected_on_white);
+
+    assert!(matches!(&shapes[5].shape, Shape::LineSegment { stroke, .. } if stroke.color == t.ink));
+
+    let Shape::Text(dark_after) = &shapes[8].shape else { panic!("missing dark-veil text") };
+    assert!(Arc::ptr_eq(&dark_after.galley, &dark_veil_before), "readable text on dark veil should stay shared");
+
+    let expected_on_light_veil = painted_on(&t, t.ink, Color32::WHITE.blend(light_veil));
+    assert_ne!(expected_on_light_veil, t.ink);
+    let Shape::Text(light_after) = &shapes[11].shape else { panic!("missing light-veil text") };
+    assert!(light_after.galley.rows[0].visuals.mesh.vertices.iter().all(|v| v.color == expected_on_light_veil));
+    assert_eq!(light_after.fallback_color, expected_on_light_veil);
+}

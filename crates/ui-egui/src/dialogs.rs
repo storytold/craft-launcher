@@ -177,8 +177,8 @@ impl LauncherUi {
 
     /// An app's release notes: a large card like the app page, the notes in a scrolling body.
     fn notes_dialog(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
-        let Some(entry) = self.entry(id).cloned() else { return true };
-        let Some(release) = entry.release().cloned() else { return true };
+        let Some(entry) = self.entry_arc(id) else { return true };
+        let Some(release) = entry.release() else { return true };
         let t = Tokens::get(ui.ctx());
         let size = crate::sheet::size(ui.ctx(), vec2(880.0, 760.0) * self.notes_zoom.max(1.0));
         ui.set_width(size.x);
@@ -262,7 +262,7 @@ impl LauncherUi {
     /// when the app entry has disappeared. It queues `Uninstall` only on confirmation and explains
     /// the removal differently for each install source.
     fn uninstall_dialog(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
-        let Some(entry) = self.entry(id).cloned() else { return true };
+        let Some(entry) = self.entry_arc(id) else { return true };
         let t = Tokens::get(ui.ctx());
         ui.set_width(420.0);
         Self::title(ui, crate::icons::app(id), &fmt(tl!("Uninstall {name}?"), &[("name", entry.app.name)]), "");
@@ -302,7 +302,7 @@ impl LauncherUi {
     /// queued only on confirmation, and only while the switch is still on offer.
     fn switch_format_dialog(&mut self, ui: &mut egui::Ui, id: &str, to: artcraft_launcher_core::PackageKind) -> bool {
         use artcraft_launcher_core::PackageKind;
-        let Some(entry) = self.entry(id).cloned() else { return true };
+        let Some(entry) = self.entry_arc(id) else { return true };
         // A check or a settings change since the menu was opened can take the offer away.
         let Some(switch) = self.format_switch(&entry).filter(|switch| switch.to == to) else { return true };
         let t = Tokens::get(ui.ctx());

@@ -1224,6 +1224,13 @@ notecraft	A command line and an MCP server let you and your AI read and write no
 	Green	초록
 	Blue	파랑
 	Saturation {saturation}%, brightness {brightness}%	채도 {saturation}%, 밝기 {brightness}%
+	Agent workspace	에이전트 작업 공간
+	Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same.	Craft 앱은 MCP 클라이언트를 위해 이 폴더에서만 파일을 열고 저장합니다. 바꾼 뒤에는 클라이언트를 다시 시작하세요. 앱 자체 설정의 에이전트 폴더가 이 폴더와 같을 때만 앱이 열려 있는 창을 사용할 수 있습니다.
+	Workspace folder	작업 폴더
+	Change workspace folder	작업 폴더 변경
+	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	앱마다 작업 공간 안의 자기 폴더에서 작업합니다. 끄면 모든 앱이 폴더 하나를 함께 씁니다.
+	Subfolder for each app	앱별 하위 폴더
+	Some apps are left out: {reason}	일부 앱은 제외됩니다: {reason}
 boxcraft	Create, install, run, and snapshot virtual machines on the hypervisor your computer already has.	컴퓨터에 있는 하이퍼바이저로 가상 머신을 만들고 설치·실행하며 스냅샷을 저장합니다.
 boxcraft	Build and run virtual machine labs from a native desktop app, a scriptable CLI, and a local MCP server, all on one engine. No account and no cloud service. Open source and yours.	같은 엔진을 사용하는 데스크톱 앱, 스크립트용 CLI, 로컬 MCP 서버로 가상 머신 실습 환경을 구성하고 실행합니다. 계정이나 클라우드 서비스가 필요 없는 오픈 소스 앱입니다.
 boxcraft	From ISO to desktop	ISO로 운영체제 설치

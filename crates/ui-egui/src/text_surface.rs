@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::emath::TSTransform;
-use egui::epaint::{ClippedShape, ColorMode, TextShape};
+use egui::epaint::text::PlacedRow;
+use egui::epaint::{ClippedShape, ColorMode, PathShape, TextShape};
 use egui::{Color32, Pos2, Rect, Shape};
 
 use crate::theme::Tokens;
@@ -57,31 +58,48 @@ struct Pass {
     page: Color32,
     /// What was painted so far, in order. `None` is a picture.
     painted: Vec<(Rect, Option<Color32>)>,
+    /// Scratch buffer for translucent layers collected in [`Self::under`].
+    over: Vec<Color32>,
     fitted: HashMap<(Color32, Color32), Color32>,
 }
 
 impl Pass {
     fn new(t: &Tokens) -> Self {
-        let shared = |mut t: Tokens| {
+        let is_kept =
+            |color: Color32| (t.kept.text && (color == t.ink || color == t.ink_strong)) || (t.kept.muted && (color == t.muted || color == t.faint));
+        let mut texts = Vec::new();
+        let mut push_shared = |mut t: Tokens| {
             let muted = t.muted;
-            text_colors(&mut t).map(|color| *color).into_iter().chain([muted]).collect::<Vec<_>>()
+            for color in text_colors(&mut t).map(|color| *color).into_iter().chain([muted]) {
+                if !is_kept(color) && !texts.contains(&color) {
+                    texts.push(color);
+                }
+            }
         };
-        let mut kept = Vec::new();
-        if t.kept.text {
-            kept.extend([t.ink, t.ink_strong]);
-        }
-        if t.kept.muted {
-            kept.extend([t.muted, t.faint]);
-        }
+        push_shared(*t);
         // A prompt has its text as if no colour were kept.
-        let mut texts = [shared(*t), shared(with_readable_text(*t))].concat();
-        texts.retain(|color| !kept.contains(color));
-        Self { texts, lines: [t.line, t.line_strong, t.table_divider, t.hover_border], page: t.bg, painted: Vec::new(), fitted: HashMap::new() }
+        if t.kept.text || t.kept.muted {
+            push_shared(with_readable_text(*t));
+        }
+        Self {
+            texts,
+            lines: [t.line, t.line_strong, t.table_divider, t.hover_border],
+            page: t.bg,
+            painted: Vec::new(),
+            over: Vec::new(),
+            fitted: HashMap::new(),
+        }
     }
 
     fn shapes(&mut self, shapes: &mut [ClippedShape]) {
         for clipped in shapes {
             self.shape(&mut clipped.shape, clipped.clip_rect, clipped.transform_after_tessellation);
+        }
+    }
+
+    fn push_painted(&mut self, rect: Rect, fill: Option<Color32>) {
+        if !rect.is_negative() {
+            self.painted.push((rect, fill));
         }
     }
 
@@ -100,47 +118,87 @@ impl Pass {
                 if !is_untinted(rect.fill) && self.is_text(rect.fill) {
                     rect.fill = self.fit(rect.fill, to * rect.rect.center());
                 } else {
-                    self.painted.push(((to * rect.rect).intersect(clip), None));
+                    self.push_painted((to * rect.rect).intersect(clip), None);
                 }
             }
             Shape::Rect(rect) if rect.fill.a() > 0 && rect.blur_width == 0.0 => {
-                self.painted.push(((to * rect.rect).intersect(clip), Some(rect.fill)))
+                self.push_painted((to * rect.rect).intersect(clip), Some(rect.fill));
             }
-            Shape::Mesh(mesh) => self.painted.push(((to * mesh.calc_bounds()).intersect(clip), None)),
+            Shape::Mesh(mesh) => self.push_painted((to * mesh.calc_bounds()).intersect(clip), None),
             Shape::LineSegment { points, stroke } if !self.lines.contains(&stroke.color) => {
                 stroke.color = self.fit(stroke.color, to * points[0].lerp(points[1], 0.5));
             }
-            Shape::Path(path) => {
-                let at = to * Rect::from_points(&path.points).center();
-                path.fill = self.fit(path.fill, at);
-                if let ColorMode::Solid(color) = &mut path.stroke.color
-                    && !self.lines.contains(color)
-                {
-                    *color = self.fit(*color, at);
-                }
-            }
+            Shape::Path(path) => self.path(path, to),
             Shape::Text(text) => self.text(text, to),
             _ => {}
         }
     }
 
+    fn path(&mut self, path: &mut PathShape, to: TSTransform) {
+        let fill_is_text = self.is_text(path.fill);
+        let stroke_is_text = matches!(path.stroke.color, ColorMode::Solid(color) if !self.lines.contains(&color) && self.is_text(color));
+        if !fill_is_text && !stroke_is_text {
+            return;
+        }
+        let Some(on) = self.under(to * Rect::from_points(&path.points).center()) else { return };
+        if fill_is_text {
+            path.fill = self.fit_on(path.fill, on);
+        }
+        if let ColorMode::Solid(color) = &mut path.stroke.color
+            && stroke_is_text
+        {
+            *color = self.fit_on(*color, on);
+        }
+    }
+
     fn text(&mut self, text: &mut TextShape, to: TSTransform) {
         let at = to * text.visual_bounding_rect().center();
-        text.fallback_color = self.fit(text.fallback_color, at);
+        let Some(on) = self.under(at) else { return };
+        text.fallback_color = self.fit_on(text.fallback_color, on);
         if let Some(color) = text.override_text_color {
-            text.override_text_color = Some(self.fit(color, at));
+            text.override_text_color = Some(self.fit_on(color, on));
             return;
         }
-        let shared = |color: Color32| color != Color32::PLACEHOLDER && self.is_text(color);
-        if !text.galley.rows.iter().any(|row| row.visuals.mesh.vertices.iter().any(|vertex| shared(vertex.color))) {
+        let Some(first) = text.galley.rows.iter().position(|row| self.row_changes(row, on)) else {
             return;
-        }
-        for row in &mut Arc::make_mut(&mut text.galley).rows {
-            for vertex in &mut Arc::make_mut(&mut row.row).visuals.mesh.vertices {
-                if vertex.color != Color32::PLACEHOLDER {
-                    vertex.color = self.fit(vertex.color, at);
-                }
+        };
+        let mut last = None;
+        for (i, row) in Arc::make_mut(&mut text.galley).rows.iter_mut().skip(first).enumerate() {
+            if i == 0 || self.row_changes(row, on) {
+                self.fit_row(row, on, &mut last);
             }
+        }
+    }
+
+    fn row_changes(&mut self, row: &PlacedRow, on: Color32) -> bool {
+        let mut last = None;
+        row.visuals.mesh.vertices.iter().any(|vertex| {
+            let color = vertex.color;
+            if color == Color32::PLACEHOLDER || last == Some(color) {
+                return false;
+            }
+            if self.fit_on(color, on) != color {
+                return true;
+            }
+            last = Some(color);
+            false
+        })
+    }
+
+    fn fit_row(&mut self, row: &mut PlacedRow, on: Color32, last: &mut Option<(Color32, Color32)>) {
+        for vertex in &mut Arc::make_mut(&mut row.row).visuals.mesh.vertices {
+            let color = vertex.color;
+            if color == Color32::PLACEHOLDER {
+                continue;
+            }
+            vertex.color = match *last {
+                Some((from, to)) if from == color => to,
+                _ => {
+                    let to = self.fit_on(color, on);
+                    *last = Some((color, to));
+                    to
+                }
+            };
         }
     }
 
@@ -161,16 +219,27 @@ impl Pass {
         self.texts.iter().find(near).copied()
     }
 
-    /// `color`, moved until it reads on what is under `at` if it is a shared text colour.
-    fn fit(&mut self, color: Color32, at: Pos2) -> Color32 {
-        let Some((text, on)) = self.shared(color).zip(self.under(at)) else { return color };
+    fn fit_shared(&mut self, text: Color32, color: Color32, on: Color32) -> Color32 {
         let fitted = *self.fitted.entry((text, on)).or_insert_with(|| readable(text, on));
         if fitted == text { color } else { fitted.gamma_multiply_u8(color.a()) }
     }
 
+    /// `color`, moved until it reads on `on` if it is a shared text colour.
+    fn fit_on(&mut self, color: Color32, on: Color32) -> Color32 {
+        let Some(text) = self.shared(color) else { return color };
+        self.fit_shared(text, color, on)
+    }
+
+    /// `color`, moved until it reads on what is under `at` if it is a shared text colour.
+    fn fit(&mut self, color: Color32, at: Pos2) -> Color32 {
+        let Some(text) = self.shared(color) else { return color };
+        let Some(on) = self.under(at) else { return color };
+        self.fit_shared(text, color, on)
+    }
+
     /// The colour painted at `at` so far, or `None` for a picture.
-    fn under(&self, at: Pos2) -> Option<Color32> {
-        let mut over = Vec::new();
+    fn under(&mut self, at: Pos2) -> Option<Color32> {
+        self.over.clear();
         let mut base = self.page;
         for (_, fill) in self.painted.iter().rev().filter(|(rect, _)| rect.contains(at)) {
             let fill = (*fill)?;
@@ -178,9 +247,9 @@ impl Pass {
                 base = fill;
                 break;
             }
-            over.push(fill);
+            self.over.push(fill);
         }
-        Some(over.into_iter().rev().fold(base, |under, fill| under.blend(fill)))
+        Some(self.over.iter().rev().fold(base, |under, &fill| under.blend(fill)))
     }
 }
 

@@ -21,6 +21,8 @@
 //!   one it draws.
 //! - Pure: nothing here reads or writes the suite folder.
 
+#[cfg(test)]
+use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
 use craft_theme::edit::{self, Edit, Seed, ShapeValue};
@@ -29,7 +31,6 @@ use craft_theme::{
     AccentSeeds, AppId, AppOverrides, Appearance, ColorToken, Contrast, EdgeSeed, Mode, ModePins, Pins, RadiusOffset, RadiusSeed, Rgba, ShapeSeed,
     Size, TextSize, ThemeDef, ThemeId, Variants,
 };
-use std::borrow::Cow;
 
 use crate::theme_map::Kept;
 
@@ -75,6 +76,7 @@ impl Swatch {
     }
 
     /// The colour shown in `mode`: a seed's own, or the part as the launcher draws `theme`.
+    #[cfg(test)]
     pub fn color(self, theme: &ThemeDef, mode: Mode) -> Option<Rgba> {
         match self {
             Self::Seed(seed) => Some(seed_color(theme, seed, mode)),
@@ -102,6 +104,7 @@ impl Swatch {
 
 /// The colour of suite token `path` where the launcher draws `theme` in `mode`: for a colour the
 /// launcher has no token of its own for (Info), as the other apps draw it.
+#[cfg(test)]
 pub fn drawn_color(theme: &ThemeDef, mode: Mode, path: &str) -> Option<Rgba> {
     let token = ColorToken::from_path(path)?;
     Some(craft_theme::resolve(theme, standard(mode), launcher().as_ref()).tokens.color(token))
@@ -457,6 +460,73 @@ pub(crate) fn text_theme(theme: &ThemeDef) -> Option<ThemeDef> {
     Some(out)
 }
 
+/// The theme editor's and Live preview's derived colours, picks and shape for one theme and mode,
+/// resolved in one pass (one `craft_theme::resolve` for the theme, plus one for `text_theme` when
+/// needed) so redraws do not re-resolve the theme or rescan built-ins every frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ResolvedCustomize {
+    part_colors: [Rgba; Part::ALL.len()],
+    part_picked: [bool; Part::ALL.len()],
+    /// The resolved `status.info.text` colour, for Live preview's Info badge.
+    pub(crate) info_color: Rgba,
+    /// Whether Exact colors is on ([`is_exact`]).
+    pub(crate) is_exact: bool,
+    /// The text colours Exact colors keeps as picked, indexed by `[Light, Dark]` ([`kept_text`]).
+    kept_text: [Kept; 2],
+    /// The corner preset drawn ([`Corners::of`]).
+    pub(crate) corners: Option<Corners>,
+    /// The roundness slider's position, or `None` for square corners.
+    pub(crate) roundness: Option<f32>,
+    /// The edge drawn ([`Edges::of`]).
+    pub(crate) edges: Edges,
+}
+
+impl ResolvedCustomize {
+    /// Resolves every value Customize and Live preview need for `theme` in `mode`.
+    pub(crate) fn resolve(theme: &ThemeDef, mode: Mode) -> Self {
+        let part_picked = Part::ALL.map(|part| picked_color(theme, mode, part).is_some());
+        let is_exact = is_exact(theme);
+        let kept_text = [Mode::Light, Mode::Dark].map(|m| kept_text(theme, m));
+        let app = launcher();
+        let base_tokens = craft_theme::resolve(theme, standard(mode), app.as_ref()).tokens;
+        let text_tokens = text_theme(theme).map(|text_def| craft_theme::resolve(&text_def, standard(mode), app.as_ref()).tokens);
+        let text_source = text_tokens.as_ref().unwrap_or(&base_tokens);
+        let part_colors = Part::ALL.map(|part| {
+            let tokens = if matches!(part, Part::Text | Part::Muted) { text_source } else { &base_tokens };
+            tokens.color(part.tokens()[0])
+        });
+        let info_color = base_tokens.color(ColorToken::StatusInfoText);
+        let corners = Corners::of(theme);
+        // `shape.radius.control` depends only on the theme's shape and `Size::Comfortable`, not on `mode`.
+        let roundness = (!drawn_square(theme)).then(|| base_tokens.shape.radius.control.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round());
+        let edges = Edges::of(theme);
+        Self { part_colors, part_picked, info_color, is_exact, kept_text, corners, roundness, edges }
+    }
+
+    pub(crate) fn part_color(&self, part: Part) -> Rgba {
+        self.part_colors[part.index()]
+    }
+
+    pub(crate) fn swatch_color(&self, swatch: Swatch, theme: &ThemeDef, mode: Mode) -> Rgba {
+        match swatch {
+            Swatch::Seed(seed) => seed_color(theme, seed, mode),
+            Swatch::Part(part) => self.part_color(part),
+        }
+    }
+
+    pub(crate) fn is_picked(&self, part: Part) -> bool {
+        self.part_picked[part.index()]
+    }
+
+    pub(crate) fn base_is_covered(&self) -> bool {
+        self.part_picked.iter().all(|&picked| picked)
+    }
+
+    pub(crate) fn kept_text(&self, mode: Mode) -> Kept {
+        self.kept_text[usize::from(mode == Mode::Dark)]
+    }
+}
+
 /// The text colours an exact `theme` keeps as picked in `mode` ([`picked_color`]). The others are
 /// still fitted.
 pub(crate) fn kept_text(theme: &ThemeDef, mode: Mode) -> Kept {
@@ -549,6 +619,7 @@ fn uniform_radius(set: &RadiusSeed) -> Option<f32> {
 /// theme's preset draws. `None` for square corners, which have no slider. Always a whole step
 /// inside [`ROUNDNESS`], so drawing the slider never moves a radius set elsewhere (in ThemeCraft)
 /// and starts a draft nobody asked for.
+#[cfg(test)]
 pub fn roundness(theme: &ThemeDef) -> Option<f32> {
     let on_slider = |radius: f32| radius.clamp(*ROUNDNESS.start(), *ROUNDNESS.end()).round();
     if drawn_square(theme) {
@@ -642,7 +713,9 @@ pub use part::Part;
 
 #[path = "theme_draft_release.rs"]
 mod release;
-pub(crate) use release::{base_is_covered, is_picked, release_part_in, rest_track};
+#[cfg(test)]
+pub(crate) use release::{base_is_covered, is_picked};
+pub(crate) use release::{release_part_in, rest_track};
 
 #[cfg(test)]
 #[path = "theme_draft_tests.rs"]
