@@ -855,9 +855,11 @@ impl LauncherUi {
                             let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::top_down(egui::Align::Min)));
                             text.spacing_mut().interact_size.y = 0.0;
                             text.spacing_mut().item_spacing.y = 1.0;
-                            text.add(crate::controls::Caption::new(RichText::new(name).family(theme::semibold())).truncate());
+                            text.add(crate::controls::Caption::new(RichText::new(name).family(theme::semibold())).selectable(false).truncate());
                             if !description.is_empty() {
-                                text.add(crate::controls::Caption::new(RichText::new(description).small().color(t.muted)).truncate());
+                                text.add(
+                                    crate::controls::Caption::new(RichText::new(description).small().color(t.muted)).selectable(false).truncate(),
+                                );
                             }
                             if r.gained_focus() {
                                 r.scroll_to_me(None);
@@ -1466,7 +1468,7 @@ impl LauncherUi {
         if style.minimal {
             // One line, cut short: a name that ran on would leave the card or cover the "…" button.
             let name = widgets::wordmark_text(&identity, app, geometry.name_size(), in_colour);
-            identity.add(crate::controls::Caption::new(name).truncate());
+            identity.add(crate::controls::Caption::new(name).selectable(false).truncate());
         } else {
             widgets::wordmark_in(&mut identity, app, geometry.name_size(), in_colour);
         }
@@ -1481,7 +1483,7 @@ impl LauncherUi {
                 egui::UiBuilder::new().id_salt(("card-meta", id)).max_rect(meta_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             meta.spacing_mut().interact_size.y = 0.0;
-            meta.add(crate::controls::Caption::new(byline).truncate());
+            meta.add(crate::controls::Caption::new(byline).selectable(false).truncate());
             if entry.installed.is_some() {
                 meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if entry.installed_without_stable_release() {
@@ -1795,7 +1797,10 @@ impl LauncherUi {
                                             ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
                                             ui.add_space(12.0);
                                         }
-                                        ui.add(crate::controls::Caption::new(widgets::wordmark_text(ui, entry.app, 15.0, status.is_installed())));
+                                        ui.add(
+                                            crate::controls::Caption::new(widgets::wordmark_text(ui, entry.app, 15.0, status.is_installed()))
+                                                .selectable(false),
+                                        );
                                     });
                                     if show_description {
                                         row.col(|ui| {

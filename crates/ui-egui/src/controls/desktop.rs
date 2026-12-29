@@ -14,7 +14,7 @@ impl Controls for Ui {
         craft_ui::buttons::Link::new(text.into().text().to_owned()).show(self).response
     }
     fn caption(&mut self, text: impl Into<WidgetText>) -> Response {
-        caption(self, text.into(), self.wrap_mode())
+        self.add(Caption::new(text))
     }
 
     fn action(&mut self, text: impl Into<WidgetText>) -> Response {
@@ -58,25 +58,43 @@ impl Controls for Ui {
 
 /// Resolve existing typography roles, including font overrides and coloured
 /// document runs, without flattening data and prose to the same face.
-pub struct Caption(WidgetText, Option<TextWrapMode>);
+pub struct Caption {
+    text: WidgetText,
+    wrap: Option<TextWrapMode>,
+    selectable: Option<bool>,
+}
 impl Caption {
     pub fn new(text: impl Into<WidgetText>) -> Self {
-        Self(text.into(), None)
+        Self { text: text.into(), wrap: None, selectable: None }
     }
-    pub fn truncate(self) -> Self {
-        Self(self.0, Some(TextWrapMode::Truncate))
+    pub fn truncate(mut self) -> Self {
+        self.wrap = Some(TextWrapMode::Truncate);
+        self
     }
-    pub fn wrap(self) -> Self {
-        Self(self.0, Some(TextWrapMode::Wrap))
+    pub fn wrap(mut self) -> Self {
+        self.wrap = Some(TextWrapMode::Wrap);
+        self
+    }
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = Some(selectable);
+        self
     }
 }
 impl Widget for Caption {
     fn ui(self, ui: &mut Ui) -> Response {
-        caption(ui, self.0, self.1.unwrap_or_else(|| ui.wrap_mode()))
+        let mode = self.wrap.unwrap_or_else(|| ui.wrap_mode());
+        let selectable = self.selectable.unwrap_or(ui.style().interaction.selectable_labels);
+        // The host shares a selection across adjacent labels. Craft SelectableText
+        // owns a separate selection per control. Keep preformatted wordmarks and
+        // bylines in their original layout too, avoiding a second layout per row.
+        if selectable || matches!(self.text, WidgetText::LayoutJob(_) | WidgetText::Galley(_)) {
+            return ui.add(egui::Label::new(self.text).wrap_mode(mode).selectable(selectable));
+        }
+        display_caption(ui, self.text, mode)
     }
 }
 
-fn caption(ui: &mut Ui, text: WidgetText, mode: TextWrapMode) -> Response {
+fn display_caption(ui: &mut Ui, text: WidgetText, mode: TextWrapMode) -> Response {
     let galley = text.into_galley(ui, Some(mode), ui.available_width(), TextStyle::Body);
     // Document spans cannot retain all of a galley's spacing. Keep
     // spaced samples in one label with the original accessible value.

@@ -1409,7 +1409,7 @@ pub fn wordmark(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32) 
 
 /// [`wordmark`], with "Craft" in the app's colour or, when `in_colour` is false, in grey.
 pub fn wordmark_in(ui: &mut Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> Response {
-    ui.add(crate::controls::Caption::new(wordmark_text(ui, app, size, in_colour)))
+    ui.add(crate::controls::Caption::new(wordmark_text(ui, app, size, in_colour)).selectable(false))
 }
 
 pub(crate) fn wordmark_text(ui: &Ui, app: &artcraft_launcher_core::CraftApp, size: f32, in_colour: bool) -> egui::text::LayoutJob {

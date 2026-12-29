@@ -320,7 +320,7 @@ pub(crate) fn classic_identity(
     });
     if !minimal {
         let tagline = crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline);
-        identity.add(crate::controls::Caption::new(egui::RichText::new(tagline).font(tagline_font).color(t.muted)).truncate());
+        identity.add(crate::controls::Caption::new(egui::RichText::new(tagline).font(tagline_font).color(t.muted)).selectable(false).truncate());
     }
     (beside, tagline_h)
 }

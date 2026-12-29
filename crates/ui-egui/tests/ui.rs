@@ -1033,6 +1033,48 @@ fn a_freebsd_version_row_sizes_the_tarball() {
     assert!(facts.ends_with(", 2026 · 140 MB"), "{facts:?}");
 }
 
+/// Drag through a label using its accessible bounds, then check the actual clipboard command.
+fn assert_caption_copies(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
+    let rect = h.get_all_by_value(text).find(|n| n.accesskit_node().role() == egui::accesskit::Role::Label).unwrap().rect();
+    let start = rect.left_center() + egui::vec2(0.5, 0.0);
+    let end = rect.right_center() - egui::vec2(0.5, 0.0);
+    h.hover_at(start);
+    h.run_steps(2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(2);
+    h.event(egui::Event::Copy);
+    h.step();
+    let commands = &h.output().platform_output.commands;
+    assert!(commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == text)), "copying {text:?} produced {commands:?}");
+}
+
+#[test]
+fn copy_caption_in_launcher_settings() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 820.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "General");
+    assert_caption_copies(&mut h, concat!("Version ", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn copy_caption_in_launcher_version_menu() {
+    let message = "Could not load releases (error 503)";
+    let mut ev = events();
+    ev.push(Event::Versions { app: artcraft_launcher_core::catalog::LAUNCHER_ID.into(), result: Err(message.into()) });
+    let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1180.0, 920.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Updates");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version").click();
+    h.run_steps(5);
+    assert_caption_copies(&mut h, message);
+}
+
 /// The launcher's own list in Settings sizes the launcher's download for this machine.
 #[test]
 fn the_launcher_version_list_sizes_the_launchers_download() {
@@ -4590,6 +4632,16 @@ fn details_drawer_hides_reorder_grip_for_pinned_apps() {
     h.get_by_label("Unpin");
     assert!(h.query_by_label("Move up").is_none());
     assert!(h.query_by_label("Move down").is_none());
+}
+
+#[test]
+fn clicking_a_card_title_still_opens_details() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    let title = h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
+    click_at(&mut h, title.center());
+    h.run_steps(6);
+    h.get_by_label("Website ↗");
 }
 
 #[test]

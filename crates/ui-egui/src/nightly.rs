@@ -1573,7 +1573,7 @@ impl LauncherUi {
             let name = egui::vec2((ui.available_width() - badge).max(0.0), row_h);
             ui.allocate_ui_with_layout(name, Layout::left_to_right(Align::Center), |ui| {
                 let text = crate::widgets::wordmark_text(ui, entry.app, geometry.name_size(), true);
-                ui.add(crate::controls::Caption::new(text).truncate());
+                ui.add(crate::controls::Caption::new(text).selectable(false).truncate());
             });
             if nightly_only {
                 crate::widgets::badge(ui, tl!("Nightly only"), tokens.accent_ink);
@@ -1584,7 +1584,7 @@ impl LauncherUi {
         // A minimal card (`CardStyle::minimal`) stops at the name, as on Apps.
         if !style.minimal {
             crate::card_parts::description(&mut identity, entry.app, tokens.muted, geometry.blurb_rows());
-            let byline = crate::controls::Caption::new(crate::card_parts::byline(entry.app.publisher, tokens)).truncate();
+            let byline = crate::controls::Caption::new(crate::card_parts::byline(entry.app.publisher, tokens)).selectable(false).truncate();
             let mut meta = part(ui, "meta", geometry.meta(identity.min_rect().bottom()), Layout::left_to_right(Align::Center));
             meta.spacing_mut().interact_size.y = 0.0;
             meta.add(byline);

@@ -50,7 +50,8 @@ fn preview_size_slider(ui: &mut Ui, size: &mut u16, tokens: Tokens) {
         [VALUE_WIDTH, 18.0],
         crate::controls::Caption::new(
             RichText::new(crate::i18n::fmt(tl!("{size} pt"), &[("size", &size.to_string())])).monospace().size(11.0).color(tokens.muted),
-        ),
+        )
+        .selectable(false),
     );
 }
 
