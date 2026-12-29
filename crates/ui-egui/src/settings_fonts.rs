@@ -41,9 +41,7 @@ impl LauncherUi {
             }
             self.fonts.preview_server_row(ui);
         });
-        ui.add_space(24.0);
         self.fonts.sources_ui(ui);
-        ui.add_space(14.0);
         if let Some(text) = failure {
             self.toast_from_ui(text, true);
         }

@@ -10,7 +10,7 @@ Release asset names are fixed; the launcher's own self-update and the README rel
 | Platform | Files |
 |---|---|
 | Windows | `artcraft-launcher-<ver>-windows-{x64,x86,arm64}.msi`, `…-windows-{x64,x86,arm64}-portable.zip` |
-| macOS | `artcraft-launcher-<ver>-macos-universal.dmg` |
+| macOS | `artcraft-launcher-<ver>-macos-aarch64.dmg` (Apple silicon), `artcraft-launcher-<ver>-macos-x86_64.dmg` (Intel), and `artcraft-launcher-<ver>-macos-universal.dmg` during the transition |
 | Linux | `artcraft-launcher-<ver>-linux-{x86_64,aarch64}.{AppImage,AppImage.zsync,deb,rpm,tar.gz,flatpak}`, `artcraft-launcher-<ver>-linux-riscv64.{deb,rpm,tar.gz}` |
 | FreeBSD | `artcraft-launcher-<ver>-freebsd-x86_64.tar.gz` |
 | Web | `artcraft-launcher-web-<ver>.zip` |
@@ -48,9 +48,10 @@ Packaging facts the code relies on:
 ## Signed catalog at build and runtime
 
 For an offline or reproducible build, set `ARTCRAFT_CATALOG_DIR` to a pinned snapshot containing
-`launcher-catalog.toml`, its detached `.sig`, and the `launcher-app-icons/<id>-<sha256>.png`
-files. The build verifies the signature and icon digests. The default network build uses a
-verified cache under the Cargo target directory (or `ARTCRAFT_CATALOG_CACHE_DIR`).
+`launcher-catalog.toml`, its detached `.sig`, the `launcher-app-icons/<id>-<sha256>.png` files,
+and (optionally) the `launcher-nightly-icons/<id>-<sha256>.png` files. The build verifies the
+signature and icon digests. The default network build uses a verified cache under the Cargo target
+directory (or `ARTCRAFT_CATALOG_CACHE_DIR`).
 Windows packaging consumes the verified icons emitted by that exact build, without a second
 network fetch. With `-SkipBuild`, pass `-CatalogOutputDir` if multiple core build outputs exist.
 

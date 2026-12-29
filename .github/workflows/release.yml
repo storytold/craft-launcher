@@ -35,12 +35,15 @@ jobs:
     # Intentionally tracked at @main (not SHA-pinned) so org-wide CI improvements, security fixes, and build optimizations propagate without PR churn across all craftapp repos.
     uses: storytold/craft-common-actions/.github/workflows/release.yml@main
     with:
+      macos-architectures: '["aarch64","x86_64","universal"]'
       # Build and sign the Flatpak OCI layout, but push it only from the flatpak-oci job below.
       stage-flatpak-oci: true
       app-name: craft-launcher
       app-title: ArtCraft Launcher
       macos-runner: macos-15
       version: ${{ inputs.version }}
+      # Block Harden-Runner egress to the shared list (craft-common-actions#611)
+      egress-policy: block
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
