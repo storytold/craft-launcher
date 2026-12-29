@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use artcraft_launcher_core::InstallSource;
+
 use super::*;
 
 fn app(id: &str) -> &'static CraftApp {
@@ -10,18 +12,44 @@ fn read(p: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
 }
 
+fn detected_copy(location: &Path, source: InstallSource) -> artcraft_launcher_core::Installed {
+    artcraft_launcher_core::Installed {
+        version: None,
+        source,
+        location: location.to_str().unwrap().into(),
+        package: None,
+        externally_managed: false,
+        origin: None,
+        installation: None,
+    }
+}
+
+/// Gives the file at `path` execute permission for the user running the test, where the system
+/// has one. Nobody else needs to run a test fixture.
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 #[test]
 fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let cli = |name: &str| dir.path().join(name);
     std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
     std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
-    let apps: Vec<_> =
-        ["photocraft", "vectorcraft", "wordcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    let apps: Vec<_> = ["photocraft", "vectorcraft", "wordcraft"]
+        .into_iter()
+        .filter_map(|id| native_entry(app(id), &detected_copy(&cli(id), InstallSource::Msi)))
+        .collect();
     assert_eq!(apps.len(), 2, "apps without a CLI are left out");
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("photocraft", "PhotoCraft"));
     assert_eq!(apps[0].command, cli("photocraft-cli.exe"));
-    // Every app's plain `mcp` works in its open window when it may: no per-app arguments.
+    // The same command for every app; the list adds the workspace folder (`agents_workspace`).
     assert!(apps.iter().all(|a| a.args == ["mcp"]), "{apps:?}");
     // Written in the gateway's format, which the gateway reads back the same.
     let list = dir.path().join("list");
@@ -41,10 +69,12 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     let cli = |name: &str| dir.path().join(name);
     std::fs::write(cli("photocraft-cli.exe"), []).unwrap();
     std::fs::write(cli("vectorcraft-cli.exe"), []).unwrap();
-    let services: Vec<_> = ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), cli(id).to_str().unwrap())).collect();
+    let services: Vec<_> =
+        ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), &detected_copy(&cli(id), InstallSource::Msi))).collect();
     let list = dir.path().join("list");
+    let workspace = Workspace { folder: Some(dir.path().join("work")), per_app: true };
     let only_vectorcraft = crate::agents_access::Access::new(false, vec!["vectorcraft".into()]);
-    write_allowed(&list, &only_vectorcraft, &services).unwrap();
+    write_allowed(&list, &only_vectorcraft, &workspace, &services).unwrap();
     let (listed, _) = craft_ai_agents::load(&list).unwrap().unwrap();
     assert!(listed.iter().all(|entry| entry.id != "photocraft"), "an app left out is not in the list agents read: {listed:?}");
     let ids = |apps: Vec<AppEntry>| apps.into_iter().map(|entry| entry.id).collect::<std::collections::BTreeSet<_>>();
@@ -55,7 +85,7 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     assert_eq!(ids(found_before(&older)), ids(services.clone()));
     // The found apps could not be written while the list was: what the list names is still known.
     let stale = dir.path().join("stale");
-    write_allowed(&stale, &only_vectorcraft, &services[1..]).unwrap();
+    write_allowed(&stale, &only_vectorcraft, &workspace, &services[1..]).unwrap();
     write_apps(&stale, &services).unwrap();
     assert_eq!(ids(found_before(&stale)), ids(services));
 }
@@ -436,6 +466,46 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
 }
 
 #[test]
+fn streaming_gateway_comparison_handles_multi_chunk_and_short_reads() {
+    struct Chunked<'a> {
+        bytes: &'a [u8],
+        step: usize,
+    }
+    impl std::io::Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.bytes.len().min(buf.len()).min(self.step);
+            buf[..n].copy_from_slice(&self.bytes[..n]);
+            self.bytes = &self.bytes[n..];
+            Ok(n)
+        }
+    }
+
+    let data: Vec<u8> = (0..(COMPARE_BUF_SIZE * 2 + 137)).map(|i| (i % 251) as u8).collect();
+    let mut tail_diff = data.clone();
+    *tail_diff.last_mut().unwrap() ^= 0xff;
+    let mut head_diff = data.clone();
+    head_diff[0] ^= 0xff;
+
+    assert!(readers_equal(Chunked { bytes: &[], step: 7 }, Chunked { bytes: &[], step: 19 }).unwrap());
+    assert!(readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &data, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &tail_diff, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &head_diff, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &data[..data.len() - 1], step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data[..data.len() - 1], step: 7 }, Chunked { bytes: &data, step: 19 }).unwrap());
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("craft-ai-mcp");
+    std::fs::write(&src, &data).unwrap();
+    let copy = install_gateway(&src, dir.path()).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    // Change only the last byte past two 64 KiB chunks: detected and refreshed.
+    std::fs::write(&src, &tail_diff).unwrap();
+    install_gateway(&src, dir.path()).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), tail_diff);
+}
+
+#[test]
 fn ai_agents_are_off_by_default_and_respect_the_flag() {
     let default_flags = craft_flags::Flags::from_parts(None, None);
     assert!(!flag_on_in(&default_flags), "AI agents stay hidden without flags.toml");
@@ -448,4 +518,68 @@ fn ai_agents_are_off_by_default_and_respect_the_flag() {
 
     let env_re_enables = craft_flags::Flags::from_parts(Some("[flags]\nAI-MCP = false\n"), Some("AI-MCP"));
     assert!(flag_on_in(&env_re_enables), "CRAFT_FLAGS=AI-MCP overrides file opt-out");
+}
+
+#[test]
+fn a_macos_bundle_contributes_its_bundled_cli_to_the_app_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("PhotoCraft.app");
+    let bin = bundle.join("Contents").join("MacOS");
+    std::fs::create_dir_all(&bin).unwrap();
+    let cli = bin.join("photocraft-cli");
+    std::fs::write(&cli, []).unwrap();
+    make_executable(&cli);
+
+    let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&bundle, InstallSource::MacApp)));
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].command, cli);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bundled_cli_that_cannot_run_is_passed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("PhotoCraft.app");
+    let bin = bundle.join("Contents").join("MacOS");
+    std::fs::create_dir_all(&bin).unwrap();
+    let app = CraftApp { former_ids: &["oldcraft"], ..*app("photocraft") };
+    let copy = detected_copy(&bundle, InstallSource::MacApp);
+    let (current, former) = (bin.join("photocraft-cli"), bin.join("oldcraft-cli"));
+    std::fs::write(&current, []).unwrap();
+    assert_eq!(cli_path_for(&copy, &app), None, "the only CLI can't run");
+    std::fs::write(&former, []).unwrap();
+    make_executable(&former);
+    assert_eq!(cli_path_for(&copy, &app), Some(former.clone()), "it doesn't hide one that can");
+    // others may run it, its owner (this user) may not, unless it is root with the right to
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o611)).unwrap();
+    let may_run = rustix::fs::access(&current, rustix::fs::Access::EXEC_OK).is_ok();
+    let expected = if may_run { &current } else { &former };
+    assert_eq!(cli_path_for(&copy, &app).as_ref(), Some(expected), "nor does one only another user can run");
+    make_executable(&current);
+    assert_eq!(cli_path_for(&copy, &app), Some(current), "the current name comes first");
+}
+
+#[test]
+fn a_cli_beside_a_macos_bundle_is_not_its_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("PhotoCraft.app");
+    std::fs::create_dir_all(bundle.join("Contents").join("MacOS")).unwrap();
+    std::fs::write(dir.path().join("photocraft-cli"), []).unwrap();
+
+    let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&bundle, InstallSource::MacApp)));
+    assert!(entries.is_empty(), "the CLI must belong to the detected app bundle: {entries:?}");
+}
+
+#[test]
+fn a_non_bundle_install_still_uses_its_sibling_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("photocraft.exe");
+    let cli = dir.path().join("photocraft-cli.exe");
+    std::fs::write(&exe, []).unwrap();
+    std::fs::write(&cli, []).unwrap();
+
+    let entries = installed_apps(|app| (app.id == "photocraft").then(|| detected_copy(&exe, InstallSource::Msi)));
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].command, cli);
 }

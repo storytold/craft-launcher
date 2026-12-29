@@ -15,13 +15,11 @@
 //!   with Windows before it is reported ([`crate::install::msi_move`]).
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-use artcraft_launcher_core::protocol::{Event, JobPhase};
 use artcraft_launcher_core::release::Release;
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind};
 
-use super::{MoveJob, Shared, load_feed, planned_asset, release_query};
+use super::{MoveJob, Shared, load_feed, planned_asset, progress_events, release_query};
 use crate::install::{self, Job, MsiScope};
 use crate::manifest::{InstalledRelease, Record};
 use crate::paths::Paths;
@@ -103,7 +101,9 @@ pub(super) fn run(
     if crate::process::is_running(exe) {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
-    if crate::storage::disk_space(picked).is_some_and(|(free, _)| free < crate::storage::tree_size(from)) {
+    // The old copy is removed before the new one goes in, so on one disk it makes its own room.
+    if !crate::storage::same_disk(from, picked) && crate::storage::disk_space(picked).is_some_and(|(free, _)| free < crate::storage::tree_size(from))
+    {
         return Err("There isn't enough free space on that disk.".into());
     }
 
@@ -127,15 +127,7 @@ pub(super) fn run(
         .filter(|(_, kind)| *kind == PackageKind::Msi)
         .ok_or_else(|| format!("{} {version} has no installer to download, so nothing was changed.", app.name))?;
 
-    let mut last_emit = Instant::now() - Duration::from_secs(1);
-    let mut phase = |phase: JobPhase| {
-        // Downloads report thousands of times; the UI needs ~20 a second.
-        if matches!(phase, JobPhase::Downloading { done, total } if done != total && done != 0) && last_emit.elapsed() < Duration::from_millis(50) {
-            return;
-        }
-        last_emit = Instant::now();
-        shared.emit(Event::Progress { app: app.id.to_string(), phase });
-    };
+    let mut phase = progress_events(shared, app.id.to_string());
     let locations = Default::default();
     let mut job = Job {
         http: fetch.http.ok_or(unavailable)?,
