@@ -4,9 +4,10 @@
 
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::status::AppStatus;
-use egui::{Color32, CornerRadius, Id, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Id, Margin, Rect, RichText, Sense, Stroke, Ui, lerp, pos2, vec2};
 
 use crate::app::LauncherUi;
+use crate::details_collapse::{COLLAPSE_PX, COMPACT_BAR_H, Fold, collapse_progress};
 use crate::i18n::{current, tr_ctx};
 use crate::model::AppEntry;
 use crate::theme::{self, Tokens};
@@ -14,13 +15,17 @@ use crate::widgets::{self, Glyph, Kind};
 
 const PAD: f32 = theme::PAD;
 /// The app icon's side.
-const ICON: f32 = 76.0;
+pub(crate) const ICON: f32 = 76.0;
 /// The room the main button and its menu get beside the name on a wide page.
 const ACTION_W: f32 = 300.0;
 /// The wide hero's height: the icon with 20 px above and below it.
 pub(crate) const WIDE_HERO_H: f32 = ICON + 40.0;
-/// The height of the wide hero's buttons' row, centred on the icon.
-const WIDE_ROW_H: f32 = 36.0;
+/// Keep the expanded height independent of the current scroll position.
+pub(crate) fn stacked_height(ui: &Ui, entry: &AppEntry) -> f32 {
+    let key = Id::unique(("details-identity-height", entry.app.id));
+    let identity = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(ICON);
+    2.0 * PAD + crate::density::control_h(ui) + ui.spacing().item_spacing.y + identity + 14.0
+}
 
 impl LauncherUi {
     /// The drawer's top: a wash of the app's colour under a 2 px rule, the close button, the name,
@@ -34,63 +39,25 @@ impl LauncherUi {
         around: (Option<&str>, Option<&str>),
         wide: bool,
     ) {
-        let status = entry.status(self.platform, self.caps.manage_apps);
-        if wide && ui.ctx().content_rect().width() >= 1200.0 {
-            // One row: the icon and name at the left, the main button and the close button at the
-            // right, all centred on the icon. Nothing is under the row, so the header is only as
-            // tall as the icon and its padding (Jeremy, 05/12).
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), WIDE_HERO_H), Sense::hover());
-            ui.painter().rect_filled(area, CornerRadius::ZERO, t.surface);
-            let mid = area.top() + WIDE_HERO_H / 2.0;
-            let row = |left: f32, right: f32| Rect::from_min_max(pos2(left, mid - WIDE_ROW_H / 2.0), pos2(right, mid + WIDE_ROW_H / 2.0));
-            // The close button first, so it stays first in the tab order.
-            let close = row(area.right() - 172.0, area.right() - 20.0);
-            let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(close).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            let tools_left = self.hero_top_row(&mut tools, around, t, false).left();
-            let icon = Rect::from_min_size(pos2(area.left() + 28.0, mid - ICON / 2.0), vec2(ICON, ICON));
-            if let Some(image) = crate::icons::app_image(ui.ctx(), entry.app.id, true) {
-                image.corner_radius(16).paint_at(ui, icon);
-            }
-            // The main button's place: left of the close button (and the arrows, when shown).
-            let action = row(tools_left - 12.0 - 312.0, tools_left - 12.0);
-            let identity =
-                Rect::from_min_max(icon.right_top() + vec2(20.0, 0.0), pos2((action.left() - 20.0).max(icon.right() + 60.0), icon.bottom()));
-            let mut text = ui.new_child(egui::UiBuilder::new().max_rect(identity).layout(egui::Layout::top_down(egui::Align::Min)));
-            widgets::wordmark(&mut text, entry.app, 24.0);
-            text.label(tr_ctx(current(), entry.app.id, entry.app.tagline));
-            text.small(crate::i18n::fmt(tl!("by {name}"), &[("name", entry.app.publisher)]));
-            if entry.job.is_none() && entry.paused.is_none() {
-                // Plain buttons from the right, 10 px apart, with no pin or ⋯ (they are in Manage).
-                let action = action.with_min_x(identity.left() + 200.0);
-                let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                self.hero_actions(&mut actions, entry, &status);
-            } else {
-                let mut actions = ui.new_child(egui::UiBuilder::new().max_rect(action).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                self.actions_in(&mut actions, entry, &status, action.width(), crate::views::Place::Details);
-            }
-            if let Some(f) = entry.transfer_progress() {
-                ui.painter().rect_filled(
-                    Rect::from_min_size(area.left_bottom() - vec2(0.0, 2.0), vec2(f * area.width(), 2.0)),
-                    CornerRadius::ZERO,
-                    t.transfer_active,
-                );
-            }
-            ui.painter().hline(area.x_range(), area.bottom() - 0.5, t.hairline());
+        if wide {
+            // A short window scrolls the same expanded header away with the page.
+            let fold = Fold::new(ui, ui.available_rect_before_wrap(), 0.0, entry, self.caps.manage_apps);
+            ui.allocate_space(vec2(ui.available_width(), fold.full));
+            self.folding_header(ui, &fold, entry, details, around, t);
             return;
         }
+        let status = entry.status(self.platform, self.caps.manage_apps);
         let hero = egui::Frame::new().fill(t.surface).inner_margin(Margin::same(PAD as i8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 widgets::hud(ui, tl!("App details"), t.faint);
-                self.hero_top_row(ui, around, t, false);
+                self.hero_top_row(ui, around, t);
             });
-            self.hero_identity(ui, entry, details, &status, t, wide);
+            self.hero_identity(ui, entry, details, &status, t);
             ui.add_space(14.0);
             // The menu leaves out the links: they are the buttons right below.
-            if !wide {
-                let row_w = ui.available_width();
-                ui.horizontal(|ui| self.actions_in(ui, entry, &status, row_w, crate::views::Place::Details));
-            }
+            let row_w = ui.available_width();
+            ui.horizontal(|ui| self.actions_in(ui, entry, &status, row_w, crate::views::Place::Details));
         });
         let r = hero.response.rect;
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, t.hairline());
@@ -120,14 +87,13 @@ impl LauncherUi {
     }
 
     /// The close button and the previous / next pair, right-aligned in the hero's top row.
-    /// Returns the rectangle the buttons take, so the caller can place what goes beside them.
-    pub(crate) fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens, folded: bool) -> Rect {
+    fn hero_top_row(&mut self, ui: &mut Ui, around: (Option<&str>, Option<&str>), t: &Tokens) {
         // Right to left: next, then previous, so they read as a pair before the close.
         // The wide card has the close button alone (Jeremy's mockup, 03/12): no keyboard shortcut
         // moves between apps, so the arrows stay on narrower cards.
         let around = if crate::details_wide::mockup_layout(ui.ctx()) { (None, None) } else { around };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            self.details_close(ui, folded);
+            self.details_close(ui);
             if let (_, Some(next)) = around
                 && step_button(ui, false, tl!("Next app"), t)
             {
@@ -138,25 +104,87 @@ impl LauncherUi {
             {
                 self.detail = Some(previous.to_string());
             }
-        })
-        .response
-        .rect
+        });
     }
 
-    /// Remember each header's Close control so focus follows the interactive header.
-    pub(crate) fn details_close(&mut self, ui: &mut Ui, folded: bool) {
+    pub(crate) fn details_close(&mut self, ui: &mut Ui) {
         let close = widgets::glyph_button(ui, Glyph::Close, tl!("Close (Esc)"));
-        let key = if folded { "details-bar-close" } else { "details-hero-close" };
-        ui.ctx().data_mut(|d| d.insert_temp(Id::unique(key), close.id));
         if close.clicked() {
             self.detail = None;
             self.detail_catalog_navigation = false;
         }
     }
 
-    /// The icon, name, headline and version line, with the main action button beside them when
-    /// the page is wide.
-    fn hero_identity(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, status: &AppStatus, t: &Tokens, wide: bool) {
+    /// Move the name into the top row as the description fades. Only then can the
+    /// actions widen into the space it leaves. Keep the controls in a stable tab order.
+    pub(crate) fn stacked_header(
+        &mut self,
+        ui: &mut Ui,
+        entry: &AppEntry,
+        details: &AppDetails,
+        around: (Option<&str>, Option<&str>),
+        t: &Tokens,
+        fold: &Fold,
+    ) {
+        let offset = fold.full - fold.height;
+        let p = collapse_progress(offset);
+        let status = entry.status(self.platform, self.caps.manage_apps);
+        let area = ui.max_rect().shrink(lerp(PAD..=16.0, p));
+        let h = crate::density::control_h(ui);
+        let gap = ui.spacing().item_spacing.y;
+        let row = area.with_max_y(area.top() + h);
+        let horizontal = egui::Layout::left_to_right(egui::Align::Center);
+        let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(horizontal));
+        self.hero_top_row(&mut tools, around, t);
+
+        let extra = (1.0 - 2.0 * p).max(0.0);
+        let y = lerp(row.bottom() + gap..=row.center().y - 11.0, p);
+        let x = area.left() + (ICON + 16.0) * (1.0 - p);
+        let identity = Rect::from_min_max(pos2(x, y), area.right_bottom() - vec2(ACTION_W + 24.0, 0.0));
+        let mut text = ui.new_child(egui::UiBuilder::new().max_rect(identity).layout(egui::Layout::top_down(egui::Align::Min)));
+        text.spacing_mut().item_spacing.y = 5.0;
+        widgets::wordmark(&mut text, entry.app, lerp(theme::PAGE_TITLE..=18.0, p));
+        if extra > 0.0 {
+            text.multiply_opacity(extra);
+            self.hero_description(&mut text, entry, details, &status, t);
+            if let Some(icon) = crate::icons::app(entry.app.id) {
+                let size = ICON * (1.0 - p);
+                egui::Image::new(icon).paint_at(&text, Rect::from_min_size(pos2(area.left(), y), vec2(size, size)));
+            }
+        }
+        if p == 0.0 {
+            let measured = text.min_rect().height().max(ICON);
+            let key = Id::unique(("details-identity-height", entry.app.id));
+            if (ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(ICON) - measured).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(key, measured));
+                ui.ctx().request_repaint();
+            }
+        }
+        let width = egui::remap_clamp(offset, COLLAPSE_PX / 2.0..=fold.full - COMPACT_BAR_H, ACTION_W..=area.width());
+        let top = row.bottom() + gap + (ICON - h) * 0.5 * (1.0 - p);
+        let actions = Rect::from_min_size(pos2(area.right() - width, top), vec2(width, h));
+        let mut buttons = ui.new_child(egui::UiBuilder::new().max_rect(actions).layout(horizontal));
+        self.actions_in(&mut buttons, entry, &status, width, crate::views::Place::Details);
+        if p < 0.25 {
+            let mut caption = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(horizontal));
+            caption.multiply_opacity(1.0 - p * 4.0);
+            widgets::hud(&mut caption, tl!("App details"), t.faint);
+        }
+    }
+
+    fn hero_description(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, status: &AppStatus, t: &Tokens) {
+        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
+        let version = crate::views::version_line(entry, status);
+        if !version.trim().is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(version).size(12.5).color(t.muted));
+                self.version_lock(ui, entry.app.id);
+            });
+        }
+    }
+
+    /// The icon and description above the actions on a small card.
+    fn hero_identity(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, status: &AppStatus, t: &Tokens) {
         let app = entry.app;
         let hero_w = ui.available_width();
         ui.horizontal(|ui| {
@@ -165,34 +193,13 @@ impl LauncherUi {
                 ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(ICON, ICON)));
             }
             ui.add_space(8.0);
-            // Beside the buttons when the page is wide: the text keeps what they leave.
-            let text_w = if wide { (hero_w - ICON - 16.0 - ACTION_W - 24.0).max(200.0) } else { (hero_w - ICON - 16.0).max(40.0) };
+            let text_w = (hero_w - ICON - 16.0).max(40.0);
             ui.vertical(|ui| {
                 ui.set_width(text_w);
                 ui.spacing_mut().item_spacing.y = 5.0;
                 widgets::wordmark(ui, app, theme::PAGE_TITLE);
-                ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
-                // "Version 0.5.0 · Oct 8, 2026", or the installed-versus-latest line.
-                let version = crate::views::version_line(entry, status);
-                if !version.trim().is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(version).size(12.5).color(t.muted));
-                        self.version_lock(ui, app.id);
-                    });
-                }
+                self.hero_description(ui, entry, details, status, t);
             });
-            if wide {
-                // The main button and its menu, at the right, level with the name.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(
-                        vec2(ACTION_W, crate::density::control_h(ui)),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            self.actions_in(ui, entry, status, ACTION_W, crate::views::Place::Details);
-                        },
-                    );
-                });
-            }
         });
     }
 }

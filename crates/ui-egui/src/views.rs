@@ -2056,7 +2056,11 @@ impl LauncherUi {
             return;
         }
         self.primary_button(ui, entry, &id, status, main_w, place);
-        if show_pin {
+        self.pin_and_menu(ui, entry, status, place);
+    }
+
+    pub(crate) fn pin_and_menu(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, place: Place) {
+        if !self.settings.hidden.contains(entry.app.id) {
             self.pin_toggle_button(ui, entry);
         }
         self.menu(ui, entry, status, place.links_in_menu(), place.allows_reorder());
