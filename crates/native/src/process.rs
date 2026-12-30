@@ -476,6 +476,59 @@ pub fn flatpak_command() -> Command {
     }
 }
 
+/// [`flatpak_command`] for `flatpak run`: the app it starts opens a window, so inside the sandbox
+/// it is told this session's display.
+pub fn flatpak_app_command() -> Command {
+    sandbox_display().map_or_else(|| command("flatpak"), |display| host_flatpak(&display))
+}
+
+/// This session's display, as the launcher's own environment names it. Empty when it doesn't.
+#[derive(Default)]
+struct Display {
+    wayland: std::ffi::OsString,
+    x11: std::ffi::OsString,
+}
+
+/// Inside the sandbox, the display to tell the programs started on the host about.
+fn sandbox_display() -> Option<Display> {
+    let var = |name| std::env::var_os(name).unwrap_or_default();
+    in_sandbox().then(|| Display { wayland: var("WAYLAND_DISPLAY"), x11: var("DISPLAY") })
+}
+
+/// The host's shell runs this in front of a program that opens a window, with the launcher's
+/// `WAYLAND_DISPLAY` and `DISPLAY` before the program and its arguments.
+///
+/// What `flatpak-spawn --host` starts gets the environment of Flatpak's session helper. A helper
+/// that was started before the desktop login names no display for as long as it runs, and every
+/// app then quits at once. A display the host does name is kept, because Flatpak can give the
+/// Wayland socket another name inside the sandbox.
+const WITH_DISPLAY: &str = r#"if [ -z "$WAYLAND_DISPLAY$DISPLAY" ]; then
+[ -z "$1" ] || export WAYLAND_DISPLAY="$1"
+[ -z "$2" ] || export DISPLAY="$2"
+fi
+shift 2
+exec "$@""#;
+
+/// A command that runs a program with a window on the host, with `env` added to its environment.
+/// The caller adds the program and its arguments.
+fn host_window_command(display: &Display, env: &[(&str, &std::ffi::OsStr)]) -> Command {
+    let mut cmd = command("flatpak-spawn");
+    cmd.arg("--host").args(env_args(env)).args(["sh", "-c", WITH_DISPLAY, "sh"]).args([&display.wayland, &display.x11]);
+    cmd
+}
+
+fn host_flatpak(display: &Display) -> Command {
+    let mut cmd = host_window_command(display, &[]);
+    cmd.arg("flatpak");
+    cmd
+}
+
+fn host_opener(display: &Display) -> Command {
+    let mut cmd = host_window_command(display, &[]);
+    cmd.arg("xdg-open");
+    cmd
+}
+
 fn flatpak_capture_command(args: &[&str], sandboxed: bool) -> (Command, &'static str) {
     if sandboxed {
         let mut cmd = command("flatpak-spawn");
@@ -650,21 +703,20 @@ fn which_in(path: &std::ffi::OsStr, cwd: Option<&Path>, name: &str) -> Option<st
 
 /// Starts a Developer Build binary from its own folder and observes early exit.
 pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
-    spawn_observed(binary_command(exe, args, &[]))
+    spawn_observed(binary_command(exe, args, &[], sandbox_display().as_ref()))
 }
 
 /// Starts an app binary from its own folder with `env` added to its environment. Inside the
 /// sandbox `flatpak-spawn` does not pass the launcher's environment on, so each one becomes an
 /// `--env=` argument instead.
 pub fn launch_binary_with_env(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Result<(), String> {
-    spawn_app(binary_command(exe, args, env), Some(LibraryProbe::Host(exe)))
+    spawn_app(binary_command(exe, args, env, sandbox_display().as_ref()), Some(LibraryProbe::Host(exe)))
 }
 
-fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)]) -> Command {
-    let mut cmd = if in_sandbox() {
-        let mut c = command("flatpak-spawn");
-        c.arg("--host");
-        c.args(env_args(env));
+/// `sandbox` is the display to pass on when the launcher runs in the Flatpak sandbox.
+fn binary_command(exe: &Path, args: &[String], env: &[(&str, &std::ffi::OsStr)], sandbox: Option<&Display>) -> Command {
+    let mut cmd = if let Some(display) = sandbox {
+        let mut c = host_window_command(display, env);
         c.arg(exe);
         c
     } else {
@@ -726,10 +778,8 @@ fn opener(target: &std::ffi::OsStr) -> Result<Command, String> {
         command("open")
     } else if cfg!(windows) {
         command(windows_system_program("explorer.exe")?)
-    } else if in_sandbox() {
-        let mut c = command("flatpak-spawn");
-        c.arg("--host").arg("xdg-open");
-        c
+    } else if let Some(display) = sandbox_display() {
+        host_opener(&display)
     } else {
         command("xdg-open")
     };
@@ -1206,6 +1256,85 @@ mod env_tests {
         let args = env_args(&[("CRAFT_VERSIONS_FILE", path)]);
         assert_eq!(args, [std::ffi::OsString::from("--env=CRAFT_VERSIONS_FILE=/home/ana/.local/share/artcraft-launcher/versions with space.json")]);
         assert!(env_args(&[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod host_display_tests {
+    use super::*;
+
+    /// Runs what `flatpak-spawn` would start on the host, where the session helper's environment
+    /// is `helper`. `bin` stands in for the host's programs.
+    fn on_host(cmd: &Command, bin: &Path, helper: &[(&str, &str)]) -> String {
+        assert_eq!(cmd.get_program(), "flatpak-spawn");
+        let mut args = cmd.get_args().map(|a| a.to_str().unwrap()).peekable();
+        assert_eq!(args.next(), Some("--host"));
+        let mut env = Vec::new();
+        while let Some(pair) = args.peek().and_then(|a| a.strip_prefix("--env=")) {
+            env.push(pair.split_once('=').unwrap());
+            args.next();
+        }
+        let output = std::process::Command::new(args.next().unwrap())
+            .args(args)
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .envs(helper.iter().copied())
+            .envs(env)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Prints the display and the arguments after `-c PRINT NAME`.
+    const PRINT: &str = r#"printf '%s,%s,%s' "$WAYLAND_DISPLAY" "$DISPLAY" "$EXTRA"; printf '<%s>' "$@""#;
+
+    /// The host's programs, each of them a shell: `-c PRINT` makes it say what it was given.
+    fn host_programs() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["flatpak", "xdg-open", "photocraft"] {
+            std::os::unix::fs::symlink("/bin/sh", dir.path().join(name)).unwrap();
+        }
+        dir
+    }
+
+    /// Every way the launcher starts something with a window on the host.
+    fn window_commands(bin: &Path, display: &Display) -> [Command; 3] {
+        let args = ["-c", PRINT, "app", "run"];
+        let (mut flatpak, mut link) = (host_flatpak(display), host_opener(display));
+        flatpak.args(args);
+        link.args(args);
+        [flatpak, link, binary_command(&bin.join("photocraft"), &args.map(String::from), &[], Some(display))]
+    }
+
+    #[test]
+    fn a_host_without_a_display_gets_the_launchers() {
+        let bin = host_programs();
+        for (wayland, x11) in [("wayland-1", ""), ("", ":1"), ("wayland-1", ":1")] {
+            let display = Display { wayland: wayland.into(), x11: x11.into() };
+            for cmd in window_commands(bin.path(), &display) {
+                assert_eq!(on_host(&cmd, bin.path(), &[]), format!("{wayland},{x11},<run>"), "{cmd:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_display_the_host_names_is_kept() {
+        let bin = host_programs();
+        let display = Display { wayland: "wayland-0".into(), x11: ":99".into() };
+        for cmd in window_commands(bin.path(), &display) {
+            assert_eq!(on_host(&cmd, bin.path(), &[("WAYLAND_DISPLAY", "custom")]), "custom,,<run>", "{cmd:?}");
+            assert_eq!(on_host(&cmd, bin.path(), &[("DISPLAY", ":0")]), ",:0,<run>", "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn an_app_on_the_host_gets_its_arguments_and_environment_unchanged() {
+        let bin = host_programs();
+        let args = ["-c", PRINT, "app", "--open", "a \"b\" $c.png", ""].map(String::from);
+        let cmd = binary_command(&bin.path().join("photocraft"), &args, &[("EXTRA", std::ffi::OsStr::new("x y"))], Some(&Display::default()));
+        assert_eq!(on_host(&cmd, bin.path(), &[]), ",,x y<--open><a \"b\" $c.png><>");
     }
 }
 
