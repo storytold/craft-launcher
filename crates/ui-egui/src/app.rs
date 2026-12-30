@@ -1506,6 +1506,8 @@ impl LauncherUi {
             // Sent here, not queued for the next drawn frame: the window may be hidden in the tray.
             (Ok(_), Some(install)) => {
                 self.keep_version_choice(&app);
+                // As for any install sent: the backend has the release looked at, if there is one.
+                self.commit_version_preview(&app);
                 if matches!(install, Command::InstallChosen { .. }) {
                     self.chosen_installs.insert(app, install.clone());
                 }
@@ -2706,9 +2708,13 @@ mod tests {
             let Dialog::AppRunning { app, install } = prompt else { panic!("offers to quit the app") };
             launcher.install_after_quit.insert(app, install);
         }
+        // Looked at while the app quit: what is installed and the saved choice must agree.
+        let looked_at = artcraft_launcher_core::protocol::VersionTrack::Pinned("v0.2.0".into());
+        launcher.version_preview = Some(("photocraft".into(), looked_at.clone()));
         for id in ["photocraft", "lightcraft"] {
             launcher.handle(quit_finished(id, false, true));
         }
+        assert_eq!(launcher.settings.versions.get("photocraft"), Some(&looked_at));
         // No frame is drawn: the window may be hidden in the tray by now.
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::Install { app } if app == "photocraft")));
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::InstallChosen { app, tag, .. } if app == "lightcraft" && tag == "v0.1.0")));

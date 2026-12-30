@@ -1144,7 +1144,7 @@ pub fn can_quit(path: &Path) -> bool {
 /// [`can_quit`], with `None` when the system gave no answer (see [`is_running_checked`]).
 fn can_quit_checked(path: &Path) -> Option<bool> {
     #[cfg(windows)]
-    return Some(!windows_processes(path).is_empty());
+    return windows_processes(path).map(|processes| !processes.is_empty());
     #[cfg(not(windows))]
     match program_pattern(path) {
         Some(pattern) => pgrep_checked(&pattern),
@@ -1169,7 +1169,7 @@ fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, Str
     // Neither tool's exit code says whether everything ended; can_quit_checked does.
     #[cfg(windows)]
     {
-        let processes = windows_processes(path);
+        let processes = windows_processes(path).ok_or(NO_ANSWER)?;
         let mut cmd = command(windows_system_program(r"System32\taskkill.exe")?);
         for (id, _) in &processes {
             cmd.args(["/PID", &id.to_string()]);
@@ -1197,15 +1197,17 @@ fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, Str
 }
 
 /// The running processes whose program is the file at `path`, not another copy with the same name.
-/// Holding a handle keeps its process id from being reused before the process is stopped.
+/// Holding a handle keeps its process id from being reused before the process is stopped. `None`
+/// when Windows didn't list the processes.
 #[cfg(windows)]
-fn windows_processes(path: &Path) -> Vec<(u32, winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>)> {
+fn windows_processes(path: &Path) -> Option<Vec<(u32, winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>)>> {
     use winsafe::{HPROCESS, HPROCESSLIST, co};
 
-    let (Some(name), Ok(program)) = (path.file_name().and_then(OsStr::to_str), path.canonicalize()) else { return Vec::new() };
-    let Ok(mut list) = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None) else { return Vec::new() };
+    let (Some(name), Ok(program)) = (path.file_name().and_then(OsStr::to_str), path.canonicalize()) else { return Some(Vec::new()) };
+    let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None).ok()?;
     let mut found = Vec::new();
-    for entry in list.iter_processes().flatten() {
+    for entry in list.iter_processes() {
+        let entry = entry.ok()?;
         if !entry.szExeFile().eq_ignore_ascii_case(name) {
             continue;
         }
@@ -1216,7 +1218,7 @@ fn windows_processes(path: &Path) -> Vec<(u32, winsafe::guard::CloseHandleGuard<
             found.push((entry.th32ProcessID, process));
         }
     }
-    found
+    Some(found)
 }
 
 /// The pgrep pattern for command lines that start with `path` (see [`can_quit`]).
