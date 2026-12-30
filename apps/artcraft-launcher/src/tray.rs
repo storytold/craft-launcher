@@ -272,7 +272,12 @@ mod sni {
             assert_eq!(classify_signal(&unregistered).unwrap(), Some(SniEvent::HostUnregistered));
 
             let owner_changed = |name: &str, old: &str, new: &str| {
-                zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().sender(DBUS_IFACE).unwrap().build(&(name, old, new)).unwrap()
+                zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged")
+                    .unwrap()
+                    .sender(DBUS_IFACE)
+                    .unwrap()
+                    .build(&(name, old, new))
+                    .unwrap()
             };
             let lost = owner_changed(WATCHER_BUS, ":1.7", "");
             assert_eq!(classify_signal(&lost).unwrap(), Some(SniEvent::WatcherLost));
