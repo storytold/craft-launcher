@@ -501,7 +501,8 @@ fn sandbox_display() -> Option<Display> {
 /// What `flatpak-spawn --host` starts gets the environment of Flatpak's session helper. A helper
 /// that was started before the desktop login names no display for as long as it runs, and every
 /// app then quits at once. A display the host does name is kept, because Flatpak can give the
-/// Wayland socket another name inside the sandbox.
+/// Wayland socket another name inside the sandbox: `wayland-0` when the host's name is a path or
+/// does not start with `wayland-`. For such a host the value filled in here can be wrong.
 const WITH_DISPLAY: &str = r#"if [ -z "$WAYLAND_DISPLAY$DISPLAY" ]; then
 [ -z "$1" ] || export WAYLAND_DISPLAY="$1"
 [ -z "$2" ] || export DISPLAY="$2"
