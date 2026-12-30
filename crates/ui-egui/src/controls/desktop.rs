@@ -11,7 +11,11 @@ use super::Controls;
 
 impl Controls for Ui {
     fn text_link(&mut self, text: impl Into<WidgetText>) -> Response {
-        craft_ui::buttons::Link::new(text.into().text().to_owned()).show(self).response
+        match text.into() {
+            WidgetText::Text(text) => craft_ui::buttons::Link::new(text.to_string()).show(self).response,
+            // Formatted text keeps its size and colour, as `web_link` does.
+            formatted => self.link(formatted),
+        }
     }
     fn caption(&mut self, text: impl Into<WidgetText>) -> Response {
         self.add(Caption::new(text))
@@ -166,6 +170,8 @@ impl Widget for Action {
     fn ui(self, ui: &mut Ui) -> Response {
         // Plain labels use the theme's normal face. A rich label already has
         // a layout, so let Craft handle the button and paint that layout once.
+        // A disabled action always takes the Craft disabled face, whatever
+        // colour its label asked for.
         let formatted = ui.is_enabled() && !matches!(&self.label, WidgetText::Text(_));
         let label = self.label.text().to_owned();
         let face = TextStyle::Button;
@@ -186,12 +192,15 @@ impl Widget for Action {
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
         let (mut response, activated) = if let Some(selected) = self.selected {
             let mut button = ToggleButton::new(label, Bind::given(selected)).active_look(ActiveLook::Solid).id(id);
-            if formatted {
+            if formatted || menu {
+                // The toggle face centres its label. A menu row keeps the
+                // launcher's inset instead, like the plain rows beside it.
                 button = button.painted("");
             }
             let result = button.show_at(ui, rect);
-            if formatted {
-                let start = rect.center() - text.size() * 0.5;
+            if formatted || menu {
+                let x = if menu { rect.left() + pad.x } else { rect.center().x - text.size().x * 0.5 };
+                let start = egui::pos2(x, rect.center().y - text.size().y * 0.5);
                 ui.painter().with_clip_rect(rect).galley(
                     start,
                     text,
