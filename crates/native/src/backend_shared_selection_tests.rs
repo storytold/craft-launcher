@@ -37,8 +37,10 @@ impl ReleaseSource for Published {
 }
 #[test]
 fn shared_selection_legacy_native_follow_and_pin_keep_main_tag_checksums_and_publication_order() {
-    for id in ["solidcraft", "filmcraft"] {
+    // Apps without their own Nightly channel keep main's publication-time ordering.
+    for id in ["solidcraft", "mailcraft"] {
         let app = CraftApp::by_id(id).unwrap();
+        assert!(!app.has_separate_nightly_channel(), "{id} must stay an app without its own Nightly channel here");
         for prefix in ["v1.0.0-dev.nightly.1", "v1.0.0-nightly.1"] {
             let mut older = representative(app, prefix, 200);
             if prefix == "v1.0.0-nightly.1" {
@@ -66,7 +68,7 @@ fn shared_selection_legacy_native_follow_and_pin_keep_main_tag_checksums_and_pub
     }
 }
 #[test]
-fn shared_selection_ordinary_install_plans_accept_legacy_follow_and_pin_but_refuse_separate_channel() {
+fn shared_selection_ordinary_install_plans_refuse_a_nightly_on_stable_for_every_app_and_on_separate_channel_apps() {
     let platform = Platform { os: Os::Windows, arch: Arch::X64 };
     let system = install::SystemKinds { available: vec![PackageKind::PortableZip], can_pacman: false };
     for id in ["solidcraft", "filmcraft", "photocraft"] {
@@ -76,8 +78,11 @@ fn shared_selection_ordinary_install_plans_accept_legacy_follow_and_pin_but_refu
             let mut options = BackendOptions { prereleases: true, kinds: vec![PackageKind::PortableZip], ..Default::default() };
             options.versions.insert(id.into(), track.clone());
             let plan = install_plan(app, Some(release.clone()), Some(platform), &options, (None, None), Asking::Answer(&system));
-            if id == "photocraft" {
-                assert!(plan.is_err());
+            // An ordinary Stable install never takes a Nightly: not for an app with its own
+            // channel, and not for SolidCraft. Apps without one still follow or pin a legacy
+            // Nightly on the Nightly tracks.
+            if app.has_separate_nightly_channel() || matches!(track, VersionTrack::Stable) {
+                assert!(plan.is_err(), "{id} {track:?} must not install a Nightly here");
             } else {
                 let plan = plan.unwrap_or_else(|why| panic!("{id} {track:?}: {why}"));
                 assert_eq!(plan.asset.name, release.assets[0].name);
@@ -87,7 +92,7 @@ fn shared_selection_ordinary_install_plans_accept_legacy_follow_and_pin_but_refu
     }
 }
 #[test]
-fn shared_selection_backend_configuration_keeps_legacy_tracks_but_reconciles_photo() {
+fn shared_selection_backend_configuration_keeps_legacy_tracks_but_reconciles_every_separate_channel_app() {
     let temp = tempfile::tempdir().unwrap();
     let platform = Platform { os: Os::Windows, arch: Arch::X64 };
     for track in [VersionTrack::Nightly, VersionTrack::Pinned("v1.0.0-dev.nightly.1".into())] {
@@ -102,7 +107,9 @@ fn shared_selection_backend_configuration_keeps_legacy_tracks_but_reconciles_pho
         }
         backend.send(Command::Configure(options.clone()));
         let actual = backend.shared.options.lock().unwrap().clone();
-        options.versions.remove("photocraft");
+        // Every app with its own Nightly destination loses the ordinary Nightly choice; apps
+        // without one keep main's legacy tracks.
+        options.versions.retain(|id, _| CraftApp::by_id(id).is_none_or(|app| !app.has_separate_nightly_channel()));
         assert_eq!(actual.versions, options.versions);
         assert_eq!(actual.launcher_version, track);
     }
@@ -170,11 +177,51 @@ fn shared_selection_nightly_context_reports_configured_signing_trust() {
         let configured = crate::nightly_profile::new_installs_available(platform);
         let stable = tests::backend(&root.path().join(name).join("stable"), platform, None);
         assert!(!stable.nightly_available(), "the stable context never offers nightly builds");
+        assert_eq!(stable.nightly_installs_available(), Some(configured), "{name}");
         let paths = Paths::under(&root.path().join(name).join("home")).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
         let mut nightly = stable.nightly_with_paths(paths);
         nightly.platform = Some(platform);
         assert_eq!(nightly.nightly_available(), configured, "{name}");
     }
+}
+
+#[test]
+fn has_retained_nightly_records_detects_installs_and_pending_recovery_only() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::under(&root.path().canonicalize().unwrap()).for_channel(artcraft_launcher_core::nightly::InstallChannel::Nightly);
+    assert!(!has_retained_nightly_records(&paths), "missing pre-release folder must not wake Nightly");
+
+    std::fs::create_dir_all(&paths.data).unwrap();
+    std::fs::write(paths.nightly_checks(), b"{}").unwrap();
+    Manifest::default().save(&paths.manifest()).unwrap();
+    assert!(!has_retained_nightly_records(&paths), "empty manifest and scheduling metadata must not wake Nightly");
+
+    // A pending recovery journal wakes Nightly.
+    let journal = paths.data.join(".nightly-photocraft-journal-v1.jsonl");
+    std::fs::write(&journal, b"{}\n").unwrap();
+    assert!(has_retained_nightly_records(&paths), "pending journal must wake Nightly");
+    std::fs::remove_file(&journal).unwrap();
+    assert!(!has_retained_nightly_records(&paths));
+
+    // A recorded installed Nightly copy wakes Nightly.
+    let mut manifest = Manifest::default();
+    manifest.apps.insert(
+        "photocraft".into(),
+        crate::manifest::Record {
+            version: "0.23.1-nightly.20261120.1.1.gace4bfc68195".into(),
+            kind: PackageKind::TarGz,
+            path: paths.apps().join("photocraft"),
+            installed_at: 1,
+            files: Vec::new(),
+            needs_root: false,
+        },
+    );
+    manifest.save(&paths.manifest()).unwrap();
+    assert!(has_retained_nightly_records(&paths), "installed Nightly record must wake Nightly");
+
+    // A corrupt manifest wakes Nightly so refusal/recovery surfaces cleanly.
+    std::fs::write(paths.manifest(), b"{not json").unwrap();
+    assert!(has_retained_nightly_records(&paths), "corrupt manifest must wake Nightly");
 }
 
 /// Unusable storage refuses everything, but whether Pre-Release is offered at all still follows

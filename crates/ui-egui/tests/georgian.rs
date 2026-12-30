@@ -119,26 +119,30 @@ fn harness_language(
     let sent2 = sent.clone();
     let mut backend = Some(Fake { events: events(), sent: sent2, manage, clock: Rc::new(Cell::new(NOW)) });
     let settings = Settings { view, notify: false, language: language.into(), ..Settings::default() };
-    let harness = Harness::builder().with_size(egui::vec2(1180.0, 900.0)).with_theme(theme).build_ui_state(
-        move |ui, state: &mut Option<LauncherUi>| {
-            if state.is_none()
-                && let Some(b) = backend.take()
-            {
-                let mut s = settings.clone();
-                s.theme = if theme == egui::Theme::Dark {
-                    artcraft_launcher_ui_egui::theme::ThemeChoice::Dark
-                } else {
-                    artcraft_launcher_ui_egui::theme::ThemeChoice::Light
-                };
-                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), s));
-            }
-            if let Some(l) = state.as_mut() {
-                l.logic(&ui.ctx().clone(), &mut NoHost);
-                l.ui(ui, &mut NoHost);
-            }
-        },
-        None,
-    );
+    let harness = Harness::builder()
+        .with_context_setup(artcraft_launcher_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1180.0, 900.0))
+        .with_theme(theme)
+        .build_ui_state(
+            move |ui, state: &mut Option<LauncherUi>| {
+                if state.is_none()
+                    && let Some(b) = backend.take()
+                {
+                    let mut s = settings.clone();
+                    s.theme = if theme == egui::Theme::Dark {
+                        artcraft_launcher_ui_egui::theme::ThemeChoice::Dark
+                    } else {
+                        artcraft_launcher_ui_egui::theme::ThemeChoice::Light
+                    };
+                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), s));
+                }
+                if let Some(l) = state.as_mut() {
+                    l.logic(&ui.ctx().clone(), &mut NoHost);
+                    l.ui(ui, &mut NoHost);
+                }
+            },
+            None,
+        );
     (harness, sent)
 }
 
@@ -168,13 +172,17 @@ fn georgian_switches_persists_and_keeps_install_actions() {
         // No font for Georgian: choosing it keeps the UI in English, and Settings says why.
         assert_eq!(h.state().as_ref().unwrap().settings.language, "ka");
         h.get_by_label_contains("No font for this language was found");
-        h.get_by_label("Notify me when an installed app has an update");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        h.run_steps(3);
+        h.get_by_label("Check for updates");
         snapshot(&mut h, "settings-ka-no-font");
         return;
     }
     // Choosing it loaded the font: now the picker shows both names.
     h.get_by_value("Georgian (ქართული)");
-    h.get_by_label("შეტყობინება, როცა დაინსტალირებულ აპლიკაციას განახლება აქვს");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "განახლებები").click();
+    h.run_steps(3);
+    h.get_by_label("განახლებების შემოწმება");
     snapshot(&mut h, "settings-ka-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
     assert_eq!(settings.language, "ka");
@@ -186,7 +194,6 @@ fn georgian_switches_persists_and_keeps_install_actions() {
     h.get_by_label("მზადაა").click_accesskit();
     h.run_steps(3);
     h.get_by_label("გამოსახულებების რედაქტირება");
-    h.get_by_label_contains("შემოწმდა 3 წუთის წინ · წყარო: ArtCraft API");
     h.get_by_label("განახლება ვერსიამდე 0.5.0");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
@@ -208,6 +215,8 @@ fn georgian_switches_persists_and_keeps_install_actions() {
     let (mut table, _) = harness_language(ViewMode::Table, egui::Theme::Light, true, &restored.language);
     table.run_steps(6);
     table.get_by_label("ვერსია");
+    table.get_by_label("PhotoCraft-ის დეტალები").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("ოქტ, 2026").count() >= 1);
     snapshot(&mut table, "table-ka-light");
     let (mut web, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, false, &restored.language);

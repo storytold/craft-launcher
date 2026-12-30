@@ -68,6 +68,15 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day)? * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
+/// Whether `(year, month, day)` is a valid date on the Gregorian calendar (via jiff), with no
+/// rollover for days past a month's length.
+pub fn is_valid_civil_date(year: i64, month: u32, day: u32) -> bool {
+    let (Ok(y), Ok(m), Ok(d)) = (i16::try_from(year), i8::try_from(month), i8::try_from(day)) else {
+        return false;
+    };
+    jiff::civil::Date::new(y, m, d).is_ok()
+}
+
 /// Days since 1970-01-01 (through jiff's civil calendar). A day past the month's length rolls over
 /// the way the old Hinnant arithmetic did (e.g. `2026-02-30` → `2026-03-02`). `None` for a year
 /// outside jiff's range.
@@ -75,6 +84,13 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> Option<i64> {
     let first = jiff::civil::Date::new(i16::try_from(y).ok()?, i8::try_from(m).ok()?, 1).ok()?;
     let date = first.checked_add(jiff::SignedDuration::from_hours(d.checked_sub(1)?.checked_mul(24)?)).ok()?;
     Some(date.duration_since(jiff::civil::Date::constant(1970, 1, 1)).as_secs() / 86_400)
+}
+
+/// `(hour, minute)` of the Unix time `secs` on a UTC clock. jiff wraps the seconds onto the
+/// 24-hour clock, so every `i64` has an answer.
+pub fn clock_from_unix(secs: i64) -> (i8, i8) {
+    let time = jiff::civil::Time::midnight().wrapping_add(jiff::SignedDuration::from_secs(secs));
+    (time.hour(), time.minute())
 }
 
 /// (year, month, day) for a Unix time (UTC). jiff's civil calendar only spans years -9999..=9999,
@@ -151,6 +167,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_clock_reads_any_unix_time() {
+        assert_eq!(clock_from_unix(0), (0, 0));
+        assert_eq!(clock_from_unix(13 * 3600 + 7 * 60 + 59), (13, 7));
+        assert_eq!(clock_from_unix(-60), (23, 59), "before 1970 the clock runs back from midnight");
+        assert_eq!(clock_from_unix(i64::MAX), (15, 30));
+        assert_eq!(clock_from_unix(i64::MIN), (8, 29));
+    }
+
+    #[test]
     fn reads_github_timestamps() {
         assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_rfc3339("2026-10-08T14:52:50Z"), Some(1_791_471_170));
@@ -220,5 +245,15 @@ mod tests {
         }
         assert_eq!(month_short_en(0), "?");
         assert_eq!(month_short_en(13), "?");
+    }
+
+    #[test]
+    fn validates_gregorian_calendar_dates_without_rollover() {
+        for (y, m, d) in [(2026, 11, 20), (2024, 2, 29), (2000, 2, 29), (2026, 1, 31), (2026, 12, 31)] {
+            assert!(is_valid_civil_date(y, m, d), "{y}-{m:02}-{d:02}");
+        }
+        for (y, m, d) in [(2026, 2, 29), (1900, 2, 29), (2026, 2, 30), (2026, 4, 31), (2026, 0, 10), (2026, 13, 1), (2026, 11, 0), (10_000, 1, 1)] {
+            assert!(!is_valid_civil_date(y, m, d), "{y}-{m:02}-{d:02}");
+        }
     }
 }
