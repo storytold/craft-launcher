@@ -524,7 +524,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Try nightly builds	Try nightly builds
 	Turn off developer builds	Turn off developer builds
 	Uninstall developer build	Uninstall developer build
-	Uninstall developer build?	Uninstall developer build?
+	Uninstall developer build?	Odinstalować wersję deweloperską?
 	Uninstall developer build…	Uninstall developer build…
 
 # Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
@@ -569,7 +569,7 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Go back to {version}?	Go back to {version}?
 	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
 	Go back	Go back
-	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} nie jest już udostępniany. Jeśli powrót do wersji {chosen} się nie powiedzie, launcher nie będzie mógł przywrócić poprzedniej wersji i {app} nie pozostanie zainstalowany. Aplikację można wtedy ponownie zainstalować z launchera.
 	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
 @msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
 
@@ -584,15 +584,15 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
 	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
 	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
-	Couldn’t verify the latest build.	Couldn’t verify the latest build.
+	Couldn’t verify the latest build.	Nie udało się zweryfikować najnowszej wersji.
 	Installed · {date}	Installed · {date}
 	Installed: {version}	Installed: {version}
 	Last seen	Last seen
 	Last seen · {date}	Last seen · {date}
 	Last seen: {version}	Last seen: {version}
-	No verified build information.	No verified build information.
+	No verified build information.	Brak zweryfikowanych informacji o wersji.
 	Not checked yet.	Not checked yet.
-	This build can’t be installed.	This build can’t be installed.
+	This build can’t be installed.	Nie można zainstalować tej wersji.
 	Update available · {date}	Update available · {date}
 	Wait for the next check.	Wait for the next check.
 	{app} developer build: {reason}	{app} developer build: {reason}
@@ -757,7 +757,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Open logs	Open logs
 	Couldn't open the folder: {e}	Couldn't open the folder: {e}
 	How often the launcher looks for new versions.	How often the launcher looks for new versions.
-	Install updates automatically	Install updates automatically
+	Install updates automatically	Instaluj aktualizacje automatycznie
 	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
 	Notify me when an update is ready	Notify me when an update is ready
 	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
@@ -845,7 +845,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
 	Add a source	Add a source
 	Index address	Index address
-	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Dodawane źródło nie zostało zweryfikowane: dodawaj tylko zaufane indeksy. Każda czcionka jest sprawdzana względem jej indeksu przed użyciem.
 	Downloading the sources…	Downloading the sources…
 	Update sources	Update sources
 	Allow downloads to update	Allow downloads to update
@@ -867,10 +867,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
 	Reset the launcher	Reset the launcher
 	Reset…	Reset…
-	This cannot be undone.	This cannot be undone.
+	This cannot be undone.	Tego nie można cofnąć.
 	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
 	Settings were reset.	Settings were reset.
-	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
+	Settings were reset. The download cache was not cleared: {e}	Zresetowano ustawienia. Nie wyczyszczono pamięci podręcznej pobierania: {e}
 	Diagnostics	Diagnostics
 	Platform	Platform
 	Unknown	Unknown
@@ -926,17 +926,17 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
 	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
 	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
-	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
-	Diagnostics & backup	Diagnostics & backup
+	Clears settings and caches. Installed apps and your files stay.	Czyści ustawienia i pamięć podręczną. Zainstalowane aplikacje i Twoje pliki pozostają bez zmian.
+	Diagnostics & backup	Diagnostyka i kopie zapasowe
 	UI engine	UI engine
 	Config file	Config file
 	Before resetting	Before resetting
 	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
-	Export settings…	Export settings…
+	Export settings…	Eksportuj ustawienia…
 	Settings exported.	Settings exported.
-	Couldn't export the settings: {e}	Couldn't export the settings: {e}
+	Couldn't export the settings: {e}	Nie udało się wyeksportować ustawień: {e}
 	Enable Nightly builds?	Enable Nightly builds?
-	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
+	Experimental builds may crash or lose unsaved work.	Wersje eksperymentalne mogą ulec awarii lub spowodować utratę niezapisanej pracy.
 	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
 	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
 	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
@@ -1022,7 +1022,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
 	Renamed in every Craft app.	Renamed in every Craft app.
 	New name for {name}	New name for {name}
-	Delete {name} from every Craft app? This cannot be undone.	Delete {name} from every Craft app? This cannot be undone.
+	Delete {name} from every Craft app? This cannot be undone.	Usunąć {name} ze wszystkich aplikacji Craft? Tego nie można cofnąć.
 	Delete	Delete
 	Shown in every Craft app	Shown in every Craft app
 	Shown in the launcher	Shown in the launcher
@@ -1092,7 +1092,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Themes added from a file someone shared.	Themes added from a file someone shared.
 	The theme was not added: {error}	The theme was not added: {error}
 	The theme was not exported: {error}	The theme was not exported: {error}
-	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
+	This theme has unsaved changes. Save or discard them in Customize.	Motyw zawiera niezapisane zmiany. Zapisz je lub odrzuć w sekcji Dostosuj.
 	In Apps and Nightly	In Apps and Nightly
 	Save as new	Save as new
 	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
@@ -1119,10 +1119,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Switch to AppImage…	Switch to AppImage…
 	Switch {name} to a Flatpak?	Switch {name} to a Flatpak?
 	Switch {name} to an AppImage?	Switch {name} to an AppImage?
-	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.
-	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.
-	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.
-	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.
+	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	Launcher instaluje {name} {version} w formacie Flatpak i sprawdza, czy pakiet jest zainstalowany. Dopiero wtedy usuwa AppImage i jego wpis w menu. Jeśli instalacja Flatpaka się nie powiedzie, AppImage pozostanie bez zmian.
+	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	W formacie Flatpak {name} przechowuje ustawienia w ~/.var/app/{id}. Ustawienia zapisane przez AppImage nie zostaną tam przeniesione, więc {name} może uruchomić się z ustawieniami domyślnymi.
+	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	Launcher instaluje {name} {version} w formacie AppImage i sprawdza, czy pakiet jest zainstalowany. Dopiero wtedy usuwa Flatpak. Jeśli instalacja AppImage się nie powiedzie, Flatpak pozostanie bez zmian.
+	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Ustawienia zapisane przez Flatpak pozostają w ~/.var/app/{id} i nie są przenoszone, więc {name} może uruchomić się z ustawieniami domyślnymi.
 	Switch to Flatpak	Switch to Flatpak
 	Switch to AppImage	Switch to AppImage
 	Pick a color from the window	Pick a color from the window
