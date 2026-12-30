@@ -125,6 +125,7 @@ fn selection(backend: &NativeBackend, run: u64) -> (String, Vec<u8>, Release) {
     );
     (descriptor_url, body, release)
 }
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn install_verifies_only_the_exact_selected_build_before_requesting_its_payload() {
     let (_temp, mut backend, requests) = setup();
@@ -154,6 +155,7 @@ fn install_verifies_only_the_exact_selected_build_before_requesting_its_payload(
     );
     println!("selected install: getartcraft.com=0, api.github.com=0, github.com=2 (selected descriptor + selected payload), other apps=0");
 }
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn missing_changed_or_invalid_descriptor_never_requests_payload_or_installs() {
     for reply in [None, Some(b"changed descriptor".to_vec()), Some(b"{}".to_vec())] {
@@ -168,6 +170,7 @@ fn missing_changed_or_invalid_descriptor_never_requests_payload_or_installs() {
         println!("failed selected verification: github.com=1 (descriptor), api.github.com=0, payloads=0, installs=0");
     }
 }
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn changed_selection_queued_install_and_off_then_on_never_substitute_a_build() {
     for revoke_consent in [false, true] {
@@ -266,6 +269,7 @@ fn stale_listing_is_displayable_but_cannot_start_an_install() {
     );
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn descriptor_response_observes_opt_out_and_server_retry_before_any_payload() {
     for withdraw in [true, false] {
@@ -428,6 +432,7 @@ fn catalog_selection_keeps_flatpak_first_settings_and_exact_queued_package_ident
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_inflight_delayed_descriptor_for_a_cannot_invalidate_newly_published_b_or_attach_its_backoff() {
     for server_error in [false, true] {
@@ -467,6 +472,7 @@ fn review_inflight_delayed_descriptor_for_a_cannot_invalidate_newly_published_b_
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_inflight_cancel_during_descriptor_response_is_job_local_and_keeps_the_catalog_offer_eligible() {
     for server_error in [false, true] {
@@ -584,6 +590,7 @@ fn review_catalog_publication_updates_ready_reports_and_preserves_an_unchanged_p
     assert!(backend.download_size(app().id).is_none());
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_descriptor_deadline_does_not_block_artcraft_refresh_or_get_cleared_by_it() {
     let (_temp, mut backend, requests) = setup();
@@ -890,6 +897,7 @@ fn app_events<'a>(events: &'a [Event]) -> impl DoubleEndedIterator<Item = &'a Ev
     })
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_followup_install_rechecks_the_selection_after_its_download_turn() {
     let (_temp, mut backend, requests) = setup();
@@ -917,6 +925,7 @@ fn review_followup_install_rechecks_the_selection_after_its_download_turn() {
         Event::NightlyJobFinished { operation: NightlyOperation::Install, result: Err(why), .. } if why.contains("changed"))));
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_followup_descriptor_failure_updates_the_build_status_without_a_catalog_failure() {
     let (_temp, mut backend, requests) = setup();
@@ -941,6 +950,7 @@ fn review_followup_descriptor_failure_updates_the_build_status_without_a_catalog
     );
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_followup_verification_wait_is_a_time_hold_not_package_ineligibility() {
     let (_temp, mut backend, requests) = setup();
@@ -1059,7 +1069,8 @@ fn review_followup_expired_uninstalled_offer_is_revalidated_before_its_cadence()
         expected.sort();
         assert_eq!(chosen, expected);
         // A completed prior catalog sweep: activation revalidation is already spent.
-        state.catalog_started();
+        let generation = state.generation;
+        state.catalog_started(generation);
         for key in &keys {
             state.attempt(key, checked);
         }
@@ -1154,6 +1165,7 @@ fn manual_check_clears_earlier_catalog_hold_when_fetch_succeeds() {
     assert_eq!(finished, Some(None), "a successful manual check must clear an earlier catalog hold: {events:?}");
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_followup_install_offer_must_be_the_build_the_card_showed() {
     let (_temp, mut backend, requests) = setup();
@@ -1210,6 +1222,7 @@ fn review_followup_install_offer_must_be_the_build_the_card_showed() {
     assert!(backend.shared.events.lock().unwrap().iter().all(|event| !matches!(event, Event::NightlyJobRefused { .. })));
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_followup_server_retry_after_keeps_the_current_offer_and_the_next_click_verifies_again() {
     let (_temp, mut backend, requests) = setup();
@@ -1242,6 +1255,7 @@ fn review_followup_server_retry_after_keeps_the_current_offer_and_the_next_click
     assert_eq!(*requests.lock().unwrap(), [descriptor_url.clone(), descriptor_url], "the next click verifies the descriptor again");
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))] // A Nightly install plan is staged only there.
 #[test]
 fn review_followup_other_verification_failures_and_storage_failure_stay_blocked() {
     for case in ["malformed", "storage", "expired"] {
@@ -1272,4 +1286,106 @@ fn review_followup_other_verification_failures_and_storage_failure_stay_blocked(
             assert!(status.unwrap().stale, "{case}");
         }
     }
+}
+
+#[test]
+fn check_nightly_replays_cached_offer_when_nothing_is_due() {
+    // Part 1: fresh offer replay when nothing is due (uses `test_catalog` so `reconciled_at` is
+    // always fresh regardless of `BUILD_CATALOG_TOML` age in cached builds).
+    {
+        let (_temp, mut backend, _requests) = setup();
+        let (feed, _, _) = test_catalog(40);
+        *backend.shared.nightly_catalog_fixture.lock().unwrap() = Some(feed);
+        backend.http = Some(Http::new().unwrap());
+        backend.check(false);
+        let initial = backend.poll();
+        assert!(
+            initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+            "cold sweep should publish a fresh listing: {initial:?}"
+        );
+
+        // Second check while schedule is fresh must not start a new sweep, yet must replay the
+        // installable offer so a newly synced UI roster receives Latest(Found) and Installable(true).
+        backend.check(false);
+        let replayed = backend.poll();
+        assert!(!replayed.iter().any(|event| matches!(event, Event::CheckStarted)), "fresh schedule must not start another sweep: {replayed:?}");
+        assert!(
+            replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+            "expected cached Nightly offer replay when nothing is due: {replayed:?}"
+        );
+        let (installable, status) = last_for_app(&replayed);
+        assert_eq!(installable, Some(true), "{replayed:?}");
+        assert!(status.is_some_and(|s| !s.stale && s.current_verified_at(crate::now()).is_some()), "{replayed:?}");
+    }
+
+    // Part 2: signed disk-cache recovery when in-memory `latest` and `nightly_listings` are empty
+    // (e.g. after a restart whose startup `replay_cache` ran before `hosted_catalog` activated the app).
+    let (_temp, mut backend, requests) = setup();
+    backend.http = Some(Http::new().unwrap().without_token().with_test_transport(requests.clone(), move |url, _| match url {
+        CATALOG_URL => Ok(Some(BUILD_CATALOG_TOML.to_vec())),
+        SIGNATURE_URL => Ok(Some(BUILD_CATALOG_SIG.to_vec())),
+        _ => panic!("background transport asked GitHub: {url}"),
+    }));
+    backend.check(false);
+    let initial = backend.poll();
+    assert!(
+        initial.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+        "cold sweep should publish a signed catalog listing: {initial:?}"
+    );
+    requests.lock().unwrap().clear();
+
+    backend.shared.latest.lock().unwrap().remove(app().id);
+    backend.shared.nightly_listings.lock().unwrap().remove(app().id);
+    backend.check(false);
+    assert!(requests.lock().unwrap().is_empty(), "fresh schedule must not hit the network again");
+    let replayed = backend.poll();
+    assert!(!replayed.iter().any(|event| matches!(event, Event::CheckStarted)), "fresh schedule must not start another sweep: {replayed:?}");
+    assert!(
+        replayed.iter().any(|event| matches!(event, Event::Latest { app: id, latest: LatestRelease::Found(_), .. } if id == app().id)),
+        "expected signed disk cache replay when nothing is due: {replayed:?}"
+    );
+    assert!(backend.shared.latest.lock().unwrap().contains_key(app().id));
+    assert!(backend.shared.nightly_listings.lock().unwrap().contains_key(app().id));
+    let (installable, status) = last_for_app(&replayed);
+    assert!(installable.is_some(), "{replayed:?}");
+    assert!(status.is_some_and(|s| s.attempted_at.is_some()), "{replayed:?}");
+}
+
+#[test]
+fn detect_nightly_records_reruns_when_requested_during_in_flight_pass() {
+    let (_temp, mut backend, _requests) = setup();
+    // First: a request while `detecting` is already set records `detect_pending` instead of being dropped.
+    backend.shared.detecting.store(true, Ordering::SeqCst);
+    backend.detect_nightly_records();
+    assert!(backend.shared.detect_pending.load(Ordering::SeqCst));
+    backend.shared.detecting.store(false, Ordering::SeqCst);
+    backend.shared.detect_pending.store(false, Ordering::SeqCst);
+
+    // Second: a Detect arriving mid-pass (e.g. from Event::CatalogUpdated) queues one follow-up pass.
+    let passes = Arc::new(AtomicUsize::new(0));
+    let passes_hook = passes.clone();
+    let shared_hook = backend.shared.clone();
+    *backend.shared.nightly_detection_observer.lock().unwrap() = Some(Box::new(move |_| {
+        if passes_hook.fetch_add(1, Ordering::SeqCst) == 0 {
+            shared_hook.detect_pending.store(true, Ordering::SeqCst);
+        }
+    }));
+    backend.detect_nightly_records();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut detected_count = 0usize;
+    while std::time::Instant::now() < deadline {
+        for event in backend.poll() {
+            if matches!(event, Event::Detected { app: id, .. } if id == app().id) {
+                detected_count += 1;
+            }
+        }
+        if detected_count >= 2 && !backend.shared.detecting.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(passes.load(Ordering::SeqCst), 1, "observer fired on the first pass");
+    assert!(detected_count >= 2, "expected a second detection pass for queued Detect, got {detected_count}");
+    assert!(!backend.shared.detecting.load(Ordering::SeqCst));
+    assert!(!backend.shared.detect_pending.load(Ordering::SeqCst));
 }

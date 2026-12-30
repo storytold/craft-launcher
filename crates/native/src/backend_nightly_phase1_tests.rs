@@ -524,7 +524,8 @@ fn completed_catalog_activation(backend: &NativeBackend, now: i64) {
     let keys = backend.nightly_apps().iter().map(|app| nightly_lookup::key(app, platform)).collect::<Vec<_>>();
     let mut state = backend.shared.nightly_state.lock().unwrap();
     assert!(!state.begin(&keys, &Default::default(), now, true, true).is_empty());
-    state.catalog_started();
+    let generation = state.generation;
+    state.catalog_started(generation);
     for key in keys {
         state.defer(&key);
     }

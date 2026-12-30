@@ -662,6 +662,72 @@
         }
       ]
     },
+    "loopcraft": {
+      "default_branch": "main",
+      "display_name": "LoopCraft",
+      "entrypoints": {
+        "linux-x86_64": {
+          "binary": "loopcraft-bin",
+          "entrypoint": "loopcraft"
+        },
+        "macos-aarch64": {
+          "binary": "LoopCraft Nightly.app/Contents/MacOS/LoopCraft",
+          "entrypoint": "LoopCraft Nightly.app/Contents/MacOS/LoopCraft"
+        },
+        "windows-x86_64": {
+          "binary": "loopcraft.exe",
+          "entrypoint": "loopcraft.exe"
+        }
+      },
+      "env_prefix": "LOOPCRAFT",
+      "initial_nightly_version": "0.1.1",
+      "note": "LoopCraft nightly-v1 Windows x86_64 GUI ZIP (loopcraft.exe at the archive root), Linux x86_64 GUI tar.gz started through the canonical launcher (loopcraft) with loopcraft-bin beside it, and macOS aarch64 notarized app ZIP (LoopCraft Nightly.app), published together in one release.",
+      "repository": "storytold/loopcraft",
+      "targets": [
+        {
+          "asset_pattern": "loopcraft-{version}-windows-x86_64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.loopcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "portable_zip",
+            "os": "windows"
+          }
+        },
+        {
+          "asset_pattern": "loopcraft-{version}-linux-x86_64-nightly.tar.gz",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.loopcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "x86_64",
+            "format": "tar_gz",
+            "os": "linux"
+          }
+        },
+        {
+          "asset_pattern": "loopcraft-{version}-macos-aarch64-nightly.zip",
+          "isolation": {
+            "associations": "none",
+            "package_identity": "ai.storyteller.loopcraft.nightly",
+            "profile_contract": "nightly",
+            "profile_version": 1
+          },
+          "target": {
+            "arch": "aarch64",
+            "format": "portable_zip",
+            "os": "macos"
+          }
+        }
+      ]
+    },
     "materialcraft": {
       "default_branch": "main",
       "display_name": "MaterialCraft",

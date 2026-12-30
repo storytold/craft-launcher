@@ -176,13 +176,17 @@ fn traditional_chinese_switches_persists_and_keeps_install_actions() {
         // translated branch below, so both are covered per platform.
         assert_eq!(h.state().as_ref().unwrap().settings.language, "zh-TW");
         h.get_by_label_contains("No font for this language was found");
-        h.get_by_label("Notify me when an installed app has an update");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Updates").click();
+        h.run_steps(3);
+        h.get_by_label("Check for updates");
         snapshot(&mut h, "settings-zh-tw-no-font");
         return;
     }
     // Choosing it loaded the font: now the picker shows both names.
     h.get_by_value("Traditional Chinese (Taiwan) (繁體中文)");
-    h.get_by_label("已安裝的應用程式有更新時通知我");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "更新").click();
+    h.run_steps(3);
+    h.get_by_label("檢查更新");
     snapshot(&mut h, "settings-zh-tw-dark");
     let settings = h.state().as_ref().unwrap().settings.clone();
     assert_eq!(settings.language, "zh-TW");
@@ -192,7 +196,6 @@ fn traditional_chinese_switches_persists_and_keeps_install_actions() {
     h.get_by_label("完成").click();
     h.run_steps(3);
     h.get_by_label("影像編輯");
-    h.get_by_label_contains("上次檢查：3 分鐘前");
     h.get_by_label("更新至 0.5.0");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
@@ -214,6 +217,8 @@ fn traditional_chinese_switches_persists_and_keeps_install_actions() {
     let (mut table, _) = harness_language(ViewMode::Table, egui::Theme::Light, true, &restored.language);
     table.run_steps(6);
     table.get_by_label("版本");
+    table.get_by_label("PhotoCraft 詳細資訊").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("年10月").count() >= 1);
     snapshot(&mut table, "table-zh-tw-light");
     let (mut web, _) = harness_language(ViewMode::Grid, egui::Theme::Dark, false, &restored.language);
