@@ -1889,7 +1889,7 @@ pub(crate) mod linux {
                 let install_one = || {
                     log::info!("executing flatpak install --reinstall --bundle for {}", file.display());
                     let system = scope != "--user";
-                    let output = bundle_install_command(system, process::in_sandbox())?
+                    let output = bundle_install_command(root.dirs, system, process::in_sandbox())?
                         .args(["install", &scope, "-y", "--noninteractive", "--reinstall", "--bundle"])
                         .arg(file)
                         .output()
@@ -1922,7 +1922,8 @@ pub(crate) mod linux {
     /// The `flatpak` that installs a bundle. Flatpak's system helper refuses a system-wide bundle
     /// install without asking for a password ("ConfigureRemote/InstallBundle not allowed for user"),
     /// so a system or named installation is written as root through `pkexec`, which does ask.
-    pub(super) fn bundle_install_command(system: bool, sandbox: bool) -> Result<std::process::Command, String> {
+    /// Both tools come from `dirs`, as the package tools do.
+    pub(super) fn bundle_install_command(dirs: &[&str], system: bool, sandbox: bool) -> Result<std::process::Command, String> {
         if !system {
             return Ok(process::flatpak_command());
         }
@@ -1931,8 +1932,8 @@ pub(crate) mod linux {
             cmd.args(["--host", "pkexec", "/usr/bin/flatpak"]);
             return Ok(cmd);
         }
-        let pkexec = pkexec().ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
-        let flatpak = system_tool("flatpak").ok_or("flatpak isn't installed")?;
+        let pkexec = find_in(dirs, OsStr::new("pkexec")).ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
+        let flatpak = find_in(dirs, OsStr::new("flatpak")).ok_or("flatpak isn't installed")?;
         let mut cmd = process::command(pkexec);
         cmd.arg(flatpak);
         Ok(cmd)
@@ -4946,13 +4947,45 @@ mod tests {
         let args = |cmd: std::process::Command| {
             std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
-        let host = args(linux::bundle_install_command(true, true).unwrap());
+        let tools = tempfile::tempdir().unwrap();
+        let dirs = [tools.path().to_str().unwrap()];
+        let host = args(linux::bundle_install_command(&dirs, true, true).unwrap());
         assert!(host.starts_with(&["flatpak-spawn".into(), "--host".into(), "pkexec".into()]), "{host:?}");
-        assert!(!args(linux::bundle_install_command(false, true).unwrap()).contains(&"pkexec".to_string()));
-        assert!(!args(linux::bundle_install_command(false, false).unwrap()).contains(&"pkexec".to_string()));
-        if let Ok(cmd) = linux::bundle_install_command(true, false) {
-            assert!(args(cmd)[0].ends_with("/pkexec"));
+        assert!(!args(linux::bundle_install_command(&dirs, false, true).unwrap()).contains(&"pkexec".to_string()));
+        assert!(!args(linux::bundle_install_command(&dirs, false, false).unwrap()).contains(&"pkexec".to_string()));
+        assert!(linux::bundle_install_command(&dirs, true, false).unwrap_err().contains("pkexec"), "no polkit, no system-wide install");
+        std::fs::write(tools.path().join("pkexec"), "").unwrap();
+        assert_eq!(linux::bundle_install_command(&dirs, true, false).unwrap_err(), "flatpak isn't installed");
+        std::fs::write(tools.path().join("flatpak"), "").unwrap();
+        let direct = args(linux::bundle_install_command(&dirs, true, false).unwrap());
+        assert!(direct[0].ends_with("/pkexec") && direct[1].ends_with("/flatpak"), "{direct:?}");
+    }
+
+    /// A system-wide bundle whose password prompt is dismissed ends as any cancelled root step.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dismissed_prompt_cancels_a_system_bundle_install() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::process::in_sandbox() {
+            return;
         }
+        let tools = tempfile::tempdir().unwrap();
+        let pkexec = tools.path().join("pkexec");
+        std::fs::write(&pkexec, "#!/bin/sh\nexit 126\n").unwrap();
+        std::fs::set_permissions(&pkexec, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(tools.path().join("flatpak"), "").unwrap();
+        let queue = crate::queue::Queue::new();
+        let root = linux::Root { queue: &queue, run: &|_| Ok(()), dirs: &[tools.path().to_str().unwrap()] };
+        let result = linux::install_package_via(
+            &root,
+            PackageKind::Flatpak,
+            &checked_as("/nonexistent/file.flatpak"),
+            Some("system"),
+            None,
+            &Stop::default(),
+            &mut |_| (),
+        );
+        assert_eq!(result, Err("cancelled".into()));
     }
 
     #[cfg(target_os = "linux")]
