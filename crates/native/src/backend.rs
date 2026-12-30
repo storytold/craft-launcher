@@ -2159,12 +2159,10 @@ fn install_plan(
     (existing, record): (Option<&Installed>, Option<&crate::manifest::Record>),
     asking: Asking<'_>,
 ) -> Result<InstallPlan, String> {
-    // A pinned copy from our own remote is planned as the bundle install it goes back to, so
-    // neither admission nor format selection refuses it as externally managed.
+    // A pinned copy from our own remote goes back to its bundle: admission lets it through, and
+    // `planned_asset_on` plans it as that bundle install.
     let restoring = existing.is_some_and(|e| restore_bundle(app, e, options));
-    let replacement = existing.filter(|_| restoring).map(|e| Installed { externally_managed: false, ..e.clone() });
-    let existing = replacement.as_ref().or(existing);
-    let managed = existing.and_then(|e| match asking {
+    let managed = existing.filter(|_| !restoring).and_then(|e| match asking {
         Asking::Install => install::managed_elsewhere(app, e, false),
         // No pacman lookup for the wording of a refusal: only yes or no is wanted.
         Asking::Answer(_) => install::is_managed_elsewhere(app, e).then(String::new),
@@ -2838,6 +2836,11 @@ fn planned_asset_on(
     (existing, record): (Option<&Installed>, Option<&crate::manifest::Record>),
     system: Option<&install::SystemKinds>,
 ) -> Option<(Asset, PackageKind)> {
+    // A pinned copy from our own remote is planned as the bundle install it goes back to, so
+    // format selection does not refuse it as externally managed. Every planner comes through here:
+    // the install, the UI's Installable answer and a paused download's report.
+    let replacement = existing.filter(|e| restore_bundle(app, e, options)).map(|e| Installed { externally_managed: false, ..e.clone() });
+    let existing = replacement.as_ref().or(existing);
     let stems: Vec<&str> = app.stems().collect();
     let custom_linux = platform.os == artcraft_launcher_core::Os::Linux
         && !process::in_sandbox()
