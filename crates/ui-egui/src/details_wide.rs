@@ -80,7 +80,7 @@ impl LauncherUi {
     fn installation(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
         ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
         ui.add_space(4.0);
-        let size = self.backend.download_size(entry.app.id).map(|(_, bytes)| widgets::human_bytes(bytes));
+        let size = self.backend.download_size(entry.app.id).and_then(|(_, bytes)| widgets::known_bytes(bytes));
         let rows = [
             (tl!("Version"), entry.installed_label()),
             (tl!("Available"), entry.latest_label()),
@@ -127,7 +127,9 @@ impl LauncherUi {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                for (label, url) in [(tl!("App website"), app.website()), (tl!("Source code"), app.repo_url())] {
+                for (label, url) in
+                    [(tl!("App website"), app.website()), (tl!("Source code"), app.repo_url()), (tl!("All releases"), app.releases_url())]
+                {
                     if widgets::button(ui, label, Kind::Secondary, 120.0).on_hover_text(url.as_str()).clicked() {
                         widgets::open_external_link(ui.ctx(), &url);
                     }
@@ -144,7 +146,7 @@ impl LauncherUi {
 }
 
 /// One Installation row, [`ROW_PITCH`] tall with its contents centred.
-fn fact_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn fact_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let size = egui::vec2(ui.available_width(), ROW_PITCH);
     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_size(size);

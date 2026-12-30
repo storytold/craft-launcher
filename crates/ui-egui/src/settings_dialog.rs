@@ -1,17 +1,15 @@
 //! The Settings dialog: a large card in the shape of the app page (see `sheet.rs`), with the
 //! groups of settings in boxes, two columns once the window is wide enough.
 
-use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
-use artcraft_launcher_core::protocol::{Command, McpClientState};
-use artcraft_launcher_core::{Os, PackageKind};
+use artcraft_launcher_core::PackageKind;
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
-use crate::i18n::fmt;
-use crate::settings::{CheckEvery, Settings};
+use crate::settings_general::rows_card;
+use crate::settings_nav::SubPage;
 use crate::sheet;
-use crate::theme::{self, ThemeChoice, Tokens};
-use crate::widgets::{self, Cell, Kind};
+use crate::theme::{self, Tokens};
+use crate::widgets::{self, Kind};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Category {
@@ -28,14 +26,14 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::General => tl!("General"),
             Self::Updates => tl!("Updates"),
             Self::Appearance => tl!("Appearance"),
             Self::Storage => tl!("Storage"),
-            Self::Agents => tl!("AI agents"),
-            Self::AiConnections => tl!("AI connections"),
+            Self::Agents => tl!("MCP connections"),
+            Self::AiConnections => tl!("API & Local Models"),
             Self::Fonts => tl!("Fonts"),
             Self::Extensions => tl!("Extensions"),
             Self::Advanced => tl!("Advanced"),
@@ -43,82 +41,202 @@ impl Category {
     }
 }
 
-/// A label with its control at the right; the control drops under the label when they don't fit.
-///
-/// The control receives the label's node id so it can be associated with the visible text for
-/// accessibility (0.37's kittest fails unnamed input widgets).
-fn row(ui: &mut Ui, label: &str, control_width: f32, add: &mut dyn FnMut(&mut Ui, egui::Id)) {
-    let t = Tokens::get(ui.ctx());
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let label_width = ui.painter().layout_no_wrap(label.to_string(), font, t.ink).size().x;
-    if label_width + control_width + ui.spacing().item_spacing.x > ui.available_width() {
-        let label = ui.label(label);
-        add(ui, label.id);
-    } else {
-        ui.horizontal(|ui| {
-            let label = ui.label(label);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // A ComboBox grows to the width its layout offers, so leaving it loose made it
-                // start at the label's last glyph and paint over the words at a narrow dialog
-                // width. A fixed-width allocation at the right keeps it clear of the label and
-                // still leaves the dialog itself as narrow as before.
-                let width = control_width.min(ui.available_width());
-                ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    add(ui, label.id);
-                });
-            });
-        });
-    }
+/// `points` at the scale of the Settings page `ui` is in. The page sets its body text size from
+/// `settings_shell::window_scale` and every child inherits it, so the scale is read back from that size: text,
+/// row heights and column widths all follow the one number, and a `ui` outside Settings (a
+/// dialog that shares these helpers) keeps the scale 1.
+pub(crate) fn scaled(ui: &Ui, points: f32) -> f32 {
+    points * egui::TextStyle::Body.resolve(ui.style()).size / theme::Skin::LAUNCHER.body_size
 }
 
-fn appearance_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
-    let width = ui.available_width();
-    if width < 440.0 {
-        let start = ui.cursor().top();
-        ui.add_space(10.0);
-        let id = ui.strong(label).id;
+/// The width of every control at the right of a Settings row: a picker, a segmented choice (its
+/// cells share the width), a slider with its value. One width, so the controls line up down a page
+/// and from page to page.
+pub(crate) const CONTROL_W: f32 = 258.0;
+
+/// The size of each of `cells` equal cells of a segmented choice in a Settings row, which together
+/// are [`CONTROL_W`] wide.
+pub(crate) fn choice(ui: &Ui, cells: u8) -> egui::Vec2 {
+    vec2((CONTROL_W / f32::from(cells.max(1))).floor(), crate::density::sized(ui, 40.0))
+}
+
+/// A fixed row height of a Settings list (`points` is its Comfortable height): at the density,
+/// then at the scale of the page ([`scaled`]).
+pub(crate) fn row_scaled(ui: &Ui, points: f32) -> f32 {
+    scaled(ui, crate::density::row_h(ui, points))
+}
+
+/// The shortest a row of a settings card is, so a row with a switch and one with a picker line up.
+pub(crate) const ROW_MIN_H: f32 = 62.0;
+/// The room above and under a row's text when the text makes the row taller than [`ROW_MIN_H`].
+pub(crate) const ROW_PAD: f32 = 12.0;
+/// The gap between a row's name and its help line.
+pub(crate) const NAME_HELP_GAP: f32 = 3.0;
+/// The room kept between a row's text and its control.
+pub(crate) const TEXT_CONTROL_GAP: f32 = 24.0;
+/// The least share of a row its text keeps beside the control; with less, the control goes under it.
+const TEXT_MIN_SHARE: f32 = 0.4;
+/// The room above a section heading, in block gaps (`density::block_gap`): 24 points at
+/// Comfortable. The room under it is one block gap.
+const SECTION_ABOVE: f32 = 2.4;
+
+/// The height `label` and the `helper` line under it take when both wrap at `width`, with
+/// [`NAME_HELP_GAP`] between them. An empty `helper` takes no room.
+fn text_block_height(ui: &Ui, label: &str, helper: &str, width: f32) -> f32 {
+    let color = ui.visuals().text_color();
+    let name = ui.painter().layout(label.to_owned(), egui::TextStyle::Body.resolve(ui.style()), color, width).size().y;
+    if helper.is_empty() {
+        return name;
+    }
+    let help = ui.painter().layout(helper.to_owned(), egui::FontId::proportional(scaled(ui, 12.0)), color, width);
+    name + NAME_HELP_GAP + help.size().y
+}
+
+/// A row's name and help, from the top of `ui`. Returns the name's id, for the control's label.
+fn row_text(ui: &mut Ui, label: &str, helper: &str) -> egui::Id {
+    ui.spacing_mut().item_spacing.y = NAME_HELP_GAP;
+    let id = ui.strong(label).id;
+    if !helper.is_empty() {
         note(ui, helper);
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| control(ui, id));
-        ui.add_space(10.0);
-        let bottom = ui.cursor().top();
-        if bottom > start {
-            ui.painter().hline(ui.max_rect().x_range(), bottom, egui::Stroke::new(1.0, Tokens::get(ui.ctx()).table_divider));
+    }
+    id
+}
+
+/// A row of a settings card: its name and a line of help at the left, its control at the right
+/// (under them when the card is narrow), and the row divider (`settings_general::row_divider`).
+/// The text is centred in the row, as a switch row's is ([`crate::settings_general::switch_row`]),
+/// and takes the width the control leaves. `helper` may be empty.
+pub(crate) fn setting_row(ui: &mut Ui, label: &str, helper: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
+    let width = ui.available_width();
+    // The control's width is known only once it is drawn. It is kept from the last pass (at first,
+    // the usual control width), and a pass that finds it changed is drawn again, so the frame that
+    // is shown has the text at the width the control leaves.
+    let control_id = ui.scope_id().with(("setting-row-control", label));
+    let control_w = ui.data(|d| d.get_temp::<f32>(control_id)).unwrap_or(CONTROL_W);
+    let text_width = (width - control_w - TEXT_CONTROL_GAP).floor();
+    let remember = |ui: &Ui, drawn: f32| {
+        if (drawn - control_w).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(control_id, drawn));
+            ui.ctx().request_discard("a Settings control changed width");
         }
+    };
+    // A control that would leave the text too little room (a narrow card, a longer translation, a
+    // larger text size) goes under the text instead of crowding it.
+    if width < crate::settings_shell::FORM_MIN || text_width < width * TEXT_MIN_SHARE {
+        let drawn = stacked(ui, label, helper, 10.0, control);
+        remember(ui, drawn);
         return;
     }
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 62.0), egui::Sense::hover());
+    // The row is its fixed height at least, and taller when the name and help need it (a help
+    // line that wraps, a larger text size), so the text never crosses the divider of the next row.
+    let text_height = text_block_height(ui, label, helper, text_width);
+    let height = (text_height + 2.0 * ROW_PAD).max(row_scaled(ui, ROW_MIN_H));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     let mut line = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let id = line
         .vertical(|ui| {
-            ui.set_max_width((width * 0.47).floor());
-            ui.add_space(10.0);
-            let label = ui.strong(label);
-            note(ui, helper);
-            label.id
+            ui.set_max_width(text_width);
+            ui.add_space(((height - text_height) / 2.0).floor());
+            row_text(ui, label, helper)
         })
         .inner;
-    line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.horizontal(|ui| control(ui, id));
+    let drawn = line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.horizontal(|ui| control(ui, id)).response.rect).inner;
+    remember(ui, drawn.width());
+    crate::settings_general::row_divider(ui, rect.x_range(), rect.top(), rect.bottom());
+}
+
+/// A [`setting_row`] whose control is under its name and help at any width, for controls too wide
+/// to share the line with them. `pad` is the space above and below.
+pub(crate) fn stacked_row(ui: &mut Ui, label: &str, helper: &str, pad: f32, control: impl FnOnce(&mut Ui, egui::Id)) {
+    stacked(ui, label, helper, pad, control);
+}
+
+/// [`stacked_row`], returning the width its control took.
+fn stacked(ui: &mut Ui, label: &str, helper: &str, pad: f32, control: impl FnOnce(&mut Ui, egui::Id)) -> f32 {
+    let start = ui.cursor().top();
+    ui.add_space(pad);
+    let id = ui.scope(|ui| row_text(ui, label, helper)).inner;
+    ui.add_space(6.0);
+    let drawn = ui.horizontal_wrapped(|ui| control(ui, id)).response.rect.width();
+    ui.add_space(pad);
+    let bottom = ui.cursor().top();
+    if bottom > start {
+        crate::settings_general::row_divider(ui, ui.max_rect().x_range(), start, bottom);
+    }
+    drawn
+}
+
+/// A section's heading between two cards of a Settings page: its title at the left and `note`,
+/// muted, at the right (empty for none). The room above and under it follows the density and the
+/// Spacing setting, so every gap between a page's sections changes with them.
+pub(crate) fn section_heading(ui: &mut Ui, title: &str, note: &str) {
+    let t = Tokens::get(ui.ctx());
+    ui.add_space(section_gap(ui));
+    ui.horizontal(|ui| {
+        ui.label(widgets::heading(title, scaled(ui, 15.0), t.ink));
+        if !note.is_empty() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(note).size(scaled(ui, 12.0)).color(t.muted)).truncate());
+            });
+        }
     });
-    ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, Tokens::get(ui.ctx()).table_divider));
+    ui.add_space(scaled(ui, crate::density::block_gap(ui)).round());
 }
 
-fn note(ui: &mut Ui, text: &str) {
-    let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).size(12.0).color(t.muted));
+/// The room between two sections of a Settings page, above the second one's heading.
+pub(crate) fn section_gap(ui: &Ui) -> f32 {
+    scaled(ui, SECTION_ABOVE * crate::density::block_gap(ui)).round()
 }
 
-fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
+/// A dropdown in a Settings row, drawn as the toolbar's (`bar::dropdown_style`). `shown` is the
+/// text of the chosen entry, `width` the width of the box and `label` the id of the row's visible
+/// name, which names the dropdown for assistive technology. `choices` fills the list.
+pub(crate) fn picker<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    shown: impl Into<egui::WidgetText>,
+    width: f32,
+    label: egui::Id,
+    choices: impl FnOnce(&mut Ui) -> R,
+) -> egui::Response {
+    ui.scope(|ui| {
+        crate::bar::dropdown_style(ui);
+        let list = |ui: &mut Ui| {
+            crate::widgets::menu_rows(ui);
+            choices(ui)
+        };
+        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, list).response.labelled_by(label)
+    })
+    .inner
+}
+
+pub(crate) fn note(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
-    egui::Frame::new().fill(t.context_surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
+    ui.label(RichText::new(text).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+}
+
+/// A card in the context column beside a Settings page, under its title. No gap follows it: after
+/// the column's last card, one made the column scroll with nothing more to show.
+pub(crate) fn context_card(ui: &mut Ui, title: &str, height: f32, body: impl FnOnce(&mut Ui)) {
+    let title = egui::Label::new(widgets::heading(title, scaled(ui, 15.0), Tokens::get(ui.ctx()).ink));
+    context_card_under(ui, title, height, body);
+}
+
+/// [`context_card`], for a caller that marks the card: where it is, and a place over its fill
+/// and under its title and body, to paint into.
+pub(crate) fn context_card_under(ui: &mut Ui, title: egui::Label, height: f32, body: impl FnOnce(&mut Ui)) -> (egui::Rect, egui::layers::ShapeIdx) {
+    let t = Tokens::get(ui.ctx());
+    let card = crate::boxes::context(&t).inner_margin(egui::Margin::symmetric(20, 18)).show(ui, |ui| {
+        let under = ui.painter().add(egui::Shape::Noop);
         ui.set_min_height((height - 38.0).max(0.0));
         ui.set_width(ui.available_width());
-        ui.label(widgets::heading(title, 15.0, t.ink));
+        ui.add(title);
         ui.add_space(10.0);
         body(ui);
+        under
     });
-    ui.add_space(42.0);
+    crate::boxes::bevel(ui, card.response.rect);
+    (card.response.rect, card.inner)
 }
 
 impl LauncherUi {
@@ -130,144 +248,111 @@ impl LauncherUi {
             .collect()
     }
 
-    fn settings_nav_button(&mut self, ui: &mut Ui, section: Category, size: egui::Vec2) {
-        let active = self.settings_category == section;
-        let t = Tokens::get(ui.ctx());
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        let fill = if active {
-            t.segment_selected
-        } else if response.hovered() {
-            t.hover
-        } else {
-            t.sunken
-        };
-        ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
-        let text_pos = if size.x >= 160.0 { rect.left_center() + vec2(18.0, 0.0) } else { rect.center() };
-        let align = if size.x >= 160.0 { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER };
-        ui.painter().text(text_pos, align, section.label(), egui::FontId::new(14.0, theme::medium()), if active { t.ink } else { t.muted });
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, section.label()));
-        if response.gained_focus() {
-            response.scroll_to_me(None);
-        }
-        crate::widgets::paint_focus(ui, &response, &t);
-        if active {
-            ui.painter().hline(response.rect.x_range(), response.rect.bottom() - 1.0, egui::Stroke::new(2.0, t.accent));
-        }
-        if response.clicked() {
-            self.settings_category = section;
-        }
+    /// The settings body's scroll state is kept per category and page, so each opens at its top.
+    fn settings_scroll_salt(&self) -> (&'static str, u8, u8) {
+        ("settings-category", self.settings_category as u8, self.settings_page as u8)
     }
 
     fn settings_category_body(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         use Category::*;
         match self.settings_category {
             General => {
-                self.settings_language(ui);
-                ui.add(crate::toggle::Toggle::new(&mut self.settings.hide_community_apps, tl!("Hide community apps")));
-                self.settings_background(ui, host);
-                self.settings_community(ui);
+                self.settings_general(ui, host);
             }
             Updates => self.settings_updates(ui),
-            Appearance => {
-                self.settings_appearance(ui);
-                if self.caps.manage_apps {
-                    self.settings_app_icons(ui, host);
+            Appearance => match self.settings_page {
+                SubPage::Themes => self.settings_appearance_themes(ui, host),
+                SubPage::Customize => self.settings_appearance_customize(ui),
+                SubPage::Display => self.settings_appearance_display(ui),
+                SubPage::AppIcons => {
+                    if self.caps.manage_apps {
+                        self.settings_app_icons(ui, host);
+                    }
                 }
-            }
-            Storage => self.settings_install(ui, host),
-            Agents => self.settings_agents(ui),
-            AiConnections => sheet::panel(ui, tl!("AI connections"), |ui| {
-                note(ui, tl!("AI provider connections are not configurable in this build yet."));
-            }),
+            },
+            Storage => self.settings_storage(ui, host),
+            Agents => self.settings_agents(ui, host),
+            AiConnections => self.settings_ai_connections(ui, host),
             Fonts => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.settings_fonts(ui);
             }
-            Extensions => sheet::panel(ui, tl!("Extensions"), |ui| {
-                if ui.link("craft.ing ↗").clicked() {
-                    widgets::open_external_link(ui.ctx(), "https://craft.ing");
-                }
-            }),
-            Advanced => self.settings_nightly(ui),
+            Extensions => self.settings_extensions(ui),
+            Advanced => self.settings_advanced(ui, host),
         }
     }
 
+    /// Customize's save bar, for the theme as this frame's edits left it. Nothing on another page.
+    fn settings_save_bar(&mut self, ui: &mut Ui) {
+        if self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize {
+            let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
+            self.theme_save_bar(ui, shown.as_deref());
+        }
+    }
+
+    // Reserve the previous frame's measured height outside the scrolling column.
+    fn save_bar_space(&self, ui: &Ui) -> Option<f32> {
+        (self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize)
+            .then(|| ui.data(|d| d.get_temp::<f32>(egui::Id::unique("settings-context-save-bar"))).unwrap_or_default())
+    }
+    fn pinned_save_bar(&mut self, ui: &mut Ui, width: f32, page: &egui::Visuals, reserved: Option<f32>) {
+        if let Some(taken) = reserved {
+            let bar = egui::Id::unique("settings-context-save-bar");
+            let top = ui.cursor().top();
+            ui.scope(|ui| {
+                *ui.visuals_mut() = page.clone();
+                ui.set_width(sheet::scrolled_width(ui, width));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                self.settings_save_bar(ui);
+            });
+            let took = ui.cursor().top() - top;
+            let took = if took > 0.0 { took + ui.spacing().item_spacing.y } else { 0.0 };
+            ui.data_mut(|d| d.insert_temp(bar, took));
+            if (took - taken).abs() > 0.5 {
+                ui.ctx().request_discard("the theme save bar changed height");
+            }
+        }
+    }
     fn settings_context_cards(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         use Category::*;
         if self.settings_category == Appearance {
-            context_card(ui, tl!("Preview"), 329.0, |ui| {
-                if let Some(app) = artcraft_launcher_core::CraftApp::by_id("photocraft") {
-                    let t = Tokens::get(ui.ctx());
-                    let icon_size = match self.settings.icon_size {
-                        crate::settings::IconSize::Small => tl!("Small"),
-                        crate::settings::IconSize::Medium => tl!("Medium"),
-                        crate::settings::IconSize::Large => tl!("Large"),
-                    };
-                    ui.small(format!(
-                        "{} · {} · {}% · {}",
-                        self.settings.theme.label(),
-                        if self.settings.compact_density { tl!("Compact") } else { tl!("Comfortable") },
-                        self.settings.text_scale_pct.unwrap_or(100),
-                        icon_size
-                    ));
-                    ui.add_space(8.0);
-                    let version = self.entry(app.id).and_then(|entry| entry.installed_label());
-                    egui::Frame::new().fill(t.bg).stroke(t.hairline()).inner_margin(12).show(ui, |ui| {
-                        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(14).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                if let Some(icon) = crate::icons::app_image(ui.ctx(), app.id, true) {
-                                    ui.add(icon.fit_to_exact_size(vec2(32.0, 32.0)));
-                                }
-                                ui.vertical(|ui| {
-                                    widgets::wordmark(ui, app, 16.0);
-                                    if let Some(version) = version {
-                                        ui.small(version);
-                                    }
-                                });
-                            });
-                            ui.add_space(if self.settings.compact_density { 2.0 } else { 6.0 });
-                            ui.add(egui::Label::new(crate::i18n::tr_ctx(crate::i18n::current(), app.id, app.tagline)).truncate());
-                            ui.add_space(6.0);
-                            if widgets::button(ui, tl!("App details"), Kind::Secondary, ui.available_width()).clicked() {
-                                self.dialog = None;
-                                self.detail_catalog_navigation = false;
-                                self.detail = Some(app.id.to_owned());
-                            }
-                        });
-                    });
-                }
-            });
-            context_card(ui, "ThemeCraft", 272.0, |ui| {
-                let t = Tokens::get(ui.ctx());
-                ui.label("ArtCraft");
-                ui.horizontal(|ui| {
-                    for fill in [t.bg, t.surface, t.control, t.line, t.accent, t.ink] {
-                        let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
-                        ui.painter().rect(rect, 0.0, fill, t.hairline(), egui::StrokeKind::Inside);
-                    }
-                });
-                if self.flags.extensions && widgets::button(ui, tl!("Open Extensions"), Kind::Secondary, ui.available_width()).clicked() {
-                    self.extensions.browse_themes();
-                    self.nightly.active = false;
-                    self.dialog = None;
-                    self.set_page(crate::Page::Extensions);
-                }
-            });
+            // App icons has its own note first, then the same live preview as Theme and Layout:
+            // its sample card shows a custom icon at the size and shape the cards have.
+            if self.settings_page == SubPage::AppIcons {
+                self.settings_app_icons_card(ui);
+                ui.add_space(crate::density::block_gap(ui));
+            }
+            self.settings_appearance_cards(ui);
             return;
         }
         if self.settings_category == Agents {
-            context_card(ui, tl!("Copy JSON"), 401.0, |ui| {
-                if let Some(gateway) = self.mcp_agents.gateway.as_deref() {
-                    let snippet = mcp_config(McpConfigFormat::Json, gateway);
-                    ui.add(egui::Label::new(RichText::new(&snippet).small()).wrap());
-                    if widgets::button(ui, tl!("Copy JSON"), Kind::Secondary, ui.available_width()).clicked() {
-                        ui.ctx().copy_text(snippet);
-                    }
-                }
-                ui.separator();
-                ui.label(tl!("Apps agents can reach: {count}").replace("{count}", &self.mcp_agents.apps.to_string()));
-            });
+            self.settings_agents_card(ui);
+            return;
+        }
+        if self.settings_category == AiConnections {
+            self.settings_ai_connections_card(ui, host);
+            return;
+        }
+        if self.settings_category == Advanced {
+            self.settings_advanced_card(ui, host);
+            return;
+        }
+        if self.settings_category == Extensions {
+            self.settings_extensions_card(ui);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.settings_category == Fonts {
+            self.settings_fonts_card(ui, host);
+            return;
+        }
+        if self.settings_category == General && self.settings_runtime_card(ui, host) {
+            return;
+        }
+        if self.settings_category == Storage && self.settings_storage_card(ui, host) {
+            return;
+        }
+        if self.settings_category == Updates && self.settings_whats_new_card(ui) {
             return;
         }
         context_card(ui, tl!("ArtCraft Launcher"), 0.0, |ui| {
@@ -293,66 +378,94 @@ impl LauncherUi {
     }
 
     pub(crate) fn settings_categories(&mut self, ui: &mut Ui, host: &mut dyn Host) -> bool {
+        // The margin kept under a Settings column. A page over by less than it takes it and
+        // does not scroll (`sheet::fitted_scroll`).
+        const BOTTOM_MARGIN: f32 = 12.0;
         let size = sheet::content_rect(ui.ctx()).size();
+        let scale = crate::settings_shell::window_scale(size.x);
+        if scale > 1.0 {
+            for font in ui.style_mut().text_styles.values_mut() {
+                font.size *= scale;
+            }
+        }
         ui.set_width(ui.available_width());
         let icon = egui::Image::new(egui::include_image!("../../../assets/ui-icons/arrow-right.svg"))
             .fit_to_exact_size(vec2(18.0, 18.0))
             .rotate(std::f32::consts::PI, vec2(0.5, 0.5))
             .tint(Tokens::get(ui.ctx()).ink);
-        let close =
-            ui.add_sized([36.0, 34.0], egui::Button::image(icon).frame(false)).accessible_name(tl!("Done")).on_hover_text(tl!("Done")).clicked();
+        let close = ui.add_sized([36.0, 34.0], egui::Button::image(icon).frame(false)).accessible_name(tl!("Done"));
+        crate::widgets::paint_focus(ui, &close, &Tokens::get(ui.ctx()));
+        let close = close.on_hover_text(tl!("Done")).clicked();
         ui.add_space(8.0);
         let categories = self.visible_settings_categories();
         if !categories.contains(&self.settings_category) {
-            self.settings_category = Category::General;
+            self.open_settings_category(Category::General);
         }
+        self.settings_page_in_force();
         let avail = ui.available_width();
-        let height = (size.y - 104.0).max(80.0);
+        // The room that is left under the Done arrow, less a margin above the window's edge. A
+        // fixed guess here left a band unused, so a page a little taller than the guess scrolled
+        // by a few points with empty room under it.
+        let height = (ui.available_height() - BOTTOM_MARGIN).max(80.0);
+        let t = Tokens::get(ui.ctx());
         if avail >= 640.0 {
-            let (gap, sidebar, aside) = if avail >= 1160.0 {
-                (46.0, 240.0, Some(268.0))
-            } else if avail >= 1040.0 {
-                (28.0, 200.0, Some(240.0))
-            } else {
-                (24.0, 188.0, None)
-            };
-            let center = match aside {
-                Some(aside) => (avail - sidebar - aside - 2.0 * gap).max(260.0),
-                None => (avail - sidebar - gap).max(240.0),
-            };
+            let crate::settings_shell::Shell { gap, nav: sidebar, aside, center } = crate::settings_shell::shell(avail, scale);
+            // The details card's scroll bar: a thin handle in a gutter of its own. egui's default
+            // one floats over the right edge of the boxes it scrolls.
+            let page = sheet::quiet_scroll(ui, &t);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
                     ui.set_width(sidebar);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let row_height = if aside.is_some() { 42.0 } else { 40.0 };
+                    ui.spacing_mut().item_spacing.y = crate::settings_nav::nav_gap(ui);
+                    let row_height = scale * if aside.is_some() { 42.0 } else { 40.0 };
                     egui::ScrollArea::vertical().id_salt("settings-nav").max_height(height).show(ui, |ui| {
+                        *ui.visuals_mut() = page.clone();
+                        // Fixed-height rows: the bar never reflows them, so they take the full width.
                         ui.set_width(ui.available_width());
                         for section in categories {
                             self.settings_nav_button(ui, section, vec2(ui.available_width(), row_height));
+                            // An open category's pages hang under it, a little shorter, joined to each other.
+                            if section == self.settings_category {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    self.settings_page_buttons(ui, vec2(ui.available_width(), (row_height - 6.0).round()), false);
+                                });
+                            }
                         }
                     });
                 });
                 ui.vertical(|ui| {
                     ui.set_width(center);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(height).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                    let reserved = if aside.is_none() { self.save_bar_space(ui) } else { None };
+                    let room = (height - reserved.unwrap_or_default()).max(80.0);
+                    sheet::fitted_scroll(ui, self.settings_scroll_salt(), room, BOTTOM_MARGIN, |ui| {
+                        *ui.visuals_mut() = page.clone();
+                        ui.set_width(sheet::scrolled_width(ui, center));
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::unique(crate::settings_general::PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top())
+                        });
                         self.settings_category_body(ui, host);
                         if aside.is_none() {
-                            ui.add_space(12.0);
+                            ui.add_space(section_gap(ui));
                             self.settings_context_cards(ui, host);
                         }
                     });
+                    self.pinned_save_bar(ui, center, &page, reserved);
                 });
                 if let Some(aside) = aside {
                     ui.vertical(|ui| {
                         ui.set_width(aside);
-                        egui::ScrollArea::vertical().id_salt(("settings-context", self.settings_category as u8)).max_height(height).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
+                        let reserved = self.save_bar_space(ui);
+                        let room = (height - reserved.unwrap_or_default()).max(80.0);
+                        sheet::fitted_scroll(ui, ("settings-context", self.settings_category as u8), room, BOTTOM_MARGIN, |ui| {
+                            *ui.visuals_mut() = page.clone();
+                            ui.set_width(sheet::scrolled_width(ui, aside));
                             ui.spacing_mut().item_spacing.x = 6.0;
                             self.settings_context_cards(ui, host);
                         });
+                        self.pinned_save_bar(ui, aside, &page, reserved);
                     });
                 }
             });
@@ -362,178 +475,51 @@ impl LauncherUi {
                 for section in categories {
                     let text_w = ui
                         .painter()
-                        .layout_no_wrap(section.label().to_owned(), egui::FontId::new(14.0, theme::medium()), Tokens::get(ui.ctx()).ink)
+                        .layout_no_wrap(
+                            section.label().to_owned(),
+                            egui::FontId::new(crate::settings_dialog::scaled(ui, 14.0), theme::medium()),
+                            Tokens::get(ui.ctx()).ink,
+                        )
                         .size()
                         .x;
                     self.settings_nav_button(ui, section, vec2(text_w + 24.0, 36.0));
                 }
             });
+            // The open category's pages, as a second row.
+            if !self.settings_pages(self.settings_category).is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    self.settings_page_buttons(ui, vec2(0.0, 32.0), true);
+                });
+            }
             ui.add_space(12.0);
-            let body_h = (ui.available_height() - 12.0).max(80.0);
-            egui::ScrollArea::vertical().id_salt(("settings-category", self.settings_category as u8)).max_height(body_h).show(ui, |ui| {
-                ui.set_width(ui.available_width());
+            let reserved = self.save_bar_space(ui);
+            let body_h = (ui.available_height() - BOTTOM_MARGIN - reserved.unwrap_or_default()).max(80.0);
+            let page = sheet::quiet_scroll(ui, &t);
+            let body_w = ui.available_width();
+            sheet::fitted_scroll(ui, self.settings_scroll_salt(), body_h, BOTTOM_MARGIN, |ui| {
+                *ui.visuals_mut() = page.clone();
+                ui.set_width(sheet::scrolled_width(ui, body_w));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::unique(crate::settings_general::PAGE_SCROLL), ui.clip_rect().top() - ui.cursor().top()));
                 self.settings_category_body(ui, host);
-                ui.add_space(12.0);
+                ui.add_space(section_gap(ui));
                 self.settings_context_cards(ui, host);
             });
+            self.pinned_save_bar(ui, body_w, &page, reserved);
         }
+        // The question about unsaved theme changes, whichever page asked. It takes Escape
+        // before Settings does.
+        self.theme_ask(ui);
         ui.set_min_height(height);
         close
     }
 
-    /// The language picker. It changes the preference immediately but keeps this pass on a language
-    /// that can be drawn now; a CJK face is installed by the next pass's font gate. When that face
-    /// is unavailable, an English-only notice explains why the interface stays English.
-    fn settings_language(&mut self, ui: &mut Ui) {
-        let t = Tokens::get(ui.ctx());
-        let mut lang_code = self.settings.language.clone();
-        let installed = self.cjk_font;
-        sheet::panel_with_heading(ui, tl!("Language"), |ui, heading| {
-            let width = ui.available_width();
-            egui::ComboBox::from_id_salt("language")
-                .selected_text(Settings::language_label(&lang_code, installed))
-                .width(width)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut lang_code, Settings::LANGUAGE_AUTO.to_string(), tl!("Auto"));
-                    for lang in crate::i18n::Lang::for_picker() {
-                        ui.selectable_value(&mut lang_code, lang.code().to_string(), Settings::language_label(lang.code(), installed));
-                    }
-                })
-                .response
-                .labelled_by(heading);
-        });
-        if lang_code != self.settings.language {
-            self.settings.language = lang_code;
-            // A CJK face selected here is installed at the next pass's font gate; keep this pass on
-            // a language that can be drawn now rather than asking for missing glyphs.
-            crate::i18n::set_current(crate::app::drawable_lang(&self.settings.language, self.cjk_font));
-            ui.ctx().request_repaint();
-        }
-        let pref = crate::i18n::Lang::from_pref(&self.settings.language);
-        if pref.needs_cjk_font() && !theme::cjk_font_available(pref) {
-            // In English on purpose: the language asked for can't be drawn.
-            let text = "No font for this language was found on this system, so the interface stays in English. \
-                        Installing one (for example Noto Sans CJK or Noto Sans Georgian) and restarting fixes it.";
-            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(t.warn)).wrap());
-            ui.add_space(14.0);
-        }
-    }
-
-    /// Update scheduling and opt-ins. Values are written live; enabling automatic updates while the
-    /// backend manages apps runs a pass over pending updates at once. The automatic-update checkbox
-    /// is hidden on hosts that cannot manage apps.
-    fn settings_updates(&mut self, ui: &mut Ui) {
-        let launcher_id = artcraft_launcher_core::catalog::LAUNCHER_ID;
-        self.request_versions(launcher_id);
-        sheet::panel(ui, tl!("Updates"), |ui| {
-            let mut every = self.settings.check_every;
-            row(ui, tl!("Check for updates"), 150.0, &mut |ui, label| {
-                egui::ComboBox::from_id_salt("every")
-                    .selected_text(every.label())
-                    .width(150.0)
-                    .show_ui(ui, |ui| {
-                        for e in CheckEvery::ALL {
-                            ui.selectable_value(&mut every, e, e.label());
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
-            });
-            self.settings.check_every = every;
-            if self.caps.manage_apps
-                && ui.add(crate::toggle::Toggle::new(&mut self.settings.auto_update, tl!("Automatically download and install updates"))).changed()
-                && self.settings.auto_update
-            {
-                self.trigger_auto_updates();
-            }
-            // Linux always batches (`Settings::updates_batched`), so there is nothing to choose.
-            if self.caps.manage_apps && !cfg!(target_os = "linux") {
-                ui.add(crate::toggle::Toggle::new(&mut self.settings.batch_updates, tl!("Ask for permission once when updating all apps")));
-                let mut at_once = self.settings.simultaneous_downloads.min(4);
-                let no_limit = tl!("No limit").to_string();
-                row(ui, tl!("Simultaneous downloads"), 150.0, &mut |ui, label| {
-                    egui::ComboBox::from_id_salt("at_once")
-                        .selected_text(if at_once == 0 { no_limit.clone() } else { at_once.to_string() })
-                        .width(150.0)
-                        .show_ui(ui, |ui| {
-                            for n in 1..=4 {
-                                ui.selectable_value(&mut at_once, n, n.to_string());
-                            }
-                            ui.selectable_value(&mut at_once, 0, no_limit.clone());
-                        })
-                        .response
-                        .labelled_by(label);
-                });
-                self.settings.simultaneous_downloads = at_once;
-                note(ui, tl!("Downloads running together share your connection, so each one is slower."));
-            }
-            ui.add(crate::toggle::Toggle::new(&mut self.settings.notify, tl!("Notify me when an installed app has an update")));
-            ui.add(crate::toggle::Toggle::new(&mut self.settings.prereleases, tl!("Include pre-releases (betas and release candidates)")));
-            note(ui, tl!("Betas and release candidates can replace your stable installation."));
-            row(ui, tl!("Launcher version"), 200.0, &mut |ui, label| {
-                self.version_combo(ui, launcher_id, &artcraft_launcher_core::catalog::LAUNCHER, 200.0, label);
-                self.version_lock(ui, launcher_id);
-            });
-            self.launcher_version_notes(ui);
-        });
-    }
-
-    /// Independent nightly discovery; the ordinary beta/RC filter stays in Updates.
-    fn settings_nightly(&mut self, ui: &mut Ui) {
-        sheet::panel(ui, tl!("Nightly builds"), |ui| {
-            let mut enabled = self.settings.nightly_enabled;
-            // Where builds can't be verified yet, nothing is offered to download; a choice
-            // already on can still be turned off.
-            let available = self.nightly.available();
-            let interactive = available || enabled;
-            let switch = crate::toggle::Toggle::new(&mut enabled, tl!("Discover nightly builds (Developer Builds page)"));
-            let response = ui.add_enabled(interactive, switch);
-            if !available {
-                note(ui, tl!("Developer builds aren't available on this platform yet."));
-            }
-            if response.changed() {
-                if enabled {
-                    self.open_nightly_consent(response.id);
-                } else {
-                    self.act(crate::app::UiAction::NightlyConsent(false));
-                }
-            }
-            note(ui, tl!("Separate installs, settings and data. Turning this off keeps installed copies and their data."));
-        });
-    }
-
-    /// Where apps go and in what format, for the desktop builds that manage installs.
-    fn settings_install(&mut self, ui: &mut Ui, host: &mut dyn Host) {
-        if !self.caps.manage_apps {
-            return;
-        }
-        sheet::panel(ui, tl!("Default install folder"), |ui| {
-            if self.custom_install_folders() {
-                let mut folder = self.settings.install_locations.root.clone().unwrap_or_default();
-                let default = self.suite_default_folder(host);
-                Self::folder_field(ui, &mut folder, default.as_deref(), host);
-                self.settings.install_locations.root = (!folder.is_empty()).then_some(folder);
-                note(ui, tl!("New installs use this folder. Updates stay in their current location."));
-                if self.platform.is_some_and(|p| p.os == Os::Linux) {
-                    note(ui, tl!("On Linux, custom folders use AppImage format."));
-                }
-            } else {
-                ui.label(tl!("The system manages install locations here."));
-            }
-        });
-
-        if self.platform.is_some_and(|p| p.os == Os::Windows) {
-            self.windows_kinds(ui);
-        }
-
-        if self.platform.is_some_and(|p| p.os == Os::Linux) {
-            self.linux_kinds(ui);
-        }
-    }
-
     /// The Windows install-format chooser: an MSI or a portable ZIP.
-    fn windows_kinds(&mut self, ui: &mut Ui) {
-        sheet::panel(ui, tl!("Installing on Windows"), |ui| {
+    pub(crate) fn windows_kinds(&mut self, ui: &mut Ui) {
+        section_heading(ui, tl!("Installing on Windows"), "");
+        rows_card(ui, |ui| {
             let mut choice = self
                 .settings
                 .preferred_kinds
@@ -541,28 +527,23 @@ impl LauncherUi {
                 .copied()
                 .filter(|kind| matches!(kind, PackageKind::Msi | PackageKind::PortableZip))
                 .or(Some(PackageKind::Msi));
-            row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
+            setting_row(ui, tl!("Install new apps as"), tl!("Updates always use the format an app was installed with."), |ui, label| {
                 let shown = choice.map_or_else(|| crate::i18n::t(PackageKind::Msi.label()), |kind| crate::i18n::t(kind.label()));
-                egui::ComboBox::from_id_salt("windows-kind")
-                    .selected_text(shown)
-                    .width(210.0)
-                    .show_ui(ui, |ui| {
-                        for kind in [PackageKind::Msi, PackageKind::PortableZip] {
-                            ui.selectable_value(&mut choice, Some(kind), crate::i18n::t(kind.label()));
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
+                picker(ui, "windows-kind", shown, CONTROL_W, label, |ui| {
+                    for kind in [PackageKind::Msi, PackageKind::PortableZip] {
+                        ui.selectable_value(&mut choice, Some(kind), crate::i18n::t(kind.label()));
+                    }
+                });
             });
             self.settings.preferred_kinds = choice.into_iter().collect();
-            note(ui, tl!("Updates always use the format an app was installed with."));
         });
     }
 
     /// The Linux install-format chooser: system packages, Flatpak, AppImage, and the sandbox-only
     /// tarball, with the format the launcher itself runs with as the default suggestion.
-    fn linux_kinds(&mut self, ui: &mut Ui) {
-        sheet::panel(ui, tl!("Installing on Linux"), |ui| {
+    pub(crate) fn linux_kinds(&mut self, ui: &mut Ui) {
+        section_heading(ui, tl!("Installing on Linux"), "");
+        rows_card(ui, |ui| {
             let is_flatpak = crate::settings::is_flatpak_sandbox();
             let is_appimage = crate::settings::is_appimage();
             let default_kind = if is_flatpak {
@@ -576,351 +557,52 @@ impl LauncherUi {
             let explicit = self.settings.preferred_kinds_is_explicit(&inferred);
             let original = if explicit { self.settings.preferred_kinds.first().copied() } else { None };
             let mut choice = original;
-            row(ui, tl!("Install new apps as"), 210.0, &mut |ui, label| {
+            setting_row(ui, tl!("Install new apps as"), tl!("Updates always use the format an app was installed with."), |ui, label| {
                 let default_label = tl!("Auto");
                 let shown = choice.map_or(default_label, |k| crate::i18n::t(k.label()));
-                egui::ComboBox::from_id_salt("kind")
-                    .selected_text(shown)
-                    .width(210.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut choice, None, default_label);
-                        for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
-                            ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
-                        }
-                        // The tarball is unpacked and run inside the launcher's own sandbox, so it
-                        // is only ever on offer there (as the fallback when the host has no Flatpak).
-                        if is_flatpak {
-                            ui.selectable_value(&mut choice, Some(PackageKind::TarGz), crate::i18n::t(PackageKind::TarGz.label()));
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
+                picker(ui, "kind", shown, CONTROL_W, label, |ui| {
+                    ui.selectable_value(&mut choice, None, default_label);
+                    for k in [PackageKind::Deb, PackageKind::Rpm, PackageKind::ArchPkg, PackageKind::Flatpak, PackageKind::AppImage] {
+                        ui.selectable_value(&mut choice, Some(k), crate::i18n::t(k.label()));
+                    }
+                    // The tarball is unpacked and run inside the launcher's own sandbox, so it
+                    // is only ever on offer there (as the fallback when the host has no Flatpak).
+                    if is_flatpak {
+                        ui.selectable_value(&mut choice, Some(PackageKind::TarGz), crate::i18n::t(PackageKind::TarGz.label()));
+                    }
+                });
             });
             if choice != original {
                 self.settings.preferred_kinds_explicit = Some(choice.is_some());
                 self.settings.preferred_kinds = choice.or(default_kind).into_iter().collect();
             }
-            note(ui, tl!("Updates always use the format an app was installed with."));
         });
     }
+}
 
-    /// The font store's download consent, preview settings and font sources, which every Craft app
-    /// shares.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn settings_fonts(&mut self, ui: &mut Ui) {
-        sheet::panel(ui, tl!("Fonts"), |ui| {
-            let now = ui.input(|i| i.time);
-            let mut allowed = self.fonts.downloads_allowed(now);
-            if ui.add(crate::toggle::Toggle::new(&mut allowed, tl!("Allow font downloads"))).changed()
-                && let Err(e) = self.fonts.set_downloads_allowed(allowed)
-            {
-                self.toast_from_ui(fmt(tl!("Couldn't change the font download setting: {e}"), &[("e", &e)]), true);
-            }
-            note(
-                ui,
-                tl!(
-                    "Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting."
-                ),
-            );
-            ui.add_space(10.0);
-            self.fonts.preview_settings_ui(ui);
-            ui.add_space(10.0);
-            widgets::hud(ui, tl!("Sources"), Tokens::get(ui.ctx()).faint);
-            ui.add_space(2.0);
-            self.fonts.sources_ui(ui, &self.framework.host, &self.settings.fonts);
-        });
-    }
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
-    /// Tray, desktop and login-item choices. The whole panel is omitted when the host cannot manage
-    /// apps or has no tray, desktops and login item; a failed login-item change becomes a UI toast
-    /// instead of being ignored.
-    fn settings_background(&mut self, ui: &mut Ui, host: &mut dyn Host) {
-        // Nothing to show on a host with no tray, desktops or login item: no empty box.
-        if !self.caps.manage_apps || !(host.has_tray() || host.has_desktops() || host.login_item().is_some()) {
-            return;
-        }
-        sheet::panel(ui, tl!("Running in the background"), |ui| {
-            if host.has_tray() {
-                ui.add(crate::toggle::Toggle::new(&mut self.settings.close_to_tray, tl!("Keep running in the tray when the window is closed")));
-            }
-            if host.has_desktops() {
-                ui.add(crate::toggle::Toggle::new(&mut self.settings.show_on_current_desktop, tl!("Show the window on the current desktop"))).on_hover_text(tl!(
-                    "When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on."
-                ));
-                ui.add_enabled_ui(host.has_tray() && self.settings.close_to_tray, |ui| {
-                    ui.add(crate::toggle::Toggle::new(
-                        &mut self.settings.hide_from_dock_when_hidden,
-                        tl!("Hide ArtCraft Launcher from the Dock while in the background"),
-                    ));
-                });
-            }
-            if let Some(mut on) = host.login_item()
-                && ui.add(crate::toggle::Toggle::new(&mut on, tl!("Start ArtCraft Launcher when I log in"))).changed()
-                && let Err(e) = host.set_login_item(on)
-            {
-                self.toast_from_ui(fmt(tl!("Couldn't change the login item: {e}"), &[("e", &e)]), true);
-            }
-        });
-    }
+    use super::setting_row;
 
-    /// Community links (Discord, website, GitHub and the social icons) opened through the safe
-    /// external-link path; it queues no app actions.
-    fn settings_community(&mut self, ui: &mut Ui) {
-        let t = Tokens::get(ui.ctx());
-        sheet::panel(ui, tl!("Community"), |ui| {
-            ui.label(RichText::new(tl!("Questions, ideas and news from the ArtCraft team")).color(t.muted));
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                use artcraft_launcher_core::catalog::{GITHUB_URL, WEBSITE_URL};
-                if widgets::button(ui, tl!("Join the Discord"), Kind::Primary, 0.0).on_hover_text(self.discord_url).clicked() {
-                    widgets::open_external_link(ui.ctx(), self.discord_url);
-                }
-                if widgets::button(ui, tl!("Website"), Kind::Secondary, 0.0).on_hover_text(WEBSITE_URL).clicked() {
-                    widgets::open_external_link(ui.ctx(), WEBSITE_URL);
-                }
-                if widgets::button(ui, tl!("GitHub"), Kind::Secondary, 0.0).on_hover_text(GITHUB_URL).clicked() {
-                    widgets::open_external_link(ui.ctx(), GITHUB_URL);
-                }
-                // Wrap the social links as a group so their icons stay together.
-                let width = widgets::icon_links_width(artcraft_launcher_core::catalog::SOCIAL.len(), 16.0);
-                ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    widgets::social_icons(ui, 16.0);
-                });
+    /// A row's text takes the room its control leaves, so a long help line runs on past the middle
+    /// of a wide row instead of wrapping at half of it, and the name and help sit in the middle of
+    /// the row's height, level with the control.
+    #[test]
+    fn a_rows_text_takes_the_room_its_control_leaves_and_sits_in_its_middle() {
+        let (name, help) = ("Simultaneous downloads", "Downloads running together share your connection, so each one is slower.");
+        let mut harness = Harness::builder().with_size(egui::vec2(760.0, 200.0)).build_ui(|ui| {
+            setting_row(ui, name, help, |ui, _| {
+                let _go = ui.button("Go");
             });
         });
-    }
-
-    fn settings_app_icons(&mut self, ui: &mut Ui, host: &mut dyn Host) {
-        let mut failure = None;
-        sheet::panel(ui, tl!("Custom app icons"), |ui| {
-            for entry in &self.entries {
-                let app = entry.app;
-                if app.kind != artcraft_launcher_core::catalog::AppKind::Official {
-                    continue;
-                }
-                ui.push_id(app.id, |ui| {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if let Some(image) = crate::icons::app_image(ui.ctx(), app.id, true) {
-                            ui.add(image.fit_to_exact_size(vec2(32.0, 32.0)));
-                        }
-                        ui.label(app.name);
-                        let custom = crate::icons::custom(ui.ctx(), app.id).is_some();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let label = if custom { tl!("Change icon") } else { tl!("Set icon") };
-                            let result = if widgets::button(ui, label, Kind::Secondary, 86.0).clicked() {
-                                host.change_app_icon(app).map(|image| {
-                                    if let Some(image) = image {
-                                        crate::icons::set_custom(ui.ctx(), app.id, Some(image));
-                                    }
-                                })
-                            } else if custom && widgets::button(ui, tl!("Reset icon"), Kind::Secondary, 80.0).clicked() {
-                                host.reset_app_icon(app).map(|()| crate::icons::set_custom(ui.ctx(), app.id, None))
-                            } else {
-                                Ok(())
-                            };
-                            if let Err(error) = result {
-                                failure = Some(format!("{}: {error}", app.name));
-                            }
-                        });
-                    });
-                });
-            }
-        });
-        if let Some(message) = failure {
-            self.toast_from_ui(message, true);
-        }
-    }
-
-    fn settings_appearance(&mut self, ui: &mut Ui) {
-        let mut theme_choice = self.settings.theme;
-        let modes = ThemeChoice::ALL.map(|c| (c, Cell { label: c.label(), tip: c.label(), count: None }));
-        let previous_scale = self.settings.text_scale_pct;
-        let icon_sizes = |ui: &mut Ui, icon_size: &mut crate::settings::IconSize| {
-            use crate::settings::IconSize;
-            let sizes = [(IconSize::Small, tl!("Small")), (IconSize::Medium, tl!("Medium")), (IconSize::Large, tl!("Large"))];
-            widgets::cells(ui, icon_size, &sizes.map(|(size, label)| (size, Cell { label, tip: label, count: None })));
-        };
-        let t = Tokens::get(ui.ctx());
-        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(egui::Margin::symmetric(19, 4)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
-            appearance_row(ui, tl!("Mode"), tl!("Follow the system or choose a mode."), |ui, _| {
-                widgets::cells(ui, &mut theme_choice, &modes);
-            });
-            appearance_row(ui, tl!("Theme"), tl!("Launcher color palette."), |ui, label| {
-                if self.flags.themecraft_sync {
-                    let mut selected = "ArtCraft";
-                    egui::ComboBox::from_id_salt("appearance-theme")
-                        .selected_text(selected)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut selected, "ArtCraft", "ArtCraft");
-                        })
-                        .response
-                        .labelled_by(label);
-                } else {
-                    ui.label("ArtCraft");
-                }
-            });
-            appearance_row(ui, tl!("Density"), tl!("Comfortable gives controls more room."), |ui, _| {
-                widgets::cells(
-                    ui,
-                    &mut self.settings.compact_density,
-                    &[
-                        (true, Cell { label: tl!("Compact"), tip: tl!("Compact"), count: None }),
-                        (false, Cell { label: tl!("Comfortable"), tip: tl!("Comfortable"), count: None }),
-                    ],
-                );
-            });
-            appearance_row(ui, tl!("Text size"), tl!("Scales interface text."), |ui, label| {
-                let mut pct = self.settings.text_scale_pct.unwrap_or(100);
-                egui::ComboBox::from_id_salt("appearance-text-scale")
-                    .selected_text(format!("{pct}%"))
-                    .show_ui(ui, |ui| {
-                        for scale in [90, 100, 110, 125] {
-                            ui.selectable_value(&mut pct, scale, format!("{scale}%"));
-                        }
-                    })
-                    .response
-                    .labelled_by(label);
-                if pct != self.settings.text_scale_pct.unwrap_or(100) {
-                    self.settings.text_scale_pct = Some(pct);
-                }
-            });
-            appearance_row(ui, tl!("Icon size"), tl!("Sets the app icon size on catalog cards."), |ui, _| {
-                icon_sizes(ui, &mut self.settings.icon_size);
-            });
-        });
-        ui.add_space(14.0);
-        if self.settings.text_scale_pct != previous_scale {
-            self.apply_text_scale(ui.ctx());
-        }
-        self.settings.theme = theme_choice;
-    }
-
-    /// AI agents: one switch that lets MCP clients reach every installed Craft app through the
-    /// `craft-ai-mcp` gateway (it is the person's consent: off, no agent reaches any app), then
-    /// quick install (Add/Remove per MCP client found here) and the configuration to copy for any
-    /// other client.
-    fn settings_agents(&mut self, ui: &mut Ui) {
-        // Behind the `AI-MCP` feature flag, set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
-        if !self.caps.manage_apps || !self.mcp_agents.flag_on {
-            return;
-        }
-        let t = Tokens::get(ui.ctx());
-        let agents = self.mcp_agents.clone();
-        sheet::panel(ui, tl!("AI agents"), |ui| {
-            if !agents.gateway_found {
-                ui.label(RichText::new(tl!("The Craft gateway (craft-ai-mcp) is not installed beside the launcher.")).size(12.0).color(t.muted));
-            }
-            if !agents.gateway_found && !agents.enabled {
-                return;
-            }
-            let mut on = agents.enabled;
-            if ui.add(crate::toggle::Toggle::new(&mut on, tl!("Let AI agents use Craft apps"))).changed() {
-                self.act_command(Command::McpSetAgents { enabled: on });
-            }
-            note(
-                ui,
-                tl!(
-                    "While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed."
-                ),
-            );
-        });
-        if !agents.enabled {
-            return;
-        }
-        sheet::panel(ui, tl!("Quick install"), |ui| {
-            note(ui, tl!("Adds the Craft apps to that client. Restart the client afterwards."));
-            ui.add_space(4.0);
-            for c in &agents.clients {
-                self.draw_client_row(ui, &t, c, agents.gateway_found);
-            }
-            if let Some(gateway) = agents.gateway.as_deref() {
-                ui.add_space(10.0);
-                ui.label(RichText::new(tl!("Other clients")).strong());
-                note(ui, tl!("Copy the configuration and paste it into the client's MCP settings."));
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    for format in McpConfigFormat::ALL {
-                        let label = match format {
-                            McpConfigFormat::Json => tl!("Copy JSON"),
-                            McpConfigFormat::VsCode => tl!("Copy for VS Code"),
-                            McpConfigFormat::CodexToml => tl!("Copy for Codex (TOML)"),
-                        };
-                        if ui.button(label).clicked() {
-                            ui.ctx().copy_text(mcp_config(format, gateway));
-                            self.toast(tl!("Configuration copied."), false);
-                        }
-                    }
-                });
-            }
-        });
-        sheet::panel(ui, tl!("App access"), |ui| {
-            ui.label(tl!("Apps agents can reach: {count}").replace("{count}", &agents.apps.to_string()));
-        });
-    }
-
-    /// One MCP client: its name, and Add or Remove (or "Not installed" when it isn't). Add is
-    /// offered only while the gateway is there to add.
-    fn draw_client_row(&mut self, ui: &mut Ui, t: &Tokens, c: &McpClientState, can_add: bool) {
-        let icon = match c.client {
-            artcraft_launcher_core::protocol::McpClient::ClaudeDesktop | artcraft_launcher_core::protocol::McpClient::ClaudeCode => {
-                egui::include_image!("../../../assets/agent-logos/claude.png")
-            }
-            artcraft_launcher_core::protocol::McpClient::Cursor => egui::include_image!("../../../assets/agent-logos/cursor.png"),
-            artcraft_launcher_core::protocol::McpClient::LmStudio => egui::include_image!("../../../assets/agent-logos/lmstudio.png"),
-        };
-        egui::Frame::new().fill(t.surface).stroke(t.hairline()).inner_margin(10).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.add(egui::Image::new(icon).fit_to_exact_size(vec2(28.0, 28.0)).tint(t.ink));
-                ui.vertical(|ui| {
-                    ui.strong(&c.name);
-                    ui.small(if c.added {
-                        tl!("Added")
-                    } else if c.installed {
-                        tl!("Installed")
-                    } else {
-                        tl!("Not installed")
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if c.added || c.installed && can_add {
-                        let label = if c.added { tl!("Remove") } else { tl!("Add") };
-                        if widgets::button(ui, label, Kind::Secondary, 100.0).clicked() {
-                            self.act_command(Command::McpSetClient { client: c.client, added: !c.added });
-                            if c.added {
-                                if self.mcp_restart_offer == Some(c.client) {
-                                    self.mcp_restart_offer = None;
-                                }
-                            } else if c.restartable {
-                                self.mcp_restart_offer = Some(c.client);
-                            }
-                        }
-                    }
-                });
-            });
-        });
-        // A client reads its MCP servers only when it starts: right after adding, say so and offer
-        // to do the restart, which people otherwise miss.
-        if c.added && c.restartable && self.mcp_restart_offer == Some(c.client) {
-            let name = [("client", c.name.as_str())];
-            note(
-                ui,
-                &fmt(
-                    tl!(
-                        "{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing."
-                    ),
-                    &name,
-                ),
-            );
-            if ui.button(fmt(tl!("Restart {client}"), &name)).clicked() {
-                self.act_command(Command::McpRestartClient { client: c.client });
-                self.mcp_restart_offer = None;
-                self.toast(fmt(tl!("Restarting {client}…"), &name), false);
-            }
-            ui.add_space(4.0);
-        }
+        harness.run_steps(3);
+        let (name, help, go) = (harness.get_by_label(name).rect(), harness.get_by_label(help).rect(), harness.get_by_label("Go").rect());
+        assert!(help.right() > 380.0, "the help wrapped at half the row: {help:?}");
+        assert!(help.right() < go.left(), "the help runs into the control: {help:?} {go:?}");
+        let text_middle = (name.top() + help.bottom()) / 2.0;
+        assert!((text_middle - go.center().y).abs() < 2.0, "the text is not level with the control: {name:?} {help:?} {go:?}");
     }
 }

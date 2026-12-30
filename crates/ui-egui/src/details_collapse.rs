@@ -35,7 +35,7 @@ const WIDE_BAR_WITH_JOB_H: f32 = 104.0;
 const WIDE_ICON: f32 = 26.0;
 const PROGRESS_H: f32 = 3.0;
 /// The full hero's height until it has been measured once (the 1200 px wide hero).
-const HERO_GUESS_H: f32 = 232.0;
+const HERO_GUESS_H: f32 = crate::details_hero::WIDE_HERO_H;
 
 /// How far the hero has given way to the compact bar, 0 to 1, after `offset` px of scroll.
 pub(crate) fn collapse_progress(offset: f32) -> f32 {
@@ -80,13 +80,16 @@ impl Fold {
 /// Both headers are painted during the crossfade, but only the dominant one may take
 /// pointer or keyboard input or be exposed to assistive technology. The scroll position
 /// can remain between the two endpoints indefinitely. Apply opacity after disabling so
-/// the inactive header still paints at its intended crossfade opacity.
+/// the inactive header still paints at its intended crossfade opacity. `set_opacity` replaces
+/// what the card handed down, so the crossfade is scaled by it: otherwise the header stays
+/// solid while the card fades in or out around it.
 fn fade_header(ui: &mut Ui, active: bool, opacity: f32) {
+    let card = ui.opacity();
     if !active {
         ui.disable();
         ui.ctx().accesskit_node_builder(ui.unique_id(), |node| node.set_hidden());
     }
-    ui.set_opacity(opacity);
+    ui.set_opacity(card * opacity);
 }
 
 impl LauncherUi {
@@ -103,13 +106,17 @@ impl LauncherUi {
         let rect = Rect::from_min_size(fold.area.min, vec2(fold.area.width(), fold.height));
         ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, t.surface);
         let clip = ui.clip_rect().intersect(rect);
+        let focused = ui.memory(|m| m.focused());
+        let hero_close = ui.ctx().data(|d| d.get_temp::<Id>(Id::unique("details-hero-close")));
+        let bar_close = ui.ctx().data(|d| d.get_temp::<Id>(Id::unique("details-bar-close")));
+        let bar_active = fold.progress >= 0.5;
         if fold.progress < 1.0 {
             // The hero lifts out of the top as the header shortens, and fades as the bar comes in.
             let lifted = Rect::from_min_size(rect.min - vec2(0.0, fold.full - fold.height), vec2(rect.width(), fold.full));
             let mut hero =
                 ui.new_child(egui::UiBuilder::new().id_salt("details-hero-full").max_rect(lifted).layout(egui::Layout::top_down(egui::Align::Min)));
             hero.set_clip_rect(clip);
-            fade_header(&mut hero, fold.progress < 0.5, 1.0 - fold.progress);
+            fade_header(&mut hero, !bar_active, 1.0 - fold.progress);
             self.details_hero(&mut hero, entry, details, t, around, true);
             let measured = hero.min_rect().height();
             if (measured - fold.full).abs() > 0.5 {
@@ -121,12 +128,23 @@ impl LauncherUi {
             let mut bar =
                 ui.new_child(egui::UiBuilder::new().id_salt("details-hero-bar").max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
             bar.set_clip_rect(clip);
-            fade_header(&mut bar, fold.progress >= 0.5, fold.progress);
+            fade_header(&mut bar, bar_active, fold.progress);
             if crate::details_wide::mockup_layout(ui.ctx()) {
                 self.wide_compact_bar(&mut bar, entry, t);
             } else {
                 self.compact_bar(&mut bar, entry, around, t);
             }
+        }
+        // The inactive header stops accepting focus at the crossfade midpoint. Drawing
+        // only one header can also change its auto ID at an endpoint, so follow the
+        // currently active Close whenever either header owned focus before this draw.
+        let close_focused = focused.is_some() && (focused == hero_close || focused == bar_close);
+        let destination = if bar_active { "details-bar-close" } else { "details-hero-close" };
+        if close_focused
+            && let Some(id) = ui.ctx().data(|d| d.get_temp::<Id>(Id::unique(destination)))
+            && Some(id) != focused
+        {
+            ui.memory_mut(|m| m.request_focus(id));
         }
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, t.hairline());
     }
@@ -138,7 +156,7 @@ impl LauncherUi {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 widgets::wordmark(ui, entry.app, 18.0);
-                self.hero_top_row(ui, around, t);
+                self.hero_top_row(ui, around, t, true);
             });
             ui.horizontal(|ui| {
                 let status = entry.status(self.platform, self.caps.manage_apps);
@@ -153,7 +171,7 @@ impl LauncherUi {
     fn wide_compact_bar(&mut self, ui: &mut Ui, entry: &AppEntry, t: &Tokens) {
         let status = entry.status(self.platform, self.caps.manage_apps);
         let area = ui.max_rect().shrink(16.0);
-        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::theme::CONTROL_H));
+        let row = Rect::from_min_size(area.min, vec2(area.width(), crate::density::control_h(ui)));
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         left.spacing_mut().item_spacing.x = 10.0;
         if let Some(image) = crate::icons::app_image(left.ctx(), entry.app.id, true) {
@@ -164,10 +182,7 @@ impl LauncherUi {
         widgets::wordmark(&mut left, entry.app, 18.0);
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
         right.spacing_mut().item_spacing.x = 10.0;
-        if widgets::glyph_button(&mut right, widgets::Glyph::Close, tl!("Close (Esc)")).clicked() {
-            self.detail = None;
-            self.detail_catalog_navigation = false;
-        }
+        self.details_close(&mut right, true);
         let Some((line, fraction)) = self.wide_bar_transfer(&mut right, entry, &status) else {
             self.hero_actions(&mut right, entry, &status);
             return;
@@ -234,6 +249,7 @@ impl LauncherUi {
             JobPhase::Waiting => tl!("Waiting for another app…").to_owned(),
             JobPhase::Installing => tl!("Installing…").to_owned(),
             JobPhase::Removing => tl!("Removing…").to_owned(),
+            JobPhase::Moving => tl!("Moving…").to_owned(),
         };
         Some((line, entry.transfer_progress()))
     }
