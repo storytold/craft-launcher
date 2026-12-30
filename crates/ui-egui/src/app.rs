@@ -1506,10 +1506,13 @@ impl LauncherUi {
             // Sent here, not queued for the next drawn frame: the window may be hidden in the tray.
             (Ok(_), Some(install)) => {
                 self.keep_version_choice(&app);
-                // As for any install sent: the backend has the release looked at, if there is one.
-                self.commit_version_preview(&app);
                 if matches!(install, Command::InstallChosen { .. }) {
+                    // Its version was saved when it was asked for. The backend refuses it while
+                    // another one is looked at, so that look must not become the choice.
                     self.chosen_installs.insert(app, install.clone());
+                } else {
+                    // As for any install sent: the backend has the release looked at, if there is one.
+                    self.commit_version_preview(&app);
                 }
                 self.backend.send(install);
             }
@@ -2708,13 +2711,15 @@ mod tests {
             let Dialog::AppRunning { app, install } = prompt else { panic!("offers to quit the app") };
             launcher.install_after_quit.insert(app, install);
         }
-        // Looked at while the app quit: what is installed and the saved choice must agree.
+        // Another version is looked at while each app quits. The update installs that one, so it
+        // becomes the choice; the version picked by name stays the choice.
         let looked_at = artcraft_launcher_core::protocol::VersionTrack::Pinned("v0.2.0".into());
-        launcher.version_preview = Some(("photocraft".into(), looked_at.clone()));
         for id in ["photocraft", "lightcraft"] {
+            launcher.version_preview = Some((id.into(), looked_at.clone()));
             launcher.handle(quit_finished(id, false, true));
         }
         assert_eq!(launcher.settings.versions.get("photocraft"), Some(&looked_at));
+        assert_eq!(launcher.settings.versions.get("lightcraft"), None);
         // No frame is drawn: the window may be hidden in the tray by now.
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::Install { app } if app == "photocraft")));
         assert!(sent.borrow().iter().any(|c| matches!(c, Command::InstallChosen { app, tag, .. } if app == "lightcraft" && tag == "v0.1.0")));
