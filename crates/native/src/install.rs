@@ -274,10 +274,24 @@ fn install_at_with_profile(
     let destination = destination(app, kind, existing, previous, job.install_locations)?;
     #[cfg(windows)]
     let destination = msi_update_folder(app, kind, existing, destination);
+    // Windows Installer closes an app's idle MCP servers itself, so an update needn't wait for them.
+    // Going back to an older version removes the app first and waits for every process, as ever.
+    #[cfg(windows)]
+    let replacing = existing
+        .filter(|inst| inst.source == InstallSource::Msi && kind == PackageKind::Msi && job.downgrade.is_none())
+        .map(|inst| Path::new(&inst.location));
+    #[cfg(windows)]
+    if let Some(installed) = replacing {
+        in_use::check(app, installed)?;
+    }
+    #[cfg(not(windows))]
+    let replacing: Option<&Path> = None;
     if let Some(inst) = existing
+        && replacing.is_none()
         && inst.source.launcher_can_update()
         && process::is_running(Path::new(&inst.location))
     {
+        log::warn!("{}: not updated, a process of {} is running", app.name, inst.location);
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
     if kind == PackageKind::Flatpak
@@ -462,8 +476,13 @@ fn install_at_with_profile(
             let failure = match (&rollback, job.downgrade) {
                 (Some((previous, previous_sha256, previous_version)), _) => windows::downgrade_msi(
                     app,
-                    windows::Package { file: &file, sha256: &sha256, version: &version },
-                    windows::Restore::Package(windows::Package { file: previous, sha256: previous_sha256, version: previous_version }),
+                    windows::Package { file: &file, sha256: &sha256, version: &version, replacing: None },
+                    windows::Restore::Package(windows::Package {
+                        file: previous,
+                        sha256: previous_sha256,
+                        version: previous_version,
+                        replacing: None,
+                    }),
                     destination.as_deref(),
                     msi_scope,
                     job.stop,
@@ -471,7 +490,7 @@ fn install_at_with_profile(
                 ),
                 (None, Some(Downgrade::WithoutWayBack)) => windows::downgrade_msi(
                     app,
-                    windows::Package { file: &file, sha256: &sha256, version: &version },
+                    windows::Package { file: &file, sha256: &sha256, version: &version, replacing: None },
                     windows::Restore::Nothing { installed: &installed },
                     destination.as_deref(),
                     msi_scope,
@@ -480,7 +499,7 @@ fn install_at_with_profile(
                 ),
                 (None, _) => windows::run_msi(
                     app,
-                    windows::Package { file: &file, sha256: &sha256, version: &version },
+                    windows::Package { file: &file, sha256: &sha256, version: &version, replacing },
                     destination.as_deref(),
                     msi_scope,
                     batch.take(),
@@ -3010,6 +3029,10 @@ pub mod identity;
 #[cfg(any(windows, test))]
 mod held;
 
+/// Whether an app may be updated while programs run from it: open, at work, or only idle servers.
+#[cfg(any(windows, test))]
+mod in_use;
+
 /// Package revocation: online before the prompt, cache-only in the elevated helper.
 #[cfg(any(windows, test))]
 pub mod revocation;
@@ -3086,7 +3109,7 @@ pub mod windows {
     use artcraft_launcher_core::protocol::CANCELLED;
 
     use super::{
-        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, msi_command, msi_downgrade,
+        CraftApp, INSTALLER, JobPhase, MsiScope, Path, PathBuf, Stop, cancelled, elevated, explain, held, in_use, msi_command, msi_downgrade,
         msi_folder_argument, msi_log, msi_move, msi_path, msi_scope_arguments, process, turn,
     };
 
@@ -3126,7 +3149,17 @@ pub mod windows {
         let resolved = msi_path(package.file)?;
         let _held = held::hold(&resolved, package.sha256)?;
         held::check_publisher(app, &resolved, scope == Some(MsiScope::PerMachine))?;
+        let servers = idle_servers(app, package)?;
+        if servers > 0 {
+            log::info!("{}: {servers} idle MCP servers are running; Windows Installer asks them to close", app.name);
+        }
         run_direct(&resolved, destination, scope)
+    }
+
+    /// How many idle MCP servers run from the app this package replaces; an error while it is open
+    /// or at work ([`in_use::check`]).
+    fn idle_servers(app: &CraftApp, package: &Package<'_>) -> Result<usize, String> {
+        package.replacing.map_or(Ok(0), |installed| in_use::check(app, installed))
     }
 
     /// One app's install in an "update all".
@@ -3145,7 +3178,16 @@ pub mod windows {
         use elevated::batch;
 
         let Batched { app, package, destination, scope } = job;
-        let target = if batch::joins(app, destination) {
+        // A batch may wait for other apps before it runs. An app with MCP servers installs by itself,
+        // so they are looked at right before its own `msiexec`.
+        let servers = match idle_servers(app, &package) {
+            Ok(servers) => servers,
+            Err(e) => {
+                gather.leave();
+                return Err(e);
+            }
+        };
+        let target = if servers == 0 && batch::joins(app, destination) {
             msi_path(package.file).and_then(|file| {
                 let package = elevated::Package { file, sha256: package.sha256.to_string(), version: package.version.to_string() };
                 batch::target(&batch::Member { app: app.id.to_string(), package })
@@ -3214,6 +3256,9 @@ pub mod windows {
         pub file: &'a Path,
         pub sha256: &'a str,
         pub version: &'a str,
+        /// The installed program an update replaces, looked at again right before `msiexec`: its
+        /// window may have been opened, or its MCP server given work, since the download began.
+        pub replacing: Option<&'a Path>,
     }
 
     /// What a downgrade puts back if the chosen version doesn't go in.
@@ -3265,6 +3310,7 @@ pub mod windows {
             file,
             sha256: previous.sha256,
             version: previous.version,
+            replacing: None,
         });
         let previous_numbers = super::version::parse(previous.version());
         let selected_scope = scope.unwrap_or(MsiScope::PerUser);
