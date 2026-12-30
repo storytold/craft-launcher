@@ -1512,9 +1512,9 @@ impl<'a> Shell<'a> {
     /// Puts the window away without quitting where hiding is supported, or closes it to the tray
     /// otherwise. On macOS, the Dock or an enabled tray icon can bring the hidden app back.
     fn put_away(&mut self, ctx: &egui::Context) {
-        self.visible = false;
         self.launcher.ui.set_hidden_in_tray(true);
         if self.window_hides {
+            self.visible = false;
             #[cfg(target_os = "macos")]
             {
                 spaces::set_dock_visibility(
@@ -1611,7 +1611,7 @@ impl eframe::App for Shell<'_> {
                 }
                 OnClose::ToTray => {
                     self.launcher.ui.hidden_to_tray(&mut self.launcher.host);
-                    self.visible = false;
+                    // Still visible: the window keeps painting the launcher UI until it closes.
                     self.launcher.closed_to_tray = true;
                 }
                 OnClose::Quit => {}
@@ -2046,6 +2046,48 @@ mod tests {
         assert_eq!(shell.launcher.run_again.try_iter().min(), Some(Duration::ZERO), "reopening must request a repaint");
         let reopened = run(&mut shell, 0.3);
         assert!(!reopened.shapes.is_empty(), "reopened shell must draw UI shapes again");
+    }
+
+    // Guards that a window that can't hide (Wayland) keeps painting the UI while it closes to the tray.
+    #[test]
+    fn closing_to_tray_without_hiding_keeps_drawing_ui_until_the_window_is_gone() {
+        let (mut launcher, _show, _) = launcher();
+        let ctx = launcher.windowless.clone();
+        artcraft_launcher_ui_egui::framework::install_headless(&ctx);
+        let mut shell = Shell {
+            launcher: &mut launcher,
+            window_hides: false,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |shell: &mut Shell<'_>, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| eframe::App::ui(shell, ui, &mut frame));
+            output.textures_delta.clear();
+            output
+        };
+
+        // Pass 1 clears the font gate; pass 2 draws the visible UI.
+        let _ = run(&mut shell, 0.0);
+        let shown = run(&mut shell, 0.1);
+        assert!(!shown.shapes.is_empty(), "visible shell should draw UI shapes");
+
+        // Toggling from the tray closes the window instead of hiding it.
+        shell.put_away(&ctx);
+        assert!(shell.launcher.closed_to_tray);
+        let closing = run(&mut shell, 0.2);
+        assert!(!closing.shapes.is_empty(), "a window closing to the tray must still paint the launcher UI in its last frames");
     }
 
     #[test]
