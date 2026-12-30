@@ -176,8 +176,13 @@ EOF
   cat <<'EOF'
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=https://getartcraft.com/keys/artcraft.asc
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-artcraft
 EOF
+}
+
+# Minimal rpm images do not always include cmp.
+artcraft_rpm_key_ok() {
+  [ -f "$key" ] && [ ! -L "$key" ] && [ "$(artcraft_key_asc)" = "$(cat "$key")" ]
 }
 
 # Every check is about the invoking build, including during an upgrade where an older
@@ -213,16 +218,15 @@ artcraft_rpm_later() {
   if [ ! -e "$key" ]; then
     artcraft_key_asc | artcraft_put "$key" || return 1
   fi
-  # Minimal rpm images do not always include cmp.
-  [ -f "$key" ] && [ ! -L "$key" ] && [ "$(artcraft_key_asc)" = "$(cat "$key")" ] || return 0
-  # rpm holds the transaction lock during %post. Stop retrying if the package disappears
-  # or an administrator configures or disables the repository in the meantime.
-  while artcraft_rpm_needed; do
+  artcraft_rpm_key_ok || return 0
+  # rpm holds the transaction lock during %post. Stop retrying if the package disappears,
+  # the key file changes, or an administrator configures or disables the repository.
+  while artcraft_rpm_needed && artcraft_rpm_key_ok; do
     if timeout 60 rpm --import "$key" 2>/dev/null; then
-      artcraft_rpm_needed || return 0
+      artcraft_rpm_needed && artcraft_rpm_key_ok || return 0
       artcraft_rpm_repo | artcraft_put "$dir/artcraft.repo" || return 1
       # dnf has a separate metadata keyring. The launcher retries a failed refresh.
-      if [ "$dir" = "$R/etc/yum.repos.d" ] && command -v dnf >/dev/null 2>&1; then
+      if [ "$dir" = "$R/etc/yum.repos.d" ] && command -v dnf >/dev/null 2>&1 && artcraft_rpm_key_ok; then
         timeout 120 dnf -y -q makecache --repo artcraft || true
       fi
       return 0
