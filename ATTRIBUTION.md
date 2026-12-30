@@ -130,3 +130,7 @@ The design review fixture in `docs/mock-state.json` comes from the ArtCraft Laun
 | Path | Contributor | Source | Licence | Review |
 |---|---|---|---|---|
 | `crates/ui-egui/src/i18n/pl.tsv` (20 updated interface strings) | @wojko6 (AI-assisted) | Original Polish wording from ArtCraft Launcher’s English strings and their call sites; no other product’s localisation consulted | MIT OR Apache-2.0 | Native-speaker review of these changes and maintainer approval pending |
+
+Additional Polish font browser labels (4 previously absent keys), original AI-assisted wording
+(OpenAI ChatGPT) from the Launcher’s source at `d790c7a1a1cd500c174106efc62ba7129b5437f8`.
+Reviewed by the contributor, a native Polish speaker; maintainer approval pending.

@@ -1161,3 +1161,9 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonów i ci�
 	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.
 	Subfolder for each app	Subfolder for each app
 	Some apps are left out: {reason}	Some apps are left out: {reason}
+
+# Additional font browser labels; AI-assisted wording, reviewed by the contributor, a native Polish speaker.
+	Continuous weight and optical axes	Płynna regulacja grubości i rozmiaru optycznego
+	Size	Rozmiar
+	Variable	Zmienna
+	Variable fonts only	Tylko czcionki zmienne
