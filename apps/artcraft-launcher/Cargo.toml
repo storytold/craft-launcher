@@ -23,6 +23,8 @@ artcraft-launcher-ui-egui = { workspace = true }
 artcraft-launcher-native = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "clipboard", "wgpu", "accesskit", "wayland", "x11", "persistence", "links"] }
 egui = { workspace = true }
+# What `CRAFT_TITLEBAR` means, as in the Craft apps. Already in Cargo.lock through the UI crate.
+craft-window = { workspace = true }
 log = { workspace = true }
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 # A custom app icon may be picked as PNG, ICO, JPEG or BMP (custom_icons.rs); it is kept as a
