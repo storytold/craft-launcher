@@ -49,7 +49,7 @@ fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     assert_eq!(apps.len(), 2, "apps without a CLI are left out");
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("photocraft", "PhotoCraft"));
     assert_eq!(apps[0].command, cli("photocraft-cli.exe"));
-    // Every app's plain `mcp` works in its open window when it may: no per-app arguments.
+    // The same command for every app; the list adds the workspace folder (`agents_workspace`).
     assert!(apps.iter().all(|a| a.args == ["mcp"]), "{apps:?}");
     // Written in the gateway's format, which the gateway reads back the same.
     let list = dir.path().join("list");
@@ -72,8 +72,9 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     let services: Vec<_> =
         ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), &detected_copy(&cli(id), InstallSource::Msi))).collect();
     let list = dir.path().join("list");
+    let workspace = Workspace { folder: Some(dir.path().join("work")), per_app: true };
     let only_vectorcraft = crate::agents_access::Access::new(false, vec!["vectorcraft".into()]);
-    write_allowed(&list, &only_vectorcraft, &services).unwrap();
+    write_allowed(&list, &only_vectorcraft, &workspace, &services).unwrap();
     let (listed, _) = craft_ai_agents::load(&list).unwrap().unwrap();
     assert!(listed.iter().all(|entry| entry.id != "photocraft"), "an app left out is not in the list agents read: {listed:?}");
     let ids = |apps: Vec<AppEntry>| apps.into_iter().map(|entry| entry.id).collect::<std::collections::BTreeSet<_>>();
@@ -84,7 +85,7 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     assert_eq!(ids(found_before(&older)), ids(services.clone()));
     // The found apps could not be written while the list was: what the list names is still known.
     let stale = dir.path().join("stale");
-    write_allowed(&stale, &only_vectorcraft, &services[1..]).unwrap();
+    write_allowed(&stale, &only_vectorcraft, &workspace, &services[1..]).unwrap();
     write_apps(&stale, &services).unwrap();
     assert_eq!(ids(found_before(&stale)), ids(services));
 }
