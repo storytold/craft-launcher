@@ -3149,17 +3149,11 @@ pub mod windows {
         let resolved = msi_path(package.file)?;
         let _held = held::hold(&resolved, package.sha256)?;
         held::check_publisher(app, &resolved, scope == Some(MsiScope::PerMachine))?;
-        let servers = idle_servers(app, package)?;
+        let servers = package.replacing.map_or(Ok(0), |installed| in_use::check(app, installed))?;
         if servers > 0 {
             log::info!("{}: {servers} idle MCP servers are running; Windows Installer asks them to close", app.name);
         }
         run_direct(&resolved, destination, scope)
-    }
-
-    /// How many idle MCP servers run from the app this package replaces; an error while it is open
-    /// or at work ([`in_use::check`]).
-    fn idle_servers(app: &CraftApp, package: &Package<'_>) -> Result<usize, String> {
-        package.replacing.map_or(Ok(0), |installed| in_use::check(app, installed))
     }
 
     /// One app's install in an "update all".
@@ -3178,19 +3172,11 @@ pub mod windows {
         use elevated::batch;
 
         let Batched { app, package, destination, scope } = job;
-        // A batch may wait for other apps before it runs. An app with MCP servers installs by itself,
-        // so they are looked at right before its own `msiexec`.
-        let servers = match idle_servers(app, &package) {
-            Ok(servers) => servers,
-            Err(e) => {
-                gather.leave();
-                return Err(e);
-            }
-        };
-        let target = if servers == 0 && batch::joins(app, destination) {
+        let target = if batch::joins(app, destination) {
             msi_path(package.file).and_then(|file| {
+                let replacing = package.replacing.map(Path::to_path_buf);
                 let package = elevated::Package { file, sha256: package.sha256.to_string(), version: package.version.to_string() };
-                batch::target(&batch::Member { app: app.id.to_string(), package })
+                batch::target(&batch::Member { app: app.id.to_string(), package, replacing })
             })
         } else {
             Err("it can't share the batch's prompt".into())
@@ -3256,8 +3242,8 @@ pub mod windows {
         pub file: &'a Path,
         pub sha256: &'a str,
         pub version: &'a str,
-        /// The installed program an update replaces, looked at again right before `msiexec`: its
-        /// window may have been opened, or its MCP server given work, since the download began.
+        /// The installed program an update replaces, looked at again right before `msiexec`, or
+        /// before a batch asks for permission: its window may have been opened, or its MCP server given work, since the download began.
         pub replacing: Option<&'a Path>,
     }
 
