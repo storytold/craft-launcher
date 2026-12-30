@@ -3,10 +3,30 @@
 //! The shell says what the OS wants ([`crate::Host::reduce_motion`]); this makes egui follow it.
 //! Progress bars and spinners keep moving: they say that work is going on.
 
+use std::time::Duration;
+
 use egui::{Event, MouseWheelUnit, RawInput, TouchPhase};
 
 /// Seconds between asking the shell again: the setting can change while the launcher runs.
 pub(crate) const RECHECK_EVERY: f64 = 1.0;
+
+/// Only the launcher's own polling and animation timers are paced; input and background
+/// completion notifications may still request an immediate repaint.
+const SOFTWARE_TICK: Duration = Duration::from_millis(250);
+
+fn software_id() -> egui::Id {
+    egui::Id::unique("artcraft-launcher-software-rendering")
+}
+
+pub(crate) fn set_software(ctx: &egui::Context, on: bool) {
+    if ctx.data(|d| d.get_temp::<bool>(software_id())) != Some(on) {
+        ctx.data_mut(|d| d.insert_temp(software_id(), on));
+    }
+}
+
+pub(crate) fn tick(ctx: &egui::Context, normal: Duration) -> Duration {
+    if ctx.data(|d| d.get_temp::<bool>(software_id())).unwrap_or(false) { normal.max(SOFTWARE_TICK) } else { normal }
+}
 
 /// With `reduce`, popups, tooltips and dialogs appear at once instead of fading in, and scrolling
 /// to a place jumps there. Without it, egui's own timings.
@@ -36,7 +56,7 @@ pub(crate) fn unsmooth_wheel(ctx: &egui::Context, raw: &mut RawInput) {
     let page = raw.screen_rect.unwrap_or_else(|| ctx.viewport_rect()).height();
     let mut events = Vec::with_capacity(raw.events.len());
     for event in std::mem::take(&mut raw.events) {
-        let Event::MouseWheel { unit, delta, phase: TouchPhase::Move, modifiers } = &event else {
+        let Event::MouseWheel { unit, delta, phase: TouchPhase::Move, modifiers, source } = &event else {
             events.push(event);
             continue;
         };
@@ -51,7 +71,8 @@ pub(crate) fn unsmooth_wheel(ctx: &egui::Context, raw: &mut RawInput) {
             events.push(event);
             continue;
         }
-        let step = Event::MouseWheel { unit: MouseWheelUnit::Point, delta: points / steps, phase: TouchPhase::Move, modifiers: *modifiers };
+        let step =
+            Event::MouseWheel { unit: MouseWheelUnit::Point, delta: points / steps, phase: TouchPhase::Move, modifiers: *modifiers, source: *source };
         events.extend(std::iter::repeat_n(step, steps as usize));
     }
     raw.events = events;
@@ -59,6 +80,7 @@ pub(crate) fn unsmooth_wheel(ctx: &egui::Context, raw: &mut RawInput) {
 
 #[cfg(test)]
 mod tests {
+    use egui::MouseWheelSource;
     use egui::{Modifiers, Vec2, vec2};
 
     use super::*;
@@ -66,7 +88,7 @@ mod tests {
     const FRAME: f64 = 1.0 / 60.0;
 
     fn wheel(unit: MouseWheelUnit, delta: Vec2, modifiers: Modifiers) -> Event {
-        Event::MouseWheel { unit, delta, phase: TouchPhase::Move, modifiers }
+        Event::MouseWheel { unit, delta, phase: TouchPhase::Move, modifiers, source: MouseWheelSource::Wheel }
     }
 
     /// One frame: how far egui scrolls in it.
@@ -129,12 +151,48 @@ mod tests {
             wheel(MouseWheelUnit::Line, vec2(0.0, f32::NAN), Modifiers::NONE),
             wheel(MouseWheelUnit::Page, vec2(f32::INFINITY, 0.0), Modifiers::NONE),
             wheel(MouseWheelUnit::Point, vec2(0.0, 1.0e9), Modifiers::NONE),
-            Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, 40.0), phase: TouchPhase::Start, modifiers: Modifiers::NONE },
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, 40.0),
+                phase: TouchPhase::Start,
+                modifiers: Modifiers::NONE,
+                source: MouseWheelSource::Unknown,
+            },
         ];
         let mut raw = RawInput { events: events.clone(), ..Default::default() };
         unsmooth_wheel(&ctx, &mut raw);
         // NaN is not equal to itself: compare what the events look like.
         assert_eq!(format!("{:?}", raw.events), format!("{events:?}"));
+    }
+
+    #[test]
+    fn every_step_keeps_the_wheel_source() {
+        let ctx = egui::Context::default();
+        for source in [MouseWheelSource::Wheel, MouseWheelSource::Trackpad, MouseWheelSource::Momentum, MouseWheelSource::Unknown] {
+            let event =
+                Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, -3.0), phase: TouchPhase::Move, modifiers: Modifiers::NONE, source };
+            let mut raw = RawInput { events: vec![event], ..Default::default() };
+            unsmooth_wheel(&ctx, &mut raw);
+            assert!(raw.events.len() > 1, "{source:?} was not split");
+            assert!(
+                raw.events.iter().all(|event| matches!(event, Event::MouseWheel { source: kept, .. } if *kept == source)),
+                "{source:?} was not preserved: {:?}",
+                raw.events
+            );
+        }
+    }
+
+    #[test]
+    fn software_drawing_slows_timed_redraws_only() {
+        let ctx = egui::Context::default();
+        let fast = Duration::from_millis(50);
+        assert_eq!(tick(&ctx, fast), fast);
+        set_software(&ctx, true);
+        assert!(tick(&ctx, fast) > fast);
+        let slow = Duration::from_secs(60);
+        assert_eq!(tick(&ctx, slow), slow);
+        set_software(&ctx, false);
+        assert_eq!(tick(&ctx, fast), fast);
     }
 
     #[test]
