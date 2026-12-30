@@ -5,18 +5,26 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod custom_icons;
+mod frame_log;
 #[cfg(target_os = "macos")]
 mod hiding;
 mod logging;
+mod mock;
 mod motion;
+mod runtime_info;
 mod settings_file;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod settings_portal;
 #[cfg(target_os = "macos")]
 mod spaces;
+mod storage_info;
 #[cfg(target_os = "linux")]
 mod system_theme;
+mod theme_files;
 mod tray;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, channel, sync_channel};
@@ -26,12 +34,18 @@ use std::time::Duration;
 use artcraft_launcher_core::protocol::Backend;
 use artcraft_launcher_native::single_instance::{self, Instance};
 use artcraft_launcher_native::{NativeBackend, login};
+use artcraft_launcher_ui_egui::i18n;
 use artcraft_launcher_ui_egui::theme::Tokens;
 use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings, TitleBar};
 use eframe::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
 
 const APP_ID: &str = "ai.storyteller.artcraft-launcher";
 const SETTINGS_KEY: &str = "settings";
+const DEFAULT_WINDOW_SIZE: [f32; 2] = [1280.0, 820.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 500.0];
+/// Room reserved at the bottom of the active monitor for a taskbar or Dock when clamping the
+/// initial window size (matches `craft_window::desktop::TASKBAR`).
+const STARTUP_TASKBAR_RESERVE: f32 = 48.0;
 
 type Wake = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
@@ -39,15 +53,22 @@ fn main() -> ExitCode {
     // First, so the panic report and every start-up warning are recorded (`logging`).
     let logs = logging::install();
     logging::install_panic_hook();
+    let cli: Vec<_> = std::env::args_os().skip(1).collect();
+    if cli.iter().any(|arg| arg == "--mock-state" || arg == "--mock-route" || arg == "--mock-capture") {
+        let result = mock::run_cli(cli);
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("ArtCraft Launcher: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // A copy of the launcher finishing a self-update: no window, log file or single-instance claim.
     #[cfg(windows)]
     if let Some(done) = artcraft_launcher_native::self_update::finish(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
         return if done.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    // Detect system language in the background so the first frame can use it.
-    artcraft_launcher_ui_egui::i18n::detect_system_lang_in_background();
-    // Detect Discord protocol handler in the background without blocking startup.
-    artcraft_launcher_native::process::ensure_discord_detection_started();
     // `std::env::args` panics on an argument that is not UTF-8, and the launcher is started with
     // whatever the desktop hands it: a login entry, a file manager, a terminal in a Latin-1
     // locale. It only ever looks for the two flags below, so an argument it cannot read is one it
@@ -68,10 +89,38 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let mut hidden = args.iter().any(|a| a == login::HIDDEN_FLAG);
+    let settings_path = settings_file::path(APP_ID);
+    #[cfg(target_os = "macos")]
+    if hidden
+        && let Some(settings) = settings_path.as_deref().and_then(|path| settings_file::load::<Settings>(path, SETTINGS_KEY))
+        && settings.hide_from_dock_when_hidden
+        && settings.close_to_tray
+    {
+        // Set this before other startup work, or the Dock briefly shows the regular app during login.
+        spaces::set_dock_visibility(false, true, true, true);
+    }
+    // Detect system language in the background so the first frame can use it.
+    artcraft_launcher_ui_egui::i18n::detect_system_lang_in_background();
+    // Detect Discord protocol handler in the background without blocking startup.
+    artcraft_launcher_native::process::ensure_discord_detection_started();
 
     let wake: Wake = Arc::new(OnceLock::new());
+    // A relaunched Wayland retry waits before claiming the instance port: the process that
+    // relaunched it is still exiting, and its claim is what frees the port (#1705). A normal
+    // start carries no budget in the environment, so it never waits here.
+    if std::env::var_os(WAYLAND_RETRIES_LEFT_ENV).is_some() {
+        std::thread::sleep(WAYLAND_CONNECT_RETRY_DELAY);
+    }
     let starts = match single_instance::claim(wake.clone()) {
-        Instance::Secondary => return ExitCode::SUCCESS,
+        Instance::Secondary => {
+            // No log file yet (a second start must not rotate the running one's), so say it on stderr.
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "ArtCraft Launcher: another launcher already holds this account's instance port and was asked to show its window; exiting."
+            );
+            return ExitCode::SUCCESS;
+        }
         Instance::Primary(rx) => rx,
     };
     // The log file lives in the launcher's data folder (beside the executable in portable mode);
@@ -93,6 +142,10 @@ fn main() -> ExitCode {
             }
         }
     }
+    // A moved or reinstalled launcher would otherwise leave the login entry pointing at the old path.
+    login::refresh();
+    #[cfg(target_os = "linux")]
+    adopt_older_flatpak_fonts();
     if let Some(error) =
         artcraft_launcher_native::paths::Paths::new().ok().and_then(|paths| artcraft_launcher_native::self_update::take_failure(&paths))
     {
@@ -110,7 +163,6 @@ fn main() -> ExitCode {
     let _ = motion::reduced();
 
     let backend_waker = waker.clone();
-    let settings_path = settings_file::path(APP_ID);
     let mut launcher = Launcher::new(Box::new(NativeBackend::new(move || backend_waker.wake())), starts, settings_path.clone());
     #[cfg(target_os = "linux")]
     {
@@ -121,30 +173,62 @@ fn main() -> ExitCode {
     // so no window flashes up. Without a tray to come back from, the window opens after all.
     let mut window = true;
     if hidden && !window_can_hide_here(|name| std::env::var_os(name)) {
-        let settings = settings_path.as_deref().and_then(|p| settings_file::load(p, SETTINGS_KEY));
+        let settings = saved_settings(settings_path.as_deref());
         launcher.start(settings, &waker);
         window = launcher.tray.is_none();
     }
+    // A renderer that can't start on the first-choice backend is tried again on the next one
+    // (`StartupBackends`), so a graphics driver that fails the UI pipeline doesn't end the
+    // launcher before its window appears.
+    let mut backends = StartupBackends::new(eframe::wgpu::Backends::from_env().is_some());
+    let mut wayland_retries = WaylandConnectRetries::from_env();
     // One pass per window: where a window can't hide, closing to the tray ends its pass and the
     // launcher carries on without one until the window is asked for again.
     loop {
         if window {
+            let attempt = backends.current();
             let result = {
                 let (waker, launcher) = (waker.clone(), &mut launcher);
                 eframe::run_native(
                     "ArtCraft Launcher",
-                    native_options(hidden),
+                    native_options(hidden, attempt),
                     Box::new(move |cc| {
-                        launcher.open(cc, &waker);
+                        launcher.open(cc, &waker)?;
                         Ok(Box::new(Shell::new(cc, launcher, hidden)))
                     }),
                 )
             };
             waker.set_window(None);
             if let Err(e) = result {
-                log::error!("{e}");
+                // The compositor may not be ready yet when a session restore starts the
+                // launcher: relaunch a few times before falling back to the next backend
+                // or reporting the failure (#1705). The failure can surface while the
+                // event loop is created just as well as while the window is created. A
+                // second `run_native` in this process can never work: winit lets a process
+                // create one event loop only (`EventLoopBuilder::build` sets a flag that
+                // is never cleared on native platforms), so the next attempt fails at once
+                // with "EventLoop can't be recreated". The retry is therefore a fresh
+                // process, with the budget left carried in the environment. This process
+                // exits once the new one is started: the new process can only claim the
+                // instance port once this one has freed it, so waiting for it here would
+                // make the new process exit as a second instance instead.
+                if matches!(e, eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)) && wayland_retries.take(&e.to_string()) {
+                    let attempt = WAYLAND_CONNECT_RETRIES - wayland_retries.remaining();
+                    log::warn!("the Wayland connection wasn't ready yet ({e}); relaunching (attempt {attempt} of {WAYLAND_CONNECT_RETRIES})",);
+                    if relaunch_with_wayland_retries_left(wayland_retries.remaining()) {
+                        return ExitCode::SUCCESS;
+                    }
+                    // Relaunching failed: fall through and report the original failure.
+                }
+                if let Some(next) = backends.after_failure(&e) {
+                    log::warn!("the window didn't start: {e}; trying {next} instead");
+                    continue;
+                }
+                report_startup_failure(attempt, &e, startup_language(saved_settings(settings_path.as_deref())));
                 return ExitCode::FAILURE;
             }
+            // A window opened: a later start gets its own retry budget.
+            wayland_retries = WaylandConnectRetries::new();
             if !std::mem::take(&mut launcher.closed_to_tray) {
                 return ExitCode::SUCCESS;
             }
@@ -158,19 +242,19 @@ fn main() -> ExitCode {
 }
 
 /// The native window and renderer setup. `hidden` only sets the initial visibility; the shell
-/// shows the window after a tray start. Non-macOS windows are undecorated because the header
-/// draws the title bar, while macOS keeps its bundle icon and hides the system title. Window
-/// state persists to the portable-aware settings path, system font fallback is off so the
-/// deliberate bundled faces stay in charge, and wgpu limits are clamped to the adapter so a
-/// short adapter cannot fail device creation.
-fn native_options(hidden: bool) -> eframe::NativeOptions {
-    let icon =
-        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.artcraft-launcher.png")).ok();
+/// shows the window after a tray start. `attempt` selects the backend and hardware/software policy
+/// (`StartupBackends`). Non-macOS windows are undecorated because the header draws the title bar,
+/// while macOS keeps its bundle icon and hides the system title. Window state persists to the
+/// portable-aware settings path, system font fallback is off so the deliberate bundled faces stay
+/// in charge, and wgpu limits are clamped to the adapter so a short adapter cannot fail device
+/// creation.
+fn native_options(hidden: bool, attempt: RendererAttempt) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ArtCraft Launcher")
         .with_app_id(APP_ID)
-        .with_inner_size([1120.0, 760.0])
-        .with_min_inner_size([720.0, 500.0])
+        .with_inner_size(DEFAULT_WINDOW_SIZE)
+        .with_min_inner_size(MIN_WINDOW_SIZE)
+        .with_clamp_size_to_monitor_size(true)
         .with_visible(!hidden);
     // The header is the title bar (see `DesktopHost::title_bar`).
     viewport = if cfg!(target_os = "macos") {
@@ -180,10 +264,16 @@ fn native_options(hidden: bool) -> eframe::NativeOptions {
     };
     // On macOS the bundle's .icns is the icon. Any icon given to eframe (its egui logo when none
     // is) replaces it in the Dock at runtime with a raw bitmap, which skips the system's icon
-    // treatment, so pass the empty icon, which eframe takes as "leave it alone".
-    if cfg!(target_os = "macos") {
+    // treatment, so pass the empty icon, which eframe takes as "leave it alone", and skip decoding
+    // the 256×256 PNG that macOS would discard.
+    #[cfg(target_os = "macos")]
+    {
         viewport = viewport.with_icon(egui::IconData::default());
-    } else if let Some(icon) = icon {
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.artcraft-launcher.png"))
+    {
         viewport = viewport.with_icon(icon);
     }
     // Persistence goes to the same file `settings_file` uses, so a portable suite keeps its
@@ -192,7 +282,7 @@ fn native_options(hidden: bool) -> eframe::NativeOptions {
         viewport,
         persist_window: true,
         persistence_path: settings_file::path(APP_ID),
-        wgpu_options: within_adapter_limits(wgpu_options()),
+        wgpu_options: within_adapter_limits(wgpu_options(attempt)),
         // The launcher's typography is deliberate (its bundled Latin and monochrome emoji faces
         // plus, for a CJK language, the one system face read by `theme`). eframe's system-font
         // provider would enumerate and select fonts asynchronously, changing which face draws Han
@@ -224,7 +314,359 @@ fn fit_limits(requested: eframe::wgpu::Limits, adapter: &eframe::wgpu::Limits) -
     requested.or_worse_values_from(adapter)
 }
 
-/// wgpu's backend list. On Windows that is Direct3D 12 with GL as the fallback, not Vulkan:
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RendererAttempt {
+    Default,
+    #[cfg(any(not(target_os = "macos"), test))]
+    OpenGl,
+    #[cfg(any(windows, test))]
+    Software,
+    #[cfg(any(windows, test))]
+    SoftwareOpenGl,
+}
+
+impl RendererAttempt {
+    fn backends(self) -> Option<eframe::wgpu::Backends> {
+        match self {
+            Self::Default => None,
+            #[cfg(any(not(target_os = "macos"), test))]
+            Self::OpenGl => Some(eframe::wgpu::Backends::GL),
+            #[cfg(any(windows, test))]
+            Self::Software => Some(eframe::wgpu::Backends::DX12),
+            #[cfg(any(windows, test))]
+            Self::SoftwareOpenGl => Some(eframe::wgpu::Backends::GL),
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    fn accepts(self, device_type: eframe::wgpu::DeviceType) -> bool {
+        let software = device_type == eframe::wgpu::DeviceType::Cpu;
+        match self {
+            Self::Software | Self::SoftwareOpenGl => software,
+            Self::Default | Self::OpenGl => !software,
+        }
+    }
+}
+
+impl std::fmt::Display for RendererAttempt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Default => {
+                if cfg!(windows) {
+                    "hardware Direct3D 12"
+                } else {
+                    DEFAULT_BACKENDS_LABEL
+                }
+            }
+            #[cfg(any(not(target_os = "macos"), test))]
+            Self::OpenGl => {
+                if cfg!(windows) {
+                    "hardware OpenGL"
+                } else {
+                    "OpenGL"
+                }
+            }
+            #[cfg(any(windows, test))]
+            Self::Software => "WARP (software Direct3D 12)",
+            #[cfg(any(windows, test))]
+            Self::SoftwareOpenGl => "software OpenGL",
+        };
+        f.write_str(name)
+    }
+}
+
+/// The renderer attempts a start tries, in order, before it gives up.
+///
+/// Windows tries hardware D3D12, hardware GL, software D3D12 (WARP), then software GL. Both
+/// renderer creation and initial surface configuration errors are returned by egui-wgpu, so broken
+/// drivers can fall back to software without preferring CPU rendering on machines with working
+/// hardware GL (#1907, #2005). Other platforms keep their default backend list and GL fallback
+/// (Metal alone on macOS).
+///
+/// `WGPU_BACKEND` is the user's own choice, so a start that names one tries that alone.
+struct StartupBackends {
+    current: RendererAttempt,
+    remaining: Vec<RendererAttempt>,
+}
+
+impl StartupBackends {
+    /// The plan for a start, where `named_by_env` says `WGPU_BACKEND` picked the backend itself.
+    fn new(named_by_env: bool) -> Self {
+        Self::from_plan(startup_plan(named_by_env))
+    }
+
+    fn from_plan(plan: Vec<RendererAttempt>) -> Self {
+        let mut iter = plan.into_iter();
+        let current = iter.next().unwrap_or(RendererAttempt::Default);
+        Self { current, remaining: iter.collect() }
+    }
+
+    fn current(&self) -> RendererAttempt {
+        self.current
+    }
+
+    /// The attempt to try after `error` ended the previous one, or `None` when there is nothing
+    /// left to try and the launcher should report the failure and exit.
+    fn after_failure(&mut self, error: &eframe::Error) -> Option<RendererAttempt> {
+        // Only a renderer that couldn't be created is worth another backend. A window that failed
+        // for another reason — no event loop, no display — fails the same way on all of them, and
+        // retrying would only hide the first error.
+        if !matches!(error, eframe::Error::Wgpu(_)) {
+            self.remaining.clear();
+            return None;
+        }
+        if self.remaining.is_empty() {
+            return None;
+        }
+        self.current = self.remaining.remove(0);
+        Some(self.current)
+    }
+}
+
+/// How many times a window start that failed because the Wayland connection was not ready
+/// yet is retried, by relaunching the launcher.
+const WAYLAND_CONNECT_RETRIES: u8 = 3;
+
+/// The Flatpak launcher before 0.21.1 kept its fonts in a store of its own, which the shared
+/// store, mounted at the same path, now hides. Once, in the background, the families listed there
+/// are installed again into the shared store; the older folder is only read, through the host.
+#[cfg(target_os = "linux")]
+fn adopt_older_flatpak_fonts() {
+    use artcraft_launcher_native::process;
+    if !process::in_sandbox() {
+        return;
+    }
+    let (Ok(paths), Some(data)) = (artcraft_launcher_native::paths::Paths::new(), std::env::var_os("XDG_DATA_HOME")) else { return };
+    let done = paths.data.join("older-fonts-adopted");
+    if done.exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        // One of the older store's files, read on the host: empty when it has no such file, an
+        // error when the host couldn't be asked.
+        let read = |name: &str| {
+            let path = std::path::Path::new(&data).join("craft-fonts").join(name);
+            let path = path.to_str().ok_or("the older font store's path isn't text")?.to_owned();
+            let args = ["--host", "sh", "-c", "cat -- \"$1\" 2>/dev/null || ! test -e \"$1\"", "sh", &path];
+            process::run("flatpak-spawn", &args, std::time::Duration::from_secs(10))
+        };
+        let (text, settings) = match (read("manifest.json"), read("settings.json")) {
+            (Ok(text), Ok(settings)) => (text, settings),
+            (Err(e), _) | (_, Err(e)) => return log::warn!("couldn't read the older font store: {e}"),
+        };
+        let settings = Some(settings.as_str()).filter(|text| !text.trim().is_empty());
+        // Settings alone still carry over: a missing manifest is an empty one.
+        let manifest = if text.trim().is_empty() { "{}" } else { text.as_str() };
+        let finished = (text.trim().is_empty() && settings.is_none())
+            || match artcraft_launcher_ui_egui::adopt_families(manifest, settings) {
+                Ok(adopted) => {
+                    log::info!("fonts from the older store: installed {:?}, no longer available {:?}", adopted.installed, adopted.unavailable);
+                    !adopted.retry
+                }
+                Err(e) => {
+                    log::warn!("couldn't install the older store's fonts again: {e}");
+                    false
+                }
+            };
+        if finished && let Err(e) = std::fs::write(&done, b"") {
+            log::warn!("couldn't record that the older fonts were installed again: {e}");
+        }
+    });
+}
+
+/// How long a relaunched Wayland retry waits before claiming the instance port, so the
+/// process that relaunched it has exited and freed the port.
+const WAYLAND_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// The environment a relaunched process carries its Wayland retry budget left in, so the
+/// next process knows how many attempts remain. It is the launcher's own bookkeeping, not
+/// a setting: nothing else reads it. Its presence is also how a process knows it is a
+/// retry, and so waits before claiming the instance port.
+const WAYLAND_RETRIES_LEFT_ENV: &str = "ARTCRAFT_LAUNCHER_WAYLAND_RETRIES_LEFT";
+
+/// Relaunches this executable with the Wayland retry budget left. `true` when the new
+/// process was started, so the caller exits and frees the instance port for it; `false`
+/// when the executable cannot be relaunched at all, so the caller reports the original
+/// failure instead.
+fn relaunch_with_wayland_retries_left(retries_left: u8) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(WAYLAND_RETRIES_LEFT_ENV, retries_left.to_string()).spawn().is_ok()
+}
+
+/// Retries a window start that failed because the Wayland connection was not ready yet.
+///
+/// When KDE restores a session it can start the launcher before the compositor is ready, and
+/// the first window start then fails with a Wayland "Broken pipe" (os error 32) before any
+/// window exists (#1705). The connection can break while the event loop is created just as
+/// well as while the window is created, so both surfaces earn the same retries. A few tries
+/// over a few seconds cover a session restore; anything else fails the same way on every
+/// backend, so only this failure earns another attempt, and the budget is bounded so a start
+/// that can never succeed still ends.
+///
+/// The retry is a fresh process, not another `run_native` in this one: winit lets a process
+/// create one event loop only, so a second start in the same process fails at once with
+/// "EventLoop can't be recreated" instead of connecting again. The budget left travels in
+/// the environment, so a relaunched process knows how many attempts remain. The process
+/// that relaunches exits once the new one is started, so the new process can claim the
+/// instance port; the new process waits a moment before claiming it, so the old one has
+/// exited and freed the port by then.
+struct WaylandConnectRetries {
+    /// Attempts left, not counting the attempt that just failed.
+    remaining: u8,
+}
+
+impl WaylandConnectRetries {
+    fn new() -> Self {
+        Self { remaining: WAYLAND_CONNECT_RETRIES }
+    }
+
+    /// The budget a process starts with: the full budget, unless a relaunched process
+    /// carries fewer attempts left in the environment.
+    fn from_env() -> Self {
+        Self { remaining: wayland_retries_left_from_env(std::env::var(WAYLAND_RETRIES_LEFT_ENV).ok().as_deref()) }
+    }
+
+    /// Attempts left, not counting the attempt that just failed.
+    fn remaining(&self) -> u8 {
+        self.remaining
+    }
+
+    /// Whether the failed start earns another attempt: its message is the early Wayland
+    /// connection failure and the budget is not spent. A granted attempt uses one up. The
+    /// caller only passes a winit error's message here, from either the window failure or
+    /// the event-loop failure; the variant is checked at the call site, where the error
+    /// itself is in hand.
+    fn take(&mut self, message: &str) -> bool {
+        if self.remaining == 0 || !wayland_connection_failed_early(message) {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+}
+
+/// Retries left from the environment value a relaunched process carries: the number it
+/// names, clamped to the budget, or the full budget when it names nothing usable.
+fn wayland_retries_left_from_env(value: Option<&str>) -> u8 {
+    value.and_then(|value| value.parse::<u8>().ok()).map_or(WAYLAND_CONNECT_RETRIES, |left| left.min(WAYLAND_CONNECT_RETRIES))
+}
+
+/// Whether a failed window start's message is the Wayland connection failing before the
+/// first window exists: the compositor is not ready yet and the socket breaks
+/// ("Broken pipe", os error 32). The failure can surface while the event loop is created
+/// just as well as while the window is created, and the message is the same either way.
+/// winit's `OsError` keeps its cause private, so the message is the only thing to match on.
+fn wayland_connection_failed_early(message: &str) -> bool {
+    message.contains("Broken pipe")
+}
+
+/// The settings the launcher saved, for the places that need them without a window having loaded
+/// them (a tray start, and a start that never got a window at all).
+fn saved_settings(path: Option<&Path>) -> Option<Settings> {
+    path.and_then(|path| settings_file::load(path, SETTINGS_KEY))
+}
+
+/// The language the startup-failure dialog speaks.
+///
+/// The UI's language is set per frame from the saved preference (`LauncherUi::logic` calls
+/// `i18n::set_current`), so a start that never got a frame has set nothing and `i18n::current()`
+/// is still English: the dialog would answer a German user in English. Read the preference itself
+/// instead.
+///
+/// It is used as saved, without the UI's CJK-font gate (`effective_lang`): this dialog is a native
+/// one, drawn with the system's own faces, so a language egui could not have drawn is readable.
+fn startup_language(saved: Option<Settings>) -> i18n::Lang {
+    saved.map(|settings| i18n::Lang::from_pref(&settings.language)).unwrap_or_else(i18n::current)
+}
+
+/// Tells the user why no window appeared: the backend that was tried and the error wgpu reported
+/// (#1081). The log file says the same thing, but someone whose launcher only ever fails to start
+/// never sees a log, and a silent exit code 1 reads as "the launcher is broken" with nothing to
+/// act on.
+fn report_startup_failure(attempt: RendererAttempt, error: &eframe::Error, lang: i18n::Lang) {
+    let message = startup_failure_message(lang, &backend_label(attempt), &error.to_string());
+    log::error!("{message}");
+    rfd::MessageDialog::new()
+        .set_title("ArtCraft Launcher")
+        .set_description(message)
+        .set_level(rfd::MessageLevel::Error)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
+/// The startup-failure dialog's text in `lang`: the English message is the lookup key, and the
+/// `@msg` row carries the placeholders over into the translation, as every status message does.
+fn startup_failure_message(lang: i18n::Lang, backend: &str, error: &str) -> String {
+    let english = format!("ArtCraft Launcher couldn't start its window on {backend}: {error}");
+    i18n::message(lang, &english)
+}
+
+/// Names the backend set a start asked wgpu for, for the dialog. `WGPU_BACKEND` outranks the
+/// fallback, so a start that names one is described by it.
+fn backend_label(attempt: RendererAttempt) -> String {
+    match eframe::wgpu::Backends::from_env().or_else(|| attempt.backends()) {
+        Some(backends) => name_backends(backends),
+        None => DEFAULT_BACKENDS_LABEL.to_owned(),
+    }
+}
+
+/// "Direct3D 12 and OpenGL": the names users of the platform's graphics stack know. These are
+/// proper names, so they stay in English in every language, like the app names.
+fn name_backends(backends: eframe::wgpu::Backends) -> String {
+    use eframe::wgpu::Backends;
+    let names: Vec<&str> = [(Backends::VULKAN, "Vulkan"), (Backends::DX12, "Direct3D 12"), (Backends::METAL, "Metal"), (Backends::GL, "OpenGL")]
+        .into_iter()
+        .filter(|(backend, _)| backends.contains(*backend))
+        .map(|(_, name)| name)
+        .collect();
+    if names.is_empty() { "the graphics backend".to_owned() } else { names.join(" and ") }
+}
+
+/// wgpu's own backend list, as [`wgpu_options`] configures it. The only other place that knows
+/// which backends a start with no override asks for.
+#[cfg(windows)]
+const DEFAULT_BACKENDS_LABEL: &str = "Direct3D 12";
+#[cfg(not(any(windows, target_os = "macos")))]
+const DEFAULT_BACKENDS_LABEL: &str = "Vulkan and OpenGL";
+/// macOS leaves egui-wgpu's `PRIMARY | GL` mask alone, but that doesn't put OpenGL in reach: wgpu's
+/// GL backend loads `libEGL.dylib`, which macOS doesn't ship, so it finds no OpenGL adapter to pick
+/// and Metal is what a start there can use. The label names what can actually be tried.
+#[cfg(target_os = "macos")]
+const DEFAULT_BACKENDS_LABEL: &str = "Metal";
+
+/// Windows' attempt order when `WGPU_BACKEND` is unset: hardware D3D12, hardware GL, WARP, then
+/// software GL.
+#[cfg(any(windows, test))]
+fn windows_startup_plan() -> Vec<RendererAttempt> {
+    vec![RendererAttempt::Default, RendererAttempt::OpenGl, RendererAttempt::Software, RendererAttempt::SoftwareOpenGl]
+}
+
+fn startup_plan(named_by_env: bool) -> Vec<RendererAttempt> {
+    if named_by_env {
+        return vec![RendererAttempt::Default];
+    }
+    #[cfg(windows)]
+    {
+        windows_startup_plan()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        vec![RendererAttempt::Default]
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        vec![RendererAttempt::Default, RendererAttempt::OpenGl]
+    }
+}
+
+/// eframe's desktop wgpu defaults (`SurfaceConfig::LOW_LATENCY`), rather than
+/// `WgpuConfiguration::default()` which resets `desired_maximum_frame_latency` to
+/// `HIGH_THROUGHPUT` (`Some(2)`).
+fn default_wgpu_options() -> eframe::WgpuConfiguration {
+    eframe::NativeOptions::default().wgpu_options
+}
+
+/// Windows tries hardware D3D12, hardware GL, WARP, then software GL (`startup_plan`), not Vulkan:
 /// Vulkan goes through vendor ICDs and third-party overlay layers, and on hybrid AMD laptops whose
 /// integrated and discrete GPUs run different driver packages (common on OEM machines, where the
 /// Adrenalin installer leaves the integrated GPU on the OEM driver) it crashes inside
@@ -235,29 +677,41 @@ fn fit_limits(requested: eframe::wgpu::Limits, adapter: &eframe::wgpu::Limits) -
 /// borderless window's drop shadow moves its client area down a pixel, and a swapchain made from
 /// the window is then stretched over it vertically by the compositor, blurring every horizontal
 /// edge and line of text. `WGPU_DX12_PRESENTATION_SYSTEM` still overrides it.
+///
+/// The launcher defaults to [`eframe::wgpu::PowerPreference::LowPower`] unless `WGPU_POWER_PREF`
+/// is set, so hybrid laptops stay on the integrated GPU instead of waking the discrete one (#399).
 #[cfg(windows)]
-fn wgpu_options() -> eframe::WgpuConfiguration {
+fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
+    windows_wgpu_options(attempt, eframe::wgpu::PowerPreference::from_env())
+}
+
+/// Builds Windows' wgpu configuration using `env_power_pref` (normally
+/// `PowerPreference::from_env()`), defaulting to `LowPower` while preserving eframe's
+/// `LOW_LATENCY` surface configuration.
+#[cfg(any(windows, test))]
+fn windows_wgpu_options(attempt: RendererAttempt, env_power_pref: Option<eframe::wgpu::PowerPreference>) -> eframe::WgpuConfiguration {
     use eframe::wgpu::{Backends, Dx12Compiler, Dx12SwapchainKind, PowerPreference};
-    let mut config = eframe::WgpuConfiguration::default();
+    let mut config = default_wgpu_options();
     pin_dx12_compiler(&mut config, Dx12Compiler::from_env());
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        setup.power_preference = env_power_pref.unwrap_or(PowerPreference::LowPower);
         setup.instance_descriptor.backend_options.dx12.presentation_system =
             Dx12SwapchainKind::from_env().unwrap_or(Dx12SwapchainKind::DxgiFromVisual);
-        if let Some(backends) = Backends::from_env() {
-            setup.instance_descriptor.backends = backends;
-        } else {
-            setup.instance_descriptor.backends = Backends::DX12 | Backends::GL;
+        let named = Backends::from_env();
+        setup.instance_descriptor.backends = named.or_else(|| attempt.backends()).unwrap_or(Backends::DX12);
+        if named.is_none() {
             let integrated = setup.power_preference == PowerPreference::LowPower;
             setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
                 adapters
                     .iter()
                     .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+                    .filter(|a| attempt.accepts(a.get_info().device_type))
                     .min_by_key(|a| {
                         let info = a.get_info();
                         adapter_rank(info.backend, info.device_type, integrated)
                     })
                     .cloned()
-                    .ok_or_else(|| "no graphics adapter can draw to the window".to_owned())
+                    .ok_or_else(|| format!("no {attempt} graphics adapter can draw to the window"))
             }));
         }
     }
@@ -277,12 +731,10 @@ fn pin_dx12_compiler(config: &mut eframe::WgpuConfiguration, env_choice: Option<
     }
 }
 
-/// wgpu's own adapter order (by device type, then enumeration order), except that any Direct3D 12
-/// adapter, the WARP software one included, comes before GL. wgpu ranks WARP last, so on GPUs with
-/// no D3D12 driver (Intel HD 4000, Radeon TeraScale) it picked the GL one, whose legacy driver
-/// failed `Surface::configure` and wgpu panicked before the window opened.
+/// Hardware before software, with D3D12 preferred within each group and the power preference
+/// deciding between discrete and integrated GPUs.
 #[cfg(any(windows, test))]
-fn adapter_rank(backend: eframe::wgpu::Backend, device_type: eframe::wgpu::DeviceType, integrated: bool) -> (bool, u8) {
+fn adapter_rank(backend: eframe::wgpu::Backend, device_type: eframe::wgpu::DeviceType, integrated: bool) -> (bool, bool, u8) {
     use eframe::wgpu::{Backend, DeviceType};
     let device = match device_type {
         DeviceType::DiscreteGpu => 1 + u8::from(integrated),
@@ -291,7 +743,7 @@ fn adapter_rank(backend: eframe::wgpu::Backend, device_type: eframe::wgpu::Devic
         DeviceType::VirtualGpu => 4,
         DeviceType::Cpu => 5,
     };
-    (backend != Backend::Dx12, device)
+    (device_type == DeviceType::Cpu, backend != Backend::Dx12, device)
 }
 
 /// wgpu's adapter on Linux and the BSDs: the GPU the desktop runs on. egui asks for the
@@ -304,10 +756,13 @@ fn adapter_rank(backend: eframe::wgpu::Backend, device_type: eframe::wgpu::Devic
 /// software rasterizer only wins when nothing else can draw. `WGPU_POWER_PREF` (`low`, `high` or
 /// `none`) still overrides it, and then wgpu picks the adapter itself.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn wgpu_options() -> eframe::WgpuConfiguration {
+fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
     use eframe::wgpu::{DeviceType, PowerPreference};
-    let mut config = eframe::WgpuConfiguration::default();
+    let mut config = default_wgpu_options();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        if let Some(backends) = attempt.backends() {
+            setup.instance_descriptor.backends = backends;
+        }
         if let Some(preference) = PowerPreference::from_env() {
             setup.power_preference = preference;
         } else {
@@ -325,16 +780,30 @@ fn wgpu_options() -> eframe::WgpuConfiguration {
     config
 }
 
-/// Returns wgpu's defaults, except that Intel Macs skip the indirect-call validation shaders
+/// Keeps eframe's desktop wgpu defaults (`LOW_LATENCY`), defaults to
+/// [`eframe::wgpu::PowerPreference::LowPower`] unless `WGPU_POWER_PREF` is set so dual-GPU Macs
+/// stay on the integrated GPU, and skips indirect-call validation shaders on Intel Macs
 /// ([`skips_indirect_validation`]).
 #[cfg(target_os = "macos")]
-fn wgpu_options() -> eframe::WgpuConfiguration {
-    use eframe::wgpu::InstanceFlags;
-    let mut config = eframe::WgpuConfiguration::default();
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup
-        && skips_indirect_validation(std::env::consts::OS, cfg!(target_arch = "x86_64"))
-    {
-        setup.instance_descriptor.flags = setup.instance_descriptor.flags.difference(InstanceFlags::VALIDATION_INDIRECT_CALL).with_env();
+fn wgpu_options(attempt: RendererAttempt) -> eframe::WgpuConfiguration {
+    macos_wgpu_options(attempt, eframe::wgpu::PowerPreference::from_env())
+}
+
+/// Builds macOS's wgpu configuration using `env_power_pref` (normally
+/// `PowerPreference::from_env()`), defaulting to `LowPower` while preserving eframe's
+/// `LOW_LATENCY` surface configuration.
+#[cfg(any(target_os = "macos", test))]
+fn macos_wgpu_options(attempt: RendererAttempt, env_power_pref: Option<eframe::wgpu::PowerPreference>) -> eframe::WgpuConfiguration {
+    use eframe::wgpu::{InstanceFlags, PowerPreference};
+    let mut config = default_wgpu_options();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        setup.power_preference = env_power_pref.unwrap_or(PowerPreference::LowPower);
+        if let Some(backends) = attempt.backends() {
+            setup.instance_descriptor.backends = backends;
+        }
+        if skips_indirect_validation(std::env::consts::OS, cfg!(target_arch = "x86_64")) {
+            setup.instance_descriptor.flags = setup.instance_descriptor.flags.difference(InstanceFlags::VALIDATION_INDIRECT_CALL).with_env();
+        }
     }
     config
 }
@@ -420,6 +889,7 @@ enum OnClose {
     Quit,
 }
 
+/// Chooses how to handle a window close, keeping the launcher running only when tray mode is enabled.
 fn on_close(has_tray: bool, close_to_tray: bool, window_hides: bool) -> OnClose {
     if !(has_tray && close_to_tray) {
         OnClose::Quit
@@ -487,18 +957,75 @@ fn claim_notification_identity() -> &'static Result<(), String> {
 /// A default-folder question (format and architecture) with the host's answer.
 type DefaultFolderAnswer = ((artcraft_launcher_core::PackageKind, Option<artcraft_launcher_core::Arch>), Option<String>);
 
+/// How long the OS login-item status is reused before re-reading the OS startup entry.
+const LOGIN_ITEM_FRESH_FOR: Duration = Duration::from_secs(2);
+
+/// Caches the OS login-item query across frames (`Settings > General` asks twice per frame) and
+/// updates or invalidates immediately when the user toggles it.
+#[derive(Default)]
+struct LoginItemCache(std::cell::Cell<Option<(std::time::Instant, bool)>>);
+
+impl LoginItemCache {
+    fn get(&self) -> bool {
+        self.get_with(std::time::Instant::now(), login::is_enabled)
+    }
+
+    fn get_with(&self, now: std::time::Instant, read: impl FnOnce() -> bool) -> bool {
+        if let Some((at, enabled)) = self.0.get()
+            && now.saturating_duration_since(at) <= LOGIN_ITEM_FRESH_FOR
+        {
+            return enabled;
+        }
+        let enabled = read();
+        self.0.set(Some((now, enabled)));
+        enabled
+    }
+
+    fn set(&self, on: bool) -> Result<(), String> {
+        self.set_with(on, std::time::Instant::now(), login::set_enabled)
+    }
+
+    fn set_with(&self, on: bool, now: std::time::Instant, write: impl FnOnce(bool) -> Result<(), String>) -> Result<(), String> {
+        match write(on) {
+            Ok(()) => {
+                self.0.set(Some((now, on)));
+                Ok(())
+            }
+            Err(err) => {
+                self.0.set(None);
+                Err(err)
+            }
+        }
+    }
+}
+
 struct DesktopHost {
+    software: bool,
     tray: bool,
     quit: bool,
     /// Default-folder answers by question: the fields redraw often while a dialog is open,
     /// Settings asks once per app's package, and the macOS answer probes the disk. There are
     /// only a handful of distinct questions (format and architecture).
     default_folders: Vec<DefaultFolderAnswer>,
+    /// The folders Settings › General shows, worked out once: Settings asks on every frame.
+    runtime: Option<artcraft_launcher_ui_egui::Runtime>,
+    storage: storage_info::StorageInfo,
+    /// The OS login-item state and when it was read: Settings › General asks twice per frame.
+    login_item: LoginItemCache,
+    /// The saved AI connections and when they were read: Settings asks on every frame.
+    ai_connections: Option<(std::time::Instant, artcraft_launcher_core::ai_connections::AiConnections)>,
+}
+
+/// The title bar the header draws for the window `native_options` builds. That window keeps the
+/// system's traffic lights on macOS and has no decorations elsewhere, so every host that draws in
+/// it (the launcher and the mock preview) must answer the same, or macOS shows two sets of controls.
+fn title_bar() -> TitleBar {
+    if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
 }
 
 impl Host for DesktopHost {
     fn title_bar(&self) -> TitleBar {
-        if cfg!(target_os = "macos") { TitleBar::MacOs } else { TitleBar::Custom }
+        title_bar()
     }
 
     fn notify(&mut self, title: &str, body: &str) {
@@ -528,13 +1055,33 @@ impl Host for DesktopHost {
     }
 
     fn login_item(&self) -> Option<bool> {
-        Some(login::is_enabled())
+        Some(self.login_item.get())
     }
 
     fn set_login_item(&mut self, on: bool) -> Result<(), String> {
-        login::set_enabled(on)
+        self.login_item.set(on)
     }
 
+    fn load_app_icon(&self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::load(app)
+    }
+    fn change_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<Option<egui::ColorImage>, String> {
+        custom_icons::change(app)
+    }
+    fn reset_app_icon(&mut self, app: &artcraft_launcher_core::CraftApp) -> Result<(), String> {
+        custom_icons::reset(app)
+    }
+    fn app_shortcuts_supported(&self) -> bool {
+        custom_icons::SHORTCUTS_SUPPORTED
+    }
+    fn sync_app_shortcut(
+        &mut self,
+        app: &artcraft_launcher_core::CraftApp,
+        location: Option<&str>,
+        on: bool,
+    ) -> Result<artcraft_launcher_ui_egui::ShortcutIcon, String> {
+        custom_icons::sync_shortcut(app, location.map(Path::new), on)
+    }
     fn pick_folder(&mut self, initial: Option<&str>) -> Option<String> {
         let mut dialog = rfd::FileDialog::new();
         if let Some(folder) = nearest_existing_folder(initial) {
@@ -558,8 +1105,61 @@ impl Host for DesktopHost {
         motion::reduced()
     }
 
+    fn software_rendering(&self) -> bool {
+        self.software
+    }
+
     fn discord_url(&self) -> &'static str {
         artcraft_launcher_native::process::discord_url()
+    }
+
+    fn runtime(&self) -> Option<artcraft_launcher_ui_egui::Runtime> {
+        self.runtime.clone()
+    }
+
+    fn open_runtime_folder(&mut self, folder: artcraft_launcher_ui_egui::RuntimeFolder) -> Result<(), String> {
+        runtime_info::open(folder)
+    }
+
+    fn export_settings(&mut self) -> Result<bool, String> {
+        let settings = settings_file::path(APP_ID).ok_or("the settings file is unavailable")?;
+        runtime_info::export_settings(&settings)
+    }
+
+    fn theme_files_supported(&self) -> bool {
+        true
+    }
+
+    fn open_theme_file(&mut self) -> Result<Option<Vec<u8>>, String> {
+        theme_files::open()
+    }
+
+    fn save_theme_file(&mut self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+        theme_files::save(name, bytes)
+    }
+
+    fn storage(&mut self, apps: &[artcraft_launcher_ui_egui::StorageApp], apps_folder: Option<&str>) -> Option<artcraft_launcher_ui_egui::Storage> {
+        self.storage.snapshot(apps, apps_folder)
+    }
+
+    fn ai_connections(&mut self) -> Option<artcraft_launcher_core::ai_connections::AiConnections> {
+        // The store is a small file; it is read again at most every two seconds.
+        if self.ai_connections.as_ref().is_none_or(|(read, _)| read.elapsed() > Duration::from_secs(2)) {
+            self.ai_connections = Some((std::time::Instant::now(), artcraft_launcher_native::ai_connections::read()));
+        }
+        self.ai_connections.as_ref().map(|(_, connections)| connections.clone())
+    }
+
+    fn clear_download_cache(&mut self) -> Result<(), String> {
+        self.storage.clear_cache()
+    }
+
+    fn move_download_cache(&mut self, parent: Option<&str>) -> Result<(), String> {
+        self.storage.move_cache(parent.map(PathBuf::from))
+    }
+
+    fn open_storage_folder(&mut self, folder: artcraft_launcher_ui_egui::StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {
+        storage_info::open(folder, apps_folder)
     }
 
     fn quit(&mut self) {
@@ -601,9 +1201,18 @@ impl Launcher {
         Self {
             #[cfg(target_os = "linux")]
             system_theme: system_theme::Monitor::default(),
-            ui: LauncherUi::new(&windowless, backend, Settings::default()),
+            ui: LauncherUi::new_detached(backend, Settings::default()),
             tray: None,
-            host: DesktopHost { tray: false, quit: false, default_folders: Vec::new() },
+            host: DesktopHost {
+                software: false,
+                tray: false,
+                quit: false,
+                default_folders: Vec::new(),
+                runtime: runtime_info::runtime(),
+                storage: storage_info::StorageInfo::default(),
+                login_item: LoginItemCache::default(),
+                ai_connections: None,
+            },
             starts,
             windowless,
             run_again,
@@ -622,6 +1231,15 @@ impl Launcher {
             self.restore_saved_settings(settings);
         }
         self.waker = Some(waker.clone());
+        let suite_wake = waker.clone();
+        let before = self.ui.settings.clone();
+        self.ui.open_suite(move || suite_wake.wake());
+        // Opening the suite folder settles a Use in all apps choice the last run left unanswered.
+        // That is saved now: a start in the tray takes the settings as they are for what is
+        // saved, and would quit without ever writing it.
+        if self.ui.settings != before {
+            self.save_settings();
+        }
         let (wake, on_quit) = (waker.clone(), waker.clone());
         match tray::Tray::new(move || wake.wake(), move || on_quit.quit_from_tray()) {
             Ok(t) => self.tray = Some(t),
@@ -639,12 +1257,33 @@ impl Launcher {
 
     /// Readies the launcher for a new window. Unless the launcher started in the tray, the first
     /// one brings the saved settings and the tray icon.
-    fn open(&mut self, cc: &eframe::CreationContext<'_>, waker: &Arc<Waker>) {
+    fn open(&mut self, cc: &eframe::CreationContext<'_>, waker: &Arc<Waker>) -> Result<(), String> {
+        artcraft_launcher_ui_egui::framework::install(&cc.egui_ctx, APP_ID)?;
         waker.set_window(Some(cc.egui_ctx.clone()));
         if !self.started {
             self.start(cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)), waker);
         }
+        self.host.software = cc.wgpu_render_state.as_ref().is_some_and(|state| {
+            let info = state.adapter.get_info();
+            log::info!("graphics adapter: {}", eframe::egui_wgpu::adapter_info_summary(&info));
+            let software = info.device_type == eframe::wgpu::DeviceType::Cpu;
+            if software {
+                log::info!("software renderer {} ({:?}): reducing animations and timed redraws", info.name, info.backend);
+            }
+            software
+        });
         self.ui.attach(&cc.egui_ctx);
+        Ok(())
+    }
+
+    /// Shows or hides the menu-bar icon on macOS, logging platform errors without stopping the app.
+    #[cfg(target_os = "macos")]
+    fn set_tray_visible(&self, visible: bool) {
+        if let Some(tray) = &self.tray
+            && let Err(e) = tray.set_visible(visible)
+        {
+            log::warn!("couldn't change menu-bar icon visibility: {e}");
+        }
     }
 
     /// Saves the settings with no window, where eframe would on a window's behalf.
@@ -700,6 +1339,7 @@ impl Launcher {
 
     /// One [`Self::tick`] with no window.
     fn tick_in_tray(&mut self) -> Vec<Request> {
+        self.ui.set_hidden_in_tray(true);
         let ctx = self.windowless.clone();
         // Only what this tick asks for says when the next one is due.
         self.run_again.try_iter().for_each(drop);
@@ -743,46 +1383,105 @@ impl Launcher {
     }
 }
 
+/// Clamps `current` to the active monitor's usable size on startup, returning `Some(clamped)` only
+/// when the window would extend past the active display or under its taskbar/Dock.
+fn clamp_window_to_monitor(current: egui::Vec2, monitor: egui::Vec2) -> Option<egui::Vec2> {
+    if !current.x.is_finite() || !current.y.is_finite() || !monitor.x.is_finite() || !monitor.y.is_finite() || monitor.x < 1.0 || monitor.y < 1.0 {
+        return None;
+    }
+    let usable_y = if monitor.y > STARTUP_TASKBAR_RESERVE + 160.0 { monitor.y - STARTUP_TASKBAR_RESERVE } else { monitor.y };
+    let clamped = egui::vec2(current.x.min(monitor.x), current.y.min(usable_y));
+    (clamped.x < current.x - 0.5 || clamped.y < current.y - 0.5).then_some(clamped)
+}
+
 /// One window onto the launcher.
 struct Shell<'a> {
     launcher: &'a mut Launcher,
     window_hides: bool,
-    /// Whether the launcher last showed its window or put it away. On macOS the Dock, Finder and
-    /// ⌘Tab can bring the window back without the launcher knowing; that only matters for the
-    /// tray's left-click toggle, which macOS never sends, as a left click opens the tray menu.
+    /// Whether the shell considers its window shown or put away. On macOS, `logic` notices when
+    /// the Dock, Finder, or ⌘Tab externally unhides the app and updates this state for tray toggles.
     visible: bool,
     quitting: bool,
+    /// Whether the startup window size has been checked against the active monitor.
+    startup_size_clamped: bool,
+    #[cfg(target_os = "macos")]
+    /// Whether this process hid the app and should show its window after a system reopen.
+    app_hidden_by_launcher: bool,
+    #[cfg(target_os = "macos")]
+    applied_tray_visibility: Option<bool>,
     /// The "show on the current desktop" setting last applied to the window (macOS).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     applied_follow: Option<bool>,
 }
 
 impl<'a> Shell<'a> {
+    /// Creates the window shell and applies the startup visibility and Dock policy.
     fn new(cc: &eframe::CreationContext<'_>, launcher: &'a mut Launcher, hidden: bool) -> Self {
         let window_hides = window_can_hide(cc.display_handle().ok().map(|d| d.as_raw()));
         // Started hidden at login but there's no tray to come back from: show the window.
         let visible = !hidden || launcher.tray.is_none();
-        let mut shell = Self { launcher, window_hides, visible: true, quitting: false, applied_follow: None };
+        #[cfg(target_os = "macos")]
+        spaces::set_dock_visibility(
+            visible,
+            launcher.ui.settings.hide_from_dock_when_hidden,
+            launcher.tray.is_some(),
+            launcher.ui.settings.close_to_tray,
+        );
+        #[cfg(target_os = "macos")]
+        let hidden_start_needs_reopen = should_hide_app_for_hidden_start(hidden, launcher.ui.settings.close_to_tray);
+        let mut shell = Self {
+            launcher,
+            window_hides,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
+        #[cfg(target_os = "macos")]
+        shell.sync_tray_visibility();
         if !visible && window_hides {
             // Started in the tray: the window stays out of sight. On macOS this doesn't hide the
             // app as `put_away` does, since the app is still being activated as it starts, which
             // would unhide it, window and all.
             shell.visible = false;
+            shell.launcher.ui.set_hidden_in_tray(true);
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            #[cfg(target_os = "macos")]
+            if hidden_start_needs_reopen {
+                hiding::hide();
+                shell.app_hidden_by_launcher = true;
+            }
         } else if !visible {
             shell.put_away(&cc.egui_ctx);
-        } else if hidden {
-            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        } else {
+            shell.launcher.ui.set_hidden_in_tray(false);
+            if hidden {
+                cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            }
         }
         shell
     }
 
+    /// Shows and focuses the window, restoring macOS app and Dock visibility when needed.
     fn show(&mut self, ctx: &egui::Context) {
         self.visible = true;
+        self.launcher.ui.set_hidden_in_tray(false);
         // Before the window is ordered front, so it comes to this desktop rather than taking the
         // user to its own (macOS; the setting doesn't exist elsewhere).
         #[cfg(target_os = "macos")]
         {
+            self.sync_tray_visibility();
+            self.app_hidden_by_launcher = false;
+            spaces::set_dock_visibility(
+                true,
+                self.launcher.ui.settings.hide_from_dock_when_hidden,
+                self.launcher.tray.is_some(),
+                self.launcher.ui.settings.close_to_tray,
+            );
             let on = self.launcher.ui.settings.show_on_current_desktop;
             spaces::follow_current_desktop(on);
             self.applied_follow = Some(on);
@@ -797,15 +1496,36 @@ impl<'a> Shell<'a> {
             // The window is already open and can't be raised from here: ask the desktop to point it out.
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         }
+        ctx.request_repaint();
     }
 
-    /// Puts the window away in the tray: hidden where it can hide, closed where it can't. On macOS
-    /// the whole app hides, so its Dock icon brings the window back (`hiding`).
+    /// Keeps the macOS menu-bar icon in sync with the tray setting, independent of window visibility.
+    #[cfg(target_os = "macos")]
+    fn sync_tray_visibility(&mut self) {
+        let visible = self.launcher.ui.settings.close_to_tray;
+        if self.applied_tray_visibility != Some(visible) {
+            self.launcher.set_tray_visible(visible);
+            self.applied_tray_visibility = Some(visible);
+        }
+    }
+
+    /// Puts the window away without quitting where hiding is supported, or closes it to the tray
+    /// otherwise. On macOS, the Dock or an enabled tray icon can bring the hidden app back.
     fn put_away(&mut self, ctx: &egui::Context) {
+        self.visible = false;
+        self.launcher.ui.set_hidden_in_tray(true);
         if self.window_hides {
-            self.visible = false;
             #[cfg(target_os = "macos")]
-            hiding::hide();
+            {
+                spaces::set_dock_visibility(
+                    false,
+                    self.launcher.ui.settings.hide_from_dock_when_hidden,
+                    self.launcher.tray.is_some(),
+                    self.launcher.ui.settings.close_to_tray,
+                );
+                hiding::hide();
+                self.app_hidden_by_launcher = true;
+            }
             #[cfg(not(target_os = "macos"))]
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         } else {
@@ -819,11 +1539,53 @@ impl<'a> Shell<'a> {
         self.launcher.closed_to_tray = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
+
+    /// Draws the launcher UI only while the window is visible, skipping full layout and font
+    /// warm-up while hidden in the tray.
+    fn draw_visible_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.visible {
+            return;
+        }
+        artcraft_launcher_ui_egui::perf::span("ui", || self.launcher.ui.ui(ui, &mut self.launcher.host));
+        if let Some(wait) = self.launcher.ui.warm_up_fonts(ui.ctx(), ui.input(|i| i.time)) {
+            ui.ctx().request_repaint_after(wait);
+        }
+        ui.ctx().output_mut(|o| {
+            o.commands.retain(|cmd| {
+                // The Discord deep link goes to the system opener, falling back to the web invite;
+                // egui's own link handling only opens web pages.
+                if let egui::OutputCommand::OpenUrl(open_url) = cmd
+                    && open_url.url == artcraft_launcher_core::catalog::DISCORD_APP_URL
+                {
+                    artcraft_launcher_native::process::open_url_with_fallback(&open_url.url, artcraft_launcher_core::catalog::DISCORD_URL);
+                    return false;
+                }
+                true
+            });
+        });
+    }
 }
 
 impl eframe::App for Shell<'_> {
+    /// Processes launcher requests, close requests, and macOS system-unhide state each frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.startup_size_clamped {
+            let viewport = ctx.input(|i| i.viewport().clone());
+            if let (Some(monitor), Some(inner)) = (viewport.monitor_size, viewport.inner_rect) {
+                self.startup_size_clamped = true;
+                let normal = viewport.maximized != Some(true) && viewport.fullscreen != Some(true);
+                if normal && let Some(clamped) = clamp_window_to_monitor(inner.size(), monitor) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(clamped));
+                }
+            }
+        }
         let requests = self.launcher.tick(ctx);
+        #[cfg(target_os = "macos")]
+        self.sync_tray_visibility();
+        #[cfg(target_os = "macos")]
+        if should_restore_after_system_unhide(self.app_hidden_by_launcher, hiding::is_hidden()) {
+            self.show(ctx);
+        }
         #[cfg(target_os = "macos")]
         if self.applied_follow != Some(self.launcher.ui.settings.show_on_current_desktop) {
             let on = self.launcher.ui.settings.show_on_current_desktop;
@@ -849,29 +1611,23 @@ impl eframe::App for Shell<'_> {
                 }
                 OnClose::ToTray => {
                     self.launcher.ui.hidden_to_tray(&mut self.launcher.host);
+                    self.visible = false;
                     self.launcher.closed_to_tray = true;
                 }
                 OnClose::Quit => {}
             }
         }
-        craft_quit::on_close_request(ctx);
+        artcraft_launcher_ui_egui::framework::close_path(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.launcher.ui.ui(ui, &mut self.launcher.host);
-        ui.ctx().output_mut(|o| {
-            o.commands.retain(|cmd| {
-                // The Discord deep link goes to the system opener, falling back to the web invite;
-                // egui's own link handling only opens web pages.
-                if let egui::OutputCommand::OpenUrl(open_url) = cmd
-                    && open_url.url == artcraft_launcher_core::catalog::DISCORD_APP_URL
-                {
-                    artcraft_launcher_native::process::open_url_with_fallback(&open_url.url, artcraft_launcher_core::catalog::DISCORD_URL);
-                    return false;
-                }
-                true
-            });
-        });
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if !self.visible {
+            return;
+        }
+        frame_log::frame(ui.ctx(), frame);
+        artcraft_launcher_ui_egui::framework::before_ui(ui.ctx(), frame);
+        self.draw_visible_ui(ui);
+        frame_log::drew(self.launcher.ui.drawn());
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -887,6 +1643,18 @@ impl eframe::App for Shell<'_> {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         (if visuals.dark_mode { Tokens::DARK.bg } else { Tokens::LIGHT.bg }).to_normalized_gamma_f32()
     }
+}
+
+#[cfg(target_os = "macos")]
+/// Returns whether macOS has externally unhidden an app this launcher hid for startup or put-away.
+fn should_restore_after_system_unhide(app_hidden_by_launcher: bool, app_hidden: Option<bool>) -> bool {
+    app_hidden_by_launcher && app_hidden == Some(false)
+}
+
+#[cfg(target_os = "macos")]
+/// Returns whether a hidden startup without tray mode must hide the app for Dock/Finder reopening.
+fn should_hide_app_for_hidden_start(hidden: bool, close_to_tray: bool) -> bool {
+    hidden && !close_to_tray
 }
 
 #[cfg(test)]
@@ -910,6 +1678,40 @@ mod tests {
     fn notification_identity_is_claimed_once() {
         let first = claim_notification_identity();
         assert_eq!(claim_notification_identity(), first);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dock_icon_hides_only_when_hidden_opted_in_and_tray_mode_is_enabled() {
+        use objc2_app_kit::NSApplicationActivationPolicy;
+
+        assert_eq!(spaces::activation_policy(true, true, true, true), NSApplicationActivationPolicy::Regular);
+        assert_eq!(spaces::activation_policy(false, false, true, true), NSApplicationActivationPolicy::Regular);
+        assert_eq!(spaces::activation_policy(false, true, false, true), NSApplicationActivationPolicy::Regular);
+        assert_eq!(spaces::activation_policy(false, true, true, false), NSApplicationActivationPolicy::Regular);
+        assert_eq!(spaces::activation_policy(false, true, true, true), NSApplicationActivationPolicy::Accessory);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn system_unhide_restores_only_an_app_hidden_by_put_away() {
+        assert!(!should_restore_after_system_unhide(false, Some(false)));
+        assert!(!should_restore_after_system_unhide(true, Some(true)));
+        assert!(!should_restore_after_system_unhide(true, None));
+        assert!(should_restore_after_system_unhide(true, Some(false)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_hidden_start_without_tray_mode_hides_the_app_for_reopen() {
+        assert!(should_hide_app_for_hidden_start(true, false));
+        assert!(!should_hide_app_for_hidden_start(true, true));
+        assert!(!should_hide_app_for_hidden_start(false, false));
+    }
+
+    #[test]
+    fn hiding_from_the_dock_is_disabled_by_default() {
+        assert!(!Settings::default().hide_from_dock_when_hidden);
     }
 
     /// What the tests can see of a [`Quiet`] backend, and its clock.
@@ -936,7 +1738,7 @@ mod tests {
             std::mem::take(&mut *self.0.news.lock().unwrap_or_else(PoisonError::into_inner))
         }
         fn capabilities(&self) -> Capabilities {
-            Capabilities { manage_apps: true, reveal_label: "Show in Files", self_update: false }
+            Capabilities { manage_apps: true, reveal_label: "Show in Files", self_update: false, desktop_shortcuts: false }
         }
         fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
             None
@@ -1153,7 +1955,18 @@ mod tests {
     fn quitting_overrides_a_close_to_the_tray() {
         let (mut launcher, _show, _) = launcher();
         let ctx = launcher.windowless.clone();
-        let mut shell = Shell { launcher: &mut launcher, window_hides: false, visible: true, quitting: false, applied_follow: None };
+        let mut shell = Shell {
+            launcher: &mut launcher,
+            window_hides: false,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
         shell.put_away(&ctx);
         assert!(shell.launcher.closed_to_tray);
         shell.quit(&ctx);
@@ -1164,10 +1977,318 @@ mod tests {
     fn a_window_that_hides_is_not_closed_to_the_tray() {
         let (mut launcher, _show, _) = launcher();
         let ctx = launcher.windowless.clone();
-        let mut shell = Shell { launcher: &mut launcher, window_hides: true, visible: true, quitting: false, applied_follow: None };
+        let mut shell = Shell {
+            launcher: &mut launcher,
+            window_hides: true,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
         shell.put_away(&ctx);
         assert!(!shell.visible);
         assert!(!shell.launcher.closed_to_tray);
+    }
+
+    #[test]
+    fn hidden_shell_skips_ui_rendering_until_shown_again() {
+        let (mut launcher, _show, _) = launcher();
+        let ctx = launcher.windowless.clone();
+        artcraft_launcher_ui_egui::framework::install_headless(&ctx);
+        let mut shell = Shell {
+            launcher: &mut launcher,
+            window_hides: true,
+            visible: true,
+            quitting: false,
+            startup_size_clamped: false,
+            #[cfg(target_os = "macos")]
+            app_hidden_by_launcher: false,
+            #[cfg(target_os = "macos")]
+            applied_tray_visibility: None,
+            applied_follow: None,
+        };
+        let run = |shell: &mut Shell<'_>, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| shell.draw_visible_ui(ui));
+            output.textures_delta.clear();
+            output
+        };
+
+        // Pass 1 clears the font gate; pass 2 draws the visible UI.
+        let _ = run(&mut shell, 0.0);
+        let shown = run(&mut shell, 0.1);
+        assert!(!shown.shapes.is_empty(), "visible shell should draw UI shapes");
+
+        // Hiding to the tray skips all UI layout and painting.
+        shell.put_away(&ctx);
+        assert!(!shell.visible);
+        let hidden = run(&mut shell, 0.2);
+        assert!(hidden.shapes.is_empty(), "hidden shell must not lay out or paint UI shapes");
+
+        // Consume the outstanding frame requested by put_away. egui coalesces
+        // immediate repaints until the previous one has been serviced.
+        let settled = run(&mut shell, 0.25);
+        assert!(settled.shapes.is_empty());
+        assert!(!ctx.has_requested_repaint());
+
+        // Reopening sets visible, requests an immediate repaint, and resumes rendering.
+        shell.launcher.run_again.try_iter().for_each(drop);
+        shell.show(&ctx);
+        assert!(shell.visible);
+        assert_eq!(shell.launcher.run_again.try_iter().min(), Some(Duration::ZERO), "reopening must request a repaint");
+        let reopened = run(&mut shell, 0.3);
+        assert!(!reopened.shapes.is_empty(), "reopened shell must draw UI shapes again");
+    }
+
+    #[test]
+    fn with_no_window_and_manual_checks_it_schedules_no_periodic_wakeups_or_rescans() {
+        let (mut launcher, _show, seen) = launcher();
+        launcher.ui.settings.check_every = artcraft_launcher_ui_egui::settings::CheckEvery::Never;
+        // Drain the startup repaint asked for by initial font setup.
+        assert!(launcher.tick_in_tray().is_empty());
+        assert!(launcher.tick_in_tray().is_empty());
+        assert_eq!(launcher.run_again.try_iter().min(), None, "no periodic wakeup when checks are manual in the tray");
+        seen.clock.store(NOW + 15 * 60, Ordering::Relaxed);
+        assert!(launcher.tick_in_tray().is_empty());
+        assert_eq!(launcher.run_again.try_iter().min(), None, "still no periodic wakeup after time passes");
+        assert_eq!(seen.detects.load(Ordering::Relaxed), 0, "no periodic installed-app rescan while in the tray");
+    }
+
+    #[test]
+    fn default_startup_window_uses_redesigned_size_and_clamps_to_active_monitor() {
+        let opts = native_options(false, RendererAttempt::Default);
+        assert_eq!(opts.viewport.inner_size, Some(egui::vec2(1280.0, 820.0)));
+        assert_eq!(opts.viewport.clamp_size_to_monitor_size, Some(true));
+
+        let default = egui::vec2(1280.0, 820.0);
+        // Fits comfortably on a 1920 x 1080 display without resizing.
+        assert_eq!(clamp_window_to_monitor(default, egui::vec2(1920.0, 1080.0)), None);
+        // Clamps height to stay clear of the taskbar on 1366 x 768 and 1280 x 720 screens.
+        let laptop = clamp_window_to_monitor(default, egui::vec2(1366.0, 768.0)).unwrap();
+        assert!(laptop.x <= 1366.0 && laptop.y < 768.0);
+        let hd = clamp_window_to_monitor(default, egui::vec2(1280.0, 720.0)).unwrap();
+        assert!(hd.x <= 1280.0 && hd.y < 720.0);
+        // Clamps both axes on a smaller 1024 x 768 display.
+        let small = clamp_window_to_monitor(default, egui::vec2(1024.0, 768.0)).unwrap();
+        assert!(small.x <= 1024.0 && small.y < 768.0);
+    }
+
+    /// The failure dialog speaks the saved preference. A start that never got a frame has set no
+    /// language, so reading `i18n::current()` there would answer every user in English.
+    #[test]
+    fn the_failure_dialog_speaks_the_saved_language() {
+        let german = Settings { language: "de".to_owned(), ..Settings::default() };
+        assert_eq!(startup_language(Some(german)), i18n::Lang::DE);
+        // `auto` follows the system, as the UI's own preference handling does.
+        let automatic = Settings { language: "auto".to_owned(), ..Settings::default() };
+        assert_eq!(startup_language(Some(automatic)), i18n::system_lang());
+        // Nothing saved: whatever this process already speaks.
+        assert_eq!(startup_language(None), i18n::current());
+    }
+
+    /// The dialog names the backend and the error, and a catalog translates the sentence while
+    /// carrying both placeholders' text over (#1081).
+    #[test]
+    fn the_startup_failure_message_names_the_backend_and_the_error() {
+        let error = "The parameter is incorrect. (0x80070057)";
+        // English is the lookup key, so the dialog reads the same before a catalog has the row.
+        assert_eq!(
+            startup_failure_message(i18n::Lang::EN, "Direct3D 12", error),
+            "ArtCraft Launcher couldn't start its window on Direct3D 12: The parameter is incorrect. (0x80070057)"
+        );
+        // A catalog translates the sentence and carries the two placeholders' text over.
+        assert_eq!(
+            startup_failure_message(i18n::Lang::DE, "Direct3D 12", error),
+            "ArtCraft Launcher konnte sein Fenster auf Direct3D 12 nicht starten: The parameter is incorrect. (0x80070057)"
+        );
+        assert_eq!(
+            startup_failure_message(i18n::Lang::JA, "OpenGL", error),
+            "ArtCraft Launcher のウィンドウを OpenGL で起動できませんでした: The parameter is incorrect. (0x80070057)"
+        );
+    }
+
+    /// The dialog names what the attempt actually asked wgpu for, not a fixed list.
+    #[test]
+    fn the_dialog_names_the_backend_it_tried() {
+        use eframe::wgpu::Backends;
+        assert_eq!(name_backends(Backends::GL), "OpenGL");
+        assert_eq!(name_backends(Backends::DX12 | Backends::GL), "Direct3D 12 and OpenGL");
+        assert_eq!(name_backends(Backends::VULKAN | Backends::GL), "Vulkan and OpenGL");
+        // An attempt that names no backend is the platform's own list (`wgpu_options`).
+        if Backends::from_env().is_none() {
+            assert_eq!(backend_label(RendererAttempt::Default), DEFAULT_BACKENDS_LABEL);
+            // The fallback names itself.
+            assert_eq!(backend_label(RendererAttempt::OpenGl), "OpenGL");
+            assert_eq!(backend_label(RendererAttempt::Software), "Direct3D 12");
+            assert_eq!(backend_label(RendererAttempt::SoftwareOpenGl), "OpenGL");
+        }
+    }
+
+    /// Renderer failures exhaust the platform's plan; they never cycle back to a failed attempt.
+    #[test]
+    fn a_renderer_that_cannot_start_is_retried_on_the_fallback() {
+        // What eframe returns when the driver refuses the UI pipeline (#111, #1081).
+        let failure = || eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
+        let mut backends = StartupBackends::new(false);
+        assert_eq!(backends.current(), RendererAttempt::Default);
+        for expected in startup_plan(false).into_iter().skip(1) {
+            assert_eq!(backends.after_failure(&failure()), Some(expected));
+            assert_eq!(backends.current(), expected);
+        }
+        assert_eq!(backends.after_failure(&failure()), None);
+        assert_eq!(backends.after_failure(&failure()), None);
+    }
+
+    /// `WGPU_BACKEND` is the user's own choice, so a failure on it ends the start rather than
+    /// being overruled by the fallback.
+    #[test]
+    fn a_start_that_names_a_backend_is_not_overruled() {
+        // `WGPU_BACKEND` is the user's own choice, so a failure on it ends the start.
+        assert_eq!(startup_plan(true), vec![RendererAttempt::Default]);
+        let mut backends = StartupBackends::new(true);
+        let failure = eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
+        assert_eq!(backends.after_failure(&failure), None);
+    }
+
+    /// Only a renderer failure earns another backend: a window that failed for another reason
+    /// fails the same way on all of them, and retrying would bury its error.
+    #[test]
+    fn a_window_that_fails_for_another_reason_is_not_retried() {
+        // No event loop, no display: every backend fails the same way, and retrying would only
+        // bury the first error.
+        let mut backends = StartupBackends::new(false);
+        let error = eframe::Error::AppCreation(Box::new(std::io::Error::other("no window")));
+        assert_eq!(backends.after_failure(&error), None);
+    }
+
+    /// A window start that fails because the Wayland connection was not ready yet is
+    /// retried, and the retries are bounded so a start that can never succeed still ends (#1705).
+    #[test]
+    fn a_wayland_connection_that_was_not_ready_yet_is_retried() {
+        // The exact error a session restore reports: KDE starts the launcher before the
+        // compositor is ready, so the Wayland socket breaks before the first window exists.
+        let broken_pipe = "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Io error: Broken pipe (os error 32)";
+        let mut retries = WaylandConnectRetries::new();
+        assert!(retries.take(broken_pipe));
+        // The budget is bounded: once it is spent, the same failure earns nothing more.
+        while retries.take(broken_pipe) {}
+        assert!(!retries.take(broken_pipe));
+    }
+
+    /// Other window failures are not retried as a Wayland reconnect, and a failure that
+    /// earns nothing does not spend the budget.
+    #[test]
+    fn other_window_failures_are_not_retried_as_a_wayland_reconnect() {
+        let mut retries = WaylandConnectRetries::new();
+        for message in [
+            "winit error: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/window/mod.rs:206: Backend error: Io error: Connection refused (os error 111)",
+            "wgpu error: no surface formats available",
+            "no window",
+            "",
+        ] {
+            assert!(!retries.take(message), "{message}");
+        }
+        // Nothing above spent the budget: the real failure still earns its retries.
+        assert!(retries.take("Backend error: Io error: Broken pipe (os error 32)"));
+    }
+
+    /// The same failure can surface while the event loop is created, before any window
+    /// exists: the message is the same, so it earns the same retries (#1705).
+    #[test]
+    fn a_wayland_connection_that_breaks_while_the_event_loop_is_created_is_retried() {
+        // The exact error a connection that breaks this early reports: the event loop
+        // never gets created, so there is no window at all yet.
+        let broken_pipe = "winit EventLoopError: os error at /home/runner/.cargo/git/checkouts/winit-0b02aa607dc0343f/a517b38/src/platform_impl/linux/wayland/event_loop/mod.rs:93: Backend error: Io error: Broken pipe (os error 32)";
+        let mut retries = WaylandConnectRetries::new();
+        assert!(retries.take(broken_pipe));
+    }
+
+    /// A relaunched process reads the budget left from the environment: the number it
+    /// names, clamped to the budget, or the full budget when it names nothing usable (#1705).
+    #[test]
+    fn a_relaunched_process_reads_its_wayland_retry_budget_from_the_environment() {
+        assert_eq!(wayland_retries_left_from_env(None), WAYLAND_CONNECT_RETRIES);
+        assert_eq!(wayland_retries_left_from_env(Some("2")), 2);
+        assert_eq!(wayland_retries_left_from_env(Some("0")), 0);
+        // More than the budget is still only the budget, and a value that is not a number
+        // is the full budget rather than a start that never retries.
+        assert_eq!(wayland_retries_left_from_env(Some("99")), WAYLAND_CONNECT_RETRIES);
+        assert_eq!(wayland_retries_left_from_env(Some("abc")), WAYLAND_CONNECT_RETRIES);
+        assert_eq!(wayland_retries_left_from_env(Some("")), WAYLAND_CONNECT_RETRIES);
+    }
+
+    /// Windows tries hardware D3D12, hardware GL, WARP, then software GL; a surface
+    /// configuration failure on a legacy GL driver advances cleanly to WARP (#105, #1907, #2005).
+    #[test]
+    fn windows_plan_tries_hardware_before_software_and_falls_back_on_surface_error() {
+        use eframe::egui_wgpu::WgpuError;
+        use eframe::wgpu::{Backends, DeviceType};
+        let plan = windows_startup_plan();
+        assert_eq!(plan, vec![RendererAttempt::Default, RendererAttempt::OpenGl, RendererAttempt::Software, RendererAttempt::SoftwareOpenGl]);
+        for attempt in &plan {
+            let software_attempt = matches!(attempt, RendererAttempt::Software | RendererAttempt::SoftwareOpenGl);
+            for device in [DeviceType::DiscreteGpu, DeviceType::IntegratedGpu, DeviceType::Other, DeviceType::VirtualGpu, DeviceType::Cpu] {
+                assert_eq!(attempt.accepts(device), software_attempt == (device == DeviceType::Cpu), "{attempt:?} {device:?}");
+            }
+        }
+        assert!(
+            plan.iter().any(|attempt| attempt.backends().unwrap_or(Backends::DX12).contains(Backends::GL) && attempt.accepts(DeviceType::Cpu)),
+            "software OpenGL stays available if WARP fails"
+        );
+        let surface_failure = || {
+            eframe::Error::Wgpu(WgpuError::ConfigureSurface(eframe::wgpu::Error::Validation {
+                source: Box::new(std::io::Error::other("legacy GL driver failed")),
+                description: "Failed to wait for GPU to come idle before reconfiguring the Surface".to_owned(),
+            }))
+        };
+        let mut backends = StartupBackends::from_plan(plan);
+        assert_eq!(backends.current(), RendererAttempt::Default);
+        assert_eq!(backends.after_failure(&surface_failure()), Some(RendererAttempt::OpenGl));
+        assert_eq!(backends.after_failure(&surface_failure()), Some(RendererAttempt::Software));
+        assert_eq!(backends.after_failure(&surface_failure()), Some(RendererAttempt::SoftwareOpenGl));
+        assert_eq!(backends.after_failure(&surface_failure()), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn other_platforms_keep_their_startup_backends() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(startup_plan(false), vec![RendererAttempt::Default]);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(startup_plan(false), vec![RendererAttempt::Default, RendererAttempt::OpenGl]);
+    }
+
+    /// Each Windows attempt configures wgpu with its own backend — read through `native_options`,
+    /// so a regression that drops the attempt before `run_native` fails here instead of retrying
+    /// the backend that just failed.
+    #[cfg(windows)]
+    #[test]
+    fn a_fallback_attempt_starts_only_that_backend() {
+        use eframe::egui_wgpu::WgpuSetup;
+        /// The backend list `native_options` asks wgpu for: the path a start actually takes.
+        fn backends(requested: RendererAttempt) -> eframe::wgpu::Backends {
+            match native_options(false, requested).wgpu_options.wgpu_setup {
+                WgpuSetup::CreateNew(setup) => setup.instance_descriptor.backends,
+                WgpuSetup::Existing(_) => panic!("the launcher creates its own wgpu instance"),
+            }
+        }
+        if eframe::wgpu::Backends::from_env().is_some() {
+            // `WGPU_BACKEND` outranks the fallback, and `a_start_that_names_a_backend_is_not_overruled`
+            // covers that it is then the only attempt.
+            return;
+        }
+        assert_eq!(backends(RendererAttempt::Default), eframe::wgpu::Backends::DX12);
+        assert_eq!(backends(RendererAttempt::OpenGl), eframe::wgpu::Backends::GL);
+        assert_eq!(backends(RendererAttempt::Software), eframe::wgpu::Backends::DX12);
+        assert_eq!(backends(RendererAttempt::SoftwareOpenGl), eframe::wgpu::Backends::GL);
     }
 
     #[test]
@@ -1191,7 +2312,7 @@ mod tests {
                 WgpuSetup::Existing(_) => panic!("the launcher creates its own wgpu instance"),
             }
         }
-        let launcher = flags(wgpu_options());
+        let launcher = flags(wgpu_options(RendererAttempt::Default));
         if !cfg!(target_arch = "x86_64") {
             // Apple silicon keeps wgpu's flags.
             assert_eq!(launcher, flags(eframe::WgpuConfiguration::default()));
@@ -1224,17 +2345,74 @@ mod tests {
     }
 
     #[test]
-    fn warp_beats_a_gl_gpu_but_not_a_d3d12_gpu() {
+    fn hardware_gl_beats_warp_and_keeps_d3d12_and_power_preference() {
         use eframe::wgpu::{Backend, DeviceType};
-        // Intel HD 4000 + Radeon HD 7600M have no D3D12 driver; their GL one fails to configure.
-        let warp = adapter_rank(Backend::Dx12, DeviceType::Cpu, false);
-        assert!(warp < adapter_rank(Backend::Gl, DeviceType::IntegratedGpu, false));
-        assert!(warp < adapter_rank(Backend::Gl, DeviceType::Other, false));
-        // Hardware D3D12 still wins, in wgpu's order for the power preference.
         let (discrete, integrated) = (DeviceType::DiscreteGpu, DeviceType::IntegratedGpu);
-        assert!(adapter_rank(Backend::Dx12, integrated, false) < warp);
-        assert!(adapter_rank(Backend::Dx12, discrete, false) < adapter_rank(Backend::Dx12, integrated, false));
-        assert!(adapter_rank(Backend::Dx12, integrated, true) < adapter_rank(Backend::Dx12, discrete, true));
+        // Hardware beats software on either backend under both power preferences, while hardware
+        // D3D12 still beats hardware GL and WARP beats software GL.
+        for low_power in [false, true] {
+            let warp = adapter_rank(Backend::Dx12, DeviceType::Cpu, low_power);
+            let software_gl = adapter_rank(Backend::Gl, DeviceType::Cpu, low_power);
+            assert!(warp < software_gl, "low_power={low_power}");
+            for backend in [Backend::Dx12, Backend::Gl] {
+                for device in [discrete, integrated, DeviceType::Other, DeviceType::VirtualGpu] {
+                    assert!(adapter_rank(backend, device, low_power) < warp, "{backend:?} {device:?} low_power={low_power}");
+                }
+            }
+            assert!(adapter_rank(Backend::Dx12, integrated, low_power) < adapter_rank(Backend::Gl, integrated, low_power));
+            assert!(adapter_rank(Backend::Gl, integrated, low_power) < warp);
+        }
+        for backend in [Backend::Dx12, Backend::Gl] {
+            assert!(adapter_rank(backend, discrete, false) < adapter_rank(backend, integrated, false));
+            assert!(adapter_rank(backend, integrated, true) < adapter_rank(backend, discrete, true));
+        }
+    }
+
+    /// `native_options` preserves eframe's `LOW_LATENCY` surface configuration
+    /// (`desired_maximum_frame_latency: Some(1)`) on every startup attempt and platform path,
+    /// rather than resetting to `HIGH_THROUGHPUT` (`Some(2)`).
+    #[test]
+    fn native_wgpu_options_preserve_low_latency_surface_config() {
+        use eframe::egui_wgpu::SurfaceConfig;
+        for attempt in startup_plan(false) {
+            let surface = native_options(false, attempt).wgpu_options.surface;
+            assert_eq!(surface, SurfaceConfig::LOW_LATENCY, "{attempt:?}");
+            assert_eq!(surface.desired_maximum_frame_latency, Some(1), "{attempt:?}");
+        }
+        for (platform, config) in
+            [("windows", windows_wgpu_options(RendererAttempt::Default, None)), ("macos", macos_wgpu_options(RendererAttempt::Default, None))]
+        {
+            assert_eq!(config.surface, SurfaceConfig::LOW_LATENCY, "{platform}");
+            assert_eq!(config.surface.desired_maximum_frame_latency, Some(1), "{platform}");
+        }
+    }
+
+    /// Windows and macOS default to `PowerPreference::LowPower` so hybrid laptops stay on the
+    /// integrated GPU, while honoring an explicit `WGPU_POWER_PREF` override (#399).
+    #[test]
+    fn windows_and_macos_default_to_low_power_unless_overridden_by_env() {
+        use eframe::egui_wgpu::WgpuSetup;
+        use eframe::wgpu::PowerPreference;
+        fn power_pref(config: eframe::WgpuConfiguration) -> PowerPreference {
+            match config.wgpu_setup {
+                WgpuSetup::CreateNew(setup) => setup.power_preference,
+                WgpuSetup::Existing(_) => panic!("the launcher creates its own wgpu instance"),
+            }
+        }
+        for (env_choice, expected) in [
+            (None, PowerPreference::LowPower),
+            (Some(PowerPreference::LowPower), PowerPreference::LowPower),
+            (Some(PowerPreference::HighPerformance), PowerPreference::HighPerformance),
+            (Some(PowerPreference::None), PowerPreference::None),
+        ] {
+            assert_eq!(power_pref(windows_wgpu_options(RendererAttempt::Default, env_choice)), expected, "windows {env_choice:?}");
+            assert_eq!(power_pref(macos_wgpu_options(RendererAttempt::Default, env_choice)), expected, "macos {env_choice:?}");
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let expected = PowerPreference::from_env().unwrap_or(PowerPreference::LowPower);
+            assert_eq!(power_pref(native_options(false, RendererAttempt::Default).wgpu_options), expected);
+        }
     }
 
     #[test]
@@ -1255,12 +2433,62 @@ mod tests {
     #[test]
     fn linux_draws_on_the_desktops_gpu_unless_told_otherwise() {
         use eframe::wgpu::PowerPreference;
-        let config = wgpu_options();
+        let config = wgpu_options(RendererAttempt::Default);
         let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &config.wgpu_setup else {
             panic!("the launcher creates its own wgpu instance");
         };
         // egui would ask for the discrete GPU: on a PRIME laptop that's not the desktop's (issue #69).
         let expected = PowerPreference::from_env().unwrap_or(PowerPreference::None);
         assert_eq!(setup.power_preference, expected);
+    }
+
+    #[test]
+    fn login_item_cache_reuses_reads_within_ttl_and_updates_or_invalidates_on_set() {
+        let cache = LoginItemCache::default();
+        let t0 = std::time::Instant::now();
+        let mut reads = 0usize;
+        let mut os_enabled = false;
+
+        // First read populates the cache; repeated reads within TTL avoid OS queries.
+        assert!(!cache.get_with(t0, || {
+            reads += 1;
+            os_enabled
+        }));
+        assert!(!cache.get_with(t0 + Duration::from_secs(1), || {
+            reads += 1;
+            true
+        }));
+        assert_eq!(reads, 1);
+
+        // After the TTL expires, the OS is queried again.
+        os_enabled = true;
+        let t1 = t0 + LOGIN_ITEM_FRESH_FOR + Duration::from_secs(1);
+        assert!(cache.get_with(t1, || {
+            reads += 1;
+            os_enabled
+        }));
+        assert_eq!(reads, 2);
+
+        // A successful set updates the cached state immediately without another OS read.
+        cache
+            .set_with(false, t1, |on| {
+                os_enabled = on;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!cache.get_with(t1, || {
+            reads += 1;
+            true
+        }));
+        assert_eq!(reads, 2);
+
+        // A failed set invalidates the cache so the next read checks actual OS state.
+        os_enabled = true;
+        assert!(cache.set_with(false, t1, |_| Err("denied".into())).is_err());
+        assert!(cache.get_with(t1, || {
+            reads += 1;
+            os_enabled
+        }));
+        assert_eq!(reads, 3);
     }
 }

@@ -16,7 +16,9 @@
   ],
   "payloads": [
     "NOTICE",
-    "artcraft-launcher.exe"
+    "artcraft-launcher.exe",
+    "artcraft-launcher-helper.exe",
+    "craft-ai-mcp.exe"
   ],
   "registry": [
     [
