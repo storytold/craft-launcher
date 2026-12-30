@@ -181,7 +181,7 @@ mod sni {
         match (interface, member) {
             (Some(WATCHER_IFACE), Some("StatusNotifierHostRegistered")) => Ok(Some(SniEvent::HostRegistered)),
             (Some(WATCHER_IFACE), Some("StatusNotifierHostUnregistered")) => Ok(Some(SniEvent::HostUnregistered)),
-            (Some(DBUS_IFACE), Some("NameOwnerChanged")) => {
+            (Some(DBUS_IFACE), Some("NameOwnerChanged")) if header.sender().is_some_and(|sender| sender.as_str() == DBUS_IFACE) => {
                 let (name, _old_owner, new_owner): (String, String, String) = msg.body().deserialize()?;
                 if name != WATCHER_BUS {
                     return Ok(None);
@@ -209,6 +209,7 @@ mod sni {
         }
         let owner_rule = MatchRule::builder()
             .msg_type(MessageType::Signal)
+            .sender(DBUS_IFACE)?
             .interface(DBUS_IFACE)?
             .member("NameOwnerChanged")?
             .path(DBUS_PATH)?
@@ -270,13 +271,16 @@ mod sni {
             let unregistered = zbus::Message::signal(WATCHER_PATH, WATCHER_IFACE, "StatusNotifierHostUnregistered").unwrap().build(&()).unwrap();
             assert_eq!(classify_signal(&unregistered).unwrap(), Some(SniEvent::HostUnregistered));
 
-            let lost = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&(WATCHER_BUS, ":1.7", "")).unwrap();
+            let owner_changed = |name: &str, old: &str, new: &str| {
+                zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().sender(DBUS_IFACE).unwrap().build(&(name, old, new)).unwrap()
+            };
+            let lost = owner_changed(WATCHER_BUS, ":1.7", "");
             assert_eq!(classify_signal(&lost).unwrap(), Some(SniEvent::WatcherLost));
 
-            let acquired = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&(WATCHER_BUS, "", ":1.9")).unwrap();
+            let acquired = owner_changed(WATCHER_BUS, "", ":1.9");
             assert_eq!(classify_signal(&acquired).unwrap(), Some(SniEvent::WatcherAcquired));
 
-            let other = zbus::Message::signal(DBUS_PATH, DBUS_IFACE, "NameOwnerChanged").unwrap().build(&("org.example.Other", ":1.1", "")).unwrap();
+            let other = owner_changed("org.example.Other", ":1.1", "");
             assert_eq!(classify_signal(&other).unwrap(), None);
         }
     }
