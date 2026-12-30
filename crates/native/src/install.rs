@@ -2313,6 +2313,7 @@ pub(crate) mod linux {
     /// [`integrate`] into the data folder `data`. Only writes over files the launcher wrote
     /// before: its own marked menu entry, an entry pointing at a copy this install replaced, and
     /// an icon listed in `previous`.
+    #[cfg(test)]
     pub(crate) fn integrate_into(data: &Path, app: &CraftApp, appimage: &Path, replaced: &[PathBuf], previous: Option<&Record>) -> Vec<PathBuf> {
         integrate_into_via(data, app, appimage, replaced, previous, &run_icon_cache)
     }
@@ -2430,6 +2431,7 @@ pub(crate) mod linux {
     /// [`unintegrate`] from the data folder `data`: the menu entry when it runs the removed copy,
     /// or when the launcher wrote it and what it runs is gone; the icon only when the
     /// launcher's record lists it.
+    #[cfg(test)]
     pub(crate) fn unintegrate_from(data: &Path, app: &CraftApp, appimage: &Path, record: Option<&Record>) {
         unintegrate_from_via(data, app, appimage, record, &run_icon_cache);
     }
@@ -4960,8 +4962,11 @@ mod tests {
         let desktop = data.join("applications/ai.storyteller.wordcraft.desktop");
         let calls = Cell::new(0);
         let run = |command: std::process::Command| {
-            let (program, prefix): (&str, &[&str]) =
-                if process::in_sandbox() { ("flatpak-spawn", &["--host", "--watch-bus", "gtk-update-icon-cache"]) } else { ("gtk-update-icon-cache", &[]) };
+            let (program, prefix): (&str, &[&str]) = if process::in_sandbox() {
+                ("flatpak-spawn", &["--host", "--watch-bus", "gtk-update-icon-cache"])
+            } else {
+                ("gtk-update-icon-cache", &[])
+            };
             assert_eq!(command.get_program(), program);
             let mut expected = Vec::<OsString>::new();
             expected.extend(prefix.iter().map(|arg| OsString::from(*arg)));
