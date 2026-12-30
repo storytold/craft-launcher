@@ -7,3 +7,12 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+serde_json.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+jiff = { workspace = true }
+semver = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
