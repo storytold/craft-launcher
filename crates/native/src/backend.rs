@@ -2159,7 +2159,12 @@ fn install_plan(
     (existing, record): (Option<&Installed>, Option<&crate::manifest::Record>),
     asking: Asking<'_>,
 ) -> Result<InstallPlan, String> {
-    let managed = existing.filter(|e| !restore_bundle(app, e, options)).and_then(|e| match asking {
+    // A pinned copy from our own remote is planned as the bundle install it goes back to, so
+    // neither admission nor format selection refuses it as externally managed.
+    let restoring = existing.is_some_and(|e| restore_bundle(app, e, options));
+    let replacement = existing.filter(|_| restoring).map(|e| Installed { externally_managed: false, ..e.clone() });
+    let existing = replacement.as_ref().or(existing);
+    let managed = existing.and_then(|e| match asking {
         Asking::Install => install::managed_elsewhere(app, e, false),
         // No pacman lookup for the wording of a refusal: only yes or no is wanted.
         Asking::Answer(_) => install::is_managed_elsewhere(app, e).then(String::new),
@@ -2193,7 +2198,7 @@ fn install_plan(
             format!("{} {} has no download for {}", app.name, release.version_label(), platform.label())
         }
     })?;
-    if kind != PackageKind::Flatpak && existing.is_some_and(|e| restore_bundle(app, e, options)) {
+    if restoring && kind != PackageKind::Flatpak {
         return Err("The pinned release has no replacement Flatpak bundle.".into());
     }
     Ok(InstallPlan { release, platform, asset, kind })
@@ -2300,6 +2305,10 @@ fn run_install(
     }
     let http = http.ok_or("secure connections aren't available on this system")?;
     let track = options.versions.get(app.id).unwrap_or(&VersionTrack::Stable);
+    // Only this validated, pinned bundle may replace an externally managed installation, and it
+    // keeps the old copy like any bundle update. The detected copy itself is left unchanged.
+    let replacement = existing.filter(|e| restore_bundle(app, e, options)).map(|e| Installed { externally_managed: false, ..e.clone() });
+    let existing = replacement.as_ref().or(existing);
     // Going back to a version chosen by name. A macOS bundle, a launcher AppImage or Flatpak keeps the old
     // copy until the new one is in place. Otherwise the installed version's own package is found
     // first, so a downgrade that fails can put it back. Without it nothing changes.
@@ -2401,10 +2410,6 @@ fn run_install(
         put_back: None,
     };
     let mut commit_record = |record: &crate::manifest::Record| commit_record(app, shared, paths, record);
-    // Only this validated, pinned bundle may replace an externally managed installation.
-    // Leave the detected copy unchanged for subsequent operations.
-    let replacement = existing.filter(|e| restore_bundle(app, e, options)).map(|e| Installed { externally_managed: false, ..e.clone() });
-    let existing = replacement.as_ref().or(existing);
     let new_record = match install::install_at(app, &release, &asset, kind, existing, record, &mut job, Some(&mut commit_record)) {
         Ok(new_record) => new_record,
         Err(e) => {
@@ -6213,8 +6218,19 @@ prerelease = true
         options.versions.insert(APP.to_string(), VersionTrack::Nightly);
         assert!(!restore_bundle(app, &moved, &options));
         options.versions.insert(APP.to_string(), VersionTrack::Pinned("v0.4.0".into()));
-        let flatpark = Installed { origin: Some("flatpark".into()), ..moved };
+        let flatpark = Installed { origin: Some("flatpark".into()), ..moved.clone() };
         assert!(repository_update(app, Some(&flatpark), &options).is_some_and(|u| u.is_err()));
+
+        // The plan takes the pinned release's bundle: the copy from our own remote is neither
+        // refused as externally managed nor left without a format to install.
+        let platform = Platform { os: Os::Linux, arch: Arch::X64 };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        system_installs(&backend, vec![PackageKind::Flatpak]);
+        backend.shared.latest.lock().unwrap().insert(APP.to_string(), Release { tag: "v0.4.0".into(), ..stable("0.4.0") });
+        backend.shared.options.lock().unwrap().versions.insert(APP.to_string(), VersionTrack::Pinned("v0.4.0".into()));
+        publish_detected(app, Some(moved), &backend.shared, Some(platform));
+        assert_eq!(told(backend.poll()), ["installable true", "detected"]);
     }
 
     /// A copy installed outside the launcher (FreeBSD's `/usr/local/bin/<app>`, a system binary)
