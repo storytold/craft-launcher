@@ -100,6 +100,8 @@ impl MoveSupport {
 pub enum StorageFolder {
     Apps,
     Cache,
+    /// The folder agents work in, given by path.
+    AgentWorkspace,
     /// The shared AI models folder. The host finds it itself.
     Models,
     /// The font store every Craft app shares. The host finds it itself.
@@ -119,7 +121,7 @@ fn shown_id() -> egui::Id {
 
 /// A row of "Storage locations": a name, its folder on a plate of its own in the monospace face,
 /// and its buttons at the right. `help` is the hover text of the folder; a row has no help line.
-fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl FnOnce(&mut Ui)) {
+pub(crate) fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl FnOnce(&mut Ui)) {
     let t = Tokens::get(ui.ctx());
     let plate = crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(8, 3));
     let path_font = egui::FontId::monospace(crate::settings_dialog::scaled(ui, 12.0));
@@ -149,7 +151,7 @@ fn location_row(ui: &mut Ui, name: &str, path: &str, help: &str, buttons: impl F
 }
 
 /// The Open button of a "Storage locations" row. Returns why the folder could not be opened.
-fn open_button(ui: &mut Ui, name: &str, enabled: bool, open: impl FnOnce() -> Result<(), String>) -> Option<String> {
+pub(crate) fn open_button(ui: &mut Ui, name: &str, enabled: bool, open: impl FnOnce() -> Result<(), String>) -> Option<String> {
     let label = fmt(tl!("Open {name}"), &[("name", name)]);
     let button = ui.add_enabled_ui(enabled, |ui| widgets::labelled_button(ui, tl!("Open"), &label, Kind::Secondary, 76.0)).inner;
     if !button.clicked() {
@@ -332,7 +334,7 @@ impl LauncherUi {
                 .new_child(egui::UiBuilder::new().id_salt("app-sizes-total").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             if storage.measuring {
                 // Folders are being walked off this thread: the list below is empty until then.
-                line.add(egui::Spinner::new().size(16.0).color(t.muted));
+                crate::widgets::busy_spinner(&mut line, Some(16.0), Some(t.muted));
                 line.label(RichText::new(tl!("Measuring…")).color(t.muted));
             } else {
                 let total = human_bytes(sizes.iter().map(|(_, bytes)| bytes).sum());

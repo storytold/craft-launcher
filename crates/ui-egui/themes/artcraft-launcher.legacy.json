@@ -2,7 +2,7 @@
   "schema": "craft-design-theme",
   "schema_version": 1,
   "id": "artcraft-launcher.legacy",
-  "name": "ArtCraft Launcher Legacy",
+  "name": "Classic",
   "version": 1,
   "about": "The launcher's colours before the design system (to 01/12/2026), matching getartcraft.com: warm off-white and near-black pages and the #2d81ff blue.",
   "variants": "both",
