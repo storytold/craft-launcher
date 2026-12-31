@@ -10,7 +10,7 @@
 //! - A link is only clickable when [`safe_web_link`] accepts it; otherwise its text shows alone.
 
 use artcraft_launcher_core::release::safe_web_link;
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, FontFamily, FontId, RichText, TextFormat, Ui, text::ByteIndex, text::LayoutJob};
 
 use crate::theme::{self, Tokens};
 
@@ -164,27 +164,90 @@ pub(crate) fn parse_owned(line: &str) -> Vec<OwnedSpan> {
         .collect()
 }
 
-/// Draws pre-parsed `spans` in a wrapping row the caller opened (`horizontal_wrapped`, with no gap
-/// between items: the runs carry their own spaces). Plain text is `color`; bold is the semibold
-/// face in the strong ink; a link is a real link, so a screen reader and the keyboard reach it.
-pub(crate) fn show_spans(ui: &mut Ui, spans: &[OwnedSpan], color: Color32, size: f32, t: &Tokens) {
-    for span in spans {
-        let mut text = RichText::new(&span.text).size(size).color(if span.bold { t.ink_strong } else { color });
-        if span.bold {
-            text = text.family(theme::semibold());
+fn append_run(job: &mut LayoutJob, text: &str, format: TextFormat, needs_space: &mut bool) {
+    let text = if job.text.is_empty() {
+        let trimmed = text.trim_start();
+        if trimmed.len() < text.len() {
+            *needs_space = true;
         }
-        match &span.kind {
-            OwnedKind::Plain => {
-                ui.label(text);
-            }
-            OwnedKind::Code => {
-                ui.label(text.monospace().color(t.ink));
-            }
-            OwnedKind::Link(url) => {
-                ui.hyperlink_to(text.color(t.accent_ink), url);
+        trimmed
+    } else {
+        text
+    };
+    if !text.is_empty() {
+        job.append(text, 0.0, format);
+    }
+}
+
+fn flush_run(ui: &mut Ui, job: &mut LayoutJob, needs_space: &mut bool, space_w: f32) {
+    let space_before = *needs_space;
+    let trimmed_len = job.text.trim_end().len();
+    let space_after = trimmed_len < job.text.len();
+    if trimmed_len == 0 {
+        job.text.clear();
+        job.sections.clear();
+        *needs_space = space_before || space_after;
+        return;
+    }
+    if space_after {
+        job.text.truncate(trimmed_len);
+        let limit = ByteIndex(trimmed_len);
+        while let Some(last) = job.sections.last_mut() {
+            if last.byte_range.start >= limit {
+                job.sections.pop();
+            } else {
+                last.byte_range.end = last.byte_range.end.min(limit);
+                break;
             }
         }
     }
+    if space_before {
+        ui.add_space(space_w);
+    }
+    ui.add(egui::Label::new(std::mem::take(job)).wrap());
+    *needs_space = space_after;
+}
+
+/// Draws pre-parsed `spans` in a wrapping row the caller opened (`horizontal_wrapped`, with no gap
+/// between items: the runs carry their own spaces). Adjacent plain, bold, and code spans are
+/// batched into one [`LayoutJob`] per run between links so text selection and screen readers treat
+/// each run as a single label; links stay separate interactive widgets.
+pub(crate) fn show_spans(ui: &mut Ui, spans: &[OwnedSpan], color: Color32, size: f32, t: &Tokens) {
+    let space_w = ui.fonts_mut(|f| f.glyph_width(&FontId::new(size, FontFamily::Proportional), ' ')).max(2.0);
+    let valign = ui.text_valign();
+    let mut needs_space = false;
+    let mut job = LayoutJob::default();
+
+    for span in spans {
+        match &span.kind {
+            OwnedKind::Plain => {
+                let format = TextFormat {
+                    font_id: FontId::new(size, if span.bold { theme::semibold() } else { FontFamily::Proportional }),
+                    color: if span.bold { t.ink_strong } else { color },
+                    valign,
+                    ..Default::default()
+                };
+                append_run(&mut job, &span.text, format, &mut needs_space);
+            }
+            OwnedKind::Code => {
+                let format = TextFormat { font_id: FontId::new(size, FontFamily::Monospace), color: t.ink, valign, ..Default::default() };
+                append_run(&mut job, &span.text, format, &mut needs_space);
+            }
+            OwnedKind::Link(url) => {
+                flush_run(ui, &mut job, &mut needs_space, space_w);
+                if needs_space || span.text.starts_with(char::is_whitespace) {
+                    ui.add_space(space_w);
+                }
+                let mut text = RichText::new(&span.text).size(size).color(t.accent_ink);
+                if span.bold {
+                    text = text.family(theme::semibold());
+                }
+                ui.hyperlink_to(text, url);
+                needs_space = span.text.ends_with(char::is_whitespace);
+            }
+        }
+    }
+    flush_run(ui, &mut job, &mut needs_space, space_w);
 }
 
 #[cfg(test)]
@@ -245,5 +308,30 @@ mod tests {
             assert_eq!(joined, line);
             assert!(spans(line).iter().all(|s| s.kind == Kind::Plain && !s.bold), "{line}");
         }
+    }
+
+    #[test]
+    fn show_spans_batches_text_runs_between_links() {
+        use egui_kittest::kittest::Queryable as _;
+
+        let parsed = parse_owned("**Alpha** `beta` [site](https://example.org) gamma");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx);
+                theme::install_fonts(ctx, None);
+            })
+            .with_size(egui::vec2(600.0, 120.0))
+            .build_ui(move |ui| {
+                let t = Tokens::get(ui.ctx());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    show_spans(ui, &parsed, t.ink, 14.0, &t);
+                });
+            });
+        harness.run();
+        assert_eq!(harness.query_all_by_role(egui::accesskit::Role::Label).count(), 2);
+        harness.get_by_role_and_label(egui::accesskit::Role::Label, "Alpha beta");
+        harness.get_by_role_and_label(egui::accesskit::Role::Link, "site");
+        harness.get_by_role_and_label(egui::accesskit::Role::Label, "gamma");
     }
 }
