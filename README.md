@@ -281,17 +281,17 @@ releases (`0.4.0` builds as `0.4.1-dev.<commit time>`), which the launcher offer
 mirror, never GitHub. Only builds with the `local-mirror` feature read it; releases never have it. `cargo xtask local help` lists the options (`--only`, `--no-pull`, `--arch`, …).
 
 To open the apps you build without packaging them, run a launcher with the `local-checkouts`
-feature and choose the folder that holds your checkouts under **Settings → Storage → Local builds**:
+feature and name the folder that holds your checkouts in `ARTCRAFT_LAUNCHER_CHECKOUTS`:
 
 ```sh
-cargo run --release -p artcraft-launcher --features local-checkouts
+ARTCRAFT_LAUNCHER_CHECKOUTS=~/projects/storytold cargo run --release -p artcraft-launcher --features local-checkouts
 ```
 
 An app with a checkout there (`<folder>/photocraft`, in any letter case) opens its own
 `target/release/<app>` instead of the installed copy, and its card shows the checkout's version.
 Build it yourself (`cargo build --release -p photocraft`); a checkout that isn't built yet says
 so when you open it. Local builds aren't verified, and the launcher never updates or removes
-them. Release builds don't have the feature and ignore the setting.
+them. Release builds don't have the feature: none of its code is in them, and they ignore the variable.
 
 New contributors and AI agents: start with [`AGENTS.md`](AGENTS.md). Release packaging lives in
 [`packaging/`](packaging/) and [`.github/workflows/release.yml`](.github/workflows/release.yml).

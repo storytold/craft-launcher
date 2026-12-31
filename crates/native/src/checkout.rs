@@ -1,23 +1,28 @@
 //! Craft Apps built in the user's own source checkouts (the `local-checkouts` feature).
 //!
 //! A developer points the launcher at the folder that holds their checkouts
-//! (`~/projects/storytold`), and each app found there as `<folder>/<app id>` opens its own build,
-//! `target/release/<app id>`, instead of an installed copy. Nothing about that build was
-//! downloaded, so no checksum or signature applies to it, and the launcher never updates,
-//! replaces or removes it ([`InstallSource::Checkout`]).
+//! (`ARTCRAFT_LAUNCHER_CHECKOUTS=~/projects/storytold`), and each app found there as
+//! `<folder>/<app id>` opens its own build, `target/release/<app id>`, instead of an installed
+//! copy. Nothing about that build was downloaded, so no checksum or signature applies to it, and
+//! the launcher never updates, replaces or removes it ([`InstallSource::Checkout`]). Release
+//! builds don't have the feature, so they contain none of this and ignore the variable.
 
 use std::path::{Path, PathBuf};
 
 use artcraft_launcher_core::{CraftApp, InstallSource, Installed};
 
-/// Whether this build reads a checkouts folder at all. Release builds never enable the feature, so
-/// an old setting can't make a shipped launcher run unverified programs.
-pub const ENABLED: bool = cfg!(feature = "local-checkouts");
+/// The variable naming the folder of checkouts.
+const VAR: &str = "ARTCRAFT_LAUNCHER_CHECKOUTS";
+
+/// The folder of checkouts, when `ARTCRAFT_LAUNCHER_CHECKOUTS` names one.
+pub(crate) fn root() -> Option<PathBuf> {
+    std::env::var_os(VAR).filter(|folder| !folder.is_empty()).map(PathBuf::from)
+}
 
 /// The local build of `app` in `root`, when `root` holds a checkout of it. A checkout that hasn't
 /// been built yet is reported too, at the path its build will have, so opening it can say what's
 /// missing instead of opening an installed copy the developer didn't ask for.
-pub fn detect(app: &CraftApp, root: &Path) -> Option<Installed> {
+pub(crate) fn detect(app: &CraftApp, root: &Path) -> Option<Installed> {
     let dir = find_checkout(app, root)?;
     let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
     Some(Installed {
@@ -52,7 +57,7 @@ fn built_program(app: &CraftApp, dir: &Path) -> PathBuf {
 }
 
 /// Why `installed`, a local build, can't be opened, or `None` when its program is there.
-pub fn not_built(app: &CraftApp, installed: &Installed) -> Option<String> {
+pub(crate) fn not_built(app: &CraftApp, installed: &Installed) -> Option<String> {
     if Path::new(&installed.location).is_file() {
         return None;
     }

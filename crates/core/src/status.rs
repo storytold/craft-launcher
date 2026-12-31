@@ -31,6 +31,7 @@ pub enum InstallSource {
     /// A program built in the user's own source checkout (developer builds with the
     /// `local-checkouts` feature). Nothing about it was downloaded or verified, and the launcher
     /// never updates or removes it.
+    #[cfg(feature = "local-checkouts")]
     Checkout,
 }
 
@@ -47,6 +48,7 @@ impl InstallSource {
             Self::Flatpak => "Flatpak",
             Self::AppImage => "AppImage",
             Self::Binary => "System binary",
+            #[cfg(feature = "local-checkouts")]
             Self::Checkout => "Local build",
         }
     }

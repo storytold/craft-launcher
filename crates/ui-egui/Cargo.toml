@@ -59,6 +59,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 epaint_default_fonts = "0.37"
 
 # Test infrastructure only (never a normal or wasm dependency): Developer Builds UI tests driven by
-# a real Native backend's events through its `test-support` bridge.
+# a real Native backend's events through its `test-support` bridge. `local-checkouts` is on here
+# only so the workspace's clippy and test runs (CI's) build and test that code too; release builds
+# don't build dev-dependencies, so they never have it.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-artcraft-launcher-native = { workspace = true, features = ["test-support"] }
+artcraft-launcher-native = { workspace = true, features = ["test-support", "local-checkouts"] }
