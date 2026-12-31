@@ -17,6 +17,8 @@ runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 command: artcraft-launcher
 finish-args:
+  # Share font downloads with FontCraft and the other Craft apps.
+  - --filesystem=xdg-data/craft-fonts:create
   # Display: Wayland first; X11 only when no Wayland compositor is running.
   - --socket=wayland
   - --socket=fallback-x11

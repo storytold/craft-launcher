@@ -4,33 +4,41 @@
 //! the room inside a box and what goes in it. Cards add their hover edge on top of [`surface`]
 //! (`card_parts.rs`), tables their own outline (`table.rs`), and dialogs use `sheet::frame`.
 //!
-//! Invariants: colours come only from [`Tokens`]; corners are square; a rule is 1 px in the
-//! divider colour and takes no pointer input.
+//! Invariants: colours and corners come only from [`Tokens`] (square in the launcher's own themes,
+//! the panel radius of any other: `theme_shape.rs`); a rule is 1 px in the divider colour and takes
+//! no pointer input.
 
 use egui::{Frame, Rangef, Rect, Ui};
 
 use crate::theme::Tokens;
 
-/// A flat box on the page: the surface fill inside a hairline. The caller sets the inner margin.
+/// A flat box on the page: the surface fill inside a hairline. The caller sets the inner margin;
+/// [`bevel`] adds the theme's edge once the box is drawn.
 pub(crate) fn surface(t: &Tokens) -> Frame {
-    Frame::new().fill(t.surface).stroke(t.hairline())
+    Frame::new().fill(t.surface).stroke(t.hairline()).corner_radius(crate::theme_shape::radius(t.shape.panel))
 }
 
 /// A box beside the page's main content (the cards at the right of Settings): the context fill
 /// inside a hairline. The caller sets the inner margin.
 pub(crate) fn context(t: &Tokens) -> Frame {
-    Frame::new().fill(t.context_surface).stroke(t.hairline())
+    Frame::new().fill(t.context_surface).stroke(t.hairline()).corner_radius(crate::theme_shape::radius(t.shape.panel))
 }
 
 /// The plate under text to read and not edit (a path, a configuration): the sunken fill inside a
 /// hairline. The caller sets the inner margin.
 pub(crate) fn plate(t: &Tokens) -> Frame {
-    Frame::new().fill(t.sunken).stroke(t.hairline())
+    Frame::new().fill(t.sunken).stroke(t.hairline()).corner_radius(crate::theme_shape::radius(t.shape.control))
 }
 
 /// A note set into the page: the sunken fill, no outline, 12 px of room inside.
 pub(crate) fn sunken(t: &Tokens) -> Frame {
-    Frame::new().fill(t.sunken).inner_margin(12)
+    Frame::new().fill(t.sunken).corner_radius(crate::theme_shape::radius(t.shape.panel)).inner_margin(12)
+}
+
+/// The theme's bevel inside a box drawn at `rect` (a box's `.show(..).response.rect`).
+pub(crate) fn bevel(ui: &Ui, rect: Rect) {
+    let t = Tokens::get(ui.ctx());
+    crate::theme_shape::paint_bevel(ui.painter(), rect, t.shape.panel, &t);
 }
 
 /// A divider across the room that is left, between groups of content.

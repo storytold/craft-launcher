@@ -27,6 +27,10 @@ use crate::http::Fetched;
 #[cfg(doc)]
 use artcraft_launcher_core::{download_counts::FRESH_FOR, release::Priority};
 
+/// Paused by policy. Changing this requires a reviewed rebuild. The cached
+/// GitHub totals stay on disk and are separate from update metadata.
+pub(crate) const ENABLED: bool = false;
+
 /// One repo's saved answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Saved {
