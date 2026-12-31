@@ -17,6 +17,13 @@ const PAD: f32 = theme::PAD;
 const ICON: f32 = 76.0;
 /// The room the main button and its menu get beside the name on a wide page.
 const ACTION_W: f32 = 300.0;
+/// The actions' room: `base`, and what the word on Cancel takes while `entry` has a job or a
+/// paused download, so the progress bar and Resume keep their width.
+fn action_w(ui: &Ui, entry: &AppEntry, base: f32) -> f32 {
+    let cancel = entry.job.is_some() || entry.paused.is_some();
+    if cancel { base + crate::views::Place::Details.cancel_extra(ui) } else { base }
+}
+
 /// The wide hero's height: the icon with 20 px above and below it.
 pub(crate) const WIDE_HERO_H: f32 = ICON + 40.0;
 /// The height of the wide hero's buttons' row, centred on the icon.
@@ -52,7 +59,7 @@ impl LauncherUi {
                 image.corner_radius(16).paint_at(ui, icon);
             }
             // The main button's place: left of the close button (and the arrows, when shown).
-            let action = row(tools_left - 12.0 - 312.0, tools_left - 12.0);
+            let action = row(tools_left - 12.0 - action_w(ui, entry, 312.0), tools_left - 12.0);
             let identity =
                 Rect::from_min_max(icon.right_top() + vec2(20.0, 0.0), pos2((action.left() - 20.0).max(icon.right() + 60.0), icon.bottom()));
             let mut text = ui.new_child(egui::UiBuilder::new().max_rect(identity).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -159,6 +166,7 @@ impl LauncherUi {
     fn hero_identity(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, status: &AppStatus, t: &Tokens, wide: bool) {
         let app = entry.app;
         let hero_w = ui.available_width();
+        let action_w = action_w(ui, entry, ACTION_W);
         ui.horizontal(|ui| {
             if let Some(icon) = crate::icons::app(app.id) {
                 // Decorative: the wordmark beside it carries the app name.
@@ -166,7 +174,7 @@ impl LauncherUi {
             }
             ui.add_space(8.0);
             // Beside the buttons when the page is wide: the text keeps what they leave.
-            let text_w = if wide { (hero_w - ICON - 16.0 - ACTION_W - 24.0).max(200.0) } else { (hero_w - ICON - 16.0).max(40.0) };
+            let text_w = if wide { (hero_w - ICON - 16.0 - action_w - 24.0).max(200.0) } else { (hero_w - ICON - 16.0).max(40.0) };
             ui.vertical(|ui| {
                 ui.set_width(text_w);
                 ui.spacing_mut().item_spacing.y = 5.0;
@@ -185,10 +193,10 @@ impl LauncherUi {
                 // The main button and its menu, at the right, level with the name.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.allocate_ui_with_layout(
-                        vec2(ACTION_W, crate::density::control_h(ui)),
+                        vec2(action_w, crate::density::control_h(ui)),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            self.actions_in(ui, entry, status, ACTION_W, crate::views::Place::Details);
+                            self.actions_in(ui, entry, status, action_w, crate::views::Place::Details);
                         },
                     );
                 });
