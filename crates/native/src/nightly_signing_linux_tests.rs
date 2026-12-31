@@ -251,11 +251,15 @@ fn machine_status_never_accepts_error_multiple_signer_or_expiry_even_with_valids
     assert_eq!(status(&crate::process::RunOutput::exit(2, unknown, ""), &pin, crate::now()).unwrap_err(), refused(NOT_SIGNED_BY_ARTCRAFT));
     // A bad signature refuses the archive; a verifier that fails without a verdict doesn't.
     let bad = "[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 0123456789ABCDEF test\n";
-    assert!(matches!(status(&crate::process::RunOutput::exit(1, bad, ""), &pin, crate::now()), Err(PrepareError::Refused(message)) if message != NOT_SIGNED_BY_ARTCRAFT));
+    assert!(
+        matches!(status(&crate::process::RunOutput::exit(1, bad, ""), &pin, crate::now()), Err(PrepareError::Refused(message)) if message != NOT_SIGNED_BY_ARTCRAFT)
+    );
     assert!(matches!(status(&crate::process::RunOutput::exit(2, "", "gpg: fatal"), &pin, crate::now()), Err(PrepareError::Unavailable(_))));
     // An algorithm this gpg can't do is the system's limit, not another signer.
     let unsupported = "[GNUPG:] NEWSIG\n[GNUPG:] ERRSIG 0123456789ABCDEF 22 8 00 1795280000 4 -\n";
-    assert!(matches!(status(&crate::process::RunOutput::exit(2, unsupported, ""), &pin, crate::now()), Err(PrepareError::Unavailable(message)) if message != NOT_SIGNED_BY_ARTCRAFT));
+    assert!(
+        matches!(status(&crate::process::RunOutput::exit(2, unsupported, ""), &pin, crate::now()), Err(PrepareError::Unavailable(message)) if message != NOT_SIGNED_BY_ARTCRAFT)
+    );
     let missing_key_only = "[GNUPG:] NEWSIG\n[GNUPG:] ERRSIG 0123456789ABCDEF 22 8 00 1795280000 9 -\n";
     assert_eq!(status(&crate::process::RunOutput::exit(2, missing_key_only, ""), &pin, crate::now()).unwrap_err(), refused(NOT_SIGNED_BY_ARTCRAFT));
     assert!(status(&crate::process::RunOutput::success(&valid), &"B".repeat(40), crate::now()).is_err());
@@ -348,4 +352,49 @@ fn an_archive_that_cannot_be_hashed_is_kept_and_only_a_different_one_is_refused(
     assert!(matches!(archive_matches(snapshot, &asset, 4, |_| Ok(digest.clone())), Err(PrepareError::Refused(_))));
     let unchecked = Asset { sha256: None, ..asset };
     assert!(matches!(archive_matches(snapshot, &unchecked, 3, |_| Ok(digest.clone())), Err(PrepareError::Refused(_))));
+}
+
+#[test]
+fn snapshot_names_preserve_real_linux_package_extensions_and_binary_arch_sig_verifies() {
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.flatpak", "app.flatpak.asc"), ("package.flatpak", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.deb", "app.deb.asc"), ("package.deb", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.rpm", "app.rpm.asc"), ("package.rpm", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.AppImage", "app.AppImage.asc"), ("package.AppImage", "detached.asc", false));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.pkg.tar.zst", "app.pkg.tar.zst.sig"), ("package.pkg.tar.zst", "detached.sig", true));
+    assert_eq!(snapshot_names("app-1.0-linux-x86_64-nightly.tar.gz", "app.tar.gz.asc"), ("archive.tar.gz", "detached.asc", false));
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::under(root.path()).for_channel(InstallChannel::Nightly);
+    let signer = key(root.path(), false);
+    let public = export(&signer);
+    let trusted = LinuxSigner { public_key: &public, primary_fingerprint: &signer.fingerprint };
+    let pkg_file = root.path().join("photocraft-1.0.0-nightly-linux-x86_64-nightly.pkg.tar.zst");
+    std::fs::write(&pkg_file, b"synthetic arch pkg payload").unwrap();
+    let sig_file = root.path().join("photocraft-1.0.0-nightly-linux-x86_64-nightly.pkg.tar.zst.sig");
+    key_command(signer.home.path(), &["--detach-sign", "--output", sig_file.to_str().unwrap(), pkg_file.to_str().unwrap()]);
+    let sig_bytes = std::fs::read(&sig_file).unwrap();
+    let asset = Asset {
+        name: "photocraft-1.0.0-nightly-linux-x86_64-nightly.pkg.tar.zst".into(),
+        url: "unused".into(),
+        size: std::fs::metadata(&pkg_file).unwrap().len(),
+        sha256: Some(crate::http::sha256_file(&pkg_file).unwrap()),
+    };
+    let signature = Download {
+        name: "photocraft-1.0.0-nightly-linux-x86_64-nightly.pkg.tar.zst.sig".into(),
+        url: "unused".into(),
+        size: sig_bytes.len() as u64,
+        sha256: format!("{:x}", Sha256::digest(&sig_bytes)),
+    };
+    let verified = prepare_with(&pkg_file, &asset, &signature, &sig_bytes, &paths, &trusted, GPG).unwrap();
+    assert_eq!(verified.file.file_name().and_then(|n| n.to_str()), Some("package.pkg.tar.zst"));
+    assert!(verified.file.starts_with(&paths.cache));
+    assert!(!verified.file.with_extension("zst.sig").exists(), "no adjacent .sig beside package.pkg.tar.zst for pacman -U");
+    assert!(!verified.file.parent().unwrap().join("detached.sig").exists(), "detached signature is removed after verification");
+    let other = key(root.path(), false);
+    let other_public = export(&other);
+    let wrong_trust = LinuxSigner { public_key: &other_public, primary_fingerprint: &other.fingerprint };
+    assert!(matches!(prepare_with(&pkg_file, &asset, &signature, &sig_bytes, &paths, &wrong_trust, GPG), Err(PrepareError::Refused(_))));
+    assert!(matches!(prepare_with(&pkg_file, &asset, &signature, b"", &paths, &trusted, GPG), Err(PrepareError::Unavailable(_))));
+    let oversized = vec![0u8; MAX_SIGNATURE_BYTES + 1];
+    assert!(matches!(prepare_with(&pkg_file, &asset, &signature, &oversized, &paths, &trusted, GPG), Err(PrepareError::Unavailable(_))));
 }

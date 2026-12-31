@@ -574,7 +574,8 @@ impl Preparation<'_> {
         let mut files = Vec::new();
         let mut directories = BTreeMap::new();
         directories.insert(PathBuf::new(), Node { path: PathBuf::new(), id: root.id()?, directory: true });
-        let owned = record_root(record, &self.lease.paths.apps().join(self.lease.adapter.app()), self.lease.adapter.executable())?;
+        let executable = self.lease.adapter.record_executable(record.kind);
+        let owned = record_root(record, &self.lease.paths.apps().join(self.lease.adapter.app()), &executable)?;
         for path in &record.files {
             let path = path.strip_prefix(owned).map_err(|e| e.to_string())?;
             relative(path)?;
@@ -620,7 +621,8 @@ impl Preparation<'_> {
         let mut directory_moves = BTreeSet::new();
         if let Some(next) = next {
             let original: BTreeMap<_, _> = directories.iter().map(|node| (node.path.clone(), node)).collect();
-            let next_root = record_root(next, &self.lease.paths.apps().join(self.lease.adapter.app()), self.lease.adapter.executable())?;
+            let next_executable = self.lease.adapter.record_executable(next.kind);
+            let next_root = record_root(next, &self.lease.paths.apps().join(self.lease.adapter.app()), &next_executable)?;
             for absolute in &next.files {
                 let path = absolute.strip_prefix(next_root).map_err(|e| e.to_string())?;
                 let staged = self.entries.get(&Path::new("unpacked").join(path)).ok_or("A prepared payload has no owned file identity.")?;
@@ -695,10 +697,13 @@ impl Preparation<'_> {
         }
         for (record, nodes) in [(plan.previous.as_ref(), &plan.old), (plan.next.as_ref(), &plan.new)] {
             if let Some(record) = record {
-                let root = record_root(record, &self.lease.paths.apps().join(self.lease.adapter.app()), self.lease.adapter.executable())?;
-                if record.kind != self.lease.adapter.kind()
+                let executable = self.lease.adapter.record_executable(record.kind);
+                let root = record_root(record, &self.lease.paths.apps().join(self.lease.adapter.app()), &executable)?;
+                let allowed_kind = record.kind == self.lease.adapter.kind()
+                    || (self.lease.adapter.os() == artcraft_launcher_core::Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage);
+                if !allowed_kind
                     || record.needs_root
-                    || record.path != root.join(self.lease.adapter.executable())
+                    || record.path != root.join(&executable)
                     || !record.files.contains(&record.path)
                     || record.files.len() != nodes.len()
                     || nodes.iter().any(|node| node.directory || !record.files.contains(&root.join(&node.path)))
@@ -707,7 +712,7 @@ impl Preparation<'_> {
                 }
                 let files: Vec<_> = nodes.iter().map(|node| node.path.clone()).collect();
                 #[cfg(unix)]
-                crate::nightly_unix::validate_layout(self.lease.adapter, &files)?;
+                crate::nightly_unix::validate_layout_for_kind(self.lease.adapter, record.kind, &files)?;
                 #[cfg(windows)]
                 self.lease.adapter.validate_layout(&files, &files)?;
             } else if !nodes.is_empty() {
@@ -924,7 +929,8 @@ impl Preparation<'_> {
         for node in nodes {
             // A retained record whose root cannot be proven keeps every directory (nothing pruned).
             if retained.is_some_and(|record| {
-                record_root(record, &self.lease.paths.apps().join(self.lease.adapter.app()), self.lease.adapter.executable())
+                let executable = self.lease.adapter.record_executable(record.kind);
+                record_root(record, &self.lease.paths.apps().join(self.lease.adapter.app()), &executable)
                     .map_or(true, |root| record.files.iter().any(|file| file.starts_with(root.join(&node.path))))
             }) {
                 continue;

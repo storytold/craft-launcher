@@ -179,7 +179,7 @@ fn review_launcher_failed_before_claim_cannot_clear_the_next_updates_restart() {
     nightly.lifecycle = stable.lifecycle.clone();
     let nightly = Arc::new(nightly);
     assert!(stable.reserve_job(LAUNCHER_ID, Arc::new(Stop::default())) == Admission::Reserved);
-    let first = JobGuard { shared: stable.clone(), app_id: LAUNCHER_ID.into() };
+    let first = JobGuard { shared: stable.clone(), app_id: LAUNCHER_ID.into(), completion: None };
     assert!(!stable.lifecycle.restarting.load(Ordering::SeqCst), "A fails before ever claiming restart");
     let (retired_tx, retired_rx) = std::sync::mpsc::channel();
     let (claimed_tx, claimed_rx) = std::sync::mpsc::channel();
@@ -188,14 +188,14 @@ fn review_launcher_failed_before_claim_cannot_clear_the_next_updates_restart() {
     let second = std::thread::spawn(move || {
         retired_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(second_shared.reserve_job(LAUNCHER_ID, Arc::new(Stop::default())) == Admission::Reserved);
-        let second = JobGuard { shared: second_shared.clone(), app_id: LAUNCHER_ID.into() };
+        let second = JobGuard { shared: second_shared.clone(), app_id: LAUNCHER_ID.into(), completion: None };
         claim_backend_restart(&second_shared, &Stop::default(), Duration::ZERO, &mut || {}).unwrap();
         claimed_tx.send(()).unwrap();
         finished_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let claim_survived = second_shared.lifecycle.restarting.load(Ordering::SeqCst);
         let admission = nightly.reserve_job(APP, Arc::new(Stop::default()));
         if admission == Admission::Reserved {
-            drop(JobGuard { shared: nightly, app_id: APP.into() });
+            drop(JobGuard { shared: nightly, app_id: APP.into(), completion: None });
         }
         drop(second);
         (claim_survived, admission == Admission::Restarting)
@@ -223,7 +223,7 @@ fn review_launcher_failure_resets_before_retirement_and_success_keeps_restart_cl
     for success in [false, true] {
         let shared = Arc::new(tests::shared());
         assert!(shared.reserve_job(LAUNCHER_ID, Arc::new(Stop::default())) == Admission::Reserved);
-        let job = JobGuard { shared: shared.clone(), app_id: LAUNCHER_ID.into() };
+        let job = JobGuard { shared: shared.clone(), app_id: LAUNCHER_ID.into(), completion: None };
         claim_backend_restart(&shared, &Stop::default(), Duration::ZERO, &mut || {}).unwrap();
         let observed_shared = shared.clone();
         AFTER_UPDATE_RETIREMENT.with(|slot| {
@@ -238,7 +238,7 @@ fn review_launcher_failure_resets_before_retirement_and_success_keeps_restart_cl
                 let admission = observed_shared.reserve_job(LAUNCHER_ID, Arc::new(Stop::default()));
                 assert!(admission == if success { Admission::Restarting } else { Admission::Reserved });
                 if admission == Admission::Reserved {
-                    drop(JobGuard { shared: observed_shared, app_id: LAUNCHER_ID.into() });
+                    drop(JobGuard { shared: observed_shared, app_id: LAUNCHER_ID.into(), completion: None });
                 }
             }));
         });
