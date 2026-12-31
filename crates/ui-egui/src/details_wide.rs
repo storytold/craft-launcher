@@ -65,7 +65,7 @@ impl LauncherUi {
                         Some(at) => fmt(tl!("Released {date} · {channel}"), &[("date", &date_text(at)), ("channel", channel(release))]),
                         None => channel(release).to_owned(),
                     };
-                    ui.small(RichText::new(released).color(t.muted));
+                    ui.caption(RichText::new(released).color(t.muted).small());
                     crate::notes::show_in_details(ui, &release.notes);
                 }
             });

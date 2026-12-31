@@ -818,7 +818,7 @@ impl LauncherUi {
                         if items.is_empty() {
                             continue;
                         }
-                        ui.small(*label);
+                        ui.caption(RichText::new(*label).small());
                         for (name, description, hit) in items {
                             let t = Tokens::get(ui.ctx());
                             let active = ordinal == self.search_index;
@@ -1392,8 +1392,8 @@ impl LauncherUi {
         if let Some(icon) = crate::icons::glyph("plus") {
             content.add(egui::Image::new(icon).tint(t.muted).fit_to_exact_size(vec2(20.0, 20.0)));
         }
-        content.strong(tl!("Add a community app"));
-        content.label(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
+        content.caption(RichText::new(tl!("Add a community app")).strong());
+        content.caption(RichText::new(tl!("Browse community projects on craft.ing.")).size(12.0).color(t.muted));
         content.add_space(6.0);
         if widgets::button(&mut content, tl!("Open Extensions"), Kind::Secondary, 0.0).clicked() {
             self.set_page(Page::Extensions);
@@ -1487,7 +1487,7 @@ impl LauncherUi {
             if entry.installed.is_some() {
                 meta.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if entry.installed_without_stable_release() {
-                        ui.small(tl!("No stable release"));
+                        ui.caption(RichText::new(tl!("No stable release")).small());
                     } else if let Some(version) = entry.installed.as_ref().and_then(|copy| copy.version.as_ref()) {
                         if let Some(newer) = self.out_of_reach(&entry) {
                             let style = ui.style().clone();
@@ -1822,7 +1822,7 @@ impl LauncherUi {
                                         if status.is_installed() {
                                             self.table_version_cell(ui, &entry, &status, &t);
                                         } else if let Some((size, tip)) = card_size {
-                                            ui.small(size).on_hover_text(tip);
+                                            ui.caption(RichText::new(size).small()).on_hover_text(tip);
                                         }
                                     });
                                     row.col(|ui| {
@@ -1918,7 +1918,7 @@ impl LauncherUi {
     /// purpose; the latest, for an app not installed yet.
     fn table_version_cell(&mut self, ui: &mut Ui, entry: &AppEntry, status: &AppStatus, t: &Tokens) {
         if entry.installed_without_stable_release() {
-            ui.small(tl!("No stable release"));
+            ui.caption(RichText::new(tl!("No stable release")).small());
             self.version_lock(ui, entry.app.id);
             return;
         }
