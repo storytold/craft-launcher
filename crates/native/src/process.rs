@@ -1107,6 +1107,43 @@ pub fn is_running(path: &Path) -> bool {
     }
 }
 
+/// Whether the program at `path` itself is running: on Windows, where [`is_running`] goes by the file name, a program
+/// of the same name in another folder doesn't count.
+pub fn is_running_from(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        windows_runs_from(path).unwrap_or_else(|_| is_running(path))
+    }
+    #[cfg(not(windows))]
+    {
+        is_running(path)
+    }
+}
+
+#[cfg(windows)]
+fn windows_runs_from(path: &Path) -> Result<bool, winsafe::co::ERROR> {
+    use winsafe::{HPROCESS, HPROCESSLIST, co};
+
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else { return Ok(false) };
+    let wanted = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None)?;
+    for entry in list.iter_processes() {
+        let entry = entry?;
+        if !entry.szExeFile().eq_ignore_ascii_case(name) {
+            continue;
+        }
+        let image = HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID)
+            .and_then(|process| process.QueryFullProcessImageName(co::PROCESS_NAME::WIN32));
+        // One that doesn't say where it runs from may be this program.
+        let Ok(image) = image else { return Ok(true) };
+        let image = dunce::canonicalize(&image).unwrap_or_else(|_| PathBuf::from(&image));
+        if image.as_os_str().eq_ignore_ascii_case(&wanted) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn windows_system_program(relative: &str) -> Result<PathBuf, String> {
     let root = std::env::var_os("SystemRoot")
         .filter(|root| !root.is_empty())
@@ -1237,6 +1274,21 @@ mod tests {
             let _spawner = RunningProbe::start(&pgrep_pattern(&path));
             assert!(!is_running(Path::new(&path)), "{path}");
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod running_from_tests {
+    use super::is_running_from;
+
+    #[test]
+    fn a_program_of_the_same_name_elsewhere_does_not_count() {
+        let this = std::env::current_exe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join(this.file_name().unwrap());
+        std::fs::write(&other, b"").unwrap();
+        assert!(is_running_from(&this));
+        assert!(!is_running_from(&other));
     }
 }
 

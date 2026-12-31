@@ -660,7 +660,7 @@ pub(crate) fn remove(
     owned_installation(app, record, paths, platform)?;
     stop.check()?;
     let adapter = nightly_profile::for_app(app, platform)?;
-    if recorded_program_running(record, adapter, &mut crate::process::is_running) {
+    if recorded_program_running(record, adapter, &mut crate::process::is_running_from) {
         return Err(format!("{} is running. Quit it, then try again.", app.name));
     }
     crate::nightly_transaction::remove(lease, record, commit, &mut |_| Ok(()))
