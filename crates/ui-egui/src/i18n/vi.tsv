@@ -9,7 +9,8 @@
 # Clean-room: written from the meaning of ArtCraft Launcher's English labels in natural, concise
 # Vietnamese, using standard Vietnamese creative and computing terminology.
 #
-# Coverage: the whole interface — every menu string and tl! literal (complete_menus = true).
+# Coverage: partial (complete_menus = false). Missing menu, tl!, plural and other keys use the English fallback.
+# Do not describe the catalog as complete until untranslated entries have been reviewed.
 # Left in English on purpose: product name "ArtCraft Launcher" (and its "Launcher" tag), suite
 # name "Craft App Suite",
 # app names (PhotoCraft, LightCraft, FilmCraft, DesignCraft, VectorCraft, PdfCraft, EffectCraft,

@@ -285,7 +285,7 @@ pub static LANGUAGES: [LangInfo; 16] = [
         source: include_str!("vi.tsv"),
         plural: plural_none,
         plural_forms: 1,
-        complete_menus: true,
+        complete_menus: false,
         catalog: OnceLock::new(),
     },
 ];
