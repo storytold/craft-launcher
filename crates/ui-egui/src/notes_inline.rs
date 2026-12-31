@@ -34,7 +34,7 @@ pub(crate) struct Span<'a> {
 /// Splits `line` into runs. Every mark is ASCII, so each cut lands on a character boundary.
 pub(crate) fn spans(line: &str) -> Vec<Span<'_>> {
     let mut out = Vec::new();
-    let (mut bold, mut plain_from, mut at) = (false, 0, 0);
+    let (mut bold, mut plain_from, mut at, mut links_possible) = (false, 0, 0, true);
     fn flush<'a>(out: &mut Vec<Span<'a>>, line: &'a str, from: usize, to: usize, bold: bool) {
         if from < to {
             out.push(Span { text: &line[from..to], bold, kind: Kind::Plain });
@@ -45,9 +45,9 @@ pub(crate) fn spans(line: &str) -> Vec<Span<'_>> {
         // (what the mark produces, how many bytes it takes)
         let found: Option<(Option<Span<'_>>, usize)> = if rest.starts_with("**") {
             // Opening needs a partner later in the line; closing is the partner.
-            (bold || closes_bold(line, at + 2)).then_some((None, 2))
+            (bold || closes_bold(line, at + 2, links_possible)).then_some((None, 2))
         } else {
-            atom(line, at, bold).map(|(span, len)| (Some(span), len))
+            atom(line, at, bold, &mut links_possible).map(|(span, len)| (Some(span), len))
         };
         match found {
             Some((span, len)) => {
@@ -67,12 +67,19 @@ pub(crate) fn spans(line: &str) -> Vec<Span<'_>> {
 }
 
 /// The code span, link or bare address that starts at `at`, and the bytes it takes.
-fn atom(line: &str, at: usize, bold: bool) -> Option<(Span<'_>, usize)> {
+fn atom<'a>(line: &'a str, at: usize, bold: bool, links_possible: &mut bool) -> Option<(Span<'a>, usize)> {
     let rest = &line[at..];
     if let Some(body) = rest.strip_prefix('`') {
         body.find('`').filter(|end| *end > 0).map(|end| (Span { text: &body[..end], bold, kind: Kind::Code }, end + 2))
-    } else if rest.starts_with('[') {
-        link(rest).map(|(text, url, len)| (Span { text, bold, kind: Kind::Link(url) }, len))
+    } else if *links_possible && rest.starts_with('[') {
+        match scan_link(rest) {
+            LinkScan::Match { text, url, len } => Some((Span { text, bold, kind: Kind::Link(url) }, len)),
+            LinkScan::NoMatch => None,
+            LinkScan::Exhausted => {
+                *links_possible = false;
+                None
+            }
+        }
     } else if rest.starts_with("https://") && !line[..at].ends_with(|c: char| c.is_alphanumeric()) {
         let url = bare_url(rest);
         Some((Span { text: url, bold, kind: Kind::Link(url) }, url.len()))
@@ -83,24 +90,39 @@ fn atom(line: &str, at: usize, bold: bool) -> Option<(Span<'_>, usize)> {
 
 /// Whether a closing `**` follows from `at`. Code spans and links are stepped over whole, as the
 /// scanner takes them, so a `**` inside one is not a partner.
-fn closes_bold(line: &str, mut at: usize) -> bool {
+fn closes_bold(line: &str, mut at: usize, mut links_possible: bool) -> bool {
     while at < line.len() {
         if line[at..].starts_with("**") {
             return true;
         }
-        at += atom(line, at, false).map_or_else(|| line[at..].chars().next().map_or(1, char::len_utf8), |(_, len)| len);
+        at += atom(line, at, false, &mut links_possible).map_or_else(|| line[at..].chars().next().map_or(1, char::len_utf8), |(_, len)| len);
     }
     false
 }
 
+enum LinkScan<'a> {
+    Match {
+        text: &'a str,
+        url: &'a str,
+        len: usize,
+    },
+    NoMatch,
+    /// Neither `](` nor `)` exists in the remainder of the line, so no later link can close.
+    Exhausted,
+}
+
 /// `[text](url)` at the start of `rest`: the text, the address and the bytes the whole link takes.
-fn link(rest: &str) -> Option<(&str, &str, usize)> {
-    let close = rest.find("](")?;
-    let text = &rest[1..close];
-    let after = &rest[close + 2..];
-    let end = after.find(')')?;
-    let url = after[..end].trim();
-    (!text.is_empty() && !text.contains('[') && !url.contains(char::is_whitespace)).then_some((text, url, close + 2 + end + 1))
+fn scan_link(rest: &str) -> LinkScan<'_> {
+    let Some(close) = rest.find("](") else { return LinkScan::Exhausted };
+    let Some(after) = rest.get(close + 2..) else { return LinkScan::Exhausted };
+    let Some(end) = after.find(')') else { return LinkScan::Exhausted };
+    let Some(text) = rest.get(1..close) else { return LinkScan::NoMatch };
+    let Some(url) = after.get(..end).map(str::trim) else { return LinkScan::NoMatch };
+    if !text.is_empty() && !text.contains('[') && !url.contains(char::is_whitespace) {
+        LinkScan::Match { text, url, len: close + 2 + end + 1 }
+    } else {
+        LinkScan::NoMatch
+    }
 }
 
 /// The address at the start of `rest`, without the punctuation that ends the sentence around it.
@@ -218,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_mark_without_its_partner_and_names_with_underscores_are_left_as_text() {
-        for line in ["2 ** 8 is 256", "a ` alone", "snake_case and _xHH_ escapes", "[not a link] (really)", "héllo ✓ wörld"] {
+        for line in ["2 ** 8 is 256", "a ` alone", "snake_case and _xHH_ escapes", "[not a link] (really)", "[a](x [b](y", "héllo ✓ wörld"] {
             let joined: String = spans(line).iter().map(|s| s.text).collect();
             assert_eq!(joined, line);
             assert!(spans(line).iter().all(|s| s.kind == Kind::Plain && !s.bold), "{line}");
