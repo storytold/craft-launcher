@@ -5,17 +5,14 @@
 
 mod locale_fixture;
 mod locale_snapshot;
+mod locale_switch;
 
 use artcraft_launcher_core::protocol::Command;
 use artcraft_launcher_ui_egui::Settings;
 use artcraft_launcher_ui_egui::settings::ViewMode;
 use egui_kittest::kittest::{NodeT, Queryable};
 use locale_snapshot::snapshot;
-
-fn harness_language(view: ViewMode, theme: egui::Theme, manage: bool, language: &str) -> (locale_fixture::LocaleHarness, locale_fixture::Sent) {
-    let fixture = locale_fixture::Fixture { manage, rich: true, ..Default::default() };
-    locale_fixture::harness(view, theme, language, fixture, Vec::new())
-}
+use locale_switch::harness_language;
 
 #[test]
 fn simplified_chinese_switches_persists_and_keeps_install_actions() {
