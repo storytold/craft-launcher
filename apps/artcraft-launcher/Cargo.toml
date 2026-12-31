@@ -51,6 +51,9 @@ tray-icon = "0.26"
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSResponder", "NSWindow", "NSWorkspace"] }
+# macOS only: eframe's OpenGL renderer, the window's last try when Metal can't draw it (#841).
+# wgpu's own OpenGL backend needs libEGL, which macOS doesn't ship; glow goes through CGL.
+eframe = { workspace = true, features = ["glow"] }
 
 # Windows only: the "Animation effects" setting (motion.rs). Already in Cargo.lock through
 # artcraft-launcher-native.
