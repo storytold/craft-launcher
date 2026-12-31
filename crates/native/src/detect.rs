@@ -934,9 +934,15 @@ pub mod linux {
         vec![home.join("Applications"), home.join("AppImages"), home.join(".local").join("bin")]
     }
 
-    /// Whether `path` is directly in one of the usual AppImage folders.
+    /// Whether `path` is directly in one of the usual AppImage folders, also when it is named through a link to one.
     pub(crate) fn in_appimage_dirs(path: &Path) -> bool {
-        path.parent().is_some_and(|dir| appimage_dirs().iter().any(|usual| usual == dir))
+        path.parent().is_some_and(|dir| in_dirs(dir, &appimage_dirs()))
+    }
+
+    /// Whether `dir` is one of `dirs`, by its path or by the folder it leads to.
+    pub(crate) fn in_dirs(dir: &Path, dirs: &[PathBuf]) -> bool {
+        let real = std::fs::canonicalize(dir).ok();
+        dirs.iter().any(|one| one == dir || real.is_some() && std::fs::canonicalize(one).ok() == real)
     }
 
     /// Lists every `.appimage` file across `dirs`, preserving folder order and sorting by path
@@ -1209,6 +1215,18 @@ pub mod freebsd {
 #[cfg(all(test, target_os = "linux"))]
 mod linux_tests {
     use super::*;
+
+    #[test]
+    fn a_link_to_a_folder_is_that_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let (usual, other, link) = (root.path().join("AppImages"), root.path().join("Other"), root.path().join("link"));
+        std::fs::create_dir(&usual).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&usual, &link).unwrap();
+        let dirs = [root.path().join("missing"), usual.clone()];
+        assert!(linux::in_dirs(&usual, &dirs) && linux::in_dirs(&link, &dirs));
+        assert!(!linux::in_dirs(&other, &dirs) && !linux::in_dirs(&root.path().join("gone"), &dirs));
+    }
 
     #[test]
     fn renamed_appimage_reports_its_cli_version_and_offers_the_update() {
@@ -1696,14 +1714,16 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         let manifest = Manifest::default();
         let locations = InstallLocations { root: Some(moved.display().to_string()), ..Default::default() };
-        let found = detect(app, &manifest, &Snapshot::default().with_install_locations(&locations)).unwrap();
+        // No AppImage of this computer's usual folders.
+        let bare = || Snapshot { appimage_files: Some(Vec::new()), ..Default::default() };
+        let found = detect(app, &manifest, &bare().with_install_locations(&locations)).unwrap();
         assert_eq!(found.source, InstallSource::AppImage);
         assert_eq!(found.location, file.display().to_string());
         let own = InstallLocations { per_app: [("photocraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
-        assert_eq!(detect(app, &manifest, &Snapshot::default().with_install_locations(&own)).unwrap().location, file.display().to_string());
+        assert_eq!(detect(app, &manifest, &bare().with_install_locations(&own)).unwrap().location, file.display().to_string());
         // Another app's own folder is not searched for this one.
         let other = InstallLocations { per_app: [("pdfcraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
-        let found = detect(app, &manifest, &Snapshot::default().with_install_locations(&other));
+        let found = detect(app, &manifest, &bare().with_install_locations(&other));
         assert!(found.is_none_or(|found| found.location != file.display().to_string()));
     }
 
@@ -1719,7 +1739,8 @@ mod tests {
         std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\necho 'photocraft 99.0.0'\n", marker.display())).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
         let locations = InstallLocations { root: Some(root.path().display().to_string()), ..Default::default() };
-        let found = detect(app, &Manifest::default(), &Snapshot::default().with_install_locations(&locations)).unwrap();
+        let snapshot = Snapshot { appimage_files: Some(Vec::new()), ..Default::default() }.with_install_locations(&locations);
+        let found = detect(app, &Manifest::default(), &snapshot).unwrap();
         assert_eq!((found.location, found.version), (file.display().to_string(), None));
         assert!(!marker.exists());
     }
