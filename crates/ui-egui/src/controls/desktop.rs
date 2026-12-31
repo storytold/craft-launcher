@@ -172,7 +172,8 @@ impl Widget for Action {
         // a layout, so let Craft handle the button and paint that layout once.
         // A disabled action always takes the Craft disabled face, whatever
         // colour its label asked for.
-        let formatted = ui.is_enabled() && !matches!(&self.label, WidgetText::Text(_));
+        let plain = matches!(&self.label, WidgetText::Text(_));
+        let formatted = ui.is_enabled() && !plain;
         let label = self.label.text().to_owned();
         let face = TextStyle::Button;
         let pad = ui.spacing().button_padding;
@@ -201,11 +202,15 @@ impl Widget for Action {
             if formatted || menu {
                 let x = if menu { rect.left() + pad.x } else { rect.center().x - text.size().x * 0.5 };
                 let start = egui::pos2(x, rect.center().y - text.size().y * 0.5);
-                ui.painter().with_clip_rect(rect).galley(
-                    start,
-                    text,
-                    ui.style().interact_selectable(&result.edit.response, selected).fg_stroke.color,
-                );
+                let ink = ui.style().interact_selectable(&result.edit.response, selected).fg_stroke.color;
+                let painter = ui.painter().with_clip_rect(rect);
+                if selected && plain {
+                    // A plain label is laid out in the theme's text colour, which is dark in
+                    // a light theme. The selected row's solid fill needs the selection's own.
+                    painter.galley_with_override_text_color(start, text, ink);
+                } else {
+                    painter.galley(start, text, ink);
+                }
             }
             (result.edit.response, menu_key || result.clicks > 0)
         } else {

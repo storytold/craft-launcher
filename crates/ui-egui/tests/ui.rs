@@ -10968,3 +10968,48 @@ fn keyboard_navigation_applies_the_update_schedule_and_text_size() {
     navigate_picker(&mut h, "Text size", Key::ArrowUp, 1, "125%", Key::Enter);
     assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
 }
+
+/// The colour the menu row named `label` paints its name in, and the opaque fill under it.
+fn menu_row_ink_and_fill(h: &Harness<'_, Option<LauncherUi>>, label: &str) -> (egui::Color32, egui::Color32) {
+    fn walk(shape: &egui::Shape, row: egui::Rect, label: &str, fill: &mut Option<egui::Color32>, found: &mut Option<(egui::Color32, egui::Color32)>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, row, label, fill, found)),
+            egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.contains(row.center()) => *fill = Some(r.fill),
+            egui::Shape::Text(t) if t.galley.text() == label && row.contains(t.pos) => {
+                let own = t.galley.job.sections.first().map(|s| s.format.color).filter(|c| *c != egui::Color32::PLACEHOLDER);
+                let ink = t.override_text_color.or(own).unwrap_or(t.fallback_color);
+                *found = fill.map(|fill| (ink, fill));
+            }
+            _ => {}
+        }
+    }
+    let row = h.get_by_label(label).rect();
+    let (mut fill, mut found) = (None, None);
+    h.output().shapes.iter().for_each(|clipped| walk(&clipped.shape, row, label, &mut fill, &mut found));
+    found.expect("the row paints its name on a fill")
+}
+
+/// A selected row of an open menu is a solid accent tile, in both themes. Its name must read on
+/// that fill: the light theme's own text colour is dark and does not.
+#[test]
+fn a_selected_menu_row_keeps_readable_text_in_both_themes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let (mut h, _) = harness(ViewMode::Grid, theme, true);
+        h.run_steps(6);
+        h.state_mut().as_mut().unwrap().settings.sort = artcraft_launcher_ui_egui::settings::SortKey::Name;
+        h.run_steps(3);
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (A–Z), Sort").click();
+        h.run_steps(5);
+        let (ink, fill) = menu_row_ink_and_fill(&h, "Name (A–Z)");
+        assert!(contrast(ink, fill) >= 4.5, "{theme:?} Sort: {ink:?} on {fill:?}");
+        let (plain, _) = menu_row_ink_and_fill(&h, "Name (Z–A)");
+        assert_ne!(fill, menu_row_ink_and_fill(&h, "Name (Z–A)").1, "{theme:?}: only the selected row is filled");
+        assert!(contrast(plain, menu_row_ink_and_fill(&h, "Name (Z–A)").1) >= 4.5, "{theme:?}: the other rows keep readable text");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        h.get_by_label("View").click_secondary();
+        h.run_steps(5);
+        let (ink, fill) = menu_row_ink_and_fill(&h, "Medium");
+        assert!(contrast(ink, fill) >= 4.5, "{theme:?} View: {ink:?} on {fill:?}");
+    }
+}
