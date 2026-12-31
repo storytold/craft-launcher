@@ -411,7 +411,7 @@ impl FontsTab {
             lost_focus = response.lost_focus();
         });
         let small = |ui: &mut egui::Ui, text: &str, color: egui::Color32| {
-            ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
+            ui.add(crate::controls::Caption::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
             ui.add_space(10.0);
         };
         if let Some(error) = &field.error {
