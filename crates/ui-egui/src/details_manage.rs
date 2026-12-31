@@ -11,6 +11,7 @@
 //! - Uninstall is last, set apart, and marked by more than colour (its own place and the "…"
 //!   that says it asks first).
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::PackageKind;
 use artcraft_launcher_core::format_switch::FormatSwitch;
 use artcraft_launcher_core::protocol::{Command, VersionTrack};
@@ -117,33 +118,33 @@ impl LauncherUi {
         let Some(install) = &entry.installed else { return };
         let id = entry.app.id;
         let right = egui::Layout::right_to_left(egui::Align::Center);
-        ui.label(widgets::heading(tl!("Installation"), 16.0, t.ink));
+        ui.caption(widgets::heading(tl!("Installation"), 16.0, t.ink));
         ui.add_space(4.0);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let name = |ui: &mut Ui, label: &str| ui.label(RichText::new(label).color(t.muted));
+            let name = |ui: &mut Ui, label: &str| ui.caption(RichText::new(label).color(t.muted));
             if let Some(version) = entry.installed_label() {
                 fact_row(ui, |ui| {
                     name(ui, tl!("Version"));
-                    ui.with_layout(right, |ui| ui.label(version));
+                    ui.with_layout(right, |ui| ui.caption(version));
                 });
             }
             fact_row(ui, |ui| {
                 name(ui, tl!("Installed with"));
-                ui.with_layout(right, |ui| ui.label(crate::i18n::t(install.source.label())));
+                ui.with_layout(right, |ui| ui.caption(crate::i18n::t(install.source.label())));
             });
             fact_row(ui, |ui| {
                 name(ui, tl!("Updates"));
                 ui.with_layout(right, |ui| match self.settings.versions.get(id).cloned().unwrap_or_default() {
                     VersionTrack::Stable => {
-                        ui.label(tl!("Latest release"));
+                        ui.caption(tl!("Latest release"));
                     }
                     VersionTrack::Nightly => {
-                        ui.label(tl!("Nightly"));
+                        ui.caption(tl!("Nightly"));
                     }
                     VersionTrack::Pinned(tag) => {
                         // Right to left: the words, then the lock that offers to unpin.
-                        ui.label(crate::i18n::fmt(tl!("Pinned to {version}"), &[("version", &tag)]));
+                        ui.caption(crate::i18n::fmt(tl!("Pinned to {version}"), &[("version", &tag)]));
                         self.version_lock(ui, id);
                     }
                 });
@@ -152,7 +153,7 @@ impl LauncherUi {
             if let Some(flags) = self.settings.launch_flags.get(id).filter(|flags| !flags.trim().is_empty()) {
                 fact_row(ui, |ui| {
                     name(ui, tl!("Launch options"));
-                    ui.with_layout(right, |ui| ui.add(egui::Label::new(RichText::new(flags).monospace()).truncate()));
+                    ui.with_layout(right, |ui| ui.add(crate::controls::Caption::new(RichText::new(flags).monospace()).truncate()));
                 });
             }
             fact_row(ui, |ui| {
@@ -163,7 +164,7 @@ impl LauncherUi {
                     }
                     ui.add_space(8.0);
                     // A long path gives way to "…" rather than pushing the row wider; its hover shows it whole.
-                    ui.add(egui::Label::new(&install.location).truncate()).on_hover_text(&install.location);
+                    ui.add(crate::controls::Caption::new(&install.location).truncate()).on_hover_text(&install.location);
                 });
             });
         });
@@ -180,7 +181,7 @@ impl LauncherUi {
             ui.add_space(20.0);
         }
 
-        ui.label(widgets::heading(tl!("Actions"), 16.0, t.ink));
+        ui.caption(widgets::heading(tl!("Actions"), 16.0, t.ink));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);

@@ -187,6 +187,10 @@ fn main() -> ExitCode {
     loop {
         if window {
             let attempt = backends.current();
+            // Apps the launcher opens on the glow fallback need SYSTEM_VERSION_COMPAT (#2319). Set
+            // before the window starts: run_native returns only when the window closes.
+            #[cfg(target_os = "macos")]
+            artcraft_launcher_native::process::set_glow_fallback(attempt == RendererAttempt::Glow);
             let result = {
                 let (waker, launcher) = (waker.clone(), &mut launcher);
                 eframe::run_native(
