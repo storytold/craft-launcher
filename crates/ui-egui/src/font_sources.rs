@@ -104,7 +104,6 @@ impl FontsTab {
     /// The sources changed: this list and the Fonts page read them again.
     fn sources_changed(&mut self) {
         self.sources.generation = self.sources.generation.wrapping_add(1);
-        self.sources.fetch_problems.clear();
         self.sources.index = None;
         self.sources.load_job = None;
         self.grid.reload_index();
@@ -200,9 +199,16 @@ impl FontsTab {
 
     fn add_source(&mut self, ctx: &egui::Context, now: f64, allowed: bool) {
         let url = self.sources.url.trim().to_owned();
+        // Asked of the store: another app can have removed the source since this list was read.
+        let listed = self.installer.user_sources().iter().any(|source| source.url == url);
         match self.installer.add_user_source(&url) {
             Ok(()) => {
                 self.sources.url.clear();
+                // A source that was removed doesn't come back with its old reason. One still in the
+                // list keeps its own.
+                if !listed {
+                    self.sources.fetch_problems.retain(|problem| problem.source != url);
+                }
                 self.sources.message = (!allowed).then(|| (false, tl!("Added. It downloads once downloads are allowed.").to_owned()));
                 self.sources_changed();
                 self.sources.user_sources = Some(self.installer.user_sources());
@@ -278,8 +284,9 @@ impl FontsTab {
         section_heading(ui, tl!("Font sources"), &summary);
         rows_card(ui, |ui| {
             let small = |ui: &mut Ui, text: &str, color: egui::Color32| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
+                let said = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
                 ui.add_space(10.0);
+                said
             };
             let count = |ui: &mut Ui, n: usize| {
                 ui.label(RichText::new(families(n)).size(12.0).color(t.muted));
@@ -309,7 +316,8 @@ impl FontsTab {
                             tl!("The index at this address isn't the one first downloaded from it. Check the source before installing from it.");
                         widgets::badge(ui, tl!("Changed since added"), t.bad).on_hover_text(why);
                     }
-                    if let (Some(source), None) = (source, problem) {
+                    // A source that failed to update still offers the fonts of its saved copy.
+                    if let Some(source) = source {
                         count(ui, source.families);
                     }
                     // The name carries the address, so two Remove buttons are not the same control.
@@ -319,7 +327,13 @@ impl FontsTab {
                     }
                 });
                 if let Some(problem) = problem {
-                    small(ui, &problem.error, if problem.error == NOT_DOWNLOADED { t.muted } else { t.bad });
+                    if problem.error == NOT_DOWNLOADED {
+                        small(ui, &problem.error, t.muted);
+                    } else {
+                        let said = small(ui, &problem.error, t.bad);
+                        // Announced as it appears: the keyboard is on Update sources, not here.
+                        ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                    }
                 }
             }
 
@@ -422,5 +436,35 @@ mod tests {
             "the fake server has no data, so the offline refresh must preserve its download error"
         );
         assert!(tab.sources.message.is_none());
+    }
+
+    /// Added again at once, before the list was read again without the source.
+    #[test]
+    fn a_source_added_again_loses_its_old_reason_and_one_still_listed_keeps_it() {
+        let ctx = egui::Context::default();
+        let dir = std::env::temp_dir().join(format!("font-sources-again-{}", std::process::id()));
+        let catalog = Catalog::new(FontEnv { root: dir.clone(), ..Default::default() }).with_font_service(false);
+        let store = Arc::new(FakeStore::new(&dir, Default::default()));
+        let mut tab = FontsTab::with_options(super::super::Options::new(Arc::new(catalog), store, Ok(Index::default())));
+        let (kept, removed, elsewhere) = ("https://a.example/index.json", "https://b.example/index.json", "https://c.example/index.json");
+        let problem = |url: &str| craft_font_store::SourceProblem { source: url.into(), name: url.into(), error: "HTTP 404".into() };
+        for url in [kept, removed, elsewhere] {
+            tab.installer.add_user_source(url).unwrap();
+        }
+        tab.sources.user_sources = Some(tab.installer.user_sources());
+        tab.sources.fetch_problems = [kept, removed, elsewhere].map(problem).to_vec();
+        // Another app removes one. It is added again first, while this list still has it.
+        tab.installer.remove_user_source(elsewhere).unwrap();
+        for url in [elsewhere, kept] {
+            tab.sources.url = url.to_owned();
+            tab.add_source(&ctx, 0.0, false);
+        }
+        assert_eq!(tab.sources.fetch_problems, [kept, removed].map(problem));
+        tab.remove_source(&ctx, removed);
+        for url in [kept, removed] {
+            tab.sources.url = url.to_owned();
+            tab.add_source(&ctx, 0.0, false);
+        }
+        assert_eq!(tab.sources.fetch_problems, [problem(kept)]);
     }
 }
