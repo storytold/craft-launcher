@@ -69,6 +69,14 @@ fn font_definitions(scale: f32, cjk: Option<Lang>) -> FontDefinitions {
             fonts.families.insert(family, stack);
         }
     }
+    // Inter is already registered for Classic cards. Append it only where it is absent,
+    // behind egui's Latin, symbol and emoji faces, before any optional CJK face.
+    let latin = crate::theme_faces::latin_fallback();
+    for stack in fonts.families.values_mut() {
+        if !stack.iter().any(|name| name == latin.name) {
+            stack.push(latin.name.to_owned());
+        }
+    }
     // The CJK face, behind everything else, from the system: only when asked for, as the font is
     // large.
     if let Some(lang) = cjk
@@ -204,11 +212,48 @@ mod tests {
         assert_eq!(fonts.font_data.len(), own.len() + 5, "unexpected extra faces: {:?}", fonts.font_data.keys().collect::<Vec<_>>());
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace, medium(), semibold(), bold(), display(), mono(), mono_bold()] {
             let stack = fonts.families.get(&family).unwrap_or_else(|| panic!("family {family:?} missing"));
-            assert_eq!(
-                stack.last().map(String::as_str),
-                Some("emoji-icon-font"),
-                "{family:?} must end at the bundled monochrome emoji fallback, without system fonts: {stack:?}"
+            assert!(
+                stack.ends_with(&["emoji-icon-font".to_owned(), "Inter".to_owned()]),
+                "{family:?} must keep the bundled emoji fallback before Inter, without system fonts: {stack:?}"
             );
+        }
+    }
+
+    /// A language name must render before it is selected. Both the desktop and web stacks
+    /// cover Vietnamese in every family using the already bundled Inter face, without tofu.
+    #[test]
+    fn bundled_stacks_cover_vietnamese_picker_and_catalog() {
+        use egui::FontId;
+        let text: String = include_str!("i18n/vi.tsv")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split('\t').nth(2))
+            .flat_map(str::chars)
+            .chain("Tiếng Việt".chars())
+            .filter(|c| (0x80..0x2000).contains(&u32::from(*c)))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        assert!(text.contains('ệ') && text.contains('Ứ'), "include the observed missing glyphs");
+        let bundled = font_definitions(1.0, None);
+        let families: Vec<_> = bundled.families.keys().cloned().collect();
+        for (family, chain) in &bundled.families {
+            assert_eq!(chain.iter().filter(|name| name.as_str() == "Inter").count(), 1, "{family:?}: {chain:?}");
+        }
+        for web in [true, false] {
+            let ctx = egui::Context::default();
+            if web {
+                ctx.set_fonts(bundled.clone());
+            } else {
+                install_fonts(&ctx, None);
+            }
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+            output.textures_delta.clear();
+            for family in &families {
+                ctx.fonts_mut(|fonts| {
+                    assert!(fonts.has_glyphs(&FontId::new(14.0, family.clone()), &text), "{family:?}, web={web}: missing Vietnamese glyphs");
+                });
+            }
         }
     }
 
