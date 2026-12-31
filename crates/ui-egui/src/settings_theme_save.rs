@@ -20,6 +20,7 @@
 //! shortcut: when Discard or a save takes the bar away, the keyboard's place goes with its button
 //! and nothing says "No changes". Give the focus a place to land if people report it.
 
+use crate::controls::Controls as _;
 use craft_theme::ThemeDef;
 use egui::{RichText, Ui};
 
@@ -92,7 +93,7 @@ impl LauncherUi {
                 ui.multiply_opacity((2.0 * arrived).min(1.0));
             }
             // A wrapping name can push the actions below the pinned column.
-            let title = egui::Label::new(widgets::heading(&name, scaled(ui, 15.0), t.ink)).truncate();
+            let title = crate::controls::Caption::new(widgets::heading(&name, scaled(ui, 15.0), t.ink)).truncate();
             let (rect, under) = context_card_under(ui, title, 0.0, |ui| act = self.theme_save_rows(ui, shown, said));
             if draft {
                 ui.painter().set(under, crate::card_style::accent_shapes(&t, rect, t.accent, 2.0 - arrived, arrived));
@@ -137,7 +138,7 @@ impl LauncherUi {
         if draft {
             let state = if saving { tl!("Saving…") } else { tl!("Unsaved changes") };
             let ink = if unsaved { t.accent_ink } else { t.muted };
-            let state = ui.label(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
+            let state = ui.caption(RichText::new(state).size(scaled(ui, 12.0)).color(ink));
             live(ui, &state);
         }
         if restorable {
@@ -153,7 +154,7 @@ impl LauncherUi {
             .theme_was_deleted_elsewhere()
             .then(|| (tl!("This theme was deleted in another Craft app. Save as new keeps your changes.").to_owned(), t.ink));
         for (text, ink) in gone.into_iter().chain(said) {
-            let line = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+            let line = ui.add(crate::controls::Caption::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
             live(ui, &line);
         }
         if draft || restorable {
@@ -227,15 +228,15 @@ impl LauncherUi {
         let modal = crate::sheet::modal(egui::Id::unique("theme-ask")).frame(crate::sheet::frame(&t).inner_margin(theme::PAD as i8));
         let response = modal.show(ui.ctx(), |ui| {
             ui.set_width(ASK_W.min(ui.ctx().content_rect().width() - 80.0));
-            ui.label(widgets::heading(tl!("Save your theme changes?"), theme::DIALOG_TITLE, t.ink_strong));
+            ui.caption(widgets::heading(tl!("Save your theme changes?"), theme::DIALOG_TITLE, t.ink_strong));
             ui.add_space(6.0);
             let text = crate::i18n::fmt(drops, &[("name", &name)]);
-            ui.add(egui::Label::new(RichText::new(text).color(t.muted)).wrap());
+            ui.add(crate::controls::Caption::new(RichText::new(text).color(t.muted)).wrap());
             // A save that failed leaves the question open, and says why here: the save bar is on
             // another page. Announced as it appears.
             if let Some(error) = &error {
                 ui.add_space(6.0);
-                let line = ui.add(egui::Label::new(RichText::new(error).color(t.bad)).wrap());
+                let line = ui.add(crate::controls::Caption::new(RichText::new(error).color(t.bad)).wrap());
                 ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
             }
             ui.add_space(14.0);

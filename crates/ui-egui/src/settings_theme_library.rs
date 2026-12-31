@@ -220,7 +220,7 @@ impl LauncherUi {
         };
         if !text.is_empty() {
             ui.add_space(crate::density::block_gap(ui));
-            let notice = ui.add(egui::Label::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
+            let notice = ui.add(crate::controls::Caption::new(RichText::new(text).size(scaled(ui, 12.0)).color(ink)).wrap());
             ui.ctx().accesskit_node_builder(notice.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
     }
@@ -269,7 +269,7 @@ impl LauncherUi {
             Some(Open::Delete { .. }) => {
                 let mut close = line.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 if let Some(ask) = ask {
-                    line.allocate_ui(vec2(room, rect.height()), |ui| ui.add(egui::Label::new(ask)));
+                    line.allocate_ui(vec2(room, rect.height()), |ui| ui.add(crate::controls::Caption::new(ask)));
                 }
                 line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cancel = widgets::button(ui, tl!("Cancel"), Kind::Secondary, BUTTON_W);
@@ -352,8 +352,8 @@ fn names(line: &mut Ui, name: &str, state: &str, ink: egui::Color32, room: f32) 
         ui.set_max_width(room.max(80.0));
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add_space(10.0);
-        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-        ui.add(egui::Label::new(RichText::new(state).size(scaled(ui, 12.0)).color(ink)).truncate());
+        ui.add(crate::controls::Caption::new(RichText::new(name).strong()).truncate());
+        ui.add(crate::controls::Caption::new(RichText::new(state).size(scaled(ui, 12.0)).color(ink)).truncate());
     });
 }
 

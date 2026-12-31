@@ -1033,6 +1033,48 @@ fn a_freebsd_version_row_sizes_the_tarball() {
     assert!(facts.ends_with(", 2026 · 140 MB"), "{facts:?}");
 }
 
+/// Drag through a label using its accessible bounds, then check the actual clipboard command.
+fn assert_caption_copies(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
+    let rect = h.get_all_by_value(text).find(|n| n.accesskit_node().role() == egui::accesskit::Role::Label).unwrap().rect();
+    let start = rect.left_center() + egui::vec2(0.5, 0.0);
+    let end = rect.right_center() - egui::vec2(0.5, 0.0);
+    h.hover_at(start);
+    h.run_steps(2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(2);
+    h.event(egui::Event::Copy);
+    h.step();
+    let commands = &h.output().platform_output.commands;
+    assert!(commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == text)), "copying {text:?} produced {commands:?}");
+}
+
+#[test]
+fn copy_caption_in_launcher_settings() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 820.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "General");
+    assert_caption_copies(&mut h, concat!("Version ", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn copy_caption_in_launcher_version_menu() {
+    let message = "Could not load releases (error 503)";
+    let mut ev = events();
+    ev.push(Event::Versions { app: artcraft_launcher_core::catalog::LAUNCHER_ID.into(), result: Err(message.into()) });
+    let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1180.0, 920.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Updates");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version").click();
+    h.run_steps(5);
+    assert_caption_copies(&mut h, message);
+}
+
 /// The launcher's own list in Settings sizes the launcher's download for this machine.
 #[test]
 fn the_launcher_version_list_sizes_the_launchers_download() {
@@ -4593,6 +4635,16 @@ fn details_drawer_hides_reorder_grip_for_pinned_apps() {
 }
 
 #[test]
+fn clicking_a_card_title_still_opens_details() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    let title = h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
+    click_at(&mut h, title.center());
+    h.run_steps(6);
+    h.get_by_label("Website ↗");
+}
+
+#[test]
 /// Clicking a card opens its details drawer with the page links, wrapping picture arrows and
 /// Esc-to-close.
 fn clicking_a_card_opens_its_details_drawer() {
@@ -6750,6 +6802,35 @@ fn app_access_modal_sends_only_the_apps_left_ticked() {
     );
 }
 
+/// Settings › AI agents › Agent workspace: each control sends only its own part, so two quick
+/// changes don't undo each other. It is there while agents are off too: a folder that can't be
+/// used is changed there, and says why.
+#[test]
+fn agent_workspace_controls_send_only_their_own_change() {
+    use artcraft_launcher_core::protocol::{McpAgents, McpWorkspace, McpWorkspaceChange};
+    for enabled in [true, false] {
+        let workspace = McpWorkspace { folder: "D:/Work".into(), custom: true, per_app: true, problem: Some("no drive D".into()) };
+        let agents = McpAgents { flag_on: true, gateway_found: true, enabled, workspace, ..Default::default() };
+        let mut evs = events();
+        evs.push(Event::Mcp { agents });
+        let (mut h, sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+        h.run_steps(6);
+        open_settings_category(&mut h, "MCP connections");
+        h.get_by_label_contains("no drive D");
+        h.get_by_label("Subfolder for each app").scroll_to_me();
+        h.run_steps(6);
+        h.get_by_label("Subfolder for each app").click();
+        h.run_steps(3);
+        h.get_by_label("Use default").click();
+        h.run_steps(3);
+        snapshot(&mut h, if enabled { "agent-workspace" } else { "agent-workspace-off" });
+        let sent = sent.borrow();
+        let changes: Vec<_> =
+            sent.iter().filter_map(|c| if let Command::McpSetWorkspace(change) = c { Some(change.clone()) } else { None }).collect();
+        assert_eq!(changes, [McpWorkspaceChange::PerApp(false), McpWorkspaceChange::Folder(None)]);
+    }
+}
+
 /// Settings › AI agents: the switch, and Add / Remove per MCP client, each sending one command.
 #[test]
 fn ai_agents_switch_and_client_buttons_send_their_commands() {
@@ -6763,6 +6844,7 @@ fn ai_agents_switch_and_client_buttons_send_their_commands() {
             enabled: true,
             apps: 3,
             access: Default::default(),
+            workspace: Default::default(),
             clients: vec![
                 client(McpClient::ClaudeDesktop, "Claude Desktop", true, false),
                 client(McpClient::Cursor, "Cursor", true, true),
@@ -6814,6 +6896,7 @@ fn ai_agents_offer_to_restart_a_client_right_after_adding_it() {
         enabled: true,
         apps: 3,
         access: Default::default(),
+        workspace: Default::default(),
         clients: vec![
             McpClientState { client: McpClient::ClaudeDesktop, name: "Claude Desktop".into(), installed: true, added, restartable: true },
             McpClientState { client: McpClient::ClaudeCode, name: "Claude Code".into(), installed: true, added, restartable: false },
@@ -6868,6 +6951,7 @@ fn ai_agents_left_on_without_the_gateway_can_still_be_turned_off() {
             enabled: true,
             apps: 2,
             access: Default::default(),
+            workspace: Default::default(),
             clients: vec![client(McpClient::ClaudeDesktop, "Claude Desktop", false), client(McpClient::Cursor, "Cursor", true)],
             gateway: None,
         },
@@ -6894,7 +6978,16 @@ fn ai_agents_stay_hidden_until_their_flag_is_on() {
     use artcraft_launcher_core::protocol::McpAgents;
     let mut evs = events();
     evs.push(Event::Mcp {
-        agents: McpAgents { flag_on: false, gateway_found: true, enabled: true, apps: 3, access: Default::default(), clients: vec![], gateway: None },
+        agents: McpAgents {
+            flag_on: false,
+            gateway_found: true,
+            enabled: true,
+            apps: 3,
+            access: Default::default(),
+            workspace: Default::default(),
+            clients: vec![],
+            gateway: None,
+        },
     });
     let (mut h, _sent) = harness_with(evs, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.run_steps(6);
@@ -10778,4 +10871,100 @@ fn save_as_new_asks_for_the_themes_name() {
     h.run_steps(8);
     appearance_page(&mut h, "Themes");
     assert!(h.query_by_label("Moss 2 · Theme").is_some(), "duplicate name should be numbered");
+}
+
+#[test]
+fn keyboard_selection_applies_the_language_and_closes_only_its_list() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::ComboBox, "Language").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(egui::Popup::is_any_open(&h.ctx), "open via Enter");
+    h.get_by_label("English").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en", "English selected");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "keyboard activation closes list");
+    h.get_by_role_and_label(Role::ComboBox, "Language").click();
+    h.run_steps(4);
+    assert!(egui::Popup::is_any_open(&h.ctx), "reopen via click");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "close via Escape");
+    h.get_by_role_and_label(Role::ComboBox, "Language");
+}
+
+fn navigate_picker(h: &mut Harness<'_, Option<LauncherUi>>, label: &str, nav: egui::Key, steps: usize, row: &str, accept: egui::Key) {
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, label).focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    for _ in 0..steps {
+        h.key_press(nav);
+        h.run_steps(3);
+    }
+    assert!(h.get_by_label(row).accesskit_node().is_focused(), "{label} should move focus to {row} via {nav:?}");
+    h.key_press(accept);
+    h.run_steps(5);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "{label} should close after {accept:?}");
+}
+
+#[test]
+fn keyboard_navigation_changes_the_grid_sort() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    use egui::Key;
+    for (nav, accept) in [(Key::ArrowDown, Key::Enter), (Key::Tab, Key::Space)] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.run_steps(6);
+        navigate_picker(&mut h, "Installed, Sort", nav, 2, "Name (Z–A)", accept);
+        assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort").accesskit_node().is_focused());
+        let settings = &h.state().as_ref().unwrap().settings;
+        assert_eq!((settings.sort, settings.sort_descending), (SortKey::Name, true));
+    }
+}
+
+#[test]
+fn keyboard_navigation_reaches_settings_choices() {
+    use egui::Key;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Light, true);
+    h.run_steps(6);
+    open_settings_category(&mut h, "General");
+    navigate_picker(&mut h, "Language", Key::ArrowDown, 2, "English", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en");
+    // Reopen without moving focus explicitly, then cancel a different choice.
+    for key in [Key::Enter, Key::Tab, Key::Tab] {
+        h.key_press(key);
+        h.run_steps(4);
+    }
+    h.key_press_modifiers(egui::Modifiers::SHIFT, Key::Tab);
+    h.run_steps(4);
+    assert!(h.get_by_label("Automatic").accesskit_node().is_focused());
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Language").accesskit_node().is_focused());
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en");
+}
+
+#[test]
+fn keyboard_navigation_applies_the_update_schedule_and_text_size() {
+    use egui::Key;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    open_settings_category(&mut h, "Updates");
+    navigate_picker(&mut h, "Check for updates", Key::ArrowDown, 2, "Only when I ask", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.check_every.label(), "Only when I ask");
+    navigate_picker(&mut h, "Launcher version", Key::ArrowDown, 1, "Latest release", Key::Enter);
+
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    open_settings_page(&mut h, "Appearance", "Display");
+    navigate_picker(&mut h, "Text size", Key::ArrowUp, 1, "125%", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
 }

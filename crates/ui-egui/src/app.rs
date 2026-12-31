@@ -2319,7 +2319,7 @@ fn draw_notice_card(ui: &mut egui::Ui, t: &Tokens, text: &str, error: bool, pers
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, accent);
-                ui.add(egui::Label::new(egui::RichText::new(crate::i18n::msg(text)).color(t.ink)).wrap());
+                ui.add(crate::controls::Caption::new(egui::RichText::new(crate::i18n::msg(text)).color(t.ink)).wrap());
             });
             persistent && crate::widgets::button(ui, tl!("Dismiss"), crate::widgets::Kind::Secondary, 0.0).clicked()
         });

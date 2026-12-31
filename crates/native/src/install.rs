@@ -1265,6 +1265,7 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             match crate::agents::flatpak_agent_args(app) {
                 Ok(agent_args) => {
                     cmd.args(agent_args);
+                    cmd.args(crate::agents::flatpak_workspace_arg(app));
                 }
                 Err(message) => notice = Some(message),
             }
@@ -1275,7 +1276,8 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
             process::spawn_app(cmd, None)
         }
         // `open` starts the app through Launch Services, which gives it the user's real home, so
-        // it finds the file at its default path; not every macOS `open` takes an environment.
+        // it finds the file at its default path. Only SYSTEM_VERSION_COMPAT is handed over, as
+        // `open --env` (#2319); the version-choice environment is not.
         InstallSource::MacApp => process::open_app(path, args),
         // A tarball the launcher unpacked into its own folder: run it here, against its own
         // home, rather than on the host through `flatpak-spawn` (which is what `launch_binary`
