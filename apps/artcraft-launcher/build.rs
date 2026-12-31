@@ -19,6 +19,20 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
     let mut res = winresource::WindowsResource::new();
+    // Common-Controls 6.0: TaskDialog/TaskDialogIndirect only exist in comctl32 v6, so without
+    // this dependency the loader binds the legacy comctl32 and the exe fails to start with an
+    // entry-point error. MSVC links happened to work; a mingw cross-build does not.
+    res.set_manifest(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>
+"#,
+    );
     res.set_icon("../../assets/app-icon/artcraft-launcher.ico")
         .set("ProductName", "ArtCraft Launcher")
         .set("FileDescription", "ArtCraft Launcher")

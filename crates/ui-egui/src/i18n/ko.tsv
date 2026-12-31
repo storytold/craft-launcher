@@ -1,0 +1,1159 @@
+# Korean (ko) catalog for ArtCraft Launcher.
+# Format: context<TAB>source<TAB>translation
+# Empty context = plain UI string (tl!, t).
+# @id = command-id keyed (tr_id).
+# @plural = plural forms: one|other in English, one form for Korean.
+# @msg = status/error message template (message, msg).
+# Other context = disambiguation for tr_ctx.
+#
+# Clean-room: written from the meaning of ArtCraft Launcher's English labels in neutral Korean,
+# using the terms Korean-speaking users of creative software know. The user is addressed with
+# the polite form (입니다/하세요), as in most current Korean software.
+#
+# Coverage: the whole interface — every menu string and tl! literal (complete_menus = true).
+# Left in English on purpose: product name "ArtCraft Launcher" (and its "Launcher" tag), suite
+# name "Craft App Suite",
+# app names (PhotoCraft, LightCraft, FilmCraft, DesignCraft, VectorCraft, PdfCraft, EffectCraft,
+# WordCraft, DeckCraft, GridCraft, CADCraft, SoundCraft, FigCraft), "GitHub", "Discord".
+# Shortcut keys keep their key-cap names (Shift, Alt, Ctrl, Cmd, Esc).
+# Trailing "…" (U+2026) must be preserved. Placeholders {name}, {n}, {version}, {count}, {v},
+# {what}, {unit}, {real}, {e} must appear in translation.
+# Korean has one plural form. Shown with the system's Korean font (see cjk_font.rs); where the
+# system has none, the interface stays in English.
+
+
+	Launcher	Launcher
+	Craft App Suite	Craft App Suite
+	by {name}	{name} 제공
+	Open Source Tools for Creatives, Makers, and Builders	크리에이터, 메이커, 빌더를 위한 오픈 소스 도구
+	Settings	설정
+	Check for updates	업데이트 확인
+	Grid	그리드
+	Table	표
+	Show apps as cards	앱을 카드로 보기
+	Show apps as a table	앱을 표로 보기
+	All	전체
+	Updates	업데이트
+	Not installed	설치되지 않음
+	Search apps	앱 검색
+	Sort	정렬
+	Suite order	스위트 순서
+	Name	이름
+	Inspired by	영감을 준 앱
+	Status	상태
+	Installed version	설치된 버전
+	Latest version	최신 버전
+	Newest release	최신 릴리스
+	Discord	Discord
+	GitHub	GitHub
+	Website	웹사이트
+	Classic apps	클래식 앱
+	New apps	새 앱
+	NEW	신규
+	Install	설치
+	Update to {v}	{v}(으)로 업데이트
+	Open	열기
+	Open {version}	{version} 열기
+	Open {installed} without updating. {latest} stays available.	업데이트 없이 {installed} 열기. {latest}는 나중에도 설치할 수 있습니다.
+	{latest} is out, but ArtCraft Launcher can't install it over this copy.	{latest}가 출시되었지만, ArtCraft Launcher는 현재 설치본 위에 덮어써서 설치할 수 없습니다.
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher는 {version} 버전을 현재 설치본 위에 덮어써서 설치할 수 없습니다.
+	Download for {os}	{os}용 다운로드
+	Download	다운로드
+	Coming soon	출시 예정
+	Checking…	확인 중…
+	Not available	사용 불가
+	Offline	오프라인
+	Downloading {done} of {total}	{total} 중 {done} 다운로드 중
+	Downloading…	다운로드 중…
+	Reconnecting…	다시 연결 중…
+	Verifying…	검증 중…
+	Installing, then restarting…	설치한 뒤 다시 시작합니다…
+	Installing…	설치 중…
+	Removing…	제거 중…
+	Pause download	다운로드 일시 중지
+	Cancel download	다운로드 취소
+	Resume download	다운로드 재개
+	Discard download	다운로드 삭제
+	Release notes	릴리스 노트
+	Show in Finder	Finder에서 보기
+	Show in Explorer	탐색기에서 보기
+	Show in Files	파일 관리자에서 보기
+	Reinstall	다시 설치
+	Add desktop shortcut	바탕화면에 바로 가기 추가
+	Uninstall…	제거…
+	Launch options…	실행 옵션…
+	{name} launch options	{name} 실행 옵션
+	Flags added each time the app is opened	앱을 열 때마다 추가되는 플래그
+	Separate flags with spaces. Quote a value that has spaces in it.	플래그는 공백으로 구분하세요. 공백이 포함된 값은 따옴표로 감싸세요.
+	A quote isn't closed.	따옴표가 닫히지 않았습니다.
+	{name} wasn't opened: a quote in its launch options isn't closed.	{name}을(를) 열지 못했습니다: 실행 옵션의 따옴표가 닫히지 않았습니다.
+	Save	저장
+	All releases	모든 릴리스
+	ArtCraft Launcher {version} is available.	ArtCraft Launcher {version}을 사용할 수 있습니다.
+	Dismiss	닫기
+	Update and restart	업데이트 후 다시 시작
+	A new version is available. Would you like to relaunch with the updated version?	새 버전이 있습니다. 업데이트된 버전으로 다시 시작하시겠습니까?
+	A new version is available. Download it to replace this version?	새 버전이 있습니다. 다운로드하여 현재 버전과 교체하시겠습니까?
+	Later	나중에
+	What's new	업데이트 소식
+	No notes were published with this release.	이 릴리스에는 릴리스 노트가 게시되지 않았습니다.
+	Released {date}	{date}에 출시됨
+	Open on GitHub	GitHub에서 열기
+	Close	닫기
+	ArtCraft Launcher {version}	ArtCraft Launcher {version}
+	Only when I ask	직접 확인할 때만
+	Automatically download and install updates	업데이트 자동 다운로드 및 설치
+	Ask for permission once when updating all apps	모든 앱을 업데이트할 때 권한 한 번만 요청
+	Notify me when an installed app has an update	설치된 앱에 업데이트가 있을 때 알림
+	Include pre-releases (betas and release candidates)	사전 릴리스(베타 및 릴리스 후보) 포함
+	Installing on Linux	Linux에 설치
+	Installing on Windows	Windows에 설치
+	Install new apps as	새 앱 설치 형식
+	System package (recommended)	시스템 패키지(권장)
+	Updates always use the format an app was installed with.	업데이트에는 항상 앱을 설치할 때 사용한 형식이 사용됩니다.
+	Running in the background	백그라운드에서 실행
+	Keep running in the tray when the window is closed	창을 닫아도 트레이에서 계속 실행
+	Hide ArtCraft Launcher from the Dock while in the background	백그라운드 실행 중 Dock에서 ArtCraft Launcher 숨기기
+	ArtCraft Launcher is still running	ArtCraft Launcher가 계속 실행 중입니다
+	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	트레이에 있습니다. 트레이 아이콘에서 열거나 종료할 수 있으며, 설정에서 이 동작을 끌 수도 있습니다.
+	Show the window on the current desktop	현재 데스크톱에 창 표시
+	Start ArtCraft Launcher when I log in	로그인 시 ArtCraft Launcher 시작
+	Community	커뮤니티
+	Questions, ideas and news from the ArtCraft team	ArtCraft 팀과 나누는 질문, 아이디어, 소식
+	Appearance	외관
+	Quit ArtCraft Launcher	ArtCraft Launcher 종료
+	Done	완료
+	Uninstall {name}?	{name}을(를) 제거하시겠습니까?
+	The app will be moved to the Trash. Your documents and settings stay.	앱이 휴지통으로 이동됩니다. 문서와 설정은 그대로 유지됩니다.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows에서 다른 설치된 프로그램과 마찬가지로 제거됩니다. 문서와 설정은 그대로 유지됩니다.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	시스템 패키지 관리자가 제거하며, 비밀번호를 요청할 수 있습니다. 문서와 설정은 그대로 유지됩니다.
+	The app will be removed. Your documents and settings stay.	앱이 제거됩니다. 문서와 설정은 그대로 유지됩니다.
+	Uninstall	제거
+	Cancel	취소
+	Checked {ago}	마지막 확인: {ago}
+	just now	방금 전
+	yesterday	어제
+	{month} {day}, {year}	{year}년 {month} {day}일
+
+	Automatically	자동으로
+	Every Craft app	모든 Craft 앱
+	Apps on this computer	이 컴퓨터의 앱
+	Installed apps with a newer version	새 버전이 있는 설치된 앱
+	Apps you can install	설치할 수 있는 앱
+	Pin to top	맨 위에 고정
+	Unpin	고정 해제
+	Pinned	고정됨
+	Pin {name} to top	{name} 맨 위에 고정
+	Unpin {name}	{name} 고정 해제
+	Reorder {name}	{name} 순서 변경
+	Move up	위로 이동
+	Move down	아래로 이동
+	Hide App	앱 숨기기
+	Unhide App	앱 다시 표시
+	Hidden Apps	숨긴 앱
+	Apps you hid	내가 숨긴 앱
+	Checked {ago} · using {sources}	마지막 확인: {ago} · 출처: {sources}
+	{a} and {b}	{a} 및 {b}
+	Join the Discord	Discord에 참여
+	Learn more	자세히 보기
+	Minimize	최소화
+	Maximize	최대화
+	Restore	복원
+	New	신규
+	OK	확인
+	Open link	링크 열기
+	Update	업데이트
+	{name} icon	{name} 아이콘
+	Loading ArtCraft Launcher…	ArtCraft Launcher 불러오는 중…
+	Cancel update	업데이트 취소
+	Stop waiting; the update can be started again later	대기 중단; 업데이트는 나중에 다시 시작할 수 있습니다
+	Download again	다시 다운로드
+	Install canceled	설치 취소됨
+	Install canceled. The download is kept for the next try.	설치가 취소되었습니다. 다운로드한 파일은 다음 시도를 위해 보관됩니다.
+	Update canceled	업데이트 취소됨
+	Uninstall canceled	제거 취소됨
+	Retry install	설치 다시 시도
+	Retry update	업데이트 다시 시도
+	Retry update to {version}	{version}(으)로 업데이트 다시 시도
+	The download is still here. It's checked again, then installed.	다운로드한 파일이 그대로 있습니다. 다시 확인한 뒤 설치합니다.
+	Waiting for another app…	다른 앱 대기 중…
+	Waiting for another download…	다른 다운로드 대기 중…
+	Simultaneous downloads	동시 다운로드 수
+	No limit	제한 없음
+	Downloads running together share your connection, so each one is slower.	동시에 진행되는 다운로드는 연결을 공유하므로 각각 더 느려집니다.
+	Waiting for other installs…	다른 설치 대기 중…
+
+# Package formats offered for download (PackageKind::label)
+	Installer (.msi)	설치 프로그램 (.msi)
+	Portable (.zip)	포터블 (.zip)
+	Disk image (.dmg)	디스크 이미지 (.dmg)
+	Debian package (.deb)	Debian 패키지 (.deb)
+	RPM package (.rpm)	RPM 패키지 (.rpm)
+	Arch package (.pkg.tar.zst)	Arch 패키지 (.pkg.tar.zst)
+	Flatpak bundle	Flatpak 번들
+	FreeBSD package (.pkg)	FreeBSD 패키지 (.pkg)
+	Tarball (.tar.gz)	Tarball (.tar.gz)
+
+# Contextual: each app's tagline, keyed by app id
+artcraft	AI image and video creation	AI 이미지 및 동영상 제작
+photocraft	Image editing	이미지 편집
+vectorcraft	Vector illustration	벡터 일러스트레이션
+filmcraft	Video editing, color and sound	동영상 편집, 색상 및 사운드
+lightcraft	Photo library and raw development	사진 라이브러리 및 RAW 현상
+pdfcraft	Reading, organizing and protecting PDFs	PDF 읽기, 정리 및 보호
+effectcraft	Motion graphics and visual effects	모션 그래픽 및 시각 효과
+designcraft	Page layout and publishing	페이지 레이아웃 및 출판
+wordcraft	Writing and document design	글쓰기 및 문서 디자인
+deckcraft	Presentations and slide shows	프레젠테이션 및 슬라이드쇼
+gridcraft	Spreadsheets and data	스프레드시트 및 데이터
+craft-anything	Find out how any software works, then craft your own	모든 소프트웨어의 작동 방식을 파악하고 직접 만들어 보세요
+solidcraft	Parametric 3D CAD	파라메트릭 3D CAD
+mailcraft	Mail, calendar and contacts	메일, 캘린더 및 연락처
+notecraft	Notes, notebooks and canvas pages	노트, 노트북 및 캔버스 페이지
+cadcraft	Computer-aided design and drafting	컴퓨터 지원 설계 및 제도
+soundcraft	Recording, editing and mixing audio	오디오 녹음, 편집 및 믹싱
+loopcraft	Pattern-based music workstation	패턴 기반 음악 워크스테이션
+figcraft	Interface design and prototyping	인터페이스 디자인 및 프로토타이핑
+boxcraft	Virtual machine manager	가상 머신 관리자
+
+# Contextual: month abbreviations for date rendering
+month	Jan	1월
+month	Feb	2월
+month	Mar	3월
+month	Apr	4월
+month	May	5월
+month	Jun	6월
+month	Jul	7월
+month	Aug	8월
+month	Sep	9월
+month	Oct	10월
+month	Nov	11월
+month	Dec	12월
+	Not checked yet	아직 확인하지 않음
+	Next GitHub check at {time}	다음 GitHub 확인: {time}
+	Next check at {time}	다음 확인: {time}
+	Installing for {platform}	{platform}용 설치
+	Downloads for {platform}	{platform}용 다운로드
+	No downloads for this system	이 시스템용 다운로드가 없습니다
+	Join the ArtCraft community on Discord	Discord에서 ArtCraft 커뮤니티에 참여하기
+	ArtCraft on {name}	{name}의 ArtCraft
+	Couldn't open {name}: {e}	{name}을(를) 열 수 없습니다: {e}
+	Download canceled	다운로드 취소됨
+	Available to install	설치 가능
+	Available	사용 가능
+	Installed · up to date	설치됨 · 최신 상태
+	Update available	업데이트 있음
+	Installed	설치됨
+	installed	설치됨
+	Not available here	이 플랫폼에서는 사용 불가
+	Updating…	업데이트 중…
+	Update paused	업데이트 일시 중지됨
+	Download paused	다운로드 일시 중지됨
+	{version} installed → {latest} released	{version} 설치됨 → {latest} 출시
+	Version {version}	버전 {version}
+	{installed} installed · latest {latest}	{installed} 설치됨 · 최신 {latest}
+	Installed · latest {latest}	설치됨 · 최신 {latest}
+	Version {version} installed	버전 {version} 설치됨
+	Version {latest}	버전 {latest}
+	No release published yet	아직 출시된 릴리스가 없습니다
+	ArtCraft Launcher	ArtCraft Launcher
+	App	앱
+	Latest	최신
+	Released	출시일
+	Auto	자동
+	Language	언어
+	Ascending	오름차순
+	Descending	내림차순
+	Click to reverse the order	클릭하여 순서 뒤집기
+	Click to sort by this column	클릭하여 이 열로 정렬
+	Like {name}	{name}와(과) 유사
+	{done} of {total}	{done} / {total}
+	Downloading	다운로드 중
+	Verifying checksum…	체크섬 검증 중…
+	Resume	재개
+	{done} of {total} downloaded	{done} / {total} 다운로드됨
+	{done} downloaded	{done} 다운로드됨
+	Checking for updates…	업데이트 확인 중…
+	Downloads the new version, replaces this one and opens it again	새 버전을 다운로드하여 현재 버전을 교체하고 다시 엽니다
+	Couldn't check for updates: {f}	업데이트를 확인할 수 없습니다: {f}
+	Website (coming soon)	웹사이트(출시 예정)
+	GitHub repository	GitHub 저장소
+	ArtCraft	ArtCraft
+	Update 1 app	앱 1개 업데이트
+	Update all ({count})	모두 업데이트({count})
+	⊞  Grid	⊞  그리드
+	☰  Table	☰  표
+	🔍  Search apps	🔍  앱 검색
+	{name} {version}	{name} {version}
+	Match system	시스템 설정 따르기
+	Dark	다크
+	Light	라이트
+	Full changelog	전체 변경 로그
+	link	링크
+	No apps match	일치하는 앱이 없습니다
+	Open ArtCraft Launcher to update.	업데이트하려면 ArtCraft Launcher를 여세요.
+	{name} {v} is available	{name} {v}를 사용할 수 있습니다
+	{count} updates are available	업데이트 {count}개가 있습니다
+	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	이 릴리스 노트를 가져오지 못했습니다(GitHub 요청 한도에 도달했습니다). 릴리스 페이지에서 확인할 수 있습니다.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	켜면 메뉴 막대에서 런처를 열 때 창이 현재 데스크톱에 표시됩니다. 끄면 macOS가 창이 있던 데스크톱으로 전환합니다.
+	Couldn't change the login item: {e}	로그인 항목을 변경할 수 없습니다: {e}
+
+# Contextual: table column headers
+column	App	앱
+column	Installed	설치된 버전
+column	Latest	최신 버전
+column	Released	출시일
+
+# Contextual: the filter tab names a group (the status pill says "Installed")
+filter	Installed	설치됨
+	App details	앱 세부 정보
+	More actions for {name}	{name}의 추가 작업
+	Close (Esc)	닫기 (Esc)
+	Features	기능
+	Latest release	최신 릴리스
+	What's Changed	변경 사항
+	Version	버전
+	Platforms	지원 플랫폼
+	Releases	릴리스
+	Enlarge picture	이미지 확대
+	Click to enlarge	클릭하여 확대
+	Previous picture (←)	이전 이미지 (←)
+	Next picture (→)	다음 이미지 (→)
+	Loading pictures…	이미지 불러오는 중…
+	Pictures couldn't be loaded. Reopen this page to try again.	이미지를 불러오지 못했습니다. 이 페이지를 다시 열어 다시 시도하세요.
+	{name} details	{name} 세부 정보
+
+# Plural forms for Japanese (one form: Japanese nouns don't inflect for number)
+@plural	{n} app|{n} apps	{n}개 앱
+@plural	{count} download|{count} downloads	{count}회 다운로드
+@plural	{n} min ago|{n} min ago	{n}분 전
+@plural	{n} h ago|{n} h ago	{n}시간 전
+@plural	{n} day ago|{n} days ago	{n}일 전
+
+# Message templates (@msg): toasts from the backend. {placeholders} match any text.
+@msg	Couldn't open {name}: {e}	{name}을(를) 열지 못했습니다: {e}
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher 창을 {backend}에서 시작하지 못했습니다: {e}
+@msg	Download cancelled	다운로드가 취소되었습니다
+@msg	{name} updated to {version}	{name}을(를) {version} 버전으로 업데이트했습니다
+@msg	{name} installed: {version}	{name} 설치 완료: {version}
+@msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name}을(를) {version} 버전으로 업데이트했습니다(이 릴리스는 체크섬을 공개하지 않아 크기만 확인했습니다)
+@msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} 설치 완료: {version}(이 릴리스는 체크섬을 공개하지 않아 크기만 확인했습니다)
+@msg	{name} was removed	{name}을(를) 제거했습니다
+@msg	{name} is running. Quit it, then try again.	{name}이(가) 실행 중입니다. 종료한 뒤 다시 시도하세요.
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name}은(는) {repo} 저장소 또는 AUR에서 설치되었습니다({pkg}). {cmd} 또는 sudo pacman -Syu로 업데이트하세요.
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name}은(는) {repo} 저장소 또는 AUR에서 설치되었습니다({pkg}). AUR 도우미(예: yay -S {pkg}) 또는 sudo pacman -Syu로 업데이트하세요.
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name}은(는) AUR에서 설치되었습니다({pkg}). {cmd}로 업데이트하세요.
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name}은(는) AUR에서 설치되었습니다({pkg}). AUR 도우미(예: yay -S {pkg})로 업데이트하세요.
+
+# Command IDs for menu items (@id)
+# Format: @id<TAB>command_id<TAB>translation
+@id	app.install	설치
+@id	app.update	{v} 버전으로 업데이트
+@id	app.open	열기
+@id	app.download	{os}용 다운로드
+@id	app.reveal	Finder에서 보기
+@id	app.reinstall	다시 설치
+@id	app.uninstall	제거…
+@id	app.notes	릴리스 노트
+@id	app.website	웹사이트
+@id	app.github	GitHub 저장소
+@id	app.releases	모든 릴리스
+@id	launcher.update	업데이트 후 다시 시작
+@id	launcher.download	다운로드
+@id	launcher.notes	새 소식
+@id	launcher.dismiss	닫기
+@id	settings.open	설정
+@id	settings.quit	ArtCraft Launcher 종료
+@id	view.grid	그리드
+@id	view.table	표
+@id	filter.all	전체
+@id	filter.installed	설치됨
+@id	filter.updates	업데이트
+@id	filter.notinstalled	설치되지 않음
+@id	sort.suite	스위트 순
+@id	sort.name	이름
+@id	sort.inspired	참고한 앱
+@id	sort.status	상태
+@id	sort.installed	설치된 버전
+@id	sort.latest	최신 버전
+@id	sort.released	최신 릴리스
+@id	help.discord	Discord
+@id	help.github	GitHub
+@id	help.website	웹사이트
+@id	update.check	업데이트 확인
+@id	update.check_auto	자동으로 업데이트 확인
+@id	update.notify	설치된 앱에 업데이트가 있을 때 알림
+@id	update.prereleases	프리릴리스(베타 및 릴리스 후보) 포함
+@id	linux.preferred_kind	새 앱 설치 형식
+@id	tray.close_to_tray	창을 닫아도 트레이에서 계속 실행
+@id	tray.show_on_current_desktop	현재 데스크톱에 창 표시
+@id	tray.login_item	로그인 시 ArtCraft Launcher 시작
+@id	appearance.theme	모양
+
+# Tray (menu bar) menu and tooltip
+	Show ArtCraft Launcher	ArtCraft Launcher 표시
+	Check for Updates	업데이트 확인
+	Visit getartcraft.com	getartcraft.com 방문
+	ArtCraft on GitHub	GitHub의 ArtCraft
+	Join the ArtCraft Discord	ArtCraft Discord 참여
+@plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · 업데이트 {n}개 사용 가능
+
+	Download size: {size}	다운로드 크기: {size}
+	Install folder	설치 폴더
+	Default install folder	기본 설치 폴더
+	System default	시스템 기본값
+	Browse…	찾아보기…
+	Use default	기본값 사용
+	New installs use this folder. Updates stay in their current location.	새 설치에는 이 폴더를 사용합니다. 업데이트는 현재 위치를 유지합니다.
+	Custom folders use AppImage on Linux.	Linux에서는 사용자 지정 폴더에 AppImage를 사용합니다.
+	On Linux, custom folders use AppImage format.	Linux에서는 사용자 지정 폴더에 AppImage 형식을 사용합니다.
+	The system manages install locations here.	여기서는 시스템이 설치 위치를 관리합니다.
+@msg	couldn't use install folder {path}: {reason}	설치 폴더 {path}을(를) 사용할 수 없습니다: {reason}
+@msg	this release has no AppImage for a custom install folder	이 릴리스에는 사용자 지정 설치 폴더용 AppImage가 없습니다
+@msg	custom install folders aren't supported on this system	이 시스템에서는 사용자 지정 설치 폴더를 지원하지 않습니다
+@msg	{path} already exists and wasn't installed by ArtCraft Launcher	{path}이(가) 이미 있으며 ArtCraft Launcher로 설치된 항목이 아닙니다
+@msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	{path}을(를) 휴지통으로 이동하지 못했습니다({reason}). Finder에서 직접 제거하세요.
+@msg	Desktop shortcut created for {name}	{name}의 데스크톱 바로 가기를 만들었습니다
+@msg	Couldn't create the desktop shortcut: {e}	데스크톱 바로 가기를 만들지 못했습니다: {e}
+@msg	A desktop shortcut named {name} already exists	{name}이라는 이름의 데스크톱 바로 가기가 이미 있습니다
+	Apps are placed inside this folder.	앱은 이 폴더 안에 배치됩니다.
+	Replace what's there?	기존 항목을 바꾸시겠습니까?
+	{path} already exists. Installing {name} will overwrite it.	{path}이(가) 이미 있습니다. {name}을(를) 설치하면 덮어씁니다.
+	Replace	바꾸기
+	Recently updated	최근 업데이트
+	Name (A–Z)	이름(A–Z)
+	Name (Z–A)	이름(Z–A)
+	Frequently used	자주 사용
+	Next app	다음 앱
+	Previous app	이전 앱
+	Show {n} more changes	변경 사항 {n}개 더 보기
+	Last updated: {date}	마지막 업데이트: {date}
+column	Version	버전
+column	Author	작성자
+	Choose version	버전 선택
+	latest {version}	최신 {version}
+	{version} (latest release)	{version}(최신 릴리스)
+	Launcher version	Launcher 버전
+	Nightly	Nightly
+	Nightly (none published yet)	Nightly(아직 공개된 빌드 없음)
+	Install version {version}	{version} 버전 설치
+	Download selected version	선택한 버전 다운로드
+	Older launcher versions require a manual reinstall.	이전 Launcher 버전으로 돌아가려면 수동으로 다시 설치해야 합니다.
+	Your files may not open in older versions.	이전 버전에서는 파일을 열지 못할 수 있습니다.
+	Enable automatic installs in Settings to follow new nightly builds.	새 Nightly 빌드를 자동으로 받으려면 설정에서 자동 설치를 켜세요.
+texturecraft	3D texture painting	3D 텍스처 페인팅
+texturecraft	Paint materials on 3D models and export textures.	3D 모델에 재질을 칠하고 텍스처를 내보냅니다.
+texturecraft	Materials	재질
+texturecraft	Mesh maps	메시 맵
+texturecraft	Bake mesh maps and use smart materials.	메시 맵을 베이크하고 스마트 재질을 사용합니다.
+texturecraft	Paint textures on 3D models.	3D 모델에 텍스처를 그립니다.
+	Hide community apps	커뮤니티 앱 숨기기
+materialcraft	Procedural material design	프로시저럴 재질 디자인
+materialcraft	Build materials with node graphs.	노드 그래프로 재질을 만듭니다.
+materialcraft	Create tileable PBR materials and export texture maps.	반복 가능한 PBR 재질을 만들고 텍스처 맵을 내보냅니다.
+materialcraft	Node graphs	노드 그래프
+materialcraft	Combine noises, patterns and filters.	노이즈, 패턴, 필터를 조합합니다.
+materialcraft	Live previews	실시간 미리 보기
+materialcraft	Preview materials in 2D and on 3D models.	재질을 2D와 3D 모델에서 미리 봅니다.
+	Advanced	고급
+	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Flatpak 번들을 ArtCraft OCI로 마이그레이션(실험적)
+	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	업데이트할 때 일치하는 패키지가 있으면 공식 앱을 전환합니다. 그렇지 않으면 번들을 계속 사용합니다.
+	The OCI repository is a preview with GPG verification disabled.	OCI 저장소는 미리 보기 버전이며 GPG 검증이 꺼져 있습니다.
+anicraft	2D vector animation	2D 벡터 애니메이션
+anicraft	Vector animation on a timeline you know.	익숙한 타임라인에서 벡터 애니메이션을 만듭니다.
+anicraft	Open-source 2D vector animation, built in pure Rust.	순수 Rust로 만든 오픈 소스 2D 벡터 애니메이션입니다.
+anicraft	Familiar by design	익숙한 디자인
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	스테이지, 도구, 타임라인, 레이어, 키프레임, 속성, 라이브러리가 애니메이터가 기대하는 위치에 있으며, 중간 프레임을 위한 어니언 스키닝도 제공합니다.
+anicraft	Tweens that ease	부드러운 트윈
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	여덟 가지 이징 프리셋과 사용자 지정 이징 곡선을 갖춘 클래식 트윈, 그리고 벡터 윤곽을 다른 윤곽으로 변형하는 셰이프 트윈을 지원합니다.
+	Version pinned to {version}. Click to unlock.	버전이 {version}에 고정되어 있습니다. 클릭하면 고정을 해제합니다.
+	Unlock version?	버전 고정을 해제하시겠습니까?
+	{app} is pinned to {version}. Follow the latest release instead?	{app}이(가) {version}에 고정되어 있습니다. 대신 최신 릴리스를 따르시겠습니까?
+	Unlock	고정 해제
+
+	AI agents	AI 에이전트
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	이 기능을 켜면 Claude, Cursor, LM Studio 등 MCP를 사용하는 AI 앱이 하나의 항목으로 설치된 모든 Craft 앱과 연동할 수 있습니다. 끄면 어떤 에이전트도 앱에 접근할 수 없으며, 여기서 추가한 항목이 제거됩니다.
+	Quick install	빠른 설치
+	Adds the Craft apps to that client. Restart the client afterwards.	해당 클라이언트에 Craft 앱을 추가합니다. 이후 클라이언트를 다시 시작하세요.
+	Other clients	다른 클라이언트
+	Copy the configuration and paste it into the client's MCP settings.	구성을 복사해 클라이언트의 MCP 설정에 붙여넣으세요.
+	Copy JSON	JSON 복사
+	Copy for VS Code	VS Code용 복사
+	Copy for Codex (TOML)	Codex용 복사(TOML)
+	Configuration copied.	구성을 복사했습니다.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client}은(는) 시작할 때만 MCP 서버를 불러오므로, Craft 앱은 다시 시작한 뒤에 나타납니다. 다시 시작하면 작성 중인 답변을 포함해 {client}이(가) 종료됩니다.
+	Restart {client}	{client} 다시 시작
+	Restarting {client}…	{client} 다시 시작 중…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Craft 게이트웨이(craft-ai-mcp)가 Launcher 옆에 설치되어 있지 않습니다.
+	Let AI agents use Craft apps	AI 에이전트가 Craft 앱을 사용할 수 있도록 허용
+	Apps agents can reach: {count}	에이전트가 접근할 수 있는 앱: {count}
+	Added	추가됨
+	Remove	제거
+	Add	추가
+# The page toggle (Apps, Fonts), the Fonts page and its download switch in Settings.
+	Fonts	글꼴
+	Allow font downloads	글꼴 다운로드 허용
+	Couldn't change the font download setting: {e}	글꼴 다운로드 설정을 변경하지 못했습니다: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	글꼴은 설치할 때만 출처에서 다운로드됩니다. 글꼴 미리 보기에는 아래에 별도 설정이 있습니다. 모든 Craft 앱이 이 설정을 공유합니다.
+	Sources	출처
+	Apps	앱
+	Fonts for every Craft app	모든 Craft 앱용 글꼴
+# The font preview settings in Settings' Fonts box.
+	Show font previews	글꼴 미리 보기 표시
+	Font preview server	글꼴 미리 보기 서버
+	Couldn't use this server: {e}	이 서버를 사용할 수 없습니다: {e}
+	Couldn't change the font previews setting: {e}	글꼴 미리 보기 설정을 변경하지 못했습니다: {e}
+	Set by {name} in the environment.	환경 변수 {name}에서 설정되었습니다.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	설치하지 않은 글꼴은 이 서버에서 미리 보기를 표시하고, 설치할 때도 이 서버를 먼저 시도합니다. 비워 두면 기본 서버를 사용합니다.
+
+# New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
+	Enable developer builds	개발자 빌드 활성화
+	Enable developer builds?	개발자 빌드를 활성화하시겠습니까?
+	Install developer build	개발자 빌드 설치
+	New builds as the apps evolve. Stable copies stay separate.	앱이 발전함에 따라 새 빌드가 제공됩니다. Stable 복사본은 별도로 유지됩니다.
+	No developer build is available yet.	아직 사용 가능한 개발자 빌드가 없습니다.
+	Only this developer build will be removed. Stable copies and user data are kept.	이 개발자 빌드만 제거됩니다. Stable 복사본과 사용자 데이터는 유지됩니다.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	검증되고 격리된 빌드만 설치할 수 있습니다. 이 기능을 꺼도 설치된 복사본이나 데이터는 삭제되지 않습니다.
+	Open stable	Stable 열기
+	Developer Builds	Developer Builds
+	Developer Build	개발자 빌드
+	Developer builds are off. Installed copies and their data are kept.	개발자 빌드가 꺼져 있습니다. 설치된 복사본과 데이터는 유지됩니다.
+	Developer build installation is unavailable on this platform.	이 플랫폼에서는 개발자 빌드를 설치할 수 없습니다.
+	Show installed copy	설치된 복사본 보기
+	Stable	Stable
+	These are developer builds. They will have issues and may lose work.	개발자 빌드입니다. 문제가 있을 수 있으며 작업 내용을 잃을 수 있습니다.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	별도 설정으로 따로 설치됩니다. 백업을 유지하세요. 최신 빌드에서 저장한 파일은 Stable 버전에서 열리지 않을 수 있습니다.
+	Try nightly builds	Nightly 빌드 사용해 보기
+	Turn off developer builds	개발자 빌드 끄기
+	Uninstall developer build	개발자 빌드 제거
+	Uninstall developer build?	개발자 빌드를 제거하시겠습니까?
+	Uninstall developer build…	개발자 빌드 제거…
+
+# Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
+	Developer builds are off.	개발자 빌드가 꺼져 있습니다.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	설치된 복사본과 데이터는 유지됩니다. 새 빌드를 찾으려면 설정에서 개발자 빌드를 활성화하세요.
+	Installed developer build	설치된 개발자 빌드
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly 빌드는 별도로 설치되며 설정도 별도입니다. Stable 업데이트는 변경되지 않습니다.
+
+# Availability-only Developer Builds destination. English fallback, except the channel paragraph:
+# its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
+	Could not check for developer builds.	개발자 빌드를 확인하지 못했습니다.
+	No developer builds are available yet.	아직 사용 가능한 개발자 빌드가 없습니다.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	개발자 채널은 매일 밤 최신 코드로 자동 업데이트됩니다. 버그, 성능 및 안정성 문제, 미완성 작업이 포함될 수 있습니다. 중요한 작업에는 Stable 채널을 사용하세요.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	개발자 채널은 매일 밤 최신 코드로 자동 업데이트됩니다. {warning} 중요한 작업에는 Stable 채널을 사용하세요.
+	It may have bugs, performance and stability issues, and unfinished work.	버그, 성능 및 안정성 문제, 미완성 작업이 포함될 수 있습니다.
+
+# Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
+# and are kept unchanged until storytold/craft-i18n updates their wording.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	개발자 빌드를 사용하면 새 기능을 일찍 사용해 볼 수 있지만, 버그가 있을 수 있고 저장하지 않은 작업을 잃을 수 있습니다.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	자체 설정과 데이터를 사용해 Stable 앱과 나란히 설치되므로 Stable 환경은 그대로 유지됩니다. 최신 빌드에서 저장한 파일은 Stable 버전에서 열리지 않을 수 있으니, 중요한 파일을 개발자 빌드에서 열기 전에 항상 백업하세요.
+	You can turn this off at any time without deleting your installed developer builds or their data.	설치된 개발자 빌드나 데이터를 삭제하지 않고 언제든지 이 기능을 끌 수 있습니다.
+
+# Nightly build calendar date (date-only, never publication time or a local timestamp).
+	{month}/{day}/{year}	{year}/{month}/{day}
+
+# Distinct nightly discovery; ordinary beta/RC filtering remains unchanged.
+	Nightly builds	Nightly 빌드
+	Discover nightly builds (Developer Builds page)	Nightly 빌드 찾기(Developer Builds 페이지)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	설치, 설정, 데이터가 분리됩니다. 이 기능을 꺼도 설치된 복사본과 데이터는 유지됩니다.
+	Developer builds aren't available on this platform yet.	이 플랫폼에서는 아직 개발자 빌드를 사용할 수 없습니다.
+	Betas and release candidates can replace your stable installation.	베타와 릴리스 후보는 Stable 설치를 대체할 수 있습니다.
+
+# Nightly status (English fallback; localization is maintained upstream).
+	Previous verified result is stale. Check again before installing.	이전에 확인한 결과가 오래되었습니다. 설치하기 전에 다시 확인하세요.
+	Last verified: {ago}	마지막 확인: {ago}
+	Last attempt: {ago}	마지막 시도: {ago}
+	Retry available in {minutes} min	{minutes}분 후 다시 시도 가능
+	Announcements	공지
+	No announcements	공지가 없습니다
+@plural	Announcements, {n} unread|Announcements, {n} unread	공지, 읽지 않음 {n}개
+# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
+	Go back to {version}?	{version} 버전으로 돌아가시겠습니까?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed}은(는) 공개되지 않았으므로, {chosen} 버전으로 돌아가는 데 실패하면 Launcher가 대신 {fallback} 버전을 다시 설치합니다. 현재 버전일 가능성이 가장 큽니다.
+	Go back	돌아가기
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed}은(는) 더 이상 공개되지 않으므로, {chosen} 버전으로 돌아가는 데 실패하면 Launcher가 원래대로 되돌릴 수 없고 {app}이(가) 설치되지 않은 상태가 됩니다. 이후 Launcher에서 다시 설치할 수 있습니다.
+	Going back to an older version of {app} isn't available for this kind of install yet.	이 설치 방식에서는 아직 {app}의 이전 버전으로 돌아갈 수 없습니다.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	이 개발자 빌드의 검증은 서버의 재시도 기한을 기다리고 있습니다. 카탈로그를 새로 고쳐도 이 대기를 건너뛸 수 없습니다.
+
+# Developer Builds card and operation feedback
+	Available · {date}	사용 가능 · {date}
+	Available: {version}	사용 가능: {version}
+	Build details	빌드 세부 정보
+	Build info is outdated.	빌드 정보가 오래되었습니다.
+	Check for updates.	업데이트를 확인하세요.
+	Couldn’t check {app} for updates: {reason}	{app}의 업데이트를 확인하지 못했습니다: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	{app} 개발자 빌드 설치를 완료하지 못했습니다: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	{app} 개발자 빌드 제거를 완료하지 못했습니다: {reason}
+	Couldn’t open the {app} developer build: {reason}	{app} 개발자 빌드를 열지 못했습니다: {reason}
+	Couldn’t show the {app} developer build: {reason}	{app} 개발자 빌드를 표시하지 못했습니다: {reason}
+	Couldn’t verify the latest build.	최신 빌드를 검증하지 못했습니다.
+	Installed · {date}	설치됨 · {date}
+	Installed: {version}	설치됨: {version}
+	Last seen	마지막 확인
+	Last seen · {date}	마지막 확인 · {date}
+	Last seen: {version}	마지막 확인: {version}
+	No verified build information.	확인된 빌드 정보가 없습니다.
+	Not checked yet.	아직 확인하지 않았습니다.
+	This build can’t be installed.	이 빌드는 설치할 수 없습니다.
+	Update available · {date}	업데이트 있음 · {date}
+	Wait for the next check.	다음 확인까지 기다려 주세요.
+	{app} developer build: {reason}	{app} 개발자 빌드: {reason}
+	Check for updates to install.	설치할 업데이트가 있는지 확인하세요.
+	Show in folder	폴더에서 보기
+	Check details	세부 정보 확인
+	Couldn’t check for developer builds.	개발자 빌드를 확인할 수 없습니다.
+	Developer builds need attention.	개발자 빌드를 확인해야 합니다.
+	No developer builds available · checked {ago}	사용 가능한 개발자 빌드가 없습니다 · 확인 {ago}
+	Some apps couldn’t be checked.	일부 앱을 확인할 수 없습니다.
+	Some apps still need to be checked.	일부 앱은 아직 확인해야 합니다.
+	Try checking again.	다시 확인해 보세요.
+	Nightly only	Nightly 전용
+	Available in Developer Builds	Developer Builds에서 사용 가능
+stencilcraft	Vinyl, stencil and laser cut studio	비닐·스텐실·레이저 커팅 스튜디오
+	Icon size	아이콘 크기
+	Small	작게
+	Medium	보통
+	Large	크게
+	All apps	모든 앱
+	Extensions	확장 기능
+	Filter extensions	확장 기능 필터
+	No matching extensions	일치하는 확장 기능이 없습니다
+	Retry	다시 시도
+	Connection lost	연결이 끊겼습니다
+	Installed for the Craft apps only: the copy into the system font folder was refused	Craft 앱 전용으로 설치했습니다: 시스템 글꼴 폴더로의 복사가 거부되었습니다
+	The font is no longer installed, so it was not shared	글꼴이 더 이상 설치되어 있지 않아 공유하지 않았습니다
+	Previous	이전
+	Next	다음
+	General	일반
+	Storage	저장 공간
+	Overview	개요
+	Gallery	갤러리
+	Manage	관리
+	Discover	둘러보기
+	View	보기
+	All fonts	모든 글꼴
+	Favorites	즐겨찾기
+	Filters	필터
+	Search fonts	글꼴 검색
+	Preview	미리 보기
+	Make every pixel yours	모든 픽셀을 내 것으로 만드세요
+	Variable fonts	가변 글꼴
+	No fonts found	글꼴을 찾을 수 없습니다
+	Description	설명
+	Publisher	게시자
+	Actions	작업
+	Search apps, fonts, extensions	앱, 글꼴, 확장 기능 검색
+	Loading…	불러오는 중…
+	Results: {count}	결과: {count}
+	About this app	이 앱 정보
+	Installation	설치
+	Top rated	평점 높은 순
+	Browse by Craft app	Craft 앱별로 둘러보기
+	New on craft.ing	craft.ing의 새 항목
+	Theme	테마
+	Density	표시 밀도
+	Compact	컴팩트
+	Comfortable	여유롭게
+	Text size	글자 크기
+	Unread	읽지 않음
+	Mark all read	모두 읽음으로 표시
+	View announcement	공지 보기
+	Add a community app	커뮤니티 앱 추가
+	Browse community projects on craft.ing.	craft.ing에서 커뮤니티 프로젝트를 둘러보세요.
+	Open Extensions	확장 기능 열기
+	Custom app icons	사용자 지정 앱 아이콘
+	Change icon	아이콘 변경
+	Set icon	아이콘 설정
+	Reset icon	아이콘 초기화
+	{count} downloads · {size}	다운로드 {count}회 · {size}
+	All categories	모든 카테고리
+	Close matches for “{query}”	“{query}”에 대한 유사한 결과
+	Works with	호환 대상
+	Mode	모드
+	Themes and presets	테마 및 프리셋
+	Show less	적게 보기
+	View all	모두 보기
+	Update all	모두 업데이트
+	Sort available: {order}	정렬 가능: {order}
+	No stable release	Stable 릴리스 없음
+	Featured	추천
+	Match suite follows the theme chosen in ThemeCraft.	Match suite는 ThemeCraft에서 선택한 테마를 따릅니다.
+	Logo	로고
+	The ArtCraft logo in the header.	헤더에 있는 ArtCraft 로고입니다.
+	Wordmark	워드마크
+	Wordmark, accent A	워드마크, 강조 A
+	Accent wordmark	강조 워드마크
+	A mark	A 마크
+	Accent A mark	강조 A 마크
+	A mark on accent	강조색 위의 A 마크
+	Comfortable gives controls more room.	‘여유롭게’는 컨트롤에 더 많은 공간을 줍니다.
+	Scales interface text.	인터페이스 글자 크기를 조정합니다.
+	Sets the app icon size on catalog cards.	카탈로그 카드의 앱 아이콘 크기를 설정합니다.
+	{count} styles	스타일 {count}개
+	View details	세부 정보 보기
+	Catalog source	카탈로그 출처
+	App access	앱 액세스
+	Reset filters	필터 초기화
+	Script	문자 체계
+	Any script	모든 문자 체계
+	Any language	모든 언어
+	Source	출처
+	All sources	모든 출처
+	Catalog order	카탈로그 순서
+	Styles	스타일
+	Category	카테고리
+	All types	모든 유형
+	{count} extensions	확장 기능 {count}개
+	By {name}	{name} 제공
+	Current Version	현재 버전
+	Available Version	사용 가능한 버전
+	Search apps, fonts	앱, 글꼴 검색
+	AI connections	AI 연결
+	AI provider connections are not configurable in this build yet.	이 빌드에서는 아직 AI 제공업체 연결을 구성할 수 없습니다.
+	Release	릴리스
+	App size	앱 크기
+	Beta	Beta
+	Support	지원
+	Source code	소스 코드
+	App website	앱 웹사이트
+	Release history	릴리스 기록
+	What's new in {version}	{version}의 새로운 기능
+	Released {date} · {channel}	{date} 릴리스 · {channel}
+	Installing {version} keeps it pinned.	{version} 설치 시 해당 버전에 고정됩니다.
+	Files saved by a newer version may not open in an older one.	최신 버전에서 저장한 파일은 이전 버전에서 열리지 않을 수 있습니다.
+	Pause	일시 중지
+	Downloading {name} {version}	{name} {version} 다운로드 중
+	Nightly settings	Nightly 설정
+	Build {id}	빌드 {id}
+	Custom	사용자 지정
+	Lock card order	카드 순서 잠금
+	Unlock card order	카드 순서 잠금 해제
+	Back to top	맨 위로
+	Installed with	설치 방법
+	Pinned to {version}	{version}에 고정됨
+	Location	위치
+	Copy path	경로 복사
+	Launch options	실행 옵션
+	Keep running in the tray	트레이에서 계속 실행
+	When you close the window. Open or quit it from the tray icon.	창을 닫아도 계속 실행됩니다. 트레이 아이콘에서 열거나 종료하세요.
+	Open on the current desktop	현재 데스크톱에서 열기
+	Shows the window on the desktop you are using.	사용 중인 데스크톱에 창을 표시합니다.
+	Opens ArtCraft Launcher when you sign in.	로그인하면 ArtCraft Launcher가 열립니다.
+	Start with Windows	Windows와 함께 시작
+	Start at login	로그인 시 시작
+	Only show apps made by the Craft team.	Craft 팀이 만든 앱만 표시합니다.
+	Open Discord	Discord 열기
+	The launcher follows your system language unless you pick one.	언어를 선택하지 않으면 런처가 시스템 언어를 따릅니다.
+	Automatic	자동
+	Runtime & folders	런타임 및 폴더
+	Tray status	트레이 상태
+	Active	활성
+	On	켬
+	Off	끔
+	Install scope	설치 범위
+	Per user	사용자별
+	All users	모든 사용자
+	Program folder	프로그램 폴더
+	Config & logs	설정 및 로그
+	Open config	설정 파일 열기
+	Open logs	로그 열기
+	Couldn't open the folder: {e}	폴더를 열 수 없습니다: {e}
+	How often the launcher looks for new versions.	런처가 새 버전을 확인하는 빈도입니다.
+	Install updates automatically	업데이트 자동 설치
+	Downloads and installs app updates in the background.	백그라운드에서 앱 업데이트를 다운로드하고 설치합니다.
+	Notify me when an update is ready	업데이트가 준비되면 알림
+	Shows a notification when an installed app has an update.	설치된 앱에 업데이트가 있으면 알림을 표시합니다.
+	Ask for permission once	권한을 한 번만 요청
+	One prompt covers every app when you update them all.	모두 업데이트할 때 한 번만 묻습니다.
+	Release channel	릴리스 채널
+	Beta gets features early and can replace your stable installation. Each app can override this.	Beta는 기능을 일찍 제공하며 Stable 설치를 대체할 수 있습니다. 각 앱에서 이 설정을 재정의할 수 있습니다.
+	Default channel	기본 채널
+	Check now	지금 확인
+	Stay on the newest version, or keep one you choose.	최신 버전을 사용하거나 선택한 버전을 유지하세요.
+	Version {version} is available	{version} 버전을 사용할 수 있습니다
+	Up to date · checked {ago}	최신 상태입니다 · 확인 {ago}
+	Full release notes	전체 릴리스 노트
+	Scales text only. Controls and icons stay the same size.	글자 크기만 조정합니다. 컨트롤과 아이콘 크기는 그대로 유지됩니다.
+	Group apps not installed	설치되지 않은 앱 그룹화
+	Lists apps you have not installed in their own section at the bottom of Apps.	설치하지 않은 앱을 Apps 하단의 별도 섹션에 표시합니다.
+	Layout	레이아웃
+	App icons	앱 아이콘
+	ArtCraft apps only · Community apps keep their own icons	ArtCraft 앱만 · 커뮤니티 앱은 자체 아이콘을 유지합니다
+	Custom icon	사용자 지정 아이콘
+	Default icon	기본 아이콘
+	Change	변경
+	Reset	초기화
+	Live preview	실시간 미리 보기
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	모드, 표시 밀도, 글자 크기, 아이콘 크기를 선택하면 이 미리 보기가 바뀝니다. 글자 크기는 글자만, 아이콘 크기는 앱 아이콘만 조정합니다.
+	Update app shortcuts	앱 바로 가기 업데이트
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	사용자 지정 앱 아이콘을 설정할 때 바탕 화면 및 시작 메뉴 바로 가기 아이콘도 업데이트
+	Also update the app's menu icon when you set a custom app icon	사용자 지정 앱 아이콘을 설정할 때 앱 메뉴 아이콘도 업데이트
+	Shortcut updated	바로 가기가 업데이트되었습니다
+	Shortcut is shared by all users	바로 가기는 모든 사용자가 공유합니다
+	No shortcut to update	업데이트할 바로 가기가 없습니다
+	Shortcut not updated	바로 가기가 업데이트되지 않았습니다
+	Measuring…	측정 중…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	일시 중지 및 미완료 다운로드가 {size}입니다. 30일 후 삭제됩니다.
+	Downloads cache	다운로드 캐시
+	Clear cache	캐시 비우기
+	Finish or cancel downloads before clearing the cache	캐시를 비우기 전에 다운로드를 완료하거나 취소하세요
+	Couldn't clear the cache: {e}	캐시를 비울 수 없습니다: {e}
+	Storage locations	저장 위치
+	Installed apps	설치된 앱
+	Installer cache	설치 프로그램 캐시
+	Downloads cache cleared	다운로드 캐시를 비웠습니다
+	Space used by apps	앱이 사용하는 공간
+	{size} in total	총 {size}
+	{count} installed	{count}개 설치됨
+	Disk & folders	디스크 및 폴더
+	Disk	디스크
+	Drive {name}	{name} 드라이브
+	{size} free	{size} 사용 가능
+	{used} used of {total}	{total} 중 {used} 사용
+	Open apps	앱 폴더 열기
+	Open cache	캐시 폴더 열기
+	Couldn't move the downloads: {e}	다운로드를 이동할 수 없습니다: {e}
+	Moving downloads…	다운로드 이동 중…
+	Change moves the downloads there, into a folder of the launcher's own.	변경하면 런처 전용 폴더 안으로 다운로드가 이동합니다.
+	Moving…	이동 중…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	모든 사용자용으로 설치되었습니다. 이동하려면 런처의 서명된 도우미가 필요하지만 아직 사용할 수 없습니다.
+	The system's installer keeps this copy, so the launcher can't move it.	시스템 설치 프로그램이 이 복사본을 관리하므로 런처에서 이동할 수 없습니다.
+	Wait until this app's current job has finished.	이 앱의 현재 작업이 끝날 때까지 기다려 주세요.
+	Move {name}	{name} 이동
+	Move	이동
+	Open {name}	{name} 열기
+	Agent apps	에이전트 앱
+	MCP config preview	MCP 설정 미리 보기
+	Snippet copied by Copy JSON	JSON 복사로 복사되는 스니펫
+	No supported AI app was found on this computer.	이 컴퓨터에서 지원되는 AI 앱을 찾을 수 없습니다.
+	The configuration shows here while the Craft gateway is installed.	Craft 게이트웨이가 설치되어 있는 동안 여기에 설정이 표시됩니다.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	글꼴은 설치할 때만 출처에서 다운로드됩니다. 모든 Craft 앱이 이 설정을 공유합니다.
+	Fonts you haven't installed show a preview from the font server.	설치하지 않은 글꼴은 글꼴 서버에서 미리 보기를 표시합니다.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	끔: 설치 시 모든 앱에서 사용할 수 있도록 시스템 글꼴 폴더에도 글꼴을 복사합니다. 이미 설치된 글꼴은 기존 설정을 유지합니다.
+	Keep fonts in Craft apps only	글꼴을 Craft 앱 전용으로 유지
+	Couldn't change where new fonts go: {e}	새 글꼴 저장 위치를 변경할 수 없습니다: {e}
+	Empty uses the default server. Installs try it first.	비워 두면 기본 서버를 사용합니다. 설치 시 먼저 시도합니다.
+	Default	기본값
+	Shared fonts	공유 글꼴
+	This computer has no shared font folder.	이 컴퓨터에는 공유 글꼴 폴더가 없습니다.
+	Shared folder	공유 폴더
+	Every Craft app reads its fonts from this folder.	모든 Craft 앱이 이 폴더에서 글꼴을 읽습니다.
+	Open fonts folder	글꼴 폴더 열기
+	Font sources	글꼴 출처
+	Built-in index	내장 인덱스
+	Remove {source}	{source} 제거
+	Not curated	큐레이션되지 않음
+	Changed since added	추가 후 변경됨
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	이 주소의 인덱스는 처음 다운로드한 인덱스와 다릅니다. 설치하기 전에 출처를 확인하세요.
+	Add a source	출처 추가
+	Index address	인덱스 주소
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	추가한 출처는 검토되지 않습니다. 신뢰하는 인덱스만 추가하세요. 모든 글꼴은 사용 전에 여전히 인덱스와 대조해 확인합니다.
+	Downloading the sources…	출처 다운로드 중…
+	Update sources	출처 업데이트
+	Allow downloads to update	업데이트를 위해 다운로드 허용
+	Added. It downloads once downloads are allowed.	추가되었습니다. 다운로드가 허용되면 다운로드됩니다.
+	The source couldn't be added: {error}	출처를 추가할 수 없습니다: {error}
+	The source couldn't be removed: {error}	출처를 제거할 수 없습니다: {error}
+	{families} across {sources}	{sources} · {families}
+	Update extensions automatically	확장 기능 자동 업데이트
+	Coming later. The launcher does not install or update extensions yet.	추후 제공됩니다. 런처는 아직 확장 기능을 설치하거나 업데이트하지 않습니다.
+	Extra plugin folder	추가 플러그인 폴더
+	Coming later. The launcher does not load plugins from a folder yet.	추후 제공됩니다. 런처는 아직 폴더에서 플러그인을 불러오지 않습니다.
+	Safety	안전
+	Extensions from other makers	다른 제작자의 확장 기능
+	Coming later, once review and signing are in place.	검토와 서명이 마련되면 추후 제공됩니다.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	런처는 craft.ing의 확장 기능을 나열합니다. 아직 설치하거나 추적하지 않습니다.
+	Network	네트워크
+	Proxy	프록시
+	System	시스템
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	프록시 환경 변수를 먼저 사용하고, 그다음 시스템 프록시를 사용합니다. 자동 구성은 지원되지 않습니다.
+	Reset the launcher	런처 초기화
+	Reset…	초기화…
+	This cannot be undone.	이 작업은 되돌릴 수 없습니다.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	모든 설정을 기본값으로 되돌리고 다운로드 캐시를 비웁니다. 설치된 앱과 파일은 그대로 유지됩니다.
+	Settings were reset.	설정이 초기화되었습니다.
+	Settings were reset. The download cache was not cleared: {e}	설정이 초기화되었습니다. 다운로드 캐시는 비우지 못했습니다: {e}
+	Diagnostics	진단
+	Platform	플랫폼
+	Unknown	알 수 없음
+	Before you reset, copy the settings file from the config folder.	초기화하기 전에 설정 폴더에서 설정 파일을 복사하세요.
+	Copy diagnostics	진단 정보 복사
+	Diagnostics copied.	진단 정보를 복사했습니다.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	추후 제공 예정입니다. 런처는 Craft 앱에 저장된 연결을 보여줍니다. 아직 연결을 추가·변경·테스트할 수는 없습니다.
+	On this computer	이 컴퓨터에서
+	Online	온라인
+	Key saved	키 저장됨
+	Manage {name}	{name} 관리
+	No AI connection is saved yet.	아직 저장된 AI 연결이 없습니다.
+	Add connection	연결 추가
+	Which app uses which	어떤 앱이 어떤 연결을 사용하는지
+	No app has chosen a connection of its own.	자체 연결을 선택한 앱이 없습니다.
+	Apps without a choice of their own use the default connection.	자체 선택이 없는 앱은 기본 연결을 사용합니다.
+	Credentials & routing	자격 증명 및 라우팅
+	Saved keys	저장된 키
+	Local connections	로컬 연결
+	Feature flag	기능 플래그
+	Flag key	플래그 키
+	Hidden (off)	숨김 (꺼짐)
+	This page shows only while the flag is on.	이 페이지는 플래그가 켜져 있는 동안에만 표시됩니다.
+	Test all connections	모든 연결 테스트
+	All {count} installed apps. An app you install later is included.	설치된 앱 {count}개 전체. 나중에 설치하는 앱도 포함됩니다.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	설치된 앱 {total}개 중 {count}개. 새 앱은 켜기 전까지 꺼진 상태로 유지됩니다.
+	Apps agents can use	에이전트가 사용할 수 있는 앱
+	Change app access	앱 액세스 변경
+	Changing this comes later.	이 설정 변경은 추후 제공됩니다.
+	Choose which Craft apps AI agents can use.	AI 에이전트가 사용할 수 있는 Craft 앱을 선택하세요.
+	All installed apps	설치된 모든 앱
+	Includes apps you install later.	나중에 설치하는 앱도 포함됩니다.
+	Only apps I choose	내가 선택한 앱만
+	New apps stay off until you turn them on.	새 앱은 켜기 전까지 꺼진 상태로 유지됩니다.
+	Search installed apps	설치된 앱 검색
+	No installed Craft app works with agents yet.	아직 에이전트와 연동되는 설치된 Craft 앱이 없습니다.
+	No app matches the search.	검색 결과와 일치하는 앱이 없습니다.
+	{count} of {total} apps	앱 {total}개 중 {count}개
+	MCP connections	MCP 연결
+	Allow MCP connections to Craft apps	Craft 앱에 대한 MCP 연결 허용
+	MCP clients	MCP 클라이언트
+	Apps MCP clients can use	MCP 클라이언트가 사용할 수 있는 앱
+	Choose which Craft apps MCP clients can use.	MCP 클라이언트가 사용할 수 있는 Craft 앱을 선택하세요.
+	No installed Craft app works with MCP yet.	아직 MCP와 연동되는 설치된 Craft 앱이 없습니다.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	켜져 있는 동안에는 Claude, Cursor, LM Studio처럼 MCP를 사용하는 AI 앱이 하나의 항목을 통해 설치된 모든 Craft 앱과 연동할 수 있습니다. 꺼져 있으면 어떤 MCP 클라이언트도 해당 앱에 접근할 수 없으며, 여기에 추가된 항목은 제거됩니다.
+	Nightly builds are on	Nightly 빌드가 켜져 있습니다
+	Nightly builds are off	Nightly 빌드가 꺼져 있습니다
+	Experimental apps with separate installations, settings and data.	별도의 설치, 설정 및 데이터를 사용하는 실험용 앱입니다.
+	Turning this off keeps installed Nightly copies and their data.	이를 꺼도 설치된 Nightly 사본과 그 데이터는 유지됩니다.
+	Turn off Nightly builds	Nightly 빌드 끄기
+	Enable Nightly builds…	Nightly 빌드 활성화…
+	Nightly apps don't take MCP connections yet.	Nightly 앱은 아직 MCP 연결을 지원하지 않습니다.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	먼저 Nightly 빌드를 활성화하세요. Nightly 빌드가 활성화되어도 기본적으로 꺼진 상태로 유지됩니다.
+	Allow MCP connections for Nightly apps	Nightly 앱에 대한 MCP 연결 허용
+	Uses the Windows setting unless you set one.	별도로 설정하지 않으면 Windows 설정을 사용합니다.
+	Clears settings and caches. Installed apps and your files stay.	설정과 캐시를 지웁니다. 설치된 앱과 파일은 그대로 유지됩니다.
+	Diagnostics & backup	진단 및 백업
+	UI engine	UI 엔진
+	Config file	설정 파일
+	Before resetting	초기화하기 전에
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	런처 상태를 초기화하기 전에 app.ron 사본을 내보내거나 진단 정보를 가져오세요.
+	Export settings…	설정 내보내기…
+	Settings exported.	설정을 내보냈습니다.
+	Couldn't export the settings: {e}	설정을 내보내지 못했습니다: {e}
+	Enable Nightly builds?	Nightly 빌드를 활성화하시겠습니까?
+	Experimental builds may crash or lose unsaved work.	실험용 빌드는 충돌하거나 저장되지 않은 작업을 잃을 수 있습니다.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	각 Nightly는 별도의 설정과 데이터로 Stable 앱과 함께 설치됩니다.
+	Back up important files. Files saved in Nightly may not open in Stable.	중요한 파일을 백업하세요. Nightly에서 저장한 파일은 Stable에서 열리지 않을 수 있습니다.
+	Enabling discovery does not install any apps.	탐색을 활성화해도 앱이 설치되지는 않습니다.
+	Enable Nightly builds	Nightly 빌드 활성화
+	API & Local Models	API 및 로컬 모델
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	변경 사항은 다음에 AI 앱이 연결될 때 적용됩니다. 실행 중인 앱은 시작할 때 사용하던 앱을 그대로 유지합니다.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows가 이 앱을 제거한 뒤 선택한 폴더에 다시 설치합니다. 이를 위해서는 연결이 필요합니다.
+	Works with app	연동되는 앱
+	Publisher (craft.ing)	게시자 (craft.ing)
+	Official	공식
+	{count} matching on craft.ing	craft.ing에서 일치하는 항목 {count}개
+	List	목록
+	Font	글꼴
+	Styles & source	스타일 및 출처
+	Clear all	모두 지우기
+	{matched} of {total} fonts	글꼴 {total}개 중 {matched}개
+	Shared AI models	공유 AI 모델
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Craft 앱이 공유하는 모델 파일입니다. 폴더는 앱의 AI 설정에서 변경하세요.
+	Open models	모델 열기
+	Browse by type	유형별로 찾아보기
+	Type	유형
+	Not rated yet	아직 평가 없음
+	Rating	평점
+	Sort by	정렬 기준
+	Listed	등록됨
+	Tags	태그
+	Links	링크
+	License	라이선스
+	Wiki	Wiki
+	Partner	파트너
+	Games	게임
+	Plugins	플러그인
+	Mods	모드
+	Themes	테마
+	Show	표시
+	Hide	숨기기
+	Match suite	스위트에 맞추기
+	{name} copy	{name} 사본
+	The copy could not be given an id.	사본에 id를 부여하지 못했습니다.
+	That change would make the theme invalid: {error}	그 변경으로 인해 테마가 유효하지 않게 됩니다: {error}
+	The theme shown has no file to edit. Choose another theme above.	표시된 테마에는 편집할 파일이 없습니다. 위에서 다른 테마를 선택하세요.
+	Colors	색상
+	Header	헤더
+	Buttons	버튼
+	Tabs and fields	탭 및 필드
+	Selected	선택됨
+	Menus	메뉴
+	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	모든 부분에 자체 색상이 있어 기본을 바꿔도 아무것도 변하지 않습니다. 잠금을 해제하려면 하나를 전체 모습에 따르도록 하세요.
+	{color}, locked	{color}, 잠김
+	Corners	모서리
+	Buttons, fields, menus and cards follow them.	버튼, 필드, 메뉴 및 카드가 이를 따릅니다.
+	Edges	가장자리
+	Flat, or a fine bevel on controls and cards.	평면, 또는 컨트롤과 카드의 미세한 베벨.
+	Unsaved changes	저장되지 않은 변경 사항
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	내 테마에 저장되어 런처에 표시됩니다. 나머지를 편집하려면 ThemeCraft에서 여세요.
+	Saved to your themes and shown in every Craft app.	내 테마에 저장되어 모든 Craft 앱에 표시됩니다.
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	내 테마에 저장되었습니다. 다른 Craft 앱이 동시에 테마를 선택하여 모든 앱에 여전히 그 테마가 표시됩니다. 모든 앱에 표시하려면 ThemeCraft에서 이 테마를 선택하세요.
+	Saved to your themes, but not shown in every Craft app: {error}	내 테마에 저장되었지만 모든 Craft 앱에 표시되지는 않았습니다: {error}
+	Discard	버리기
+	Saving…	저장 중…
+	Accent	강조
+	Base	기본
+	Success	성공
+	Warning	경고
+	Error	오류
+	Info	정보
+	Square	각진
+	Rounded	둥근
+	Flat	평면
+	Bevel	베벨
+	My theme	내 테마
+	There is nothing to save.	저장할 내용이 없습니다.
+	A save is still on its way.	저장이 아직 진행 중입니다.
+	The theme was not saved: {error}	테마가 저장되지 않았습니다: {error}
+	The suite folder did not answer the save. Try again.	스위트 폴더가 저장 요청에 응답하지 않았습니다. 다시 시도하세요.
+	Exact colors	정확한 색상
+	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	읽기 어려운 텍스트라도 선택한 색상을 정확히 그대로 사용합니다. 끄면 테마가 페이지와 텍스트에 맞게 색상을 조정합니다.
+	Hard to read in dark mode, kept as picked: {colors}.	다크 모드에서 읽기 어렵지만 선택한 대로 유지됨: {colors}.
+	Hard to read in light mode, kept as picked: {colors}.	라이트 모드에서 읽기 어렵지만 선택한 대로 유지됨: {colors}.
+	Your themes	내 테마
+	Themes you save from the editor. Every Craft app lists them.	편집기에서 저장한 테마입니다. 모든 Craft 앱에 목록으로 표시됩니다.
+	None yet. Save as new makes a theme of your own here.	아직 없습니다. '새로 저장'을 하면 여기에 나만의 테마가 만들어집니다.
+	Deleted from your themes in every Craft app.	모든 Craft 앱의 내 테마에서 삭제되었습니다.
+	Renamed in every Craft app.	모든 Craft 앱에서 이름이 변경되었습니다.
+	New name for {name}	{name}의 새 이름
+	Delete {name} from every Craft app? This cannot be undone.	모든 Craft 앱에서 {name}을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.
+	Delete	삭제
+	Shown in every Craft app	모든 Craft 앱에 표시됨
+	Shown in the launcher	런처에 표시됨
+	Saved	저장됨
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	모든 Craft 앱에 이 테마가 표시됩니다. 먼저 ThemeCraft에서 다른 테마를 선택하세요.
+	Rename	이름 바꾸기
+	A sample of this button style. It does nothing.	이 버튼 스타일의 샘플입니다. 아무 동작도 하지 않습니다.
+	Primary	주요
+	Secondary	보조
+	Danger	위험
+	Field	필드
+	Switch	스위치
+	A change is still on its way.	변경 사항이 아직 적용 중입니다.
+	A theme needs a name.	테마에는 이름이 필요합니다.
+	That theme is no longer in your themes.	그 테마는 더 이상 내 테마에 없습니다.
+	The theme was not renamed: {error}	테마 이름이 변경되지 않았습니다: {error}
+	The suite folder did not answer. Try again.	스위트 폴더가 응답하지 않았습니다. 다시 시도하세요.
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	스위트 폴더가 응답하지 않았습니다. 테마가 이미 내 테마에 있을 수 있으니, 파일을 다시 추가하기 전에 확인하세요.
+	Headings	제목
+	Body	본문
+	How round	둥근 정도
+	From slight rounding to pills. Every button, field, menu and card follows it.	약간 둥근 모양부터 알약 모양까지. 모든 버튼, 필드, 메뉴 및 카드가 이를 따릅니다.
+	{size} pt	{size} pt
+	Outlined	외곽선
+	Solid	채움
+	Update buttons	업데이트 버튼
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	'채움'은 업데이트를 설치하는 버튼을 업데이트 색상으로 채웁니다. 읽기 어려울 경우 레이블이 검은색이나 흰색으로 바뀝니다.
+	Spacing	간격
+	Card style	카드 스타일
+	Classic	클래식
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	클래식은 Apps와 Nightly의 각 카드 상단에 버전과 GitHub 링크를 배치합니다.
+	Modern	모던
+	GitHub: {name}	GitHub: {name}
+	Card height	카드 높이
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	카드는 원래 모양입니다. 드래그하여 Apps와 Nightly에서 카드를 더 높게 만드세요.
+	Square cards (1:1).	정사각형 카드 (1:1).
+	In a window one column wide, a card keeps its own height.	너비가 한 열인 창에서는 카드가 자체 높이를 유지합니다.
+	Cards are as tall for their width as the original is wide for its height.	카드의 너비 대비 높이는 원본의 높이 대비 너비와 같습니다.
+	Between the original shape and square.	원래 모양과 정사각형 사이입니다.
+	Taller than square.	정사각형보다 높습니다.
+	Card gap	카드 간격
+	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Apps와 Nightly에서 카드 사이의 여백입니다. 0%에서는 카드가 가장자리를 공유합니다.
+	Color on hover	마우스 오버 시 색상
+	A card under the pointer takes its app's color in Apps and Nightly.	Apps와 Nightly에서 포인터 아래의 카드는 해당 앱의 색상을 사용합니다.
+	Compact cards	컴팩트 카드
+	Cards in Apps and Nightly show only the icon, the name and the buttons.	Apps와 Nightly의 카드는 아이콘, 이름, 버튼만 표시합니다.
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	Apps와 Nightly의 카드는 상단 스트립, 아이콘, 이름, 버튼만 표시합니다.
+	Restore defaults	기본값 복원
+	Customize	사용자 지정
+	Display	표시
+	Add a theme	테마 추가
+	Add theme from file	파일에서 테마 추가
+	Added to the themes of every Craft app.	모든 Craft 앱의 테마에 추가되었습니다.
+	Built-in	기본 제공
+	Built-in. Customize it, then Save as new makes a theme of your own.	기본 제공 테마입니다. 사용자 지정한 뒤 '새로 저장'을 하면 나만의 테마가 만들어집니다.
+	Export	내보내기
+	Follow the system or choose a mode. The same for every theme.	시스템을 따르거나 모드를 선택하세요. 모든 테마에 동일하게 적용됩니다.
+	In the whole launcher	런처 전체에서
+	Installed themes	설치된 테마
+	It is checked, then added as a theme of its own in every Craft app.	확인을 거친 뒤 모든 Craft 앱에 별도의 테마로 추가됩니다.
+	None yet. Add a theme file someone shared with you.	아직 없습니다. 다른 사람이 공유한 테마 파일을 추가하세요.
+	Room between buttons, cells and sections.	버튼, 셀 및 섹션 사이의 여백입니다.
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	이 테마를 공유할 파일로 저장합니다. 카드, 간격 및 로고는 런처에 그대로 남습니다.
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	Apps와 Nightly 카드의 앱 아이콘 크기를 설정합니다. Apps의 보기 버튼으로도 설정할 수 있습니다.
+	That file is too large to be a theme.	그 파일은 테마로 사용하기에는 너무 큽니다.
+	The theme file was not saved: {error}	테마 파일이 저장되지 않았습니다: {error}
+	Theme file saved.	테마 파일을 저장했습니다.
+	Themes added from a file someone shared.	다른 사람이 공유한 파일에서 추가된 테마입니다.
+	The theme was not added: {error}	테마가 추가되지 않았습니다: {error}
+	The theme was not exported: {error}	테마가 내보내지지 않았습니다: {error}
+	This theme has unsaved changes. Save or discard them in Customize.	이 테마에는 저장되지 않은 변경 사항이 있습니다. '사용자 지정'에서 저장하거나 버리세요.
+	In Apps and Nightly	Apps와 Nightly에서
+	Save as new	새로 저장
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	기본 제공 테마는 변경할 수 없습니다. '새로 저장'을 하면 나만의 테마가 만들어집니다.
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	이전에 저장한 카드, 간격 또는 로고 변경 사항이 여전히 표시됩니다. '기본값 복원'을 하면 제거됩니다.
+	Save changes this theme of yours. Save as new makes another.	'저장'은 이 나만의 테마를 변경합니다. '새로 저장'은 또 다른 테마를 만듭니다.
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	여기에 저장된 테마는 보관되지 않습니다. 런처가 닫히거나 다시 로드될 때까지만 유지됩니다.
+	This theme was deleted in another Craft app. Save as new keeps your changes.	이 테마는 다른 Craft 앱에서 삭제되었습니다. '새로 저장'을 하면 변경 사항이 유지됩니다.
+	Saved to your themes and shown in the launcher.	내 테마에 저장되어 런처에 표시됩니다.
+	Save your theme changes?	테마 변경 사항을 저장하시겠습니까?
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name}에 저장되지 않은 변경 사항이 있습니다. 저장하지 않고 다른 테마를 선택하면 변경 사항이 사라집니다.
+	{name} has changes that are not saved. Leaving without saving drops them.	{name}에 저장되지 않은 변경 사항이 있습니다. 저장하지 않고 나가면 변경 사항이 사라집니다.
+	Cards	카드
+	The theme was not deleted: {error}	테마가 삭제되지 않았습니다: {error}
+
+# Empty Nightly page (English fallback until translated in craft-i18n).
+	Check again	다시 확인
+	Check for updates to find developer builds.	개발자 빌드를 찾으려면 업데이트를 확인하세요.
+	Couldn’t load developer builds. Check your connection and try again.	개발자 빌드를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.
+	Looking for developer builds…	개발자 빌드를 찾는 중…
+	No developer builds are available right now.	현재 사용 가능한 개발자 빌드가 없습니다.
+
+# Switching an installed app to another format (English fallback until translated in craft-i18n).
+	Switch to Flatpak…	Flatpak으로 전환…
+	Switch to AppImage…	AppImage로 전환…
+	Switch {name} to a Flatpak?	{name}을(를) Flatpak으로 전환하시겠습니까?
+	Switch {name} to an AppImage?	{name}을(를) AppImage로 전환하시겠습니까?
+	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	런처가 {name} {version}의 Flatpak을 설치하고 설치되었는지 확인합니다. 그 후에야 AppImage와 그 메뉴 항목을 제거합니다. Flatpak을 설치할 수 없으면 AppImage는 그대로 유지됩니다.
+	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	Flatpak으로서 {name}은(는) 설정을 ~/.var/app/{id}에 보관합니다. AppImage가 저장한 설정은 그곳으로 이동되지 않으므로, {name}이(가) 기본 설정으로 열릴 수 있습니다.
+	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	런처가 {name} {version}의 AppImage를 설치하고 설치되었는지 확인합니다. 그 후에야 Flatpak을 제거합니다. AppImage를 설치할 수 없으면 Flatpak은 그대로 유지됩니다.
+	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Flatpak이 저장한 설정은 ~/.var/app/{id}에 그대로 남아 이동되지 않으므로, {name}이(가) 기본 설정으로 열릴 수 있습니다.
+	Switch to Flatpak	Flatpak으로 전환
+	Switch to AppImage	AppImage로 전환
+	Pick a color from the window	창에서 색상 선택
+	Copy {hex}	{hex} 복사
+	Copied	복사됨
+	Hue	색조
+	Saturation and brightness	채도 및 밝기
+	The window's colors could not be read.	창의 색상을 읽지 못했습니다.
+	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. 클릭하거나 Enter를 눌러 선택하고, Escape를 눌러 취소하세요.
+	Borders	테두리
+	Parts	부분
+	Messages	메시지
+	Hex value	Hex 값
+	This theme has only a dark mode.	이 테마에는 다크 모드만 있습니다.
+	This theme has only a light mode.	이 테마에는 라이트 모드만 있습니다.
+	Light and dark have their own colors.	라이트와 다크는 각각 자체 색상을 가집니다.
+	Overall look	전체 모습
+	Two colors shape the whole theme.	두 가지 색상이 전체 테마를 결정합니다.
+	Fine-tune	세부 조정
+	Marked colors are your picks. They stay when the overall look changes.	표시된 색상은 선택한 색상입니다. 전체 모습이 바뀌어도 그대로 유지됩니다.
+	Background	배경
+	Follow overall look	전체 모습 따르기
+	{color}, picked	{color}, 선택됨
+	Lightened so text stays readable: {colors}.	텍스트를 읽을 수 있도록 밝게 조정됨: {colors}.
+	Darkened so text stays readable: {colors}.	텍스트를 읽을 수 있도록 어둡게 조정됨: {colors}.
+	Name your theme	테마 이름 지정
+	Theme name	테마 이름
+	Red	빨강
+	Green	초록
+	Blue	파랑
+	Saturation {saturation}%, brightness {brightness}%	채도 {saturation}%, 밝기 {brightness}%
