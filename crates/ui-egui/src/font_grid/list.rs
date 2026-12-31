@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use craft_font_manager::Catalog;
 use craft_font_manager::store::Installer;
-use egui::{Align, Layout, Rangef, Rect, RichText, Ui, UiBuilder, vec2};
+use egui::{Align, Layout, Rangef, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 
 use super::{FontGrid, LibraryFamily, scroll};
 use crate::settings::FontSettings;
@@ -88,6 +88,18 @@ pub(super) fn cell<R>(ui: &mut Ui, rect: Rect, layout: Layout, salt: impl std::h
     let mut child = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect).layout(layout));
     child.set_clip_rect(ui.clip_rect().intersect(rect));
     add(&mut child)
+}
+
+/// A small spinner marking a preview of `family` that is still loading, with an accessible name
+/// that includes the family and hover text. It takes no layout space; the caller places it
+/// outside the specimen bounds.
+pub(super) fn preview_loading(ui: &mut Ui, rect: Rect, t: &Tokens, family: &str) {
+    let response = ui.interact(rect, ui.scope_id().with("preview-loading"), egui::Sense::hover());
+    egui::Spinner::new().size(14.0).color(t.muted).paint_at(ui, Rect::from_center_size(rect.center(), egui::Vec2::splat(14.0)));
+    let loading = tl!("Loading…");
+    let name = format!("{loading} · {family}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &name));
+    response.on_hover_text(loading);
 }
 
 impl FontGrid {
@@ -214,7 +226,7 @@ impl FontGrid {
         });
 
         if cols.preview.span() > 0.0 {
-            let family = self.typeface(ui, catalog, item);
+            let (family, loading) = self.typeface(ui, catalog, item);
             let rect = Rect::from_x_y_ranges(cols.preview, area.y_range());
             cell(ui, rect, Layout::left_to_right(Align::Center), "preview", |ui| {
                 let mut specimen =
@@ -222,6 +234,11 @@ impl FontGrid {
                 specimen.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
                 ui.add(egui::Label::new(specimen)).on_hover_text(sample);
             });
+            if loading {
+                // Centred in the gap after the preview column, outside the specimen bounds.
+                let mark = Rect::from_min_size(pos2(rect.right() + (PREVIEW_GAP - 24.0) / 2.0, rect.center().y - 12.0), vec2(24.0, 24.0));
+                preview_loading(ui, mark, t, &item.family);
+            }
         }
 
         if let Some(styles) = cols.styles {

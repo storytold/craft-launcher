@@ -11,7 +11,7 @@ use craft_font_manager::Catalog;
 use craft_font_manager::store::Installer;
 use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 
-use super::list::{cell, specimen_line};
+use super::list::{cell, preview_loading, specimen_line};
 use super::{FontGrid, scroll};
 use crate::settings::FontSettings;
 use crate::theme::Tokens;
@@ -74,7 +74,7 @@ impl FontGrid {
                     let Some(item) = self.families.get(*i).cloned() else {
                         continue;
                     };
-                    let family = self.typeface(ui, catalog, &item);
+                    let (family, loading) = self.typeface(ui, catalog, &item);
                     let rect = Rect::from_min_size(area.min + vec2((width + gap) * column as f32, 0.0), vec2(width, height));
                     let hover_id = ui.scope_id().with(("font-card-hit", &item.family, &item.source));
                     let _ = ui.interact(rect, hover_id, egui::Sense::hover());
@@ -92,6 +92,11 @@ impl FontGrid {
                     });
                     let star = Rect::from_min_size(rect.right_top() + vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
                     Self::favourite(&mut card, star, &item, settings, &t);
+                    if loading {
+                        // Below the star, outside the specimen bounds, so the text keeps its layout.
+                        let mark = Rect::from_min_size(pos2(star.center().x - 12.0, star.bottom() + 6.0), vec2(24.0, 24.0));
+                        preview_loading(&mut card, mark, &t, &item.family);
+                    }
                     let inner = rect.shrink(20.0);
                     crate::boxes::rule_at(&card, inner.x_range(), rule + 1.0);
                     let metadata = Rect::from_min_max(pos2(rect.left() + 18.0, rule + 12.0), rect.right_bottom() - vec2(116.0, 10.0));
