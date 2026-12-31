@@ -702,6 +702,12 @@ fn which_in(path: &std::ffi::OsStr, cwd: Option<&Path>, name: &str) -> Option<st
 
 /// Starts a Developer Build binary from its own folder and observes early exit.
 pub fn launch_binary(exe: &Path, args: &[String]) -> Result<(), String> {
+    // A directly started binary inherits the launcher's environment, so only the value the
+    // glow fallback adds (#2319) is missing; a value already set travels on its own.
+    #[cfg(target_os = "macos")]
+    if GLOW_FALLBACK.load(Ordering::Relaxed) && std::env::var_os(SYSTEM_VERSION_COMPAT).is_none() {
+        return spawn_observed(binary_command(exe, args, &[(SYSTEM_VERSION_COMPAT, OsStr::new("1"))]));
+    }
     spawn_observed(binary_command(exe, args, &[]))
 }
 
