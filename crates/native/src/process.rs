@@ -446,6 +446,58 @@ mod observed_startup_tests {
     }
 }
 
+#[cfg(test)]
+mod system_version_compat_tests {
+    use super::*;
+
+    #[test]
+    fn glow_fallback_with_variable_unset_adds_it() {
+        assert_eq!(system_version_compat_value(true, None).as_deref(), Some(OsStr::new("1")));
+    }
+
+    #[test]
+    fn a_value_the_launcher_already_has_is_forwarded_unchanged() {
+        // LaunchServices doesn't carry `open`'s environment into the app, so a value the user set
+        // for the launcher (the #38 workaround) only reaches the app if it is forwarded as is,
+        // whatever it is, on either renderer.
+        for existing in ["1", "0", ""] {
+            for glow in [true, false] {
+                assert_eq!(
+                    system_version_compat_value(glow, Some(OsStr::new(existing))).as_deref(),
+                    Some(OsStr::new(existing)),
+                    "{glow} {existing:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn metal_start_with_variable_unset_leaves_the_environment_untouched() {
+        assert_eq!(system_version_compat_value(false, None), None);
+    }
+
+    #[test]
+    fn open_gets_the_variable_before_the_bundle_and_args_after_it() {
+        let args = vec!["--hidden".to_string(), "--profile".to_string()];
+        let argv = open_app_args(OsStr::new("/Applications/Example.app"), &args, Some(OsStr::new("1")));
+        let pos = |s: &str| argv.iter().position(|a| a == OsStr::new(s)).unwrap_or_else(|| panic!("{s} missing: {argv:?}"));
+        let env = pos("--env");
+        assert_eq!(argv[env + 1].as_os_str(), OsStr::new("SYSTEM_VERSION_COMPAT=1"));
+        assert!(env < pos("/Applications/Example.app"), "{argv:?}");
+        assert!(pos("/Applications/Example.app") < pos("--args"), "{argv:?}");
+        assert_eq!(argv.last().map(|a| a.as_os_str()), Some(OsStr::new("--profile")), "{argv:?}");
+        assert_eq!(argv.iter().filter(|a| a.as_os_str() == OsStr::new("--env")).count(), 1, "{argv:?}");
+    }
+
+    #[test]
+    fn open_without_the_variable_or_args_is_just_the_bundle() {
+        let argv = open_app_args(OsStr::new("/Applications/Example.app"), &[], None);
+        assert_eq!(argv, vec![std::ffi::OsString::from("/Applications/Example.app")]);
+        let argv = open_app_args(OsStr::new("/Applications/Example.app"), &["--x".to_string()], None);
+        assert!(!argv.iter().any(|a| a == OsStr::new("--env")), "{argv:?}");
+    }
+}
+
 /// Waits up to `timeout` for the process `pid` to exit, and says whether it has. A process that
 /// can't be opened, because it's gone or never was, counts as exited.
 #[cfg(windows)]
@@ -710,8 +762,66 @@ fn open_checked_cmd(cmd: Command, startup: Duration) -> Result<(), String> {
     }
 }
 
+/// The macOS variable that makes an app see the system version as an older one. Without it, apps
+/// the launcher opens on the OpenGL fallback fail with the metal3.2 error (#841, #38, #2319).
+const SYSTEM_VERSION_COMPAT: &str = "SYSTEM_VERSION_COMPAT";
+
+/// Whether the launcher is drawing with its OpenGL (glow) fallback, which it only uses when Metal
+/// couldn't draw the window (#841). Apps it opens then need `SYSTEM_VERSION_COMPAT` (#2319).
+static GLOW_FALLBACK: AtomicBool = AtomicBool::new(false);
+
+/// Records whether the launcher's current renderer attempt is the OpenGL (glow) fallback. The app
+/// calls it before each window start. `run_native` returns only when the window closes, so this is
+/// set before success is known. If glow also fails, no window exists and no app is launched, so a
+/// stale `true` can't affect anything.
+pub fn set_glow_fallback(engaged: bool) {
+    GLOW_FALLBACK.store(engaged, Ordering::Relaxed);
+}
+
+/// The `SYSTEM_VERSION_COMPAT` value an app the launcher opens is given, if any. A value the
+/// launcher's own environment already sets is forwarded unchanged, since LaunchServices doesn't
+/// carry `open`'s environment into the app and the user's own setting (the #38 workaround) would
+/// otherwise be lost. With none set, only the glow fallback adds `1`; apps opened from a Metal
+/// start get an untouched environment (#2319).
+pub(crate) fn system_version_compat_value(glow_fallback: bool, existing: Option<&std::ffi::OsStr>) -> Option<std::ffi::OsString> {
+    match existing {
+        Some(value) => Some(value.to_os_string()),
+        None if glow_fallback => Some("1".into()),
+        None => None,
+    }
+}
+
+/// The argument list for `open` on macOS: `open [--env SYSTEM_VERSION_COMPAT=1] <bundle> [--args …]`.
+/// `--env` must come before the bundle, since `open` reads its own options up to the bundle, and
+/// `--args` goes after it. LaunchServices doesn't carry `open`'s own environment into the app, so the
+/// variable has to be given to `open` as `--env`.
+fn open_app_args(bundle: &std::ffi::OsStr, args: &[String], system_version_compat: Option<&std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
+    let mut out: Vec<std::ffi::OsString> = Vec::new();
+    if let Some(value) = system_version_compat {
+        out.push("--env".into());
+        let mut assignment = std::ffi::OsString::from(SYSTEM_VERSION_COMPAT);
+        assignment.push("=");
+        assignment.push(value);
+        out.push(assignment);
+    }
+    out.push(bundle.to_os_string());
+    if !args.is_empty() {
+        out.push("--args".into());
+        out.extend(args.iter().map(Into::into));
+    }
+    out
+}
+
 /// macOS: opens an `.app` bundle with `open`, handing `args` to the app (`open … --args`).
+/// Windows and Linux keep the system opener's own form.
 pub fn open_app(bundle: &Path, args: &[String]) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        let existing = std::env::var_os(SYSTEM_VERSION_COMPAT);
+        let compat = system_version_compat_value(GLOW_FALLBACK.load(Ordering::Relaxed), existing.as_deref());
+        let mut cmd = command("open");
+        cmd.args(open_app_args(bundle.as_os_str(), args, compat.as_deref()));
+        return spawn_app(cmd, None);
+    }
     let mut cmd = opener(bundle.as_os_str())?;
     if !args.is_empty() {
         cmd.arg("--args").args(args);
