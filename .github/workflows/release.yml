@@ -43,7 +43,10 @@ jobs:
       macos-runner: macos-15
       version: ${{ inputs.version }}
       # Block Harden-Runner egress to the shared list (craft-common-actions#611)
+      # plus the host the build script fetches the signed catalog from.
       egress-policy: block
+      allowed-endpoints: >
+        getartcraft.com:443
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
