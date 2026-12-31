@@ -949,6 +949,15 @@ pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color3
     let p = ui.painter();
     let bar = Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 4.0), vec2(width, 4.0));
     p.rect_filled(bar, CornerRadius::ZERO, t.line);
+    progress_fill(ui, bar, fraction, color);
+    p.text(egui::pos2(rect.left(), rect.top() + 9.0), egui::Align2::LEFT_CENTER, caption, egui::FontId::new(12.0, theme::medium()), t.muted);
+    let resp = ui.interact(rect, ui.scope_id().with(("progress", caption)), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, caption));
+}
+
+/// Fill a progress track, moving a segment when the total is unknown.
+pub(crate) fn progress_fill(ui: &Ui, bar: Rect, fraction: Option<f32>, color: Color32) {
+    let p = ui.painter();
     match fraction {
         Some(f) => {
             p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f.clamp(0.0, 1.0), bar.height())), CornerRadius::ZERO, color);
@@ -967,9 +976,6 @@ pub fn progress(ui: &mut Ui, fraction: Option<f32>, caption: &str, color: Color3
             ui.ctx().request_repaint_after(crate::motion::tick(ui.ctx(), INDETERMINATE_FRAME));
         }
     }
-    p.text(egui::pos2(rect.left(), rect.top() + 9.0), egui::Align2::LEFT_CENTER, caption, egui::FontId::new(12.0, theme::medium()), t.muted);
-    let resp = ui.interact(rect, ui.scope_id().with(("progress", caption)), Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, caption));
 }
 
 pub fn human_bytes(n: u64) -> String {

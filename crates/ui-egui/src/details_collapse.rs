@@ -13,7 +13,7 @@
 //!   arrows, pin or ⋯; a running or paused download adds a status line and a progress bar under it.
 
 use artcraft_launcher_core::protocol::{Command, JobPhase};
-use egui::{CornerRadius, Rect, RichText, Ui, emath::easing, lerp, pos2, vec2};
+use egui::{Rect, RichText, Ui, emath::easing, lerp, pos2, vec2};
 
 use crate::app::LauncherUi;
 use crate::i18n::{current, fmt, tr_ctx};
@@ -34,6 +34,14 @@ const WIDE_BAR_WITH_JOB_H: f32 = 104.0;
 /// The wide bar's app icon and its progress bar.
 const WIDE_ICON: f32 = 26.0;
 const PROGRESS_H: f32 = 3.0;
+
+fn downloaded(done: u64, total: u64) -> String {
+    if total > 0 {
+        fmt(tl!("{done} of {total} downloaded"), &[("done", &widgets::human_bytes(done)), ("total", &widgets::human_bytes(total))])
+    } else {
+        fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(done))])
+    }
+}
 
 /// How far the hero has given way to the compact bar, 0 to 1, after `offset` px of scroll.
 pub(crate) fn collapse_progress(offset: f32) -> f32 {
@@ -136,9 +144,13 @@ impl LauncherUi {
             let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::left_to_right(egui::Align::Center)));
             line_ui.add(egui::Label::new(RichText::new(line).size(12.0).color(t.muted)).truncate().selectable(false));
             let track = Rect::from_min_size(text.left_bottom() + vec2(0.0, 6.0), vec2(text.width(), PROGRESS_H));
-            ui.painter().rect_filled(track, CornerRadius::ZERO, t.line);
-            if let Some(f) = fraction {
-                ui.painter().rect_filled(track.with_max_x(track.left() + f * track.width()), CornerRadius::ZERO, t.accent);
+            ui.painter().rect_filled(track, egui::CornerRadius::ZERO, t.line);
+            if let Some(JobPhase::Downloading { done, total } | JobPhase::Reconnecting { done, total }) = entry.job {
+                widgets::progress_fill(ui, track, fraction, t.accent);
+                let progress = ui.interact(track, ui.scope_id().with("details-progress"), egui::Sense::hover());
+                progress.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, downloaded(done, total)));
+            } else if fraction.is_some() {
+                widgets::progress_fill(ui, track, fraction, t.accent);
             }
         }
     }
@@ -160,12 +172,7 @@ impl LauncherUi {
                 self.act_command(Command::Cancel { app: id.to_string() });
             }
             self.pin_and_menu(ui, entry, status, crate::views::Place::Details);
-            let line = if p.total > 0 {
-                fmt(tl!("{done} of {total} downloaded"), &[("done", &widgets::human_bytes(p.done)), ("total", &widgets::human_bytes(p.total))])
-            } else {
-                fmt(tl!("{done} downloaded"), &[("done", &widgets::human_bytes(p.done))])
-            };
-            return Some((line, entry.transfer_progress()));
+            return Some((downloaded(p.done, p.total), entry.transfer_progress()));
         }
         let phase = entry.job?;
         let downloading = matches!(phase, JobPhase::Downloading { .. } | JobPhase::Reconnecting { .. });

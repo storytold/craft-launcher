@@ -5044,6 +5044,46 @@ fn check_folding_action(app: &str, action: &str) {
     }
 }
 
+fn wide_download(total: u64) -> Harness<'static, Option<LauncherUi>> {
+    let mut events = events();
+    events.push(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 1 << 20, total } });
+    let (mut h, _) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    h
+}
+
+#[test]
+fn wide_download_exposes_the_amount_before_scrolling() {
+    let h = wide_download(4 << 20);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "1 MB of 4 MB downloaded");
+}
+
+#[test]
+fn wide_download_without_a_total_moves_the_segment() {
+    let mut h = wide_download(0);
+    let segment = |h: &Harness<'_, Option<LauncherUi>>| {
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let line = dialog.get_by_label("Downloading PhotoCraft 0.5.0").rect();
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.top() > line.bottom() && r.rect.top() < line.bottom() + 12.0 && r.rect.height() == 3.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = segment(&h);
+    h.run_steps(4);
+    assert_ne!(first, segment(&h), "the segment moves along the track");
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "1 MB downloaded");
+}
+
 /// Opens PhotoCraft's details on a wide window and scrolls until the header folds to its bar.
 fn fold_wide_details(mut h: Harness<'static, Option<LauncherUi>>) -> (Harness<'static, Option<LauncherUi>>, egui::Rect) {
     h.set_size(egui::vec2(1600.0, 1000.0));
