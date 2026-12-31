@@ -475,7 +475,7 @@ impl LauncherUi {
         let default = self.settings.install_locations.root.clone().or_else(|| self.default_folder_for(id, host));
         Self::folder_field(ui, folder, default.as_deref(), host);
         if self.platform.is_some_and(|p| p.os == Os::Linux) {
-            ui.label(RichText::new(tl!("Custom folders use AppImage on Linux.")).color(t.muted));
+            ui.label(RichText::new(tl!("On Linux, custom folders use AppImage format.")).color(t.muted));
         }
         ui.add_space(20.0);
         let mut close = false;
