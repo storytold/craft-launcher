@@ -1138,3 +1138,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio per vinile, stencil e ta
 @msg	couldn't use install folder {path}: the path contains invalid characters	impossibile usare la cartella di installazione {path}: il percorso contiene caratteri non validi
 @msg	couldn't use install folder {path}: choose an absolute path	impossibile usare la cartella di installazione {path}: indica un percorso assoluto
 @msg	couldn't use install folder {path}: the folder is unavailable. Create it or reconnect its drive first	impossibile usare la cartella di installazione {path}: la cartella non è disponibile. Creala o ricollega prima il disco
+	Size	Dimensione
+	Variable	Variabile
+	Variable fonts only	Solo font variabili
+	Continuous weight and optical axes	Assi continui di peso e dimensione ottica
