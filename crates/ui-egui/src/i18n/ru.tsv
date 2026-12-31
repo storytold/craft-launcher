@@ -19,7 +19,10 @@
 # {what}, {unit}, {real}, {e} must appear in translation.
 
 	Launcher	Launcher
+	Continuous weight and optical axes	Плавные оси насыщенности и оптического размера
 	Craft App Suite	Craft App Suite
+	Variable	Вариативный
+	Variable fonts only	Только вариативные шрифты
 	by {name}	от {name}
 	Open Source Tools for Creatives, Makers, and Builders	Инструменты с открытым кодом для творцов, мастеров и создателей
 	Settings	Настройки
@@ -244,6 +247,8 @@ month	Dec	дек.
 	Updating…	Обновление…
 	Update paused	Обновление приостановлено
 	Download paused	Скачивание приостановлено
+@plural	{n} family|{n} families	{n} семейство|{n} семейства|{n} семейств
+@plural	{n} matching font|{n} matching fonts	{n} подходящий шрифт|{n} подходящих шрифта|{n} подходящих шрифтов
 	{version} installed → {latest} released	{version} установлено → {latest} выпущено
 	Version {version}	Версия {version}
 	{installed} installed · latest {latest}	{installed} установлено · последняя {latest}
