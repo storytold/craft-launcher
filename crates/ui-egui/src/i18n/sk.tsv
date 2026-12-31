@@ -1,0 +1,949 @@
+# Slovak (sk) interface translations. SPDX-License-Identifier: MIT OR Apache-2.0
+# Source: storytold/craft-i18n locales/sk (merged #715, @tiraria and shared contributors),
+# with additions from craft-i18n #767 and local English keys translated by @lachyboy with OpenAI Codex.
+# AI-assisted, no manual native-speaker review. Context, English key and translation are tab-separated.
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	Zmena sa prejaví pri ďalšom pripojení aplikácie AI. Spustená aplikácia si ponechá zoznam aplikácií, s ktorými sa spustila.
+	A mark	Symbol A
+	A mark on accent	Symbol A na farebnom pozadí
+	A new version is available. Download it to replace this version?	Je dostupná nová verzia. Stiahnuť ju a nahradiť aktuálnu verziu?
+	A new version is available. Would you like to relaunch with the updated version?	Je dostupná nová verzia. Chcete aplikáciu znova spustiť v aktualizovanej verzii?
+	A quote isn't closed.	Chýba koncová úvodzovka.
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Pridané zdroje neprechádzajú kontrolou. Pridávajte iba indexy, ktorým dôverujete. Každé písmo sa pred použitím aj naďalej overuje podľa svojho indexu.
+	AI agents	Agenti AI
+	AI connections	Pripojenia AI
+	AI provider connections are not configurable in this build yet.	V tejto zostave zatiaľ nemožno nastaviť pripojenia k poskytovateľom AI.
+	API & Local Models	API a lokálne modely
+	About this app	O tejto aplikácii
+	Accent A mark	Zvýraznený symbol A
+	Accent wordmark	Zvýraznené slovné logo
+	Actions	Akcie
+	Active	Aktívne
+	Add	Pridať
+	Add a community app	Pridať komunitnú aplikáciu
+	Add a source	Pridať zdroj
+	Add connection	Pridať pripojenie
+	Add desktop shortcut	Pridať odkaz na pracovnú plochu
+	Added	Pridané
+	Added. It downloads once downloads are allowed.	Pridané. Sťahovanie sa spustí po jeho povolení.
+	Adds the Craft apps to that client. Restart the client afterwards.	Pridá aplikácie Craft do daného klienta. Potom klienta reštartujte.
+	Advanced	Rozšírené
+	Agent apps	Aplikácie agentov
+	All	Všetko
+	All apps	Všetky aplikácie
+	All categories	Všetky kategórie
+	All fonts	Všetky písma
+	All installed apps	Všetky nainštalované aplikácie
+	All releases	Všetky vydania
+	All sources	Všetky zdroje
+	All types	Všetky typy
+	All users	Všetci používatelia
+	All {count} installed apps. An app you install later is included.	Všetky nainštalované aplikácie ({count}) vrátane tých, ktoré nainštalujete neskôr.
+	Allow MCP connections for Nightly apps	Povoliť pripojenia MCP pre aplikácie vo verzii Nightly
+	Allow MCP connections to Craft apps	Povoliť pripojenia MCP k aplikáciám Craft
+	Allow downloads to update	Povoliť sťahovanie aktualizácií
+	Allow font downloads	Povoliť sťahovanie písiem
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Pri nastavení vlastnej ikony aplikácie aktualizovať aj ikony odkazov na pracovnej ploche a v ponuke Štart
+	Also update the app's menu icon when you set a custom app icon	Pri nastavení vlastnej ikony aplikácie aktualizovať aj jej ikonu v ponuke
+	Announcements	Oznámenia
+	Any language	Ľubovoľný jazyk
+	Any script	Ľubovoľná sústava písma
+	App	Aplikácia
+	App access	Prístup k aplikáciám
+	App details	Podrobnosti o aplikácii
+	App size	Veľkosť aplikácie
+	App website	Webová stránka aplikácie
+	Appearance	Vzhľad
+	Apps	Aplikácie
+	Apps MCP clients can use	Aplikácie dostupné klientom MCP
+	Apps agents can reach: {count}	Počet aplikácií dostupných agentom: {count}
+	Apps agents can use	Aplikácie dostupné agentom
+	Apps are placed inside this folder.	Aplikácie sa ukladajú do tohto priečinka.
+	Apps on this computer	Aplikácie v tomto počítači
+	Apps without a choice of their own use the default connection.	Aplikácie bez vlastného výberu používajú predvolené pripojenie.
+	Apps you can install	Aplikácie dostupné na inštaláciu
+	Apps you hid	Skryté aplikácie
+	Arch package (.pkg.tar.zst)	Balík pre Arch (.pkg.tar.zst)
+	ArtCraft	ArtCraft
+	ArtCraft Launcher	ArtCraft Launcher
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher nemôže túto kópiu nahradiť verziou {version}.
+	ArtCraft Launcher is still running	ArtCraft Launcher je stále spustený
+	ArtCraft Launcher {version}	ArtCraft Launcher {version}
+	ArtCraft Launcher {version} is available.	Je dostupný ArtCraft Launcher {version}.
+	ArtCraft apps only · Community apps keep their own icons	Len aplikácie ArtCraft · Komunitné aplikácie si ponechajú vlastné ikony
+	ArtCraft on GitHub	ArtCraft na GitHube
+	ArtCraft on {name}	ArtCraft na platforme {name}
+	Ascending	Vzostupne
+	Ask for permission once	Požiadať o povolenie iba raz
+	Ask for permission once when updating all apps	Pri aktualizácii všetkých aplikácií požiadať o povolenie iba raz
+	Auto	Automaticky
+	Automatic	Automaticky
+	Automatically	Automaticky
+	Automatically download and install updates	Automaticky sťahovať a inštalovať aktualizácie
+	Available	Dostupné
+	Available Version	Dostupná verzia
+	Available in Developer Builds	Dostupné vo vývojových zostavách
+	Available to install	Dostupné na inštaláciu
+	Available · {date}	Dostupné · {date}
+	Available: {version}	Dostupná verzia: {version}
+	Back to top	Späť nahor
+	Back up important files. Files saved in Nightly may not open in Stable.	Zálohujte si dôležité súbory. Súbory uložené vo verzii Nightly sa nemusia dať otvoriť v stabilnej verzii.
+	Before resetting	Pred obnovením nastavení
+	Before you reset, copy the settings file from the config folder.	Pred obnovením nastavení si skopírujte súbor nastavení z priečinka konfigurácie.
+	Beta	Beta
+	Beta gets features early and can replace your stable installation. Each app can override this.	Verzia beta sprístupňuje nové funkcie skôr a môže nahradiť stabilnú inštaláciu. Každá aplikácia môže mať vlastné nastavenie.
+	Betas and release candidates can replace your stable installation.	Verzie beta a kandidáti na vydanie môžu nahradiť stabilnú inštaláciu.
+	Browse by Craft app	Prehľadávať podľa aplikácie Craft
+	Browse by type	Prehľadávať podľa typu
+	Browse community projects on craft.ing.	Prehliadajte si komunitné projekty na craft.ing.
+	Browse…	Prehľadávať…
+	Build details	Podrobnosti o zostave
+	Build info is outdated.	Informácie o zostave sú zastarané.
+	Build {id}	Zostava {id}
+	Built-in index	Vstavaný index
+	By {name}	Autor: {name}
+	Cancel	Zrušiť
+	Cancel download	Zrušiť sťahovanie
+	Cancel update	Zrušiť aktualizáciu
+	Catalog order	Poradie v katalógu
+	Catalog source	Zdroj katalógu
+	Category	Kategória
+	Change	Zmeniť
+	Change app access	Zmeniť prístup k aplikáciám
+	Change icon	Zmeniť ikonu
+	Change moves the downloads there, into a folder of the launcher's own.	Po zmene sa stiahnuté súbory presunú do vlastného priečinka spúšťača na vybranom mieste.
+	Changed since added	Od pridania sa zmenilo
+	Changing this comes later.	Zmena bude možná neskôr.
+	Check details	Skontrolovať podrobnosti
+	Check for Updates	Vyhľadať aktualizácie
+	Check for updates	Vyhľadať aktualizácie
+	Check for updates to install.	Vyhľadajte aktualizácie na inštaláciu.
+	Check for updates.	Vyhľadajte aktualizácie.
+	Check now	Skontrolovať teraz
+	Checked {ago}	Posledná kontrola {ago}
+	Checked {ago} · using {sources}	Posledná kontrola {ago} · zdroje: {sources}
+	Checking for updates…	Vyhľadávajú sa aktualizácie…
+	Checking…	Prebieha kontrola…
+	Choose version	Vybrať verziu
+	Choose which Craft apps AI agents can use.	Vyberte aplikácie Craft, ktoré môžu používať agenti AI.
+	Choose which Craft apps MCP clients can use.	Vyberte aplikácie Craft, ktoré môžu používať klienti MCP.
+	Classic	Klasické
+	Classic apps	Klasické aplikácie
+	Clear all	Vymazať všetko
+	Clear cache	Vymazať vyrovnávaciu pamäť
+	Clears settings and caches. Installed apps and your files stay.	Vymaže nastavenia a vyrovnávacie pamäte. Nainštalované aplikácie aj vaše súbory zostanú zachované.
+	Click to enlarge	Kliknutím zväčšíte
+	Click to reverse the order	Kliknutím obrátite poradie
+	Click to sort by this column	Kliknutím zoradíte podľa tohto stĺpca
+	Close	Zavrieť
+	Close (Esc)	Zavrieť (Esc)
+	Close matches for “{query}”	Podobné výsledky pre „{query}“
+	Comfortable	Priestranné
+	Comfortable gives controls more room.	Priestranné rozloženie poskytuje ovládacím prvkom viac miesta.
+	Coming later, once review and signing are in place.	Bude dostupné po zavedení kontroly a podpisovania.
+	Coming later. The launcher does not install or update extensions yet.	Bude dostupné neskôr. Spúšťač zatiaľ neinštaluje ani neaktualizuje rozšírenia.
+	Coming later. The launcher does not load plugins from a folder yet.	Bude dostupné neskôr. Spúšťač zatiaľ nenačítava doplnky z priečinka.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Bude dostupné neskôr. Spúšťač zobrazuje pripojenia uložené pre aplikácie Craft. Zatiaľ ich nemôže pridávať, meniť ani testovať.
+	Coming soon	Už čoskoro
+	Community	Komunita
+	Compact	Kompaktné
+	Config & logs	Konfigurácia a denníky
+	Config file	Konfiguračný súbor
+	Configuration copied.	Konfigurácia sa skopírovala.
+	Connection lost	Pripojenie sa prerušilo
+	Copy JSON	Kopírovať JSON
+	Copy diagnostics	Kopírovať diagnostické údaje
+	Copy for Codex (TOML)	Kopírovať pre Codex (TOML)
+	Copy for VS Code	Kopírovať pre VS Code
+	Copy path	Kopírovať cestu
+	Copy the configuration and paste it into the client's MCP settings.	Skopírujte konfiguráciu a vložte ju do nastavení MCP v klientovi.
+	Could not check for developer builds.	Nepodarilo sa vyhľadať vývojové zostavy.
+	Could not check for pre-release builds.	Nepodarilo sa vyhľadať predbežné zostavy.
+	Couldn't change the font download setting: {e}	Nepodarilo sa zmeniť nastavenie sťahovania písiem: {e}
+	Couldn't change the font previews setting: {e}	Nepodarilo sa zmeniť nastavenie náhľadov písiem: {e}
+	Couldn't change the login item: {e}	Nepodarilo sa zmeniť položku spúšťanú pri prihlásení: {e}
+	Couldn't change where new fonts go: {e}	Nepodarilo sa zmeniť umiestnenie nových písiem: {e}
+	Couldn't check for updates: {f}	Nepodarilo sa vyhľadať aktualizácie: {f}
+	Couldn't clear the cache: {e}	Nepodarilo sa vymazať vyrovnávaciu pamäť: {e}
+	Couldn't export the settings: {e}	Nepodarilo sa exportovať nastavenia: {e}
+	Couldn't move the downloads: {e}	Nepodarilo sa presunúť stiahnuté súbory: {e}
+	Couldn't open the folder: {e}	Nepodarilo sa otvoriť priečinok: {e}
+	Couldn't open {name}: {e}	Nepodarilo sa otvoriť {name}: {e}
+	Couldn't use this server: {e}	Nepodarilo sa použiť tento server: {e}
+	Couldn’t check for developer builds.	Nepodarilo sa vyhľadať vývojové zostavy.
+	Couldn’t check {app} for updates: {reason}	Nepodarilo sa vyhľadať aktualizácie aplikácie {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	Nepodarilo sa dokončiť inštaláciu vývojovej zostavy aplikácie {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	Nepodarilo sa dokončiť odinštalovanie vývojovej zostavy aplikácie {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	Nepodarilo sa otvoriť vývojovú zostavu aplikácie {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	Nepodarilo sa zobraziť vývojovú zostavu aplikácie {app}: {reason}
+	Couldn’t verify the latest build.	Nepodarilo sa overiť najnovšiu zostavu.
+	Craft App Suite	Craft App Suite
+	Credentials & routing	Prihlasovacie údaje a smerovanie
+	Current Version	Aktuálna verzia
+	Custom	Vlastné
+	Custom app icons	Vlastné ikony aplikácií
+	Custom folders use AppImage on Linux.	V Linuxe sa pre vlastné priečinky používa AppImage.
+	Custom icon	Vlastná ikona
+	Dark	Tmavé
+	Debian package (.deb)	Balík pre Debian (.deb)
+	Default	Predvolené
+	Default channel	Predvolený kanál
+	Default icon	Predvolená ikona
+	Default install folder	Predvolený inštalačný priečinok
+	Density	Hustota
+	Descending	Zostupne
+	Description	Popis
+	Developer Build	Vývojová zostava
+	Developer Builds	Vývojové zostavy
+	Developer build installation is unavailable on this platform.	Na tejto platforme nie je možné inštalovať vývojové zostavy.
+	Developer builds are off.	Vývojové zostavy sú vypnuté.
+	Developer builds are off. Installed copies and their data are kept.	Vývojové zostavy sú vypnuté. Nainštalované kópie aj ich údaje zostanú zachované.
+	Developer builds aren't available on this platform yet.	Vývojové zostavy zatiaľ nie sú na tejto platforme dostupné.
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Vo vývojových zostavách si môžete v predstihu vyskúšať novinky. Obsahujú však chyby a môžete prísť o neuloženú prácu.
+	Developer builds need attention.	Vývojové zostavy vyžadujú vašu pozornosť.
+	Diagnostics	Diagnostika
+	Diagnostics & backup	Diagnostika a zálohovanie
+	Diagnostics copied.	Diagnostické údaje sa skopírovali.
+	Discard download	Zahodiť stiahnutý súbor
+	Discord	Discord
+	Discover	Objavovať
+	Discover nightly builds (Developer Builds page)	Vyhľadávať nočné zostavy (stránka Vývojové zostavy)
+	Disk	Disk
+	Disk & folders	Disk a priečinky
+	Disk image (.dmg)	Obraz disku (.dmg)
+	Dismiss	Zavrieť
+	Done	Hotovo
+	Download	Stiahnuť
+	Download again	Stiahnuť znova
+	Download canceled	Sťahovanie sa zrušilo
+	Download cancelled	Sťahovanie bolo zrušené
+	Download for {os}	Stiahnuť pre {os}
+	Download paused	Sťahovanie je pozastavené
+	Download selected version	Stiahnuť vybranú verziu
+	Download size: {size}	Veľkosť na stiahnutie: {size}
+	Downloading	Sťahovanie
+	Downloading the sources…	Sťahujú sa zdroje…
+	Downloading {done} of {total}	Sťahuje sa {done} z {total}
+	Downloading {name} {version}	Sťahuje sa {name} {version}
+	Downloading…	Sťahuje sa…
+	Downloads and installs app updates in the background.	Sťahuje a inštaluje aktualizácie aplikácií na pozadí.
+	Downloads cache	Vyrovnávacia pamäť sťahovania
+	Downloads cache cleared	Vyrovnávacia pamäť sťahovania sa vymazala
+	Downloads for {platform}	Súbory na stiahnutie pre {platform}
+	Downloads running together share your connection, so each one is slower.	Súbežné sťahovania využívajú spoločné pripojenie, preto je každé z nich pomalšie.
+	Downloads the new version, replaces this one and opens it again	Stiahne novú verziu, nahradí aktuálnu a znova spustí aplikáciu
+	Drive {name}	Jednotka {name}
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Každá verzia Nightly sa inštaluje vedľa stabilnej verzie aplikácie a má vlastné nastavenia a údaje.
+	Empty uses the default server. Installs try it first.	Ak pole necháte prázdne, použije sa predvolený server. Pri inštalácii sa najprv vyskúša tento server.
+	Enable Nightly builds	Povoliť zostavy Nightly
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Najprv povoľte zostavy Nightly. Táto možnosť zostane predvolene vypnutá aj po ich povolení.
+	Enable Nightly builds?	Povoliť zostavy Nightly?
+	Enable Nightly builds…	Povoliť zostavy Nightly…
+	Enable automatic installs in Settings to follow new nightly builds.	Ak chcete priebežne získavať nové nočné zostavy, v nastaveniach povoľte automatickú inštaláciu.
+	Enable developer builds	Povoliť vývojové zostavy
+	Enable developer builds?	Povoliť vývojové zostavy?
+	Enable pre-release builds	Povoliť predbežné zostavy
+	Enable pre-release builds?	Povoliť predbežné zostavy?
+	Enabling discovery does not install any apps.	Povolením vyhľadávania sa nenainštaluje žiadna aplikácia.
+	Enlarge picture	Zväčšiť obrázok
+	Every Craft app	Všetky aplikácie Craft
+	Every Craft app reads its fonts from this folder.	Všetky aplikácie Craft načítavajú písma z tohto priečinka.
+	Experimental apps with separate installations, settings and data.	Experimentálne aplikácie so samostatnou inštaláciou, nastaveniami a údajmi.
+	Experimental builds may crash or lose unsaved work.	Experimentálne zostavy môžu zlyhať alebo spôsobiť stratu neuloženej práce.
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Pred obnovením stavu spúšťača exportujte kópiu súboru app.ron alebo si uložte diagnostické údaje.
+	Export settings…	Exportovať nastavenia…
+	Extensions	Rozšírenia
+	Extensions from other makers	Rozšírenia od iných tvorcov
+	Extra plugin folder	Ďalší priečinok doplnkov
+	Favorites	Obľúbené
+	Favourites	Obľúbené
+	Feature flag	Príznak funkcie
+	Featured	Odporúčané
+	Features	Funkcie
+	Files saved by a newer version may not open in an older one.	Súbory uložené v novšej verzii sa nemusia dať otvoriť v staršej verzii.
+	Filter extensions	Filtrovať rozšírenia
+	Filters	Filtre
+	Finish or cancel downloads before clearing the cache	Pred vymazaním vyrovnávacej pamäte dokončite alebo zrušte sťahovanie
+	Flag key	Kľúč príznaku
+	Flags added each time the app is opened	Príznaky pridávané pri každom otvorení aplikácie
+	Flatpak bundle	Balík Flatpak
+	Follow the system or choose a mode.	Použite nastavenie systému alebo vyberte režim.
+	Font	Písmo
+	Font preview server	Server náhľadov písiem
+	Font sources	Zdroje písiem
+	Fonts	Písma
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Písma sa sťahujú zo zdrojov až pri inštalácii. Toto nastavenie platí pre všetky aplikácie Craft.
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	Písma sa sťahujú zo zdrojov až pri inštalácii. Náhľady písiem majú nižšie vlastné nastavenie. Toto nastavenie platí pre všetky aplikácie Craft.
+	Fonts for every Craft app	Písma pre všetky aplikácie Craft
+	Fonts you haven't installed show a preview from the font server.	Náhľady nenainštalovaných písiem sa načítavajú zo servera písiem.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	Z tohto servera sa načítavajú náhľady nenainštalovaných písiem a pri inštalácii sa vyskúša ako prvý. Ak pole necháte prázdne, použije sa predvolený server.
+	FreeBSD package (.pkg)	Balík FreeBSD (.pkg)
+	Frequently used	Často používané
+	Full changelog	Úplný zoznam zmien
+	Full release notes	Úplné poznámky k vydaniu
+	Gallery	Galéria
+	Games	Hry
+	General	Všeobecné
+	GitHub	GitHub
+	GitHub limit hit; back in {min} min	Dosiahnutý limit GitHubu, obnovenie o {min} min
+	GitHub repository	Repozitár na GitHube
+	GitHub's hourly limit was reached; full details return in {min} min	Dosiahli ste hodinový limit GitHubu. Všetky podrobnosti budú opäť dostupné o {min} min
+	Go back	Späť
+	Go back to {version}?	Vrátiť sa k verzii {version}?
+	Going back to an older version of {app} isn't available for this kind of install yet.	Pri tomto type inštalácie sa zatiaľ nedá vrátiť k staršej verzii aplikácie {app}.
+	Grid	Mriežka
+	Hidden (off)	Skryté (vypnuté)
+	Hidden Apps	Skryté aplikácie
+	Hide	Skryť
+	Hide App	Skryť aplikáciu
+	Hide ArtCraft Launcher from the Dock while in the background	Skryť ArtCraft Launcher v Docku, keď beží na pozadí
+	Hide community apps	Skryť komunitné aplikácie
+	How often the launcher looks for new versions.	Ako často spúšťač vyhľadáva nové verzie.
+	Icon size	Veľkosť ikon
+	Include pre-releases (betas and release candidates)	Zahrnúť predbežné vydania (beta verzie a kandidátov na vydanie)
+	Includes apps you install later.	Zahŕňa aj aplikácie, ktoré nainštalujete neskôr.
+	Index address	Adresa indexu
+	Inspired by	Inšpirácia
+	Install	Nainštalovať
+	Install canceled	Inštalácia sa zrušila
+	Install canceled. The download is kept for the next try.	Inštalácia sa zrušila. Stiahnutý súbor zostane uložený pre ďalší pokus.
+	Install cancelled	Inštalácia bola zrušená
+	Install cancelled. The download is kept for the next try.	Inštalácia bola zrušená. Stiahnutý súbor zostáva uložený na ďalší pokus.
+	Install developer build	Nainštalovať vývojovú zostavu
+	Install folder	Inštalačný priečinok
+	Install new apps as	Formát nových inštalácií
+	Install pre-release	Nainštalovať predbežnú verziu
+	Install scope	Rozsah inštalácie
+	Install updates automatically	Automaticky inštalovať aktualizácie
+	Install version {version}	Nainštalovať verziu {version}
+	Installation	Inštalácia
+	Installed	Nainštalované
+	Installed apps	Nainštalované aplikácie
+	Installed apps with a newer version	Nainštalované aplikácie s dostupnou novšou verziou
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Nainštalované kópie aj ich údaje zostanú zachované. Ak chcete vyhľadávať nové zostavy, v nastaveniach povoľte vývojové zostavy.
+	Installed copies and their data are kept. To discover new builds, enable pre-release builds in Settings.	Nainštalované kópie aj ich údaje zostanú zachované. Ak chcete vyhľadávať nové zostavy, v nastaveniach povoľte predbežné zostavy.
+	Installed developer build	Nainštalovaná vývojová zostava
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Nainštalované pre všetkých používateľov. Na presun je potrebný podpísaný pomocný program spúšťača, ktorý zatiaľ nie je dostupný.
+	Installed for the Craft apps only: the copy into the system font folder was refused	Nainštalované iba pre aplikácie Craft. Kopírovanie do systémového priečinka písiem bolo zamietnuté
+	Installed pre-release copy	Nainštalovaná predbežná verzia
+	Installed version	Nainštalovaná verzia
+	Installed with	Nainštalované pomocou
+	Installed · latest {latest}	Nainštalované · najnovšia verzia {latest}
+	Installed · up to date	Nainštalované · aktuálna verzia
+	Installed · {date}	Nainštalované · {date}
+	Installed: {version}	Nainštalovaná verzia: {version}
+	Installer (.msi)	Inštalátor (.msi)
+	Installer cache	Vyrovnávacia pamäť inštalátorov
+	Installing for {platform}	Inštalácia pre {platform}
+	Installing on Linux	Inštalácia v Linuxe
+	Installing on Windows	Inštalácia v systéme Windows
+	Installing {version} keeps it pinned.	Verzia {version} zostane po inštalácii pripnutá.
+	Installing, then restarting…	Prebieha inštalácia, potom sa aplikácia reštartuje…
+	Installing…	Inštaluje sa…
+	It may have bugs, performance and stability issues, and unfinished work.	Môže obsahovať chyby a nedokončené funkcie a mať problémy s výkonom či stabilitou.
+	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	Aplikácia je v oblasti oznámení. Cez jej ikonu ju môžete otvoriť alebo ukončiť. Túto možnosť môžete vypnúť v nastaveniach.
+	Join the ArtCraft Discord	Pridajte sa na Discord ArtCraft
+	Join the ArtCraft community on Discord	Pripojte sa ku komunite ArtCraft na Discorde
+	Join the Discord	Pridať sa na Discord
+	Keep fonts in Craft apps only	Ponechať písma iba v aplikáciách Craft
+	Keep running in the tray	Ponechať spustené v oblasti oznámení
+	Keep running in the tray when the window is closed	Po zatvorení okna ponechať aplikáciu spustenú v oblasti oznámení
+	Key saved	Kľúč sa uložil
+	Language	Jazyk
+	Large	Veľké
+	Last attempt: {ago}	Posledný pokus: {ago}
+	Last seen	Naposledy zistené
+	Last seen · {date}	Naposledy zistené · {date}
+	Last seen: {version}	Naposledy zistená verzia: {version}
+	Last updated: {date}	Posledná aktualizácia: {date}
+	Last verified: {ago}	Posledné overenie: {ago}
+	Later	Neskôr
+	Latest	Najnovšie
+	Latest release	Najnovšie vydanie
+	Latest version	Najnovšia verzia
+	Launch options	Možnosti spustenia
+	Launch options…	Možnosti spustenia…
+	Launcher	Launcher
+	Launcher color palette.	Paleta farieb spúšťača.
+	Launcher version	Verzia spúšťača
+	Learn more	Ďalšie informácie
+	Let AI agents use Craft apps	Povoliť agentom AI používať aplikácie Craft
+	License	Licencia
+	Light	Svetlé
+	Like {name}	Podobné ako {name}
+	Links	Prepojenia
+	List	Zoznam
+	Listed	V zozname
+	Live preview	Živý náhľad
+	Loading ArtCraft Launcher…	Načítava sa ArtCraft Launcher…
+	Loading pictures…	Načítavajú sa obrázky…
+	Loading…	Načítava sa…
+	Local connections	Lokálne pripojenia
+	Location	Umiestnenie
+	Lock card order	Uzamknúť poradie kariet
+	Logo	Logo
+	MCP clients	Klienti MCP
+	MCP config preview	Náhľad konfigurácie MCP
+	MCP connections	Pripojenia MCP
+	Make every pixel yours	Prispôsobte si každý pixel
+	Manage	Spravovať
+	Manage {name}	Spravovať {name}
+	Mark all read	Označiť všetko ako prečítané
+	Match system	Podľa systému
+	Maximize	Maximalizovať
+	Measuring…	Prebieha meranie…
+	Medium	Stredné
+	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Migrovať balíky Flatpak na ArtCraft OCI (experimentálne)
+	Minimize	Minimalizovať
+	Mode	Režim
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Pri zmene režimu, hustoty, veľkosti textu alebo veľkosti ikon sa náhľad okamžite upraví. Veľkosť textu ovplyvňuje iba text a veľkosť ikon iba ikony aplikácií.
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Súbory modelov zdieľané aplikáciami Craft. Priečinok zmeníte v nastaveniach AI v aplikácii.
+	Mods	Modifikácie
+	More actions for {name}	Ďalšie akcie pre {name}
+	Move	Presunúť
+	Move down	Presunúť nadol
+	Move up	Presunúť nahor
+	Move {name}	Presunúť {name}
+	Moving downloads…	Presúvajú sa stiahnuté súbory…
+	Moving…	Prebieha presun…
+	NEW	NOVINKA
+	Name	Meno
+	Name (A–Z)	Meno (A – Z)
+	Name (Z–A)	Názov (Z – A)
+	Network	Sieť
+	New	Nový
+	New apps	Nové aplikácie
+	New apps stay off until you turn them on.	Nové aplikácie zostanú vypnuté, kým ich nezapnete.
+	New builds as the apps evolve. Stable copies stay separate.	Nové zostavy vychádzajú priebežne počas vývoja aplikácií. Stabilné kópie zostávajú oddelené.
+	New installs use this folder. Updates stay in their current location.	Nové aplikácie sa nainštalujú do tohto priečinka. Aktualizácie zostanú na pôvodnom mieste.
+	New on craft.ing	Novinky na craft.ing
+	Newest release	Najnovšie vydanie
+	Next	Ďalší
+	Next GitHub check at {time}	Ďalšia kontrola na GitHube o {time}
+	Next app	Ďalšia aplikácia
+	Next check at {time}	Ďalšia kontrola o {time}
+	Next picture (→)	Ďalší obrázok (→)
+	Nightly	Nightly
+	Nightly (none published yet)	Nightly (zatiaľ nič nevyšlo)
+	Nightly apps don't take MCP connections yet.	Aplikácie vo verzii Nightly zatiaľ neprijímajú pripojenia MCP.
+	Nightly builds	Zostavy Nightly
+	Nightly builds are off	Zostavy Nightly sú vypnuté
+	Nightly builds are on	Zostavy Nightly sú zapnuté
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Zostavy Nightly majú samostatnú inštaláciu a nastavenia. Aktualizácie stabilných verzií sa nemenia.
+	Nightly only	Iba Nightly
+	Nightly settings	Nastavenia verzií Nightly
+	No AI connection is saved yet.	Zatiaľ nie je uložené žiadne pripojenie AI.
+	No announcements	Žiadne oznámenia
+	No app has chosen a connection of its own.	Žiadna aplikácia si nevybrala vlastné pripojenie.
+	No app matches the search.	Vyhľadávaniu nezodpovedá žiadna aplikácia.
+	No apps match	Žiadna aplikácia nezodpovedá vyhľadávaniu
+	No developer build is available yet.	Zatiaľ nie je dostupná žiadna vývojová zostava.
+	No developer builds are available yet.	Zatiaľ nie sú dostupné žiadne vývojové zostavy.
+	No developer builds available · checked {ago}	Žiadne dostupné vývojové zostavy · kontrola {ago}
+	No downloads for this system	Pre tento systém nie sú dostupné súbory na stiahnutie
+	No fonts found	Nenašli sa žiadne písma
+	No installed Craft app works with MCP yet.	Žiadna nainštalovaná aplikácia Craft zatiaľ nepodporuje MCP.
+	No installed Craft app works with agents yet.	Žiadna nainštalovaná aplikácia Craft zatiaľ nepodporuje agentov.
+	No limit	Bez obmedzenia
+	No matching extensions	Žiadne zodpovedajúce rozšírenia
+	No notes were published with this release.	K tomuto vydaniu neboli zverejnené poznámky.
+	No pre-release build is available yet.	Zatiaľ nie je dostupná žiadna predbežná zostava.
+	No pre-release builds are available yet.	Zatiaľ nie sú dostupné žiadne predbežné zostavy.
+	No release published yet	Zatiaľ nevyšla žiadna verzia
+	No shortcut to update	Žiadny odkaz na aktualizáciu
+	No stable release	Žiadna stabilná verzia
+	No supported AI app was found on this computer.	V tomto počítači sa nenašla žiadna podporovaná aplikácia AI.
+	No verified build information.	Nie sú dostupné overené informácie o zostave.
+	Not available	Nedostupné
+	Not available here	Tu nie je k dispozícii
+	Not checked yet	Zatiaľ neskontrolované
+	Not checked yet.	Zatiaľ neskontrolované.
+	Not curated	Mimo redakčného výberu
+	Not installed	Nenainštalované
+	Not rated yet	Zatiaľ bez hodnotenia
+	Notify me when an installed app has an update	Upozorniť ma na aktualizácie nainštalovaných aplikácií
+	Notify me when an update is ready	Upozorniť ma, keď bude aktualizácia pripravená
+	OK	OK
+	Off	Vypnuté
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Pri vypnutí sa písma počas inštalácie skopírujú aj do systémového priečinka písiem pre všetky aplikácie. Už nainštalované písma si ponechajú vlastné nastavenie.
+	Official	Oficiálne
+	Offline	Offline
+	Older launcher versions require a manual reinstall.	Staršie verzie spúšťača treba preinštalovať ručne.
+	On	Zapnuté
+	On Linux, custom folders use AppImage format.	V Linuxe sa pre vlastné priečinky používa formát AppImage.
+	On this computer	V tomto počítači
+	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	Pri aktualizácii vlastných aplikácií ArtCraft prejsť na príslušný balík, ak je dostupný. Inak naďalej používať balíky Flatpak.
+	One prompt covers every app when you update them all.	Pri aktualizácii všetkých aplikácií stačí jedno potvrdenie.
+	Online	Online
+	Only apps I choose	Iba aplikácie, ktoré vyberiem
+	Only show apps made by the Craft team.	Zobraziť iba aplikácie vytvorené tímom Craft.
+	Only this developer build will be removed. Stable copies and user data are kept.	Odstráni sa iba táto vývojová zostava. Stabilné kópie aj používateľské údaje zostanú zachované.
+	Only this pre-release copy will be removed. Stable copies and user data are kept.	Odstráni sa iba táto predbežná verzia. Stabilné kópie aj používateľské údaje zostanú zachované.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Inštalovať možno iba overené, izolované zostavy. Vypnutím tejto možnosti sa nikdy neodstránia nainštalované kópie ani ich údaje.
+	Only when I ask	Iba na vyžiadanie
+	Open	Otvoriť
+	Open ArtCraft Launcher to update.	Ak chcete aktualizovať, otvorte ArtCraft Launcher.
+	Open Discord	Otvoriť Discord
+	Open Extensions	Otvoriť rozšírenia
+	Open Source Tools for Creatives, Makers, and Builders	Nástroje s otvoreným zdrojovým kódom pre umelcov, tvorcov a konštruktérov
+	Open apps	Otvoriť aplikácie
+	Open cache	Otvoriť vyrovnávaciu pamäť
+	Open config	Otvoriť konfiguráciu
+	Open fonts folder	Otvoriť priečinok písiem
+	Open link	Otvoriť odkaz
+	Open logs	Otvoriť denníky
+	Open models	Otvoriť modely
+	Open on GitHub	Otvoriť na GitHube
+	Open on the current desktop	Otvoriť na aktuálnej pracovnej ploche
+	Open stable	Otvoriť stabilnú verziu
+	Open {installed} without updating. {latest} stays available.	Otvoriť verziu {installed} bez aktualizácie. Verzia {latest} zostane dostupná.
+	Open {name}	Otvoriť {name}
+	Open {version}	Otvoriť verziu {version}
+	Opens ArtCraft Launcher when you sign in.	Pri prihlásení otvorí ArtCraft Launcher.
+	Other clients	Ďalší klienti
+	Overview	Prehľad
+	Partner	Partner
+	Pause	Pozastaviť
+	Pause download	Pozastaviť sťahovanie
+	Per user	Pre jednotlivých používateľov
+	Pictures couldn't be loaded. Reopen this page to try again.	Obrázky sa nepodarilo načítať. Skúste znova otvoriť túto stránku.
+	Pin to top	Pripnúť navrch
+	Pin {name} to top	Pripnúť {name} navrch
+	Pinned	Pripnuté
+	Pinned to {version}	Pripnuté na verziu {version}
+	Platform	Platforma
+	Platforms	Platformy
+	Plugins	Doplnky
+	Portable (.zip)	Prenosná verzia (.zip)
+	Pre-Release	Predbežná verzia
+	Pre-release builds are off.	Predbežné zostavy sú vypnuté.
+	Pre-release builds aren't available on this platform yet.	Predbežné zostavy zatiaľ nie sú na tejto platforme dostupné.
+	Pre-release installation is unavailable on this platform.	Na tejto platforme nie je možné inštalovať predbežné verzie.
+	Preview	Ukážka
+	Previous	Predchádzajúci
+	Previous app	Predchádzajúca aplikácia
+	Previous picture (←)	Predchádzajúci obrázok (←)
+	Previous verified result is stale. Check again before installing.	Predchádzajúce overenie už nie je aktuálne. Pred inštaláciou ho zopakujte.
+	Program folder	Priečinok programu
+	Proxy	Server proxy
+	Publisher	Vydavateľ
+	Publisher (craft.ing)	Vydavateľ (craft.ing)
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Obnoví predvolené hodnoty všetkých nastavení a vymaže vyrovnávaciu pamäť sťahovania. Nainštalované aplikácie aj vaše súbory zostanú zachované.
+	Questions, ideas and news from the ArtCraft team	Otázky, nápady a novinky od tímu ArtCraft
+	Quick install	Rýchla inštalácia
+	Quit ArtCraft Launcher	Ukončiť ArtCraft Launcher
+	RPM package (.rpm)	Balík RPM (.rpm)
+	Rating	Hodnotenie
+	Recently updated	Nedávno aktualizované
+	Reconnecting…	Obnovuje sa pripojenie…
+	Reinstall	Preinštalovať
+	Release	Vydanie
+	Release channel	Kanál vydaní
+	Release history	História vydaní
+	Release notes	Poznámky k vydaniu
+	Released	Vydané
+	Released {date}	Vydané {date}
+	Released {date} · {channel}	Vydané {date} · {channel}
+	Releases	Vydania
+	Remove	Odstrániť
+	Remove {source}	Odstrániť zdroj {source}
+	Removing…	Odstraňuje sa…
+	Reorder {name}	Zmeniť poradie položky {name}
+	Replace	Nahradiť
+	Replace what's there?	Nahradiť existujúci obsah?
+	Reset	Obnoviť
+	Reset filters	Obnoviť pôvodné filtre
+	Reset icon	Obnoviť predvolenú ikonu
+	Reset the launcher	Obnoviť predvolené nastavenia spúšťača
+	Reset…	Obnoviť…
+	Restart {client}	Reštartovať klienta {client}
+	Restarting {client}…	Reštartuje sa klient {client}…
+	Restore	Obnoviť
+	Results: {count}	Počet výsledkov: {count}
+	Resume	Pokračovať
+	Resume download	Pokračovať v sťahovaní
+	Retry	Skúsiť znova
+	Retry available in {minutes} min	Ďalší pokus bude možný o {minutes} min
+	Retry install	Zopakovať inštaláciu
+	Retry update	Zopakovať aktualizáciu
+	Retry update to {version}	Zopakovať aktualizáciu na verziu {version}
+	Running in the background	Spustené na pozadí
+	Runtime & folders	Prostredie a priečinky
+	Safety	Bezpečnosť
+	Save	Uložiť
+	Saved keys	Uložené kľúče
+	Scales interface text.	Mení veľkosť textu rozhrania.
+	Scales text only. Controls and icons stay the same size.	Mení iba veľkosť textu. Veľkosť ovládacích prvkov a ikon zostáva rovnaká.
+	Script	Sústava písma
+	Search apps	Hľadať aplikácie
+	Search apps, fonts	Hľadať aplikácie a písma
+	Search apps, fonts, extensions	Hľadať aplikácie, písma a rozšírenia
+	Search fonts	Hľadať písma
+	Search installed apps	Hľadať nainštalované aplikácie
+	Separate flags with spaces. Quote a value that has spaces in it.	Príznaky oddeľte medzerami. Hodnotu obsahujúcu medzery vložte do úvodzoviek.
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Samostatné inštalácie, nastavenia a údaje. Po vypnutí zostanú nainštalované kópie aj ich údaje zachované.
+	Set by {name} in the environment.	Nastavené premennou prostredia {name}.
+	Set icon	Nastaviť ikonu
+	Sets app icon size on cards in Apps and Nightly.	Nastaví veľkosť ikon aplikácií na kartách v častiach Aplikácie a Nightly.
+	Sets the app icon size on catalog cards.	Nastaví veľkosť ikon aplikácií na kartách katalógu.
+	Settings	Nastavenia
+	Settings exported.	Nastavenia sa exportovali.
+	Settings were reset.	Obnovili sa predvolené nastavenia.
+	Settings were reset. The download cache was not cleared: {e}	Obnovili sa predvolené nastavenia. Vyrovnávacia pamäť sťahovania sa nevymazala: {e}
+	Shared AI models	Zdieľané modely AI
+	Shared folder	Zdieľaný priečinok
+	Shared fonts	Zdieľané písma
+	Shortcut is shared by all users	Odkaz zdieľajú všetci používatelia
+	Shortcut not updated	Odkaz sa neaktualizoval
+	Shortcut updated	Odkaz sa aktualizoval
+	Show	Zobraziť
+	Show ArtCraft Launcher	Zobraziť ArtCraft Launcher
+	Show apps as a table	Zobraziť aplikácie v tabuľke
+	Show apps as cards	Zobraziť aplikácie ako karty
+	Show font previews	Zobraziť náhľady písiem
+	Show in Explorer	Zobraziť v Prieskumníkovi
+	Show in Files	Zobraziť v aplikácii Súbory
+	Show in Finder	Zobraziť vo Finderi
+	Show in folder	Zobraziť v priečinku
+	Show installed copy	Zobraziť nainštalovanú kópiu
+	Show less	Zobraziť menej
+	Show the window on the current desktop	Zobraziť okno na aktuálnej ploche
+	Show {n} more changes	Zobraziť ďalšie zmeny ({n})
+	Shows a notification when an installed app has an update.	Zobrazí upozornenie, keď je pre nainštalovanú aplikáciu dostupná aktualizácia.
+	Shows the window on the desktop you are using.	Zobrazí okno na pracovnej ploche, ktorú práve používate.
+	Simultaneous downloads	Súbežné sťahovania
+	Small	Malé
+	Snippet copied by Copy JSON	Úryvok skopírovaný príkazom Kopírovať JSON
+	Some apps couldn’t be checked.	Niektoré aplikácie sa nepodarilo skontrolovať.
+	Some apps still need to be checked.	Niektoré aplikácie ešte treba skontrolovať.
+	Sort	Zoradiť
+	Sort available: {order}	Zoradiť dostupné položky: {order}
+	Sort by	Zoradiť podľa
+	Source	Zdroj
+	Source code	Zdrojový kód
+	Sources	Zdroje
+	Space used by apps	Miesto obsadené aplikáciami
+	Stable	Stabilná verzia
+	Start ArtCraft Launcher when I log in	Spustiť ArtCraft Launcher pri prihlásení
+	Start at login	Spustiť pri prihlásení
+	Start with Windows	Spustiť so systémom Windows
+	Status	Stav
+	Stay on the newest version, or keep one you choose.	Používajte vždy najnovšiu verziu alebo si ponechajte vybranú verziu.
+	Stop waiting; the update can be started again later	Prestať čakať. Aktualizáciu môžete znova spustiť neskôr
+	Storage	Úložisko
+	Storage locations	Umiestnenia úložísk
+	Styles	Štýly
+	Styles & source	Štýly a zdroj
+	Suite order	Poradie v balíku
+	Support	Podpora
+	System	Systém
+	System default	Predvolené nastavenie systému
+	System package (recommended)	Systémový balík (odporúčané)
+	Table	Tabuľka
+	Tags	Značky
+	Tarball (.tar.gz)	Archív (.tar.gz)
+	Test all connections	Otestovať všetky pripojenia
+	Text size	Veľkosť textu
+	The ArtCraft logo in the header.	Logo ArtCraft v záhlaví.
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Brána Craft (craft-ai-mcp) nie je nainštalovaná vedľa spúšťača.
+	The OCI repository is a preview with GPG verification disabled.	Repozitár OCI je v skúšobnej prevádzke a overovanie GPG je vypnuté.
+	The app will be moved to the Trash. Your documents and settings stay.	Aplikácia sa presunie do koša. Dokumenty a nastavenia zostanú zachované.
+	The app will be removed. Your documents and settings stay.	Aplikácia sa odstráni. Dokumenty a nastavenia zostanú zachované.
+	The configuration shows here while the Craft gateway is installed.	Konfigurácia sa tu zobrazuje, keď je nainštalovaná brána Craft.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	Vývojový kanál sa každú noc automaticky aktualizuje najnovším kódom. Môže obsahovať chyby a nedokončené funkcie a mať problémy s výkonom či stabilitou. Na dôležitú prácu používajte stabilný kanál.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	Vývojový kanál sa každú noc automaticky aktualizuje najnovším kódom. {warning} Na dôležitú prácu používajte stabilný kanál.
+	The download is still here. It's checked again, then installed.	Stiahnutý súbor je stále k dispozícii. Znova sa overí a potom nainštaluje.
+	The font is no longer installed, so it was not shared	Písmo už nie je nainštalované, preto sa nezdieľalo
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	Index na tejto adrese sa líši od indexu, ktorý sa z nej stiahol prvýkrát. Pred inštaláciou skontrolujte zdroj.
+	The launcher follows your system language unless you pick one.	Ak si nevyberiete iný jazyk, spúšťač použije jazyk systému.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	Spúšťač zobrazuje zoznam rozšírení z craft.ing. Zatiaľ ich neinštaluje ani nesleduje.
+	The source couldn't be added: {error}	Zdroj sa nepodarilo pridať: {error}
+	The source couldn't be removed: {error}	Zdroj sa nepodarilo odstrániť: {error}
+	The system manages install locations here.	Umiestnenie inštalácií tu spravuje systém.
+	The system's installer keeps this copy, so the launcher can't move it.	Túto kópiu spravuje systémový inštalátor, preto ju spúšťač nemôže presunúť.
+	Theme	Téma
+	Themes	Motívy
+	Themes and presets	Motívy a predvoľby
+	These are developer builds. They will have issues and may lose work.	Ide o vývojové zostavy. Obsahujú chyby a môžete prísť o svoju prácu.
+	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Poznámky sa nepodarilo načítať, pretože bol dosiahnutý limit požiadaviek GitHubu. Nájdete ich na stránke vydania.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	Inštalujú sa vedľa stabilných aplikácií s vlastnými nastaveniami a údajmi. Stabilná inštalácia zostáva nezmenená. Pred otvorením dôležitých súborov vo vývojovej zostave si ich vždy zálohujte. Súbory uložené v novšej zostave sa nemusia dať otvoriť v stabilných verziách.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	Inštalujú sa samostatne a majú vlastné nastavenia. Uchovávajte si zálohy. Súbory uložené v novšej zostave sa nemusia dať otvoriť v stabilných verziách.
+	This build can’t be installed.	Túto zostavu nemožno nainštalovať.
+	This cannot be undone.	Túto akciu nemožno vrátiť späť.
+	This computer has no shared font folder.	V tomto počítači nie je zdieľaný priečinok písiem.
+	This page shows only while the flag is on.	Táto stránka sa zobrazuje iba pri zapnutom príznaku.
+	Top rated	Najlepšie hodnotené
+	Tray status	Stav v oblasti oznámení
+	Try checking again.	Skúste kontrolu zopakovať.
+	Try nightly builds	Vyskúšať nočné zostavy
+	Turn off Nightly builds	Vypnúť zostavy Nightly
+	Turn off developer builds	Vypnúť vývojové zostavy
+	Turn off pre-release builds	Vypnúť predbežné zostavy
+	Turning this off keeps installed Nightly copies and their data.	Po vypnutí zostanú nainštalované kópie verzie Nightly aj ich údaje zachované.
+	Type	Typ
+	UI engine	Modul používateľského rozhrania
+	Unhide App	Znova zobraziť aplikáciu
+	Uninstall	Odinštalovať
+	Uninstall canceled	Odinštalovanie sa zrušilo
+	Uninstall cancelled	Odinštalovanie bolo zrušené
+	Uninstall developer build	Odinštalovať vývojovú zostavu
+	Uninstall developer build?	Odinštalovať vývojovú zostavu?
+	Uninstall developer build…	Odinštalovať vývojovú zostavu…
+	Uninstall pre-release	Odinštalovať predbežnú verziu
+	Uninstall pre-release?	Odinštalovať predbežnú verziu?
+	Uninstall pre-release…	Odinštalovať predbežnú verziu…
+	Uninstall {name}?	Odinštalovať {name}?
+	Uninstall…	Odinštalovať…
+	Unknown	Neznáme
+	Unlock	Odomknúť
+	Unlock card order	Odomknúť poradie kariet
+	Unlock version?	Odomknúť verziu?
+	Unpin	Odopnúť
+	Unpin {name}	Odopnúť {name}
+	Unread	Neprečítané
+	Up to date · checked {ago}	Aktuálne · kontrola {ago}
+	Update	Aktualizovať
+	Update 1 app	Aktualizovať 1 aplikáciu
+	Update all	Aktualizovať všetko
+	Update all ({count})	Aktualizovať všetko ({count})
+	Update and restart	Aktualizovať a reštartovať
+	Update app shortcuts	Aktualizovať odkazy na aplikáciu
+	Update available	Dostupná aktualizácia
+	Update available · {date}	Dostupná aktualizácia · {date}
+	Update canceled	Aktualizácia sa zrušila
+	Update cancelled	Aktualizácia bola zrušená
+	Update extensions automatically	Automaticky aktualizovať rozšírenia
+	Update paused	Aktualizácia je pozastavená
+	Update sources	Aktualizovať zdroje
+	Update to {v}	Aktualizovať na verziu {v}
+	Updates	Aktualizácie
+	Updates always use the format an app was installed with.	Aktualizácie vždy používajú formát pôvodnej inštalácie aplikácie.
+	Updating…	Aktualizuje sa…
+	Use default	Použiť predvolené
+	Uses the Windows setting unless you set one.	Ak neurčíte vlastnú hodnotu, použije sa nastavenie systému Windows.
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Najprv použije premenné prostredia pre proxy a potom systémový server proxy. Automatická konfigurácia nie je podporovaná.
+	Variable fonts	Variabilné písma
+	Verifying checksum…	Overuje sa kontrolný súčet…
+	Verifying…	Prebieha overovanie…
+	Version	Verzia
+	Version pinned to {version}. Click to unlock.	Pripnutá verzia: {version}. Kliknutím ju odomknete.
+	Version {latest}	Verzia {latest}
+	Version {version}	Verzia {version}
+	Version {version} installed	Nainštalovaná verzia {version}
+	Version {version} is available	Je dostupná verzia {version}
+	View	Zobraziť
+	View all	Zobraziť všetko
+	View announcement	Zobraziť oznámenie
+	View details	Zobraziť podrobnosti
+	Visit getartcraft.com	Navštíviť getartcraft.com
+	Wait for the next check.	Počkajte na ďalšiu kontrolu.
+	Wait until this app's current job has finished.	Počkajte na dokončenie aktuálnej úlohy tejto aplikácie.
+	Waiting for another app…	Čaká sa na inú aplikáciu…
+	Waiting for another download…	Čaká sa na iné sťahovanie…
+	Waiting for other installs…	Čaká sa na ostatné inštalácie…
+	Website	Webová lokalita
+	Website (coming soon)	Webová stránka (už čoskoro)
+	What's Changed	Čo sa zmenilo
+	What's new	Čo je nové
+	What's new in {version}	Novinky vo verzii {version}
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Ak je táto možnosť zapnutá, pri otvorení spúšťača z panela ponuky sa jeho okno presunie na aktuálnu plochu. Inak macOS prepne na plochu, na ktorej bolo okno otvorené.
+	When you close the window. Open or quit it from the tray icon.	Po zatvorení okna môžete aplikáciu otvoriť alebo ukončiť pomocou ikony v oblasti oznámení.
+	Which app uses which	Pripojenia jednotlivých aplikácií
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	Po zapnutí môžu aplikácie AI využívajúce MCP, napríklad Claude, Cursor alebo LM Studio, cez jednu položku pracovať so všetkými nainštalovanými aplikáciami Craft. Po vypnutí k nim nebude mať prístup žiadny klient MCP a tu pridané položky sa odstránia.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	Po zapnutí môžu aplikácie AI využívajúce MCP, napríklad Claude, Cursor alebo LM Studio, cez jednu položku pracovať so všetkými nainštalovanými aplikáciami Craft. Po vypnutí k nim nebude mať prístup žiadny agent a tu pridané položky sa odstránia.
+	Wiki	Wiki
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows túto aplikáciu odstráni a potom ju znova nainštaluje do vybraného priečinka. Vyžaduje sa pripojenie.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows aplikáciu odstráni ako ktorýkoľvek iný nainštalovaný program. Dokumenty a nastavenia zostanú zachované.
+	Wordmark	Slovné logo
+	Wordmark, accent A	Slovné logo so zvýrazneným A
+	Works with	Spolupracuje s
+	Works with app	Spolupracuje s aplikáciou
+	You can turn this off at any time without deleting your installed developer builds or their data.	Túto možnosť môžete kedykoľvek vypnúť bez odstránenia nainštalovaných vývojových zostáv alebo ich údajov.
+	Your files may not open in older versions.	Vaše súbory sa nemusia dať otvoriť v starších verziách.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	Aplikáciu odstráni systémový správca balíkov, ktorý si môže vyžiadať heslo. Dokumenty a nastavenia zostanú zachované.
+	by {name}	autor: {name}
+	installed	nainštalované
+	just now	práve teraz
+	latest {version}	najnovšia verzia {version}
+	link	odkaz
+	yesterday	včera
+	{app} developer build: {reason}	Vývojová zostava aplikácie {app}: {reason}
+	{app} is pinned to {version}. Follow the latest release instead?	Aplikácia {app} je pripnutá na verziu {version}. Používať namiesto nej vždy najnovšiu verziu?
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	Verzia {installed} aplikácie {app} už nie je zverejnená. Ak sa návrat k verzii {chosen} nepodarí, spúšťač nedokáže pôvodnú verziu obnoviť a aplikácia {app} nebude nainštalovaná. Môžete ju potom znova nainštalovať zo spúšťača.
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	Verzia {installed} aplikácie {app} nie je zverejnená. Ak sa návrat k verzii {chosen} nepodarí, spúšťač znova nainštaluje verziu {fallback}. Pravdepodobne ide o verziu, ktorú už máte.
+	{app} {version} isn't published any more, so it couldn't be put back if going back fails.	Verzia {version} aplikácie {app} už nie je zverejnená. Ak návrat k staršej verzii zlyhá, nebude ju možné obnoviť.
+	{a} and {b}	{a} a {b}
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	Klient {client} načítava servery MCP iba pri spustení, preto sa aplikácie Craft zobrazia po reštarte. Reštart ukončí klienta {client} aj písanie prípadnej rozpracovanej odpovede.
+	{count} downloads · {size}	Počet stiahnutí: {count} · {size}
+	{count} extensions	Počet rozšírení: {count}
+	{count} installed	Nainštalované: {count}
+	{count} matching on craft.ing	Počet zhôd na craft.ing: {count}
+	{count} of {total} apps	Aplikácie: {count} z {total}
+	{count} of {total} installed apps. New apps stay off until you turn them on.	Nainštalované aplikácie: {count} z {total}. Nové aplikácie zostanú vypnuté, kým ich nezapnete.
+	{count} styles	Počet štýlov: {count}
+	{count} updates are available	Počet dostupných aktualizácií: {count}
+	{done} downloaded	Stiahnuté: {done}
+	{done} of {total}	{done} z {total}
+	{done} of {total} downloaded	Stiahnuté: {done} z {total}
+	{families} across {sources}	Rodiny písiem: {families} · Zdroje: {sources}
+	{installed} installed · latest {latest}	Nainštalovaná verzia {installed} · najnovšia verzia {latest}
+	{latest} is out, but ArtCraft Launcher can't install it over this copy.	Verzia {latest} už vyšla, ale ArtCraft Launcher ňou nemôže nahradiť túto kópiu.
+	{matched} of {total} fonts	Písma: {matched} z {total}
+	{month} {day}, {year}	{day}. {month} {year}
+	{month}/{day}/{year}	{day}. {month}. {year}
+	{name} details	Podrobnosti o aplikácii {name}
+	{name} icon	Ikona aplikácie {name}
+	{name} launch options	Možnosti spustenia aplikácie {name}
+	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	Aplikácia {name} bola nainštalovaná z AUR ({pkg}). Aktualizujte ju pomocou nástroja pre AUR (napríklad yay -S {pkg})
+	{name} was installed from the AUR ({pkg}). Update it with {cmd}	Aplikácia {name} bola nainštalovaná z AUR ({pkg}). Aktualizujte ju príkazom {cmd}
+	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	Aplikácia {name} bola nainštalovaná z repozitára {repo} alebo z AUR ({pkg}). Aktualizujte ju pomocou nástroja pre AUR (napríklad yay -S {pkg}) alebo príkazom sudo pacman -Syu
+	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	Aplikácia {name} bola nainštalovaná z repozitára {repo} alebo z AUR ({pkg}). Aktualizujte ju príkazom {cmd} alebo sudo pacman -Syu
+	{name} wasn't opened: a quote in its launch options isn't closed.	Aplikácia {name} sa neotvorila. V možnostiach spustenia chýba koncová úvodzovka.
+	{name} {version}	{name} {version}
+	{name} {v} is available	Je dostupná verzia {name} {v}
+	{path} already exists. Installing {name} will overwrite it.	Položka {path} už existuje. Inštalácia aplikácie {name} ju prepíše.
+	{size} free	Voľné miesto: {size}
+	{size} in total	Spolu: {size}
+	{size} of paused and unfinished downloads. They are removed after 30 days.	Pozastavené a nedokončené sťahovania zaberajú {size}. Po 30 dňoch sa odstránia.
+	{used} used of {total}	Využité: {used} z {total}
+	{version} (latest release)	{version} (najnovšie vydanie)
+	{version} installed → {latest} released	Nainštalovaná verzia {version} → vydaná verzia {latest}
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Presun   Enter Otvoriť   Esc Zavrieť
+	⊞  Grid	⊞  Mriežka
+	☰  Table	☰  Tabuľka
+	🔍  Search apps	🔍  Hľadať aplikácie
+@id	app.download	Stiahnuť
+@id	app.github	GitHub
+@id	app.install	Nainštalovať
+@id	app.notes	Poznámky k vydaniu
+@id	app.open	Otvoriť
+@id	app.reinstall	Preinštalovať
+@id	app.releases	Vydania
+@id	app.reveal	Zobraziť v priečinku
+@id	app.uninstall	Odinštalovať
+@id	app.update	Aktualizovať
+@id	app.website	Webová stránka
+@id	appearance.theme	Téma vzhľadu
+@id	filter.all	Všetky
+@id	filter.installed	Nainštalované
+@id	filter.notinstalled	Nenainštalované
+@id	filter.updates	Aktualizácie
+@id	help.discord	Discord
+@id	help.github	GitHub
+@id	help.website	Webová stránka
+@id	language.name	Slovenčina
+@id	launcher.dismiss	Zavrieť
+@id	launcher.download	Stiahnuť
+@id	launcher.notes	Poznámky k vydaniu
+@id	launcher.update	Aktualizovať spúšťač
+@id	linux.preferred_kind	Uprednostňovaný formát balíka
+@id	settings.open	Otvoriť nastavenia
+@id	settings.quit	Ukončiť
+@id	sort.inspired	Inšpirácia
+@id	sort.installed	Nainštalovaná verzia
+@id	sort.latest	Najnovšia verzia
+@id	sort.name	Názov
+@id	sort.released	Dátum vydania
+@id	sort.status	Stav
+@id	sort.suite	Poradie v balíku
+@id	tray.close_to_tray	Po zatvorení ponechať v oblasti oznámení
+@id	tray.login_item	Spustiť pri prihlásení
+@id	tray.show_on_current_desktop	Zobraziť na aktuálnej ploche
+@id	update.check	Vyhľadať aktualizácie
+@id	update.check_auto	Automaticky vyhľadávať aktualizácie
+@id	update.notify	Upozorňovať na aktualizácie
+@id	update.prereleases	Zahrnúť predbežné vydania
+@id	view.grid	Mriežka
+@id	view.table	Tabuľka
+@msg	A desktop shortcut named {name} already exists	Odkaz s názvom {name} už na pracovnej ploche existuje
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher nedokázal otvoriť okno pomocou rozhrania {backend}: {e}
+@msg	Couldn't create the desktop shortcut: {e}	Nepodarilo sa vytvoriť odkaz na pracovnej ploche: {e}
+@msg	Couldn't open {name}: {e}	Nepodarilo sa otvoriť {name}: {e}
+@msg	Desktop shortcut created for {name}	Na pracovnej ploche sa vytvoril odkaz na aplikáciu {name}
+@msg	Download cancelled	Sťahovanie bolo zrušené
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Overenie tejto vývojovej zostavy čaká na uplynutie lehoty, ktorú server určil pre ďalší pokus. Obnovením katalógu sa čakanie neskráti.
+@msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	položku {path} sa nepodarilo presunúť do koša ({reason}). Odstráňte ju vo Finderi.
+@msg	couldn't use install folder {path}: {reason}	inštalačný priečinok {path} sa nedá použiť: {reason}
+@msg	custom install folders aren't supported on this system	tento systém nepodporuje vlastné inštalačné priečinky
+@msg	this release has no AppImage for a custom install folder	toto vydanie neobsahuje súbor AppImage na inštaláciu do vlastného priečinka
+@msg	{name} installed: {version}	Aplikácia {name} bola nainštalovaná vo verzii {version}
+@msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	Aplikácia {name} bola nainštalovaná vo verzii {version} (pri tomto vydaní chýba kontrolný súčet, overila sa iba veľkosť súboru)
+@msg	{name} is running. Quit it, then try again.	Aplikácia {name} je spustená. Ukončite ju a skúste to znova.
+@msg	{name} updated to {version}	Aplikácia {name} bola aktualizovaná na verziu {version}
+@msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	Aplikácia {name} bola aktualizovaná na verziu {version} (pri tomto vydaní chýba kontrolný súčet, overila sa iba veľkosť súboru)
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	Aplikácia {name} bola nainštalovaná z AUR ({pkg}). Aktualizujte ju pomocou nástroja pre AUR (napríklad yay -S {pkg})
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	Aplikácia {name} bola nainštalovaná z AUR ({pkg}). Aktualizujte ju príkazom {cmd}
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	Aplikácia {name} bola nainštalovaná z repozitára {repo} alebo z AUR ({pkg}). Použite nástroj pre AUR (napríklad yay -S {pkg}) alebo príkaz sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	Aplikácia {name} bola nainštalovaná z repozitára {repo} alebo z AUR ({pkg}). Použite príkaz {cmd} alebo sudo pacman -Syu
+@msg	{name} was removed	Aplikácia {name} bola odstránená
+@msg	{path} already exists and wasn't installed by ArtCraft Launcher	Položka {path} už existuje a nebola nainštalovaná cez ArtCraft Launcher
+@plural	Announcements, {n} unread|Announcements, {n} unread	Oznámenia, {n} neprečítané|Oznámenia, {n} neprečítané|Oznámenia, {n} neprečítaných
+@plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · dostupná {n} aktualizácia|ArtCraft Launcher · dostupné {n} aktualizácie|ArtCraft Launcher · dostupných {n} aktualizácií
+@plural	{count} download|{count} downloads	{count} stiahnutie|{count} stiahnutia|{count} stiahnutí
+@plural	{n} app|{n} apps	{n} aplikácia|{n} aplikácie|{n} aplikácií
+@plural	{n} day ago|{n} days ago	pred {n} dňom|pred {n} dňami|pred {n} dňami
+@plural	{n} h ago|{n} h ago	pred {n} h|pred {n} h|pred {n} h
+@plural	{n} min ago|{n} min ago	pred {n} min|pred {n} min|pred {n} min
+anicraft	2D vector animation	2D vektorová animácia
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	Klasické medzisnímky s ôsmimi predvoľbami a vlastnými krivkami zrýchlenia a spomalenia aj tvarové medzisnímky na plynulú premenu jedného vektorového obrysu na druhý.
+anicraft	Familiar by design	Známe rozloženie
+anicraft	Open-source 2D vector animation, built in pure Rust.	Otvorený softvér na 2D vektorovú animáciu napísaný výlučne v jazyku Rust.
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	Scéna, nástroje, časová os, vrstvy, kľúčové snímky aj panely Vlastnosti a Knižnica sú tam, kde ich animátori očakávajú. Pri tvorbe medzisnímok pomáha priesvitné zobrazenie susedných snímok.
+anicraft	Tweens that ease	Medzisnímky s plynulou zmenou rýchlosti
+anicraft	Vector animation on a timeline you know.	Vektorová animácia na časovej osi, ktorú poznáte.
+artcraft	AI image and video creation	Tvorba obrázkov a videí pomocou AI
+cadcraft	Computer-aided design and drafting	Počítačom podporované navrhovanie a technické kreslenie
+column	App	Aplikácia
+column	Author	Autor
+column	Installed	Nainštalované
+column	Latest	Najnovšie
+column	Released	Vydané
+column	Version	Verzia
+craft-anything	Find out how any software works, then craft your own	Zistite, ako funguje ľubovoľný softvér, a vytvorte si vlastný
+deckcraft	Presentations and slide shows	Tvorba a premietanie prezentácií
+designcraft	Page layout and publishing	Sadzba a publikovanie
+effectcraft	Motion graphics and visual effects	Pohyblivá grafika a vizuálne efekty
+figcraft	Interface design and prototyping	Návrh rozhraní a tvorba prototypov
+filmcraft	Video editing, color and sound	Strih videa, úprava farieb a zvuku
+filter	Installed	Nainštalované
+gridcraft	Spreadsheets and data	Tabuľky a údaje
+lightcraft	Photo library and raw development	Knižnica fotografií a spracovanie snímok RAW
+loopcraft	Pattern-based music workstation	Hudobná pracovná stanica založená na vzoroch
+mailcraft	Mail, calendar and contacts	Pošta, kalendár a kontakty
+materialcraft	Build materials with node graphs.	Vytvárajte materiály pomocou uzlových grafov.
+materialcraft	Combine noises, patterns and filters.	Kombinujte šum, vzory a filtre.
+materialcraft	Create tileable PBR materials and export texture maps.	Vytvárajte plynulo nadväzujúce materiály PBR a exportujte textúrové mapy.
+materialcraft	Live previews	Živé náhľady
+materialcraft	Node graphs	Uzlové grafy
+materialcraft	Preview materials in 2D and on 3D models.	Zobrazte si náhľad materiálov v 2D aj na 3D modeloch.
+materialcraft	Procedural material design	Procedurálna tvorba materiálov
+month	Apr	apr
+month	Aug	aug
+month	Dec	dec
+month	Feb	feb
+month	Jan	jan
+month	Jul	júl
+month	Jun	jún
+month	Mar	mar
+month	May	máj
+month	Nov	nov
+month	Oct	okt
+month	Sep	sep
+notecraft	Notes, notebooks and canvas pages	Poznámky, poznámkové bloky a stránky s plátnom
+pdfcraft	Reading, organizing and protecting PDFs	Čítanie, organizovanie a ochrana súborov PDF
+photocraft	Image editing	Úprava obrázkov
+solidcraft	Parametric 3D CAD	Parametrický 3D CAD
+soundcraft	Recording, editing and mixing audio	Nahrávanie, úprava a mixovanie zvuku
+stencilcraft	Vinyl, stencil and laser cut studio	Štúdio na rezanie vinylu, výrobu šablón a rezanie laserom
+texturecraft	3D texture painting	Maľovanie 3D textúr
+texturecraft	Bake mesh maps and use smart materials.	Vypočítajte mapy siete a používajte inteligentné materiály.
+texturecraft	Materials	Materiály
+texturecraft	Mesh maps	Mapy siete
+texturecraft	Paint materials on 3D models and export textures.	Maľujte materiály na 3D modely a exportujte textúry.
+texturecraft	Paint textures on 3D models.	Maľujte textúry na 3D modely.
+vectorcraft	Vector illustration	Vektorová ilustrácia
+wordcraft	Writing and document design	Písanie a úprava vzhľadu dokumentov
+	Variable	Variabilné
+	Size	Veľkosť
+	{size} pt	{size} b.
+	Variable fonts only	Iba variabilné písma
+	Continuous weight and optical axes	Plynule nastaviteľná hrúbka a optická veľkosť

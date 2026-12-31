@@ -76,7 +76,7 @@ pub(super) fn plural_east_slavic(n: u64) -> usize {
     }
 }
 
-/// Czech integer counts: 1 is `one`, 2–4 are `few`, everything else is `other`.
+/// Czech and Slovak integer counts: 1 is `one`, 2–4 are `few`, everything else is `other`.
 pub(super) fn plural_czech(n: u64) -> usize {
     match n {
         1 => 0,
@@ -111,7 +111,7 @@ pub(super) fn plural_bosnian(n: u64) -> usize {
 }
 
 /// The registry. English first: it is the fallback and the source language.
-pub static LANGUAGES: [LangInfo; 15] = [
+pub static LANGUAGES: [LangInfo; 16] = [
     LangInfo {
         code: "en",
         name: "English",
@@ -273,6 +273,17 @@ pub static LANGUAGES: [LangInfo; 15] = [
         script: None,
         source: include_str!("bs.tsv"),
         plural: plural_bosnian,
+        plural_forms: 3,
+        complete_menus: true,
+        catalog: OnceLock::new(),
+    },
+    LangInfo {
+        code: "sk",
+        name: "Slovenčina",
+        english_name: "Slovak",
+        script: None,
+        source: include_str!("sk.tsv"),
+        plural: plural_czech,
         plural_forms: 3,
         complete_menus: true,
         catalog: OnceLock::new(),
