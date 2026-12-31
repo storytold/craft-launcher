@@ -28,7 +28,7 @@ impl Backend for Fake {
         std::mem::take(&mut self.events)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true }
+        Capabilities { manage_apps: true, reveal_label: "Show in Finder", self_update: true, desktop_shortcuts: false }
     }
     fn platform(&self) -> Option<Platform> {
         Some(Platform { os: self.os, arch: Arch::Arm64 })
@@ -77,6 +77,9 @@ fn events() -> Vec<Event> {
             source: InstallSource::MacApp,
             location: format!("/Applications/{}.app", app.name),
             package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
         });
         ev.push(Event::Detected { app: app.id.into(), installed });
     }
@@ -96,20 +99,24 @@ fn harness_on(view: ViewMode, os: Os) -> Harness<'static, Option<LauncherUi>> {
     let mut backend = Some(Fake { events: events(), clock: Rc::new(Cell::new(NOW)), os });
     let settings =
         Settings { view, notify: false, language: "vi".into(), theme: artcraft_launcher_ui_egui::theme::ThemeChoice::Dark, ..Settings::default() };
-    Harness::builder().with_size(egui::vec2(1180.0, 900.0)).with_theme(egui::Theme::Dark).build_ui_state(
-        move |ui, state: &mut Option<LauncherUi>| {
-            if state.is_none()
-                && let Some(b) = backend.take()
-            {
-                *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), settings.clone()));
-            }
-            if let Some(l) = state.as_mut() {
-                l.logic(&ui.ctx().clone(), &mut DesktopHost);
-                l.ui(ui, &mut DesktopHost);
-            }
-        },
-        None,
-    )
+    Harness::builder()
+        .with_context_setup(artcraft_launcher_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(1180.0, 900.0))
+        .with_theme(egui::Theme::Dark)
+        .build_ui_state(
+            move |ui, state: &mut Option<LauncherUi>| {
+                if state.is_none()
+                    && let Some(b) = backend.take()
+                {
+                    *state = Some(LauncherUi::new(ui.ctx(), Box::new(b), settings.clone()));
+                }
+                if let Some(l) = state.as_mut() {
+                    l.logic(&ui.ctx().clone(), &mut DesktopHost);
+                    l.ui(ui, &mut DesktopHost);
+                }
+            },
+            None,
+        )
 }
 
 fn snapshot(h: &mut Harness<'_, Option<LauncherUi>>, name: &str) {
@@ -126,7 +133,7 @@ fn vietnamese_ui_translates_labels_dates_and_messages() {
     snapshot(&mut h, "grid-vi-dark");
     // Product names stay in English.
     assert!(h.query_by_label("Launcher").is_none());
-    h.get_by_label("Craft App Suite");
+    assert_eq!(h.query_all_by_label("Ứng dụng").count(), 1);
     h.get_by_label("Chỉnh sửa ảnh");
     h.get_by_label("Cập nhật lên 0.5.0");
     h.get_by_label_contains("Đang kiểm tra mã kiểm…");
@@ -137,11 +144,13 @@ fn vietnamese_ui_translates_labels_dates_and_messages() {
     table.run_steps(8);
     snapshot(&mut table, "table-vi-dark");
     table.get_by_label("Phiên bản");
+    table.get_by_label("Chi tiết PhotoCraft").click();
+    table.run_steps(8);
     assert!(table.query_all_by_label_contains("Thg 8, 2026").count() >= 1);
     check_settings_layout();
 }
 
-/// Checks the actual modal after resizing it while open, including Linux's extra controls.
+/// Checks the in-page Settings route after resizing it while open, including Linux's extra controls.
 fn check_settings_layout() {
     let mut h = harness_on(ViewMode::Grid, Os::Linux);
     h.run_steps(8);
@@ -151,45 +160,53 @@ fn check_settings_layout() {
         h.set_size(egui::vec2(width, height));
         h.run_steps(8);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+        assert_eq!(h.query_all_by_role(egui::accesskit::Role::Dialog).count(), 0, "Settings must stay in-page");
         let done = h.get_by_label("Xong").rect();
-        let quit = h.get_by_label("Thoát ArtCraft Launcher").rect();
         assert!(screen.contains_rect(done), "{width}x{height}: Done is clipped: {done:?}");
-        assert!(screen.contains_rect(quit), "{width}x{height}: Quit is clipped: {quit:?}");
-        assert!(!done.intersects(quit));
         let title = h.get_all_by_label("Tùy chọn").last().unwrap().rect();
         assert!(screen.contains_rect(title), "{width}x{height}: title is clipped: {title:?}");
-        h.get_by_label("Theo hệ thống").scroll_to_me();
+
+        // General now has the language and community controls; the old row of social links
+        // is no longer part of Settings. Check the current Discord action remains reachable.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Chung").scroll_to_me();
         h.run_steps(8);
-        let theme = h.get_by_label("Theo hệ thống").rect();
-        assert!(theme.bottom() < done.top(), "appearance controls must scroll above the fixed actions");
-        h.get_by_label("Tham gia Discord").scroll_to_me();
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Chung").click();
         h.run_steps(8);
-        let discord = h.get_by_label("Tham gia Discord").rect();
-        assert!(screen.contains_rect(discord), "community links must be reachable by scrolling");
-        let mut links = vec![discord];
-        for label in ["Trang web", "GitHub", "X", "Instagram", "LinkedIn", "YouTube", "TikTok"] {
-            let candidates: Vec<_> = h
-                .query_all_by_label(label)
-                .map(|n| n.rect())
-                .filter(|r| r.top() >= discord.top() - 1.0 && r.bottom() < done.top() && r.height() > 20.0)
-                .collect();
-            assert_eq!(candidates.len(), 1, "{width}x{height}: settings link {label}: {candidates:?}");
-            links.extend(candidates);
-        }
-        for (i, r) in links.iter().enumerate() {
-            assert!(screen.contains_rect(*r), "{width}x{height}: link is clipped: {r:?}");
-            for other in links.iter().skip(i + 1) {
-                assert!(!r.intersects(*other), "{width}x{height}: links overlap: {r:?}, {other:?}");
-            }
-        }
+        h.get_by_label("Mở Discord").scroll_to_me();
+        h.run_steps(8);
+        let discord = h.get_by_label("Mở Discord").rect();
+        assert!(screen.contains_rect(discord), "community action must be reachable by scrolling");
+        assert!(discord.top() >= done.bottom(), "community action must be below the fixed header");
+        h.get_by_label("Thoát ArtCraft Launcher").scroll_to_me();
+        h.run_steps(8);
+        let quit = h.get_by_label("Thoát ArtCraft Launcher").rect();
+        assert!(screen.contains_rect(quit), "{width}x{height}: Quit is clipped: {quit:?}");
+        assert!(!done.intersects(quit));
         snapshot(&mut h, &format!("settings-vi-{width}x{height}-bottom"));
+
         h.get_by_label("Ngôn ngữ").scroll_to_me();
         h.run_steps(8);
         let language = h.get_by_label("Ngôn ngữ").rect();
         assert!(screen.contains_rect(language), "the top of settings must remain reachable");
+
+        // Mode moved to Appearance > Display. Display is not in this partial Vietnamese
+        // catalog yet, so the actual visible label falls back to English.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Giao diện").scroll_to_me();
+        h.run_steps(8);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Giao diện").click();
+        h.run_steps(8);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Display").scroll_to_me();
+        h.run_steps(8);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Display").click();
+        h.run_steps(8);
+        h.get_by_label("Theo hệ thống").scroll_to_me();
+        h.run_steps(8);
+        let theme = h.get_by_label("Theo hệ thống").rect();
+        assert!(screen.contains_rect(theme), "appearance controls must remain reachable");
+        assert!(theme.top() >= done.bottom(), "appearance controls must be below the fixed header");
         snapshot(&mut h, &format!("settings-vi-{width}x{height}-top"));
     }
     h.get_by_label("Xong").click();
     h.run_steps(4);
-    assert!(h.query_by_label("Xong").is_none(), "Done must still close the resized dialog");
+    assert!(h.query_by_label("Xong").is_none(), "Done must still leave the resized Settings page");
 }
