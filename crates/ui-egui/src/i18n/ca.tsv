@@ -1,0 +1,941 @@
+# Català (ca) catalog for ArtCraft Launcher.
+# Format: context<TAB>source<TAB>translation
+# Empty context = plain UI string (tl!, t).
+# @id = command-id keyed (tr_id).
+# @plural = plural forms: one|other (only 1 is "one" in Catalan).
+# @msg = status/error message template (message, msg).
+# Other context = disambiguation for tr_ctx.
+#
+# Clean-room: written from the meaning of ArtCraft Launcher's English labels, in standard Catalan
+# (the interface addresses the user as "tu" and commands are in the imperative, as in the Catalan
+# catalogs of the other Craft apps). Terms follow the usual Catalan software vocabulary: "baixar"
+# (download), "desar" (save), "tipus de lletra" (fonts), "llançador" (launcher, in running text).
+#
+# Coverage: the whole interface: every menu string and tl! literal (complete_menus = true).
+# Left in English on purpose: product name "ArtCraft Launcher" (and its "Launcher" tag), suite
+# name "Craft App Suite", app names (PhotoCraft, LightCraft, FilmCraft,
+# DesignCraft, VectorCraft, PdfCraft, EffectCraft, WordCraft, DeckCraft, GridCraft, CADCraft,
+# SoundCraft, FigCraft), "GitHub", "Discord", "Finder", "makers".
+# Trailing "…" (U+2026) must be preserved. Placeholders must appear in the translation.
+
+	Launcher	Launcher
+	Craft App Suite	Craft App Suite
+	by {name}	per {name}
+	Open Source Tools for Creatives, Makers, and Builders	Eines de codi obert per a creatius, makers i constructors
+	Settings	Configuració
+	Check for updates	Cerca actualitzacions
+	Grid	Graella
+	Table	Taula
+	Show apps as cards	Mostra les aplicacions com a targetes
+	Show apps as a table	Mostra les aplicacions com a taula
+	All	Totes
+	Updates	Actualitzacions
+	Not installed	No instal·lades
+	Search apps	Cerca aplicacions
+	Sort	Ordena
+	Suite order	Ordre de la suite
+	Name	Nom
+	Inspired by	Inspirada en
+	Status	Estat
+	Installed version	Versió instal·lada
+	Latest version	Darrera versió
+	Newest release	Publicació més recent
+	Discord	Discord
+	GitHub	GitHub
+	Website	Lloc web
+	Classic apps	Aplicacions clàssiques
+	New apps	Aplicacions noves
+	NEW	NOVA
+	Install	Instal·la
+	Update to {v}	Actualitza a {v}
+	Open	Obre
+	Open {version}	Obre {version}
+	Open {installed} without updating. {latest} stays available.	Obre {installed} sense actualitzar. {latest} continua disponible.
+	{latest} is out, but ArtCraft Launcher can't install it over this copy.	{latest} ja és disponible, però ArtCraft Launcher no la pot instal·lar sobre aquesta còpia.
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher no pot instal·lar la versió {version} sobre aquesta còpia.
+	Download for {os}	Baixa per a {os}
+	Download	Baixa
+	Coming soon	Aviat
+	Checking…	S'està comprovant…
+	Not available	No disponible
+	Offline	Sense connexió
+	Downloading {done} of {total}	S'està baixant {done} de {total}
+	Downloading…	S'està baixant…
+	Reconnecting…	S'està tornant a connectar…
+	Verifying…	S'està verificant…
+	Installing, then restarting…	S'està instal·lant i després es reiniciarà…
+	Installing…	S'està instal·lant…
+	Removing…	S'està traient…
+	Pause download	Posa en pausa la baixada
+	Cancel download	Cancel·la la baixada
+	Resume download	Reprèn la baixada
+	Discard download	Descarta la baixada
+	Release notes	Notes de la versió
+	Show in Finder	Mostra al Finder
+	Show in Explorer	Mostra a l'Explorador
+	Show in Files	Mostra a Fitxers
+	Reinstall	Torna a instal·lar
+	Add desktop shortcut	Afegeix una drecera a l'escriptori
+	Uninstall…	Desinstal·la…
+	Launch options…	Opcions d'inici…
+	{name} launch options	Opcions d'inici de {name}
+	Flags added each time the app is opened	Paràmetres que s'afegeixen cada vegada que s'obre l'aplicació
+	Separate flags with spaces. Quote a value that has spaces in it.	Separa els paràmetres amb espais. Posa entre cometes un valor que contingui espais.
+	A quote isn't closed.	Hi ha unes cometes sense tancar.
+	{name} wasn't opened: a quote in its launch options isn't closed.	{name} no s'ha obert: a les seves opcions d'inici hi ha unes cometes sense tancar.
+	Save	Desa
+	All releases	Totes les versions
+	ArtCraft Launcher {version} is available.	ArtCraft Launcher {version} ja és disponible.
+	Dismiss	Descarta
+	Update and restart	Actualitza i reinicia
+	A new version is available. Would you like to relaunch with the updated version?	Hi ha una versió nova. Vols reiniciar amb la versió actualitzada?
+	A new version is available. Download it to replace this version?	Hi ha una versió nova. Vols baixar-la per substituir aquesta versió?
+	Later	Més tard
+	What's new	Novetats
+	No notes were published with this release.	Aquesta versió no es va publicar amb notes.
+	Released {date}	Publicada el {date}
+	Open on GitHub	Obre a GitHub
+	Close	Tanca
+	ArtCraft Launcher {version}	ArtCraft Launcher {version}
+	Only when I ask	Només quan ho demani
+	Automatically download and install updates	Baixa i instal·la les actualitzacions automàticament
+	Ask for permission once when updating all apps	Demana permís una sola vegada en actualitzar totes les aplicacions
+	Notify me when an installed app has an update	Avisa'm quan una aplicació instal·lada tingui una actualització
+	Include pre-releases (betas and release candidates)	Inclou les versions preliminars (betes i versions candidates)
+	Installing on Linux	Instal·lació a Linux
+	Installing on Windows	Instal·lació a Windows
+	Install new apps as	Instal·la les aplicacions noves com a
+	System package (recommended)	Paquet del sistema (recomanat)
+	Updates always use the format an app was installed with.	Les actualitzacions sempre fan servir el format amb què es va instal·lar cada aplicació.
+	Running in the background	Execució en segon pla
+	Keep running in the tray when the window is closed	Continua obert a la safata del sistema en tancar la finestra
+	Hide ArtCraft Launcher from the Dock while in the background	Amaga ArtCraft Launcher del Dock mentre és en segon pla
+	ArtCraft Launcher is still running	ArtCraft Launcher continua obert
+	It's in the tray: open it or quit it from the tray icon, or turn this off in the settings.	És a la safata del sistema: obre'l o surt-ne des de la seva icona, o desactiva això a la configuració.
+	Show the window on the current desktop	Mostra la finestra a l'escriptori actual
+	Start ArtCraft Launcher when I log in	Obre ArtCraft Launcher en iniciar la sessió
+	Community	Comunitat
+	Questions, ideas and news from the ArtCraft team	Preguntes, idees i notícies de l'equip d'ArtCraft
+	Appearance	Aparença
+	Quit ArtCraft Launcher	Surt d'ArtCraft Launcher
+	Done	Fet
+	Uninstall {name}?	Vols desinstal·lar {name}?
+	The app will be moved to the Trash. Your documents and settings stay.	L'aplicació es mourà a la Paperera. Els teus documents i la teva configuració es conserven.
+	Windows will remove it like any installed program. Your documents and settings stay.	Windows la traurà com qualsevol programa instal·lat. Els teus documents i la teva configuració es conserven.
+	Your system's package manager will remove it, and may ask for your password. Your documents and settings stay.	El gestor de paquets del sistema la traurà i potser et demanarà la contrasenya. Els teus documents i la teva configuració es conserven.
+	The app will be removed. Your documents and settings stay.	L'aplicació es traurà. Els teus documents i la teva configuració es conserven.
+	Uninstall	Desinstal·la
+	Cancel	Cancel·la
+	Checked {ago}	Comprovat {ago}
+	just now	ara mateix
+	yesterday	ahir
+	{month} {day}, {year}	{day} {month} {year}
+	Automatically	Automàticament
+	Every Craft app	Totes les aplicacions Craft
+	Apps on this computer	Aplicacions en aquest ordinador
+	Installed apps with a newer version	Aplicacions instal·lades amb una versió més nova
+	Apps you can install	Aplicacions que pots instal·lar
+	Pin to top	Fixa a dalt
+	Unpin	Deixa de fixar
+	Pinned	Fixades
+	Pin {name} to top	Fixa {name} a dalt
+	Unpin {name}	Deixa de fixar {name}
+	Reorder {name}	Reordena {name}
+	Move up	Mou amunt
+	Move down	Mou avall
+	Hide App	Amaga l'aplicació
+	Unhide App	Mostra l'aplicació
+	Hidden Apps	Aplicacions amagades
+	Apps you hid	Aplicacions que has amagat
+	Checked {ago} · using {sources}	Comprovat {ago} · amb {sources}
+	{a} and {b}	{a} i {b}
+	Join the Discord	Uneix-te al Discord
+	Learn more	Més informació
+	Minimize	Minimitza
+	Maximize	Maximitza
+	Restore	Restaura
+	New	Nova
+	OK	D'acord
+	Open link	Obre l'enllaç
+	Update	Actualitza
+	{name} icon	Icona de {name}
+	Loading ArtCraft Launcher…	S'està carregant ArtCraft Launcher…
+	Cancel update	Cancel·la l'actualització
+	Stop waiting; the update can be started again later	Deixa d'esperar; l'actualització es pot tornar a iniciar més tard
+	Download again	Torna a baixar
+	Install cancelled	Instal·lació cancel·lada
+	Install cancelled. The download is kept for the next try.	Instal·lació cancel·lada. La baixada es conserva per al pròxim intent.
+	Update cancelled	Actualització cancel·lada
+	Uninstall cancelled	Desinstal·lació cancel·lada
+	Retry install	Torna a provar la instal·lació
+	Retry update	Torna a provar l'actualització
+	Retry update to {version}	Torna a provar l'actualització a {version}
+	The download is still here. It's checked again, then installed.	La baixada encara és aquí. Es torna a comprovar i després s'instal·la.
+	Waiting for another app…	S'està esperant una altra aplicació…
+	Waiting for another download…	S'està esperant una altra baixada…
+	Simultaneous downloads	Baixades simultànies
+	No limit	Sense límit
+	Downloads running together share your connection, so each one is slower.	Les baixades simultànies comparteixen la connexió, així que cadascuna va més lenta.
+	Waiting for other installs…	S'està esperant altres instal·lacions…
+	Installer (.msi)	Instal·lador (.msi)
+	Portable (.zip)	Portable (.zip)
+	Disk image (.dmg)	Imatge de disc (.dmg)
+	Debian package (.deb)	Paquet Debian (.deb)
+	RPM package (.rpm)	Paquet RPM (.rpm)
+	Arch package (.pkg.tar.zst)	Paquet Arch (.pkg.tar.zst)
+	Flatpak bundle	Paquet Flatpak
+	FreeBSD package (.pkg)	Paquet FreeBSD (.pkg)
+	Tarball (.tar.gz)	Arxiu tar (.tar.gz)
+artcraft	AI image and video creation	Creació d'imatges i vídeos amb IA
+photocraft	Image editing	Edició d'imatges
+vectorcraft	Vector illustration	Il·lustració vectorial
+filmcraft	Video editing, color and sound	Edició de vídeo, color i so
+lightcraft	Photo library and raw development	Fototeca i revelat RAW
+pdfcraft	Reading, organizing and protecting PDFs	Lectura, organització i protecció de PDF
+effectcraft	Motion graphics and visual effects	Gràfics en moviment i efectes visuals
+designcraft	Page layout and publishing	Maquetació i publicació
+wordcraft	Writing and document design	Escriptura i disseny de documents
+deckcraft	Presentations and slide shows	Presentacions i diapositives
+gridcraft	Spreadsheets and data	Fulls de càlcul i dades
+craft-anything	Find out how any software works, then craft your own	Descobreix com funciona qualsevol programari i crea el teu
+solidcraft	Parametric 3D CAD	CAD 3D paramètric
+mailcraft	Mail, calendar and contacts	Correu, calendari i contactes
+notecraft	Notes, notebooks and canvas pages	Notes, quaderns i pàgines de llenç
+cadcraft	Computer-aided design and drafting	Disseny i dibuix tècnic assistits per ordinador
+soundcraft	Recording, editing and mixing audio	Enregistrament, edició i mescla d'àudio
+loopcraft	Pattern-based music workstation	Estació de treball musical basada en patrons
+figcraft	Interface design and prototyping	Disseny d'interfícies i prototips
+month	Jan	gen.
+month	Feb	febr.
+month	Mar	març
+month	Apr	abr.
+month	May	maig
+month	Jun	juny
+month	Jul	jul.
+month	Aug	ag.
+month	Sep	set.
+month	Oct	oct.
+month	Nov	nov.
+month	Dec	des.
+	Not checked yet	Encara no comprovat
+	Next GitHub check at {time}	Pròxima comprovació de GitHub a les {time}
+	Next check at {time}	Pròxima comprovació a les {time}
+	Installing for {platform}	Instal·lació per a {platform}
+	Downloads for {platform}	Baixades per a {platform}
+	No downloads for this system	No hi ha baixades per a aquest sistema
+	Join the ArtCraft community on Discord	Uneix-te a la comunitat d'ArtCraft a Discord
+	ArtCraft on {name}	ArtCraft a {name}
+	Couldn't open {name}: {e}	No s'ha pogut obrir {name}: {e}
+	Download cancelled	Baixada cancel·lada
+	Available to install	Disponible per instal·lar
+	Available	Disponible
+	Installed · up to date	Instal·lada · al dia
+	Update available	Actualització disponible
+	Installed	Instal·lada
+	installed	instal·lada
+	Not available here	No disponible aquí
+	Updating…	S'està actualitzant…
+	Update paused	Actualització en pausa
+	Download paused	Baixada en pausa
+	{version} installed → {latest} released	{version} instal·lada → {latest} publicada
+	Version {version}	Versió {version}
+	{installed} installed · latest {latest}	{installed} instal·lada · darrera {latest}
+	Installed · latest {latest}	Instal·lada · darrera {latest}
+	Version {version} installed	Versió {version} instal·lada
+	Version {latest}	Versió {latest}
+	No release published yet	Encara no s'ha publicat cap versió
+	ArtCraft Launcher	ArtCraft Launcher
+	App	Aplicació
+	Latest	Darrera
+	Released	Publicada
+	Auto	Automàtic
+	Language	Idioma
+	Ascending	Ascendent
+	Descending	Descendent
+	Click to reverse the order	Fes clic per invertir l'ordre
+	Click to sort by this column	Fes clic per ordenar per aquesta columna
+	Like {name}	A l'estil de {name}
+	{done} of {total}	{done} de {total}
+	Downloading	S'està baixant
+	Verifying checksum…	S'està verificant la suma de comprovació…
+	Resume	Reprèn
+	{done} of {total} downloaded	{done} de {total} baixats
+	{done} downloaded	{done} baixats
+	Checking for updates…	S'estan cercant actualitzacions…
+	Downloads the new version, replaces this one and opens it again	Baixa la versió nova, substitueix aquesta i torna-la a obrir
+	Couldn't check for updates: {f}	No s'han pogut cercar actualitzacions: {f}
+	Website (coming soon)	Lloc web (aviat)
+	GitHub repository	Repositori a GitHub
+	ArtCraft	ArtCraft
+	Update 1 app	Actualitza 1 aplicació
+	Update all ({count})	Actualitza-les totes ({count})
+	⊞  Grid	⊞  Graella
+	☰  Table	☰  Taula
+	🔍  Search apps	🔍  Cerca aplicacions
+	{name} {version}	{name} {version}
+	Match system	Igual que el sistema
+	Dark	Fosc
+	Light	Clar
+	Full changelog	Registre de canvis complet
+	link	enllaç
+	No apps match	Cap aplicació no coincideix
+	Open ArtCraft Launcher to update.	Obre ArtCraft Launcher per actualitzar.
+	{name} {v} is available	{name} {v} ja és disponible
+	{count} updates are available	Hi ha {count} actualitzacions disponibles
+	These notes weren't fetched (GitHub's request limit was reached). They're on the release page.	Aquestes notes no s'han pogut obtenir (s'ha arribat al límit de sol·licituds de GitHub). Les trobaràs a la pàgina de la versió.
+	When on, opening the launcher from the menu bar brings its window to the desktop you're on. When off, macOS switches you to the desktop the window was on.	Si està activat, en obrir el llançador des de la barra de menús la finestra ve a l'escriptori on ets. Si està desactivat, macOS et porta a l'escriptori on era la finestra.
+	Couldn't change the login item: {e}	No s'ha pogut canviar l'element d'inici de sessió: {e}
+column	App	Aplicació
+column	Installed	Instal·lada
+column	Latest	Darrera
+column	Released	Publicada
+filter	Installed	Instal·lades
+	App details	Detalls de l'aplicació
+	More actions for {name}	Més accions per a {name}
+	Close (Esc)	Tanca (Esc)
+	Features	Funcions
+	Latest release	Darrera versió
+	What's Changed	Què ha canviat
+	Version	Versió
+	Platforms	Plataformes
+	Releases	Versions
+	Enlarge picture	Amplia la imatge
+	Click to enlarge	Fes clic per ampliar
+	Previous picture (←)	Imatge anterior (←)
+	Next picture (→)	Imatge següent (→)
+	Loading pictures…	S'estan carregant les imatges…
+	Pictures couldn't be loaded. Reopen this page to try again.	No s'han pogut carregar les imatges. Torna a obrir aquesta pàgina per tornar-ho a provar.
+	{name} details	Detalls de {name}
+@plural	{n} app|{n} apps	{n} aplicació|{n} aplicacions
+@plural	{count} download|{count} downloads	{count} baixada|{count} baixades
+@plural	{n} min ago|{n} min ago	fa {n} min|fa {n} min
+@plural	{n} h ago|{n} h ago	fa {n} h|fa {n} h
+@plural	{n} day ago|{n} days ago	fa {n} dia|fa {n} dies
+@msg	Couldn't open {name}: {e}	No s'ha pogut obrir {name}: {e}
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher no ha pogut obrir la finestra amb {backend}: {e}
+@msg	Download cancelled	Baixada cancel·lada
+@msg	{name} updated to {version}	{name} s'ha actualitzat a {version}
+@msg	{name} installed: {version}	{name} instal·lada: {version}
+@msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	{name} s'ha actualitzat a {version} (aquesta versió no publica cap suma de comprovació, així que només se n'ha comprovat la mida)
+@msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} instal·lada: {version} (aquesta versió no publica cap suma de comprovació, així que només se n'ha comprovat la mida)
+@msg	{name} was removed	S'ha tret {name}
+@msg	{name} is running. Quit it, then try again.	{name} està oberta. Tanca-la i torna-ho a provar.
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} es va instal·lar des del repositori {repo} o de l'AUR ({pkg}). Actualitza-la amb {cmd} o amb sudo pacman -Syu
+@msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg}) or sudo pacman -Syu	{name} es va instal·lar des del repositori {repo} o de l'AUR ({pkg}). Actualitza-la amb el teu assistent de l'AUR (per exemple: yay -S {pkg}) o amb sudo pacman -Syu
+@msg	{name} was installed from the AUR ({pkg}). Update it with {cmd}	{name} es va instal·lar des de l'AUR ({pkg}). Actualitza-la amb {cmd}
+@msg	{name} was installed from the AUR ({pkg}). Update it with your AUR helper (for example: yay -S {pkg})	{name} es va instal·lar des de l'AUR ({pkg}). Actualitza-la amb el teu assistent de l'AUR (per exemple: yay -S {pkg})
+@id	app.install	Instal·la
+@id	app.update	Actualitza a {v}
+@id	app.open	Obre
+@id	app.download	Baixa per a {os}
+@id	app.reveal	Mostra al Finder
+@id	app.reinstall	Torna a instal·lar
+@id	app.uninstall	Desinstal·la…
+@id	app.notes	Notes de la versió
+@id	app.website	Lloc web
+@id	app.github	Repositori a GitHub
+@id	app.releases	Totes les versions
+@id	launcher.update	Actualitza i reinicia
+@id	launcher.download	Baixa
+@id	launcher.notes	Novetats
+@id	launcher.dismiss	Descarta
+@id	settings.open	Configuració
+@id	settings.quit	Surt d'ArtCraft Launcher
+@id	view.grid	Graella
+@id	view.table	Taula
+@id	filter.all	Totes
+@id	filter.installed	Instal·lades
+@id	filter.updates	Actualitzacions
+@id	filter.notinstalled	No instal·lades
+@id	sort.suite	Ordre de la suite
+@id	sort.name	Nom
+@id	sort.inspired	Inspirada en
+@id	sort.status	Estat
+@id	sort.installed	Versió instal·lada
+@id	sort.latest	Darrera versió
+@id	sort.released	Publicació més recent
+@id	help.discord	Discord
+@id	help.github	GitHub
+@id	help.website	Lloc web
+@id	update.check	Cerca actualitzacions
+@id	update.check_auto	Cerca actualitzacions automàticament
+@id	update.notify	Avisa'm quan una aplicació instal·lada tingui una actualització
+@id	update.prereleases	Inclou les versions preliminars (betes i versions candidates)
+@id	linux.preferred_kind	Instal·la les aplicacions noves com a
+@id	tray.close_to_tray	Continua obert a la safata del sistema en tancar la finestra
+@id	tray.show_on_current_desktop	Mostra la finestra a l'escriptori actual
+@id	tray.login_item	Obre ArtCraft Launcher en iniciar la sessió
+@id	appearance.theme	Aparença
+	Show ArtCraft Launcher	Mostra ArtCraft Launcher
+	Check for Updates	Cerca actualitzacions
+	Visit getartcraft.com	Visita getartcraft.com
+	ArtCraft on GitHub	ArtCraft a GitHub
+	Join the ArtCraft Discord	Uneix-te al Discord d'ArtCraft
+@plural	ArtCraft Launcher · {n} update available|ArtCraft Launcher · {n} updates available	ArtCraft Launcher · {n} actualització disponible|ArtCraft Launcher · {n} actualitzacions disponibles
+
+	Download size: {size}	Mida de la baixada: {size}
+	Install folder	Carpeta d'instal·lació
+	Default install folder	Carpeta d'instal·lació per defecte
+	System default	Per defecte del sistema
+	Browse…	Navega…
+	Use default	Fes servir la carpeta per defecte
+	New installs use this folder. Updates stay in their current location.	Les instal·lacions noves fan servir aquesta carpeta. Les actualitzacions es queden on són.
+	Custom folders use AppImage on Linux.	Les carpetes personalitzades fan servir AppImage a Linux.
+	On Linux, custom folders use AppImage format.	A Linux, les carpetes personalitzades fan servir el format AppImage.
+	The system manages install locations here.	Aquí el sistema gestiona les ubicacions d'instal·lació.
+@msg	couldn't use install folder {path}: {reason}	no s'ha pogut fer servir la carpeta d'instal·lació {path}: {reason}
+@msg	this release has no AppImage for a custom install folder	aquesta versió no té cap AppImage per a una carpeta d'instal·lació personalitzada
+@msg	custom install folders aren't supported on this system	aquest sistema no admet carpetes d'instal·lació personalitzades
+@msg	{path} already exists and wasn't installed by ArtCraft Launcher	{path} ja existeix i no l'ha instal·lat ArtCraft Launcher
+@msg	couldn't move {path} to Trash ({reason}). Remove it in Finder instead.	no s'ha pogut moure {path} a la Paperera ({reason}). Elimina'l des del Finder.
+@msg	Desktop shortcut created for {name}	S'ha creat la drecera a l'escriptori per a {name}
+@msg	Couldn't create the desktop shortcut: {e}	No s'ha pogut crear la drecera a l'escriptori: {e}
+@msg	A desktop shortcut named {name} already exists	Ja hi ha una drecera a l'escriptori anomenada {name}
+	Apps are placed inside this folder.	Les aplicacions es posen dins d'aquesta carpeta.
+	Replace what's there?	Vols substituir el que hi ha?
+	{path} already exists. Installing {name} will overwrite it.	{path} ja existeix. Si instal·les {name}, se sobreescriurà.
+	Replace	Substitueix
+	Recently updated	Actualitzades recentment
+	Name (A–Z)	Nom (A–Z)
+	Name (Z–A)	Nom (Z–A)
+	Frequently used	Més utilitzades
+	Next app	Aplicació següent
+	Previous app	Aplicació anterior
+	Show {n} more changes	Mostra {n} canvis més
+	Last updated: {date}	Darrera actualització: {date}
+column	Version	Versió
+column	Author	Autor
+	Choose version	Tria la versió
+	latest {version}	darrera {version}
+	{version} (latest release)	{version} (darrera versió)
+	Launcher version	Versió del llançador
+	Nightly	Nocturna
+	Nightly (none published yet)	Nocturna (encara no se n'ha publicat cap)
+	Install version {version}	Instal·la la versió {version}
+	Download selected version	Baixa la versió seleccionada
+	Older launcher versions require a manual reinstall.	Les versions anteriors del llançador s'han de tornar a instal·lar a mà.
+	Your files may not open in older versions.	És possible que els teus fitxers no s'obrin en versions anteriors.
+	Enable automatic installs in Settings to follow new nightly builds.	Activa les instal·lacions automàtiques a la configuració per rebre les noves compilacions nocturnes.
+texturecraft	3D texture painting	Pintura de textures 3D
+texturecraft	Paint materials on 3D models and export textures.	Pinta materials en models 3D i exporta textures.
+texturecraft	Materials	Materials
+texturecraft	Mesh maps	Mapes de malla
+texturecraft	Bake mesh maps and use smart materials.	Cou mapes de malla i fes servir materials intel·ligents.
+texturecraft	Paint textures on 3D models.	Pinta textures en models 3D.
+	Hide community apps	Amaga les aplicacions de la comunitat
+materialcraft	Procedural material design	Disseny de materials procedimentals
+materialcraft	Build materials with node graphs.	Crea materials amb grafs de nodes.
+materialcraft	Create tileable PBR materials and export texture maps.	Crea materials PBR enrajolables i exporta mapes de textura.
+materialcraft	Node graphs	Grafs de nodes
+materialcraft	Combine noises, patterns and filters.	Combina sorolls, patrons i filtres.
+materialcraft	Live previews	Previsualitzacions en directe
+materialcraft	Preview materials in 2D and on 3D models.	Previsualitza els materials en 2D i sobre models 3D.
+	Advanced	Avançat
+	Migrate Flatpak bundles to ArtCraft OCI (experimental)	Migra els paquets Flatpak a ArtCraft OCI (experimental)
+	On update, switch first party apps when the matching package is available. Otherwise, keep using bundles.	En actualitzar, passa les aplicacions pròpies al paquet corresponent quan estigui disponible. Si no, continua fent servir els paquets independents.
+	The OCI repository is a preview with GPG verification disabled.	El repositori OCI és una versió preliminar amb la verificació GPG desactivada.
+anicraft	2D vector animation	Animació vectorial 2D
+anicraft	Vector animation on a timeline you know.	Animació vectorial en una línia de temps que ja coneixes.
+anicraft	Open-source 2D vector animation, built in pure Rust.	Animació vectorial 2D de codi obert, feta en Rust pur.
+anicraft	Familiar by design	Familiar per disseny
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	L'escenari, les eines, la línia de temps, les capes, els fotogrames clau, Propietats i Biblioteca són on els animadors els esperen, amb paper ceba per als intercalats.
+anicraft	Tweens that ease	Interpolacions suaus
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	Interpolacions clàssiques amb vuit acceleracions predefinides i corbes personalitzades, a més d'interpolacions de forma que transformen un contorn vectorial en un altre.
+	Version pinned to {version}. Click to unlock.	Versió fixada a {version}. Fes clic per desbloquejar-la.
+	Unlock version?	Vols desbloquejar la versió?
+	{app} is pinned to {version}. Follow the latest release instead?	{app} està fixada a {version}. Vols seguir la darrera versió?
+	Unlock	Desbloqueja
+
+	AI agents	Agents d'IA
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no agent can reach them, and the entries added here are removed.	Mentre això estigui activat, les aplicacions d'IA que fan servir MCP, com Claude, Cursor o LM Studio, poden treballar amb totes les aplicacions Craft instal·lades a través d'una sola entrada. Mentre estigui desactivat, cap agent no hi pot accedir, i les entrades afegides aquí es treuen.
+	Quick install	Instal·lació ràpida
+	Adds the Craft apps to that client. Restart the client afterwards.	Afegeix les aplicacions Craft a aquest client. Després, reinicia el client.
+	Other clients	Altres clients
+	Copy the configuration and paste it into the client's MCP settings.	Copia la configuració i enganxa-la a la configuració MCP del client.
+	Copy JSON	Copia el JSON
+	Copy for VS Code	Copia per a VS Code
+	Copy for Codex (TOML)	Copia per a Codex (TOML)
+	Configuration copied.	S'ha copiat la configuració.
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client} només carrega els seus servidors MCP quan s'inicia, així que les aplicacions Craft apareixen després de reiniciar-lo. En reiniciar, {client} es tanca, fins i tot si encara està escrivint una resposta.
+	Restart {client}	Reinicia {client}
+	Restarting {client}…	S'està reiniciant {client}…
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	La passarel·la Craft (craft-ai-mcp) no està instal·lada al costat del llançador.
+	Let AI agents use Craft apps	Permet que els agents d'IA facin servir les aplicacions Craft
+	Apps agents can reach: {count}	Aplicacions a què poden accedir els agents: {count}
+	Added	Afegida
+	Remove	Treu
+	Add	Afegeix
+# The page toggle (Apps, Fonts), the Fonts page and its download switch in Settings.
+	Fonts	Tipus de lletra
+	Allow font downloads	Permet baixar tipus de lletra
+	Couldn't change the font download setting: {e}	No s'ha pogut canviar l'opció de baixada de tipus de lletra: {e}
+	Fonts download from their sources only when you install one. Font previews have their own setting below. Every Craft app shares this setting.	Els tipus de lletra es baixen del seu origen només quan n'instal·les un. Les previsualitzacions tenen la seva pròpia opció més avall. Totes les aplicacions Craft comparteixen aquesta opció.
+	Sources	Orígens
+	Apps	Aplicacions
+	Fonts for every Craft app	Tipus de lletra per a totes les aplicacions Craft
+# The font preview settings in Settings' Fonts box.
+	Show font previews	Mostra previsualitzacions dels tipus de lletra
+	Font preview server	Servidor de previsualitzacions de tipus de lletra
+	Couldn't use this server: {e}	No s'ha pogut fer servir aquest servidor: {e}
+	Couldn't change the font previews setting: {e}	No s'ha pogut canviar l'opció de previsualitzacions de tipus de lletra: {e}
+	Set by {name} in the environment.	Definit per {name} a l'entorn.
+	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	Els tipus de lletra que no tens instal·lats mostren la previsualització des d'aquest servidor, i les instal·lacions el proven primer. Si és buit, es fa servir el servidor per defecte.
+
+	Enable developer builds	Activa les versions de desenvolupament
+	Enable developer builds?	Vols activar les versions de desenvolupament?
+	Install developer build	Instal·la la versió de desenvolupament
+	New builds as the apps evolve. Stable copies stay separate.	Versions noves a mesura que les aplicacions evolucionen. Les còpies estables es mantenen a part.
+	No developer build is available yet.	Encara no hi ha cap versió de desenvolupament disponible.
+	Only this developer build will be removed. Stable copies and user data are kept.	Només es traurà aquesta versió de desenvolupament. Les còpies estables i les dades d'usuari es conserven.
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Només es poden instal·lar versions verificades i aïllades. Desactivar això mai no elimina les còpies instal·lades ni les seves dades.
+	Open stable	Obre l'estable
+	Developer Builds	Versions de desenvolupament
+	Developer Build	Versió de desenvolupament
+	Developer builds are off. Installed copies and their data are kept.	Les versions de desenvolupament estan desactivades. Les còpies instal·lades i les seves dades es conserven.
+	Developer build installation is unavailable on this platform.	La instal·lació de versions de desenvolupament no està disponible en aquesta plataforma.
+	Show installed copy	Mostra la còpia instal·lada
+	Stable	Estable
+	These are developer builds. They will have issues and may lose work.	Aquestes són versions de desenvolupament. Tindran problemes i poden perdre feina.
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	S'instal·len a part, amb una configuració pròpia. Fes còpies de seguretat: és possible que els fitxers desats amb una versió més nova no s'obrin a les versions estables.
+	Try nightly builds	Prova les compilacions nocturnes
+	Turn off developer builds	Desactiva les versions de desenvolupament
+	Uninstall developer build	Desinstal·la la versió de desenvolupament
+	Uninstall developer build?	Vols desinstal·lar la versió de desenvolupament?
+	Uninstall developer build…	Desinstal·la la versió de desenvolupament…
+
+	Developer builds are off.	Les versions de desenvolupament estan desactivades.
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Les còpies instal·lades i les seves dades es conserven. Per descobrir versions noves, activa les versions de desenvolupament a la configuració.
+	Installed developer build	Versió de desenvolupament instal·lada
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Les compilacions nocturnes es fan servir amb una instal·lació i una configuració a part. Les actualitzacions estables no canvien.
+
+	Could not check for developer builds.	No s'han pogut cercar versions de desenvolupament.
+	No developer builds are available yet.	Encara no hi ha cap versió de desenvolupament disponible.
+	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	El canal de desenvolupament s'actualitza automàticament cada nit amb el codi més recent. Pot tenir errors, problemes de rendiment i d'estabilitat, i funcions a mig fer. Fes servir el canal estable per a la feina important.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	El canal de desenvolupament s'actualitza automàticament cada nit amb el codi més recent. {warning} Fes servir el canal estable per a la feina important.
+	It may have bugs, performance and stability issues, and unfinished work.	Pot tenir errors, problemes de rendiment i d'estabilitat, i funcions a mig fer.
+
+	Developer builds let you try new work early, but they will have bugs and may lose unsaved work.	Les versions de desenvolupament et permeten provar novetats abans d'hora, però tindran errors i poden perdre la feina no desada.
+	They install alongside your stable apps with their own settings and data, leaving your stable setup untouched. Always back up important files before opening them in a developer build, as newer saves may not open in stable versions.	S'instal·len al costat de les aplicacions estables, amb la seva pròpia configuració i dades, i no toquen la teva instal·lació estable. Fes sempre una còpia de seguretat dels fitxers importants abans d'obrir-los amb una versió de desenvolupament, perquè és possible que els fitxers desats amb versions més noves no s'obrin a les versions estables.
+	You can turn this off at any time without deleting your installed developer builds or their data.	Pots desactivar això en qualsevol moment sense eliminar les versions de desenvolupament instal·lades ni les seves dades.
+
+# Nightly build calendar date (date-only, never publication time or a local timestamp).
+	{month}/{day}/{year}	{day}/{month}/{year}
+
+# Distinct nightly discovery; ordinary beta/RC filtering remains unchanged.
+	Nightly builds	Compilacions nocturnes
+	Discover nightly builds (Developer Builds page)	Descobreix les compilacions nocturnes (pàgina Versions de desenvolupament)
+	Separate installs, settings and data. Turning this off keeps installed copies and their data.	Instal·lacions, configuració i dades a part. Si ho desactives, les còpies instal·lades i les seves dades es conserven.
+	Developer builds aren't available on this platform yet.	Les versions de desenvolupament encara no estan disponibles en aquesta plataforma.
+	Betas and release candidates can replace your stable installation.	Les betes i les versions candidates poden substituir la teva instal·lació estable.
+
+	Previous verified result is stale. Check again before installing.	El darrer resultat verificat està desfasat. Torna-ho a comprovar abans d'instal·lar.
+	Last verified: {ago}	Darrera verificació: {ago}
+	Last attempt: {ago}	Darrer intent: {ago}
+	Retry available in {minutes} min	Es podrà tornar a provar d'aquí a {minutes} min
+	Announcements	Anuncis
+	No announcements	No hi ha anuncis
+@plural	Announcements, {n} unread|Announcements, {n} unread	Anuncis, {n} sense llegir|Anuncis, {n} sense llegir
+	Go back to {version}?	Vols tornar a {version}?
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} no està publicada, així que si tornar a {chosen} falla, el llançador reinstal·larà {fallback}. Probablement és la versió que tens.
+	Go back	Torna-hi
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} ja no està publicada, així que si tornar a {chosen} falla, el llançador no la podrà recuperar i {app} quedarà sense instal·lar. Després la podràs tornar a instal·lar des del llançador.
+	Going back to an older version of {app} isn't available for this kind of install yet.	Encara no es pot tornar a una versió anterior de {app} amb aquest tipus d'instal·lació.
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	La verificació d'aquesta versió de desenvolupament espera el termini de reintent del servidor. Actualitzar el catàleg no evita aquesta espera.
+
+# Developer Builds card and operation feedback
+	Available · {date}	Disponible · {date}
+	Available: {version}	Disponible: {version}
+	Build details	Detalls de la versió
+	Build info is outdated.	La informació de la versió està desfasada.
+	Check for updates.	Cerca actualitzacions.
+	Couldn’t check {app} for updates: {reason}	No s'han pogut cercar actualitzacions de {app}: {reason}
+	Couldn’t finish installing the {app} developer build: {reason}	No s'ha pogut acabar d'instal·lar la versió de desenvolupament de {app}: {reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	No s'ha pogut acabar de desinstal·lar la versió de desenvolupament de {app}: {reason}
+	Couldn’t open the {app} developer build: {reason}	No s'ha pogut obrir la versió de desenvolupament de {app}: {reason}
+	Couldn’t show the {app} developer build: {reason}	No s'ha pogut mostrar la versió de desenvolupament de {app}: {reason}
+	Couldn’t verify the latest build.	No s'ha pogut verificar la darrera versió.
+	Installed · {date}	Instal·lada · {date}
+	Installed: {version}	Instal·lada: {version}
+	Last seen	Vista per darrer cop
+	Last seen · {date}	Vista per darrer cop · {date}
+	Last seen: {version}	Vista per darrer cop: {version}
+	No verified build information.	No hi ha informació verificada de la versió.
+	Not checked yet.	Encara no s'ha comprovat.
+	This build can’t be installed.	Aquesta versió no es pot instal·lar.
+	Update available · {date}	Actualització disponible · {date}
+	Wait for the next check.	Espera la pròxima comprovació.
+	{app} developer build: {reason}	Versió de desenvolupament de {app}: {reason}
+	Check for updates to install.	Cerca actualitzacions per instal·lar-les.
+	Show in folder	Mostra a la carpeta
+	Check details	Detalls de la comprovació
+	Couldn’t check for developer builds.	No s'han pogut cercar versions de desenvolupament.
+	Developer builds need attention.	Les versions de desenvolupament requereixen atenció.
+	No developer builds available · checked {ago}	No hi ha versions de desenvolupament disponibles · comprovat {ago}
+	Some apps couldn’t be checked.	Algunes aplicacions no s'han pogut comprovar.
+	Some apps still need to be checked.	Encara s'han de comprovar algunes aplicacions.
+	Try checking again.	Torna-ho a comprovar.
+	Nightly only	Només nocturna
+	Available in Developer Builds	Disponible a Versions de desenvolupament
+stencilcraft	Vinyl, stencil and laser cut studio	Estudi de vinil, plantilles i tall làser
+	Icon size	Mida de les icones
+	Small	Petita
+	Medium	Mitjana
+	Large	Gran
+	All apps	Totes les aplicacions
+	Extensions	Extensions
+	Filter extensions	Filtra les extensions
+	No matching extensions	No hi ha cap extensió que coincideixi
+	Retry	Torna-ho a provar
+	Connection lost	S'ha perdut la connexió
+	Installed for the Craft apps only: the copy into the system font folder was refused	Instal·lat només per a les aplicacions Craft: no s'ha permès la còpia a la carpeta de tipus de lletra del sistema
+	The font is no longer installed, so it was not shared	El tipus de lletra ja no està instal·lat, així que no s'ha compartit
+	Previous	Anterior
+	Next	Següent
+	General	General
+	Storage	Emmagatzematge
+	Overview	Resum
+	Gallery	Galeria
+	Manage	Gestiona
+	Discover	Descobreix
+	View	Visualització
+	All fonts	Tots els tipus de lletra
+	Favourites	Preferits
+	Filters	Filtres
+	Search fonts	Cerca tipus de lletra
+	Preview	Previsualització
+	Make every pixel yours	Fes teu cada píxel
+	Variable fonts	Tipus de lletra variables
+	No fonts found	No s'ha trobat cap tipus de lletra
+	Description	Descripció
+	Publisher	Editor
+	Actions	Accions
+	Search apps, fonts, extensions	Cerca aplicacions, tipus de lletra i extensions
+	About this app	Quant a aquesta aplicació
+	Installation	Instal·lació
+	Top rated	Les més ben valorades
+	Browse by Craft app	Explora per aplicació Craft
+	New on craft.ing	Novetats a craft.ing
+	Theme	Tema
+	Density	Densitat
+	Compact	Compacta
+	Comfortable	Còmoda
+	Text size	Mida del text
+	Unread	Sense llegir
+	Mark all read	Marca-ho tot com a llegit
+	View announcement	Mostra l'anunci
+	Add a community app	Afegeix una aplicació de la comunitat
+	Browse community projects on craft.ing.	Explora els projectes de la comunitat a craft.ing.
+	Open Extensions	Obre les extensions
+	Custom app icons	Icones d'aplicació personalitzades
+	Change icon	Canvia la icona
+	Set icon	Defineix la icona
+	Reset icon	Restableix la icona
+	{count} downloads · {size}	{count} baixades · {size}
+	All categories	Totes les categories
+	Close matches for “{query}”	Coincidències properes a «{query}»
+	↑ ↓ Move   Enter Open   Esc Close	↑ ↓ Mou   Retorn Obre   Esc Tanca
+	Works with	Funciona amb
+	Mode	Mode
+	Themes and presets	Temes i predefinits
+	Show less	Mostra'n menys
+	View all	Mostra-ho tot
+	Update all	Actualitza-les totes
+	Sort available: {order}	Ordenació disponible: {order}
+	No stable release	No hi ha cap versió estable
+	Featured	Destacades
+	Follow the system or choose a mode.	Segueix el sistema o tria un mode.
+	Launcher color palette.	Paleta de colors del llançador.
+	Logo	Logotip
+	The ArtCraft logo in the header.	El logotip d'ArtCraft a la capçalera.
+	Wordmark	Logotip en text
+	Wordmark, accent A	Logotip en text, A destacada
+	Accent wordmark	Logotip en text destacat
+	A mark	Símbol A
+	Accent A mark	Símbol A destacat
+	A mark on accent	Símbol A sobre fons destacat
+	Comfortable gives controls more room.	L'opció Còmoda dona més espai als controls.
+	Scales interface text.	Canvia la mida del text de la interfície.
+	Sets the app icon size on catalog cards.	Defineix la mida de les icones de les aplicacions a les targetes del catàleg.
+	{count} styles	{count} estils
+	View details	Mostra els detalls
+	Catalog source	Origen del catàleg
+	App access	Accés de les aplicacions
+	Reset filters	Restableix els filtres
+	Script	Escriptura
+	Any script	Qualsevol escriptura
+	Any language	Qualsevol idioma
+	Source	Origen
+	All sources	Tots els orígens
+	Catalog order	Ordre del catàleg
+	Styles	Estils
+	Category	Categoria
+	All types	Tots els tipus
+	{count} extensions	{count} extensions
+	By {name}	Per {name}
+	Current Version	Versió instal·lada
+	Available Version	Versió disponible
+	Search apps, fonts	Cerca aplicacions i tipus de lletra
+	AI connections	Connexions d'IA
+	AI provider connections are not configurable in this build yet.	Les connexions amb proveïdors d'IA encara no es poden configurar en aquesta versió.
+	Release	Versió
+	App size	Mida de l'aplicació
+	Beta	Beta
+	Support	Assistència
+	Source code	Codi font
+	App website	Lloc web de l'aplicació
+	Release history	Historial de versions
+	What's new in {version}	Novetats de la versió {version}
+	Released {date} · {channel}	Publicada el {date} · {channel}
+	Installing {version} keeps it pinned.	Si instal·les {version}, es queda fixada.
+	Files saved by a newer version may not open in an older one.	És possible que els fitxers desats amb una versió més nova no s'obrin amb una d'anterior.
+	Pause	Pausa
+	Downloading {name} {version}	S'està baixant {name} {version}
+	Nightly settings	Configuració de les compilacions nocturnes
+	Build {id}	Compilació {id}
+	Custom	Personalitzat
+	Lock card order	Bloqueja l'ordre de les targetes
+	Unlock card order	Desbloqueja l'ordre de les targetes
+	Back to top	Torna a dalt
+	Installed with	Instal·lada amb
+	Pinned to {version}	Fixada a {version}
+	Location	Ubicació
+	Copy path	Copia el camí
+	Launch options	Opcions d'inici
+	Keep running in the tray	Continua obert a la safata del sistema
+	When you close the window. Open or quit it from the tray icon.	Quan tanques la finestra. Obre'l o surt-ne des de la icona de la safata.
+	Open on the current desktop	Obre a l'escriptori actual
+	Shows the window on the desktop you are using.	Mostra la finestra a l'escriptori que estàs fent servir.
+	Opens ArtCraft Launcher when you sign in.	Obre ArtCraft Launcher quan inicies la sessió.
+	Start with Windows	Inicia amb Windows
+	Start at login	Obre en iniciar la sessió
+	Only show apps made by the Craft team.	Mostra només les aplicacions fetes per l'equip de Craft.
+	Open Discord	Obre Discord
+	The launcher follows your system language unless you pick one.	El llançador segueix l'idioma del sistema, tret que en triïs un.
+	Automatic	Automàtic
+	Runtime & folders	Execució i carpetes
+	Tray status	Estat a la safata
+	Active	Actiu
+	On	Activat
+	Off	Desactivat
+	Install scope	Abast de la instal·lació
+	Per user	Per usuari
+	All users	Tots els usuaris
+	Program folder	Carpeta del programa
+	Config & logs	Configuració i registres
+	Open config	Obre la configuració
+	Open logs	Obre els registres
+	Couldn't open the folder: {e}	No s'ha pogut obrir la carpeta: {e}
+	How often the launcher looks for new versions.	Cada quan el llançador cerca versions noves.
+	Install updates automatically	Instal·la les actualitzacions automàticament
+	Downloads and installs app updates in the background.	Baixa i instal·la les actualitzacions de les aplicacions en segon pla.
+	Notify me when an update is ready	Avisa'm quan una actualització estigui a punt
+	Shows a notification when an installed app has an update.	Mostra una notificació quan una aplicació instal·lada té una actualització.
+	Ask for permission once	Demana permís una sola vegada
+	One prompt covers every app when you update them all.	Una sola pregunta serveix per a totes les aplicacions quan les actualitzes totes.
+	Release channel	Canal de versions
+	Beta gets features early and can replace your stable installation. Each app can override this.	La beta rep les funcions abans i pot substituir la teva instal·lació estable. Cada aplicació ho pot canviar.
+	Default channel	Canal per defecte
+	Check now	Comprova-ho ara
+	Stay on the newest version, or keep one you choose.	Queda't amb la versió més nova, o conserva la que triïs.
+	Version {version} is available	La versió {version} ja és disponible
+	Up to date · checked {ago}	Al dia · comprovat {ago}
+	Full release notes	Notes completes de la versió
+	Scales text only. Controls and icons stay the same size.	Només canvia la mida del text. Els controls i les icones mantenen la mida.
+	Sets app icon size on cards in Apps and Nightly.	Defineix la mida de les icones de les aplicacions a les targetes d'Aplicacions i Nocturnes.
+	ArtCraft apps only · Community apps keep their own icons	Només aplicacions d'ArtCraft · Les aplicacions de la comunitat conserven les seves icones
+	Custom icon	Icona personalitzada
+	Default icon	Icona per defecte
+	Change	Canvia
+	Reset	Restableix
+	Live preview	Previsualització en directe
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Densitat, Mida del text i Mida de les icones canvien aquesta previsualització a mesura que els tries. Mida del text només canvia el text; Mida de les icones canvia les icones de les aplicacions.
+	Update app shortcuts	Actualitza les dreceres de les aplicacions
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	Actualitza també les icones de les dreceres de l'escriptori i del menú Inici quan defineixis una icona personalitzada
+	Also update the app's menu icon when you set a custom app icon	Actualitza també la icona del menú de l'aplicació quan defineixis una icona personalitzada
+	Shortcut updated	S'ha actualitzat la drecera
+	Shortcut is shared by all users	La drecera és compartida per tots els usuaris
+	No shortcut to update	No hi ha cap drecera per actualitzar
+	Shortcut not updated	No s'ha actualitzat la drecera
+	Measuring…	S'està mesurant…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} de baixades en pausa o sense acabar. S'eliminen al cap de 30 dies.
+	Downloads cache	Memòria cau de baixades
+	Clear cache	Buida la memòria cau
+	Finish or cancel downloads before clearing the cache	Acaba o cancel·la les baixades abans de buidar la memòria cau
+	Couldn't clear the cache: {e}	No s'ha pogut buidar la memòria cau: {e}
+	Storage locations	Ubicacions d'emmagatzematge
+	Installed apps	Aplicacions instal·lades
+	Installer cache	Memòria cau dels instal·ladors
+	Downloads cache cleared	S'ha buidat la memòria cau de baixades
+	Space used by apps	Espai ocupat per les aplicacions
+	{size} in total	{size} en total
+	{count} installed	{count} instal·lades
+	Disk & folders	Disc i carpetes
+	Disk	Disc
+	Drive {name}	Unitat {name}
+	{size} free	{size} lliures
+	{used} used of {total}	{used} ocupats de {total}
+	Open apps	Obre les aplicacions
+	Open cache	Obre la memòria cau
+	Couldn't move the downloads: {e}	No s'han pogut moure les baixades: {e}
+	Moving downloads…	S'estan movent les baixades…
+	Change moves the downloads there, into a folder of the launcher's own.	El botó Canvia hi mou les baixades, dins d'una carpeta pròpia del llançador.
+	Moving…	S'està movent…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Instal·lada per a tots els usuaris. Per moure-la cal l'assistent signat del llançador, que encara no està disponible.
+	The system's installer keeps this copy, so the launcher can't move it.	L'instal·lador del sistema gestiona aquesta còpia, així que el llançador no la pot moure.
+	Wait until this app's current job has finished.	Espera que acabi la tasca actual d'aquesta aplicació.
+	Move {name}	Mou {name}
+	Move	Mou
+	Open {name}	Obre {name}
+	Agent apps	Aplicacions d'agents
+	MCP config preview	Previsualització de la configuració MCP
+	Snippet copied by Copy JSON	Fragment que copia el botó Copia el JSON
+	No supported AI app was found on this computer.	No s'ha trobat cap aplicació d'IA compatible en aquest ordinador.
+	The configuration shows here while the Craft gateway is installed.	La configuració es mostra aquí mentre la passarel·la Craft estigui instal·lada.
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Els tipus de lletra es baixen del seu origen només quan n'instal·les un. Totes les aplicacions Craft comparteixen aquesta opció.
+	Fonts you haven't installed show a preview from the font server.	Els tipus de lletra que no tens instal·lats mostren una previsualització des del servidor de tipus de lletra.
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Desactivat: en instal·lar, els tipus de lletra també es copien a la carpeta de tipus de lletra del sistema, per a totes les aplicacions. Els que ja estan instal·lats conserven la seva opció.
+	Keep fonts in Craft apps only	Mantén els tipus de lletra només a les aplicacions Craft
+	Couldn't change where new fonts go: {e}	No s'ha pogut canviar on van els tipus de lletra nous: {e}
+	Empty uses the default server. Installs try it first.	Si és buit, es fa servir el servidor per defecte. Les instal·lacions el proven primer.
+	Default	Per defecte
+	Shared fonts	Tipus de lletra compartits
+	This computer has no shared font folder.	Aquest ordinador no té cap carpeta de tipus de lletra compartida.
+	Shared folder	Carpeta compartida
+	Every Craft app reads its fonts from this folder.	Totes les aplicacions Craft llegeixen els tipus de lletra d'aquesta carpeta.
+	Open fonts folder	Obre la carpeta de tipus de lletra
+	Font sources	Orígens de tipus de lletra
+	Built-in index	Índex integrat
+	Remove {source}	Treu {source}
+	Not curated	No revisat
+	Changed since added	Ha canviat des que es va afegir
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	L'índex d'aquesta adreça no és el que s'hi va baixar el primer cop. Comprova l'origen abans d'instal·lar-ne res.
+	Add a source	Afegeix un origen
+	Index address	Adreça de l'índex
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	Els orígens que afegeixes no es revisen: afegeix només índexs de confiança. Cada tipus de lletra es continua comprovant amb el seu índex abans de fer-lo servir.
+	Downloading the sources…	S'estan baixant els orígens…
+	Update sources	Actualitza els orígens
+	Allow downloads to update	Permet les baixades per actualitzar
+	Added. It downloads once downloads are allowed.	Afegit. Es baixarà quan es permetin les baixades.
+	The source couldn't be added: {error}	No s'ha pogut afegir l'origen: {error}
+	The source couldn't be removed: {error}	No s'ha pogut treure l'origen: {error}
+	{families} across {sources}	{families} en {sources}
+	Update extensions automatically	Actualitza les extensions automàticament
+	Coming later. The launcher does not install or update extensions yet.	Més endavant. El llançador encara no instal·la ni actualitza extensions.
+	Extra plugin folder	Carpeta de connectors addicional
+	Coming later. The launcher does not load plugins from a folder yet.	Més endavant. El llançador encara no carrega connectors des d'una carpeta.
+	Safety	Seguretat
+	Extensions from other makers	Extensions d'altres creadors
+	Coming later, once review and signing are in place.	Més endavant, quan hi hagi revisió i signatura.
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	El llançador mostra les extensions de craft.ing. Encara no les instal·la ni en fa el seguiment.
+	Network	Xarxa
+	Proxy	Servidor intermediari
+	System	Sistema
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Fa servir les variables d'entorn del servidor intermediari i, si no n'hi ha, el del sistema. La configuració automàtica no és compatible.
+	Reset the launcher	Restableix el llançador
+	Reset…	Restableix…
+	This cannot be undone.	No es pot desfer.
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Torna tota la configuració als valors per defecte i buida la memòria cau de baixades. Les aplicacions instal·lades i els teus fitxers es conserven.
+	Settings were reset.	S'ha restablert la configuració.
+	Settings were reset. The download cache was not cleared: {e}	S'ha restablert la configuració. No s'ha buidat la memòria cau de baixades: {e}
+	Diagnostics	Diagnòstic
+	Platform	Plataforma
+	Unknown	Desconegut
+	Before you reset, copy the settings file from the config folder.	Abans de restablir, copia el fitxer de configuració de la carpeta de configuració.
+	Copy diagnostics	Copia el diagnòstic
+	Diagnostics copied.	S'ha copiat el diagnòstic.
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Més endavant. El llançador mostra les connexions desades per a les aplicacions Craft. Encara no en pot afegir, canviar ni provar cap.
+	On this computer	En aquest ordinador
+	Online	En línia
+	Key saved	Clau desada
+	Manage {name}	Gestiona {name}
+	No AI connection is saved yet.	Encara no hi ha cap connexió d'IA desada.
+	Add connection	Afegeix una connexió
+	Which app uses which	Quina aplicació fa servir quina
+	No app has chosen a connection of its own.	Cap aplicació no ha triat una connexió pròpia.
+	Apps without a choice of their own use the default connection.	Les aplicacions sense connexió pròpia fan servir la connexió per defecte.
+	Credentials & routing	Credencials i encaminament
+	Saved keys	Claus desades
+	Local connections	Connexions locals
+	Feature flag	Indicador de funció
+	Flag key	Clau de l'indicador
+	Hidden (off)	Amagat (desactivat)
+	This page shows only while the flag is on.	Aquesta pàgina només es mostra mentre l'indicador està activat.
+	Test all connections	Prova totes les connexions
+	All {count} installed apps. An app you install later is included.	Totes les {count} aplicacions instal·lades. També s'hi inclouen les que instal·lis més endavant.
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} de {total} aplicacions instal·lades. Les aplicacions noves queden desactivades fins que les activis.
+	Apps agents can use	Aplicacions que poden fer servir els agents
+	Change app access	Canvia l'accés de les aplicacions
+	Changing this comes later.	Això es podrà canviar més endavant.
+	Choose which Craft apps AI agents can use.	Tria quines aplicacions Craft poden fer servir els agents d'IA.
+	All installed apps	Totes les aplicacions instal·lades
+	Includes apps you install later.	Inclou les aplicacions que instal·lis més endavant.
+	Only apps I choose	Només les aplicacions que triï
+	New apps stay off until you turn them on.	Les aplicacions noves queden desactivades fins que les activis.
+	Search installed apps	Cerca aplicacions instal·lades
+	No installed Craft app works with agents yet.	Encara no hi ha cap aplicació Craft instal·lada que funcioni amb agents.
+	No app matches the search.	Cap aplicació no coincideix amb la cerca.
+	{count} of {total} apps	{count} de {total} aplicacions
+	MCP connections	Connexions MCP
+	Allow MCP connections to Craft apps	Permet connexions MCP a les aplicacions Craft
+	MCP clients	Clients MCP
+	Apps MCP clients can use	Aplicacions que poden fer servir els clients MCP
+	Choose which Craft apps MCP clients can use.	Tria quines aplicacions Craft poden fer servir els clients MCP.
+	No installed Craft app works with MCP yet.	Encara no hi ha cap aplicació Craft instal·lada que funcioni amb MCP.
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	Mentre això estigui activat, les aplicacions d'IA que fan servir MCP, com Claude, Cursor o LM Studio, poden treballar amb totes les aplicacions Craft instal·lades a través d'una sola entrada. Mentre estigui desactivat, cap client MCP no hi pot accedir, i les entrades afegides aquí es treuen.
+	Nightly builds are on	Les compilacions nocturnes estan activades
+	Nightly builds are off	Les compilacions nocturnes estan desactivades
+	Experimental apps with separate installations, settings and data.	Aplicacions experimentals amb instal·lació, configuració i dades a part.
+	Turning this off keeps installed Nightly copies and their data.	Si ho desactives, les còpies nocturnes instal·lades i les seves dades es conserven.
+	Turn off Nightly builds	Desactiva les compilacions nocturnes
+	Enable Nightly builds…	Activa les compilacions nocturnes…
+	Nightly apps don't take MCP connections yet.	Les aplicacions nocturnes encara no accepten connexions MCP.
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Primer activa les compilacions nocturnes. Encara que estiguin activades, això queda desactivat per defecte.
+	Allow MCP connections for Nightly apps	Permet connexions MCP per a les aplicacions nocturnes
+	Uses the Windows setting unless you set one.	Fa servir l'opció de Windows tret que en defineixis una.
+	Clears settings and caches. Installed apps and your files stay.	Buida la configuració i les memòries cau. Les aplicacions instal·lades i els teus fitxers es conserven.
+	Diagnostics & backup	Diagnòstic i còpia de seguretat
+	UI engine	Motor de la interfície
+	Config file	Fitxer de configuració
+	Before resetting	Abans de restablir
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Exporta una còpia d'app.ron o copia el diagnòstic abans de restablir l'estat del llançador.
+	Export settings…	Exporta la configuració…
+	Settings exported.	S'ha exportat la configuració.
+	Couldn't export the settings: {e}	No s'ha pogut exportar la configuració: {e}
+	Enable Nightly builds?	Vols activar les compilacions nocturnes?
+	Experimental builds may crash or lose unsaved work.	Les compilacions experimentals poden fallar o perdre la feina no desada.
+	Each Nightly installs alongside its Stable app, with separate settings and data.	Cada aplicació nocturna s'instal·la al costat de la seva aplicació estable, amb configuració i dades a part.
+	Back up important files. Files saved in Nightly may not open in Stable.	Fes còpies de seguretat dels fitxers importants. És possible que els fitxers desats amb una nocturna no s'obrin amb l'estable.
+	Enabling discovery does not install any apps.	Activar la cerca no instal·la cap aplicació.
+	Enable Nightly builds	Activa les compilacions nocturnes
+	API & Local Models	API i models locals
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	Els canvis s'apliquen la pròxima vegada que es connecti una aplicació d'IA. Una que ja s'estigui executant conserva les aplicacions amb què va començar.
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows treu aquesta aplicació i la torna a instal·lar a la carpeta que triïs. Cal connexió.
+	Works with app	Funciona amb l'aplicació
+	Publisher (craft.ing)	Editor (craft.ing)
+	Official	Oficial
+	{count} matching on craft.ing	{count} coincidències a craft.ing
+	List	Llista
+	Font	Tipus de lletra
+	Styles & source	Estils i origen
+	Clear all	Esborra-ho tot
+	{matched} of {total} fonts	{matched} de {total} tipus de lletra
+	Shared AI models	Models d'IA compartits
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Fitxers de models que comparteixen les aplicacions Craft. Pots canviar la carpeta a la configuració d'IA d'una aplicació.
+	Open models	Obre els models
+	Browse by type	Explora per tipus
+	Type	Tipus
+	Not rated yet	Encara no valorat
+	Rating	Valoració
+	Sort by	Ordena per
+	Listed	Data d'alta
+	Tags	Etiquetes
+	Links	Enllaços
+	License	Llicència
+	Wiki	Wiki
+	Partner	Partner
+	Games	Jocs
+	Plugins	Connectors
+	Mods	Mods
+	Themes	Temes
+	Show	Mostra
+	Hide	Amaga
