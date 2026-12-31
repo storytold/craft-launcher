@@ -746,3 +746,13 @@ fn picker_lists_english_first_then_names_alphabetically() {
     assert!(pos("ru") < pos("ja"), "Cyrillic names come before CJK");
     assert_eq!(name_sort_key("Čeština"), "cestina");
 }
+
+#[test]
+fn italian_locale_uses_italian_catalog() {
+    for tag in ["it", "it-IT", "it_IT.UTF-8"] {
+        assert_eq!(lang_from_tag(tag), Some(Lang::IT));
+    }
+    assert_eq!(tr(Lang::IT, "Settings"), "Impostazioni");
+    assert_eq!(trn(Lang::IT, 1, "{n} app", "{n} apps"), "1 app");
+    assert_eq!(trn(Lang::IT, 2, "{n} app", "{n} apps"), "2 app");
+}
