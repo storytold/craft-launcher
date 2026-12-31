@@ -60,7 +60,7 @@ impl Backend for Paged {
             _ => (Vec::new(), Some(3)),
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        tx.send(Ok(CatalogPage { items, next_offset, total: Some(3) })).map_err(|error| error.to_string())?;
+        tx.send(Ok(CatalogPage { items, next_offset, total: Some(3), apart: Vec::new() })).map_err(|error| error.to_string())?;
         Ok(rx)
     }
 }
@@ -105,7 +105,7 @@ impl Backend for Saved {
         self.reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().ok_or_else(|| "asked twice".to_owned())
     }
     fn saved_extension_catalog(&self) -> Option<CatalogPage> {
-        Some(CatalogPage { items: vec![listing("old", "old")], next_offset: None, total: Some(1) })
+        Some(CatalogPage { items: vec![listing("old", "old")], next_offset: None, total: Some(1), apart: Vec::new() })
     }
     fn save_extension_catalog(&self, catalog: &CatalogPage) {
         let names = catalog.items.iter().map(|item| item.name.clone()).collect();
@@ -130,7 +130,9 @@ fn a_saved_catalog_shows_at_once_and_gives_way_to_the_fresh_one() {
         extensions.load(&ctx, &backend);
         assert_eq!(held(&extensions), ["old"], "the saved listings are held before any answer");
         assert!(extensions.pending.is_some(), "and a fresh catalog is asked for behind them");
-        let sent = fresh.map(|name| CatalogPage { items: vec![listing(name, name)], next_offset: None, total: Some(1) }).map_err(str::to_owned);
+        let sent = fresh
+            .map(|name| CatalogPage { items: vec![listing(name, name)], next_offset: None, total: Some(1), apart: Vec::new() })
+            .map_err(str::to_owned);
         assert!(answer.send(sent).is_ok());
         for _ in 0..3 {
             extensions.load(&ctx, &backend);
@@ -159,7 +161,12 @@ fn shown(list: bool, installed_only: bool) -> egui_kittest::Harness<'static, Ext
     let tab = if installed_only { Tab::Installed } else { Tab::Discover };
     let mut extensions = Extensions { list, tab, ..Default::default() };
     extensions.fixture(
-        CatalogPage { items: vec![listing("Ink Brush", "ink-brush"), listing("Bad Slug", "..")], next_offset: None, total: Some(2) },
+        CatalogPage {
+            items: vec![listing("Ink Brush", "ink-brush"), listing("Bad Slug", "..")],
+            next_offset: None,
+            total: Some(2),
+            apart: Vec::new(),
+        },
         vec!["ink-brush".into(), "..".into()],
     );
     let mut harness = egui_kittest::Harness::builder()
@@ -203,7 +210,8 @@ fn listings_already_held_show_while_a_later_page_loads() {
     // The sender stays alive and silent: the second page is still on its way.
     let (_later, reply) = std::sync::mpsc::sync_channel(1);
     let mut extensions = Extensions::default();
-    extensions.fixture(CatalogPage { items: vec![listing("Ink Brush", "ink-brush")], next_offset: Some(1), total: Some(2) }, Vec::new());
+    extensions
+        .fixture(CatalogPage { items: vec![listing("Ink Brush", "ink-brush")], next_offset: Some(1), total: Some(2), apart: Vec::new() }, Vec::new());
     extensions.pending = Some(reply);
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
@@ -220,7 +228,7 @@ fn listings_already_held_show_while_a_later_page_loads() {
 fn installed_and_updates_show_without_a_source_and_say_nothing_is_tracked() {
     let note = "The launcher lists extensions from craft.ing. It does not install or track them yet.";
     let extensions = Extensions {
-        page: Some(Ok(CatalogPage { items: vec![listing("Ink Brush", "ink-brush")], next_offset: None, total: Some(1) })),
+        page: Some(Ok(CatalogPage { items: vec![listing("Ink Brush", "ink-brush")], next_offset: None, total: Some(1), apart: Vec::new() })),
         ..Default::default()
     };
     let mut harness = egui_kittest::Harness::builder()
@@ -297,7 +305,8 @@ fn a_vetted_listing_shows_its_badge_and_the_dialog_its_text_tags_and_links() {
     vetted.details.project_url = Some("https://example.org/ink".into());
     vetted.details.source_url = Some("http://example.org/ink.git".into());
     let mut extensions = Extensions::default();
-    extensions.fixture(CatalogPage { items: vec![vetted, listing("Plain", "plain")], next_offset: None, total: Some(2) }, Vec::new());
+    extensions
+        .fixture(CatalogPage { items: vec![vetted, listing("Plain", "plain")], next_offset: None, total: Some(2), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(400.0, 900.0))
@@ -331,7 +340,8 @@ fn a_covered_card_shows_the_listings_trust() {
     official.details.official = true;
     // The stage is put away, so only the rails' cards are counted.
     let mut extensions = Extensions { featured_hidden: true, ..Default::default() };
-    extensions.fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4) }, Vec::new());
+    extensions
+        .fixture(CatalogPage { items: vec![lead, vetted, official, community], next_offset: None, total: Some(4), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(1440.0, 900.0))
@@ -368,7 +378,8 @@ fn a_chosen_order_is_one_grid_in_place_of_the_storefront() {
     let mut alpha = listing("Alpha", "alpha");
     alpha.details.kind = "theme".into();
     let mut extensions = Extensions::default();
-    extensions.fixture(CatalogPage { items: vec![zulu, listing("Mid", "mid"), alpha], next_offset: None, total: Some(3) }, Vec::new());
+    extensions
+        .fixture(CatalogPage { items: vec![zulu, listing("Mid", "mid"), alpha], next_offset: None, total: Some(3), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(1440.0, 900.0))
@@ -399,7 +410,7 @@ fn a_type_tab_shows_only_that_kind_of_listing_and_all_brings_the_rest_back() {
     };
     let mut extensions = Extensions::default();
     let items = vec![of_kind("Ink Brush", "plugin"), of_kind("Dusk", "theme"), of_kind("Grain", "plugin")];
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(1440.0, 900.0))
@@ -424,7 +435,7 @@ fn the_filters_popover_sorts_the_listings_by_rating_then_by_name() {
     };
     let mut extensions = Extensions { list: true, ..Default::default() };
     let items = vec![rated("Grain", Some(3.5)), rated("Dusk", None), rated("Ink Brush", Some(4.8))];
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(1440.0, 900.0))
@@ -456,7 +467,7 @@ fn the_details_dialog_fits_a_small_window_and_keeps_its_footer_in_sight() {
     let mut wordy = listing("Ink Brush", "ink-brush");
     wordy.summary = "A brush that follows the grain of the paper. ".repeat(80);
     let mut extensions = Extensions { detail: Some(("studio".into(), "ink-brush".into())), ..Default::default() };
-    extensions.fixture(CatalogPage { items: vec![wordy], next_offset: None, total: Some(1) }, Vec::new());
+    extensions.fixture(CatalogPage { items: vec![wordy], next_offset: None, total: Some(1), apart: Vec::new() }, Vec::new());
     let window = egui::vec2(720.0, 500.0);
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
@@ -481,7 +492,7 @@ fn a_craft_app_has_one_tile_however_listings_spell_its_name_and_it_shows_them_al
     assert!(lower != upper && lower != app.name && upper != app.name, "no listing spells the app's name as the launcher does");
     let items = vec![works_with("Alder", lower), works_with("Birch", upper), works_with("Cedar", "Another host".into())];
     let mut extensions = Extensions::default();
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(3), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(1440.0, 900.0))
@@ -495,4 +506,75 @@ fn a_craft_app_has_one_tile_however_listings_spell_its_name_and_it_shows_them_al
         assert!(harness.query_by_label(name).is_some(), "{name} works with the app, however it spells the name");
     }
     assert!(harness.query_by_label("Cedar").is_none(), "a listing for another host is not listed");
+}
+
+#[test]
+fn empty_and_filtered_search_match_by_name_publisher_and_host() {
+    let mut alpha = listing("Alpha Grain", "alpha");
+    alpha.namespace.display_name = "North Studio".into();
+    let mut beta = listing("Beta Tone", "beta");
+    beta.namespace.display_name = "Prism Lab".into();
+    beta.compatibility = vec![artcraft_launcher_core::extensions::Compatibility { host: "PhotoCraft".into() }];
+    let mut gamma = listing("Gamma Curve", "gamma");
+    gamma.namespace.display_name = "South Works".into();
+    let items = vec![alpha, beta, gamma];
+
+    let mut extensions = Extensions::default();
+    extensions.fixture(CatalogPage { items: items.clone(), next_offset: None, total: Some(3), apart: Vec::new() }, Vec::new());
+
+    // Empty and whitespace-only filters short-circuit and return every listing in catalog order.
+    assert_eq!(extensions.compute_visible(&items), [0, 1, 2]);
+    extensions.filter = "   ".into();
+    assert_eq!(extensions.compute_visible(&items), [0, 1, 2]);
+
+    // Matching by name, publisher display name, and host compatibility (case-insensitively).
+    extensions.filter = "grain".into();
+    assert_eq!(extensions.compute_visible(&items), [0]);
+    extensions.filter = "PRISM".into();
+    assert_eq!(extensions.compute_visible(&items), [1]);
+    extensions.filter = "photocraft".into();
+    assert_eq!(extensions.compute_visible(&items), [1]);
+    extensions.filter = "nonexistent".into();
+    assert!(extensions.compute_visible(&items).is_empty());
+}
+
+#[test]
+fn off_screen_rows_are_culled_in_wide_list_and_filtered_grid() {
+    let items: Vec<_> = (0..120)
+        .map(|n| {
+            let mut item = listing(&format!("Item {n:03}"), &format!("item-{n:03}"));
+            item.details.kind = "plugin".into();
+            item.details.category = Some("editing".into());
+            item.summary = format!("Summary for item {n}");
+            item
+        })
+        .collect();
+
+    // Wide list table: 120 rows in a 1200x500 viewport only renders the visible slice (+ overscan).
+    let mut list_ext = Extensions { list: true, ..Default::default() };
+    list_ext.fixture(CatalogPage { items: items.clone(), next_offset: None, total: Some(120), apart: Vec::new() }, Vec::new());
+    let mut list_harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1200.0, 500.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, list_ext);
+    list_harness.run_steps(3);
+    assert!(list_harness.query_by_label("View details · Item 000").is_some(), "top row is visible");
+    assert!(list_harness.query_by_label("View details · Item 119").is_none(), "far off-screen row is culled");
+
+    // Filtered card grid: 120 matching cards only renders rows intersecting the viewport (+ overscan).
+    let mut grid_ext = Extensions { filter: "item".into(), ..Default::default() };
+    grid_ext.fixture(CatalogPage { items, next_offset: None, total: Some(120), apart: Vec::new() }, Vec::new());
+    let mut grid_harness = egui_kittest::Harness::builder()
+        .with_context_setup(crate::framework::install_headless)
+        .with_size(egui::vec2(1440.0, 600.0))
+        .allow_missing_glyphs()
+        .build_ui_state(page, grid_ext);
+    grid_harness.run_steps(3);
+    assert!(grid_harness.query_by_label("View details · Item 000").is_some(), "top card is visible");
+    assert!(grid_harness.query_by_label("View details · Item 119").is_none(), "far off-screen card row is culled");
+    // Verify consecutive card rows do not overlap vertically.
+    let row0_bottom = grid_harness.get_by_label("View details · Item 000").rect().bottom();
+    let row1_top = grid_harness.get_by_label("Item 003").rect().top();
+    assert!(row1_top > row0_bottom, "row 1 ({row1_top}) must sit cleanly below row 0's controls ({row0_bottom})");
 }

@@ -12,6 +12,8 @@ use artcraft_launcher_ui_egui::{Host, LauncherUi, Settings, TitleBar, framework,
 use serde::Deserialize;
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// The agent workspace the preview starts with.
+const MOCK_WORKSPACE: &str = "C:\\Users\\you\\Documents\\ArtCraft\\Agents";
 const PREVIEW_TIME: i64 = 1_796_256_000;
 
 #[derive(Deserialize)]
@@ -287,6 +289,18 @@ impl Backend for PreviewBackend {
                 self.agents.apps = self.agents.access.apps.iter().filter(|app| app.allowed).count();
                 self.events.push(Event::Mcp { agents: self.agents.clone() });
             }
+            Command::McpSetWorkspace(change) => {
+                use artcraft_launcher_core::protocol::McpWorkspaceChange;
+                let workspace = &mut self.agents.workspace;
+                match change {
+                    McpWorkspaceChange::Folder(folder) => {
+                        workspace.custom = folder.is_some();
+                        workspace.folder = folder.unwrap_or_else(|| MOCK_WORKSPACE.into());
+                    }
+                    McpWorkspaceChange::PerApp(per_app) => workspace.per_app = per_app,
+                }
+                self.events.push(Event::Mcp { agents: self.agents.clone() });
+            }
             Command::McpSetClient { client, added } if self.agents.enabled => {
                 if let Some(row) = self.agents.clients.iter_mut().find(|row| row.client == client) {
                     row.added = added;
@@ -519,7 +533,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         .collect();
     backend.events.push(Event::Notices { announcements, alerts: Vec::new() });
     use artcraft_launcher_core::extensions::{CatalogPage, Compatibility, Listing, Publisher};
-    use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState};
+    use artcraft_launcher_core::protocol::{McpAgents, McpClient, McpClientState, McpWorkspace};
     let installed_count = backend.events.iter().filter(|e| matches!(e, Event::Detected { installed: Some(_), .. })).count();
     backend.agents = McpAgents {
         flag_on: true,
@@ -527,6 +541,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
         gateway_found: true,
         apps: installed_count,
         access: Default::default(),
+        workspace: McpWorkspace { folder: MOCK_WORKSPACE.into(), custom: false, per_app: true, problem: None },
         gateway: Some("craft-ai-mcp".into()),
         clients: [
             (McpClient::ClaudeDesktop, "Claude"),
@@ -548,6 +563,7 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
     let installed = fixture.extensions.iter().filter(|item| item.installed).map(|item| item.id.clone()).collect();
     let catalog = CatalogPage {
         total: Some(fixture.extensions.len()),
+        apart: Vec::new(),
         next_offset: None,
         items: fixture
             .extensions
@@ -578,41 +594,58 @@ fn run(path: &Path, route: Option<String>, capture: Option<PathBuf>) -> Result<(
             .collect(),
     };
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let mut options = super::native_options(false, None);
-    options.persist_window = false;
-    options.persistence_path = Some(scratch.path().join("preview.ron"));
-    options.viewport = options.viewport.with_inner_size([1440.0, 900.0]).with_min_inner_size([320.0, 400.0]).with_app_id("artcraft-launcher-preview");
     let capturing = capture.is_some();
     let (result, outcome) = mpsc::channel();
-    eframe::run_native(
-        "ArtCraft Launcher",
-        options,
-        Box::new(move |cc| {
-            framework::install(&cc.egui_ctx, "artcraft-launcher-preview")?;
-            let mut ui = LauncherUi::new(&cc.egui_ctx, Box::new(backend), settings);
-            ui.use_preview_catalog(&ids);
-            ui.preview_download_labels(&labels);
-            ui.preview_font_library(fixture.fonts);
-            ui.preview_font_faces([
-                ("Inter", include_bytes!("../../../docs/preview-fonts/inter.ttf").as_slice()),
-                ("Montserrat", include_bytes!("../../../docs/preview-fonts/montserrat.ttf").as_slice()),
-                ("Merriweather", include_bytes!("../../../docs/preview-fonts/merriweather.ttf").as_slice()),
-                ("JetBrains Mono", include_bytes!("../../../docs/preview-fonts/jetbrainsmono.ttf").as_slice()),
-                ("DM Sans", include_bytes!("../../../docs/preview-fonts/dmsans.ttf").as_slice()),
-                ("Playfair Display", include_bytes!("../../../docs/preview-fonts/playfairdisplay.ttf").as_slice()),
-                ("Lato", include_bytes!("../../../docs/preview-fonts/lato.ttf").as_slice()),
-                ("Source Serif 4", include_bytes!("../../../docs/preview-fonts/sourceserif4.ttf").as_slice()),
-                ("Nunito Sans", include_bytes!("../../../docs/preview-fonts/nunitosans.ttf").as_slice()),
-                ("Poppins", include_bytes!("../../../docs/preview-fonts/poppins.ttf").as_slice()),
-                ("Liberation Mono", include_bytes!("../../../docs/preview-fonts/liberationmono.ttf").as_slice()),
-            ]);
-            ui.settings.fonts.size = 28;
-            ui.preview_extensions(catalog, installed);
-            ui.preview_notice_pages(notice_pages);
-            Ok(Box::new(Preview { ui, route, auto_update: Some(auto_update), capture, started: Instant::now(), waiting: None, result }))
-        }),
-    )
-    .map_err(|error| error.to_string())?;
+    let mut backends = super::StartupBackends::new(eframe::wgpu::Backends::from_env().is_some());
+    let mut pending = Some((backend, settings, ids, labels, fixture.fonts, catalog, installed, notice_pages, route, auto_update, capture, result));
+    loop {
+        let mut options = super::native_options(false, backends.current());
+        options.persist_window = false;
+        options.persistence_path = Some(scratch.path().join("preview.ron"));
+        options.viewport =
+            options.viewport.with_inner_size([1440.0, 900.0]).with_min_inner_size([320.0, 400.0]).with_app_id("artcraft-launcher-preview");
+        let run = eframe::run_native(
+            "ArtCraft Launcher",
+            options,
+            Box::new(|cc| {
+                let (backend, settings, ids, labels, fonts, catalog, installed, notice_pages, route, auto_update, capture, result) =
+                    pending.take().ok_or("preview state already consumed")?;
+                framework::install(&cc.egui_ctx, "artcraft-launcher-preview")?;
+                let mut ui = LauncherUi::new(&cc.egui_ctx, Box::new(backend), settings);
+                ui.use_preview_catalog(&ids);
+                ui.preview_download_labels(&labels);
+                ui.preview_font_library(fonts);
+                ui.preview_font_faces([
+                    ("Inter", include_bytes!("../../../docs/preview-fonts/inter.ttf").as_slice()),
+                    ("Montserrat", include_bytes!("../../../docs/preview-fonts/montserrat.ttf").as_slice()),
+                    ("Merriweather", include_bytes!("../../../docs/preview-fonts/merriweather.ttf").as_slice()),
+                    ("JetBrains Mono", include_bytes!("../../../docs/preview-fonts/jetbrainsmono.ttf").as_slice()),
+                    ("DM Sans", include_bytes!("../../../docs/preview-fonts/dmsans.ttf").as_slice()),
+                    ("Playfair Display", include_bytes!("../../../docs/preview-fonts/playfairdisplay.ttf").as_slice()),
+                    ("Lato", include_bytes!("../../../docs/preview-fonts/lato.ttf").as_slice()),
+                    ("Source Serif 4", include_bytes!("../../../docs/preview-fonts/sourceserif4.ttf").as_slice()),
+                    ("Nunito Sans", include_bytes!("../../../docs/preview-fonts/nunitosans.ttf").as_slice()),
+                    ("Poppins", include_bytes!("../../../docs/preview-fonts/poppins.ttf").as_slice()),
+                    ("Liberation Mono", include_bytes!("../../../docs/preview-fonts/liberationmono.ttf").as_slice()),
+                ]);
+                ui.settings.fonts.size = 28;
+                ui.preview_extensions(catalog, installed);
+                ui.preview_notice_pages(notice_pages);
+                Ok(Box::new(Preview { ui, route, auto_update: Some(auto_update), capture, started: Instant::now(), waiting: None, result }))
+            }),
+        );
+        match run {
+            Ok(()) => break,
+            Err(error) if pending.is_some() => {
+                if let Some(next) = backends.after_failure(&error) {
+                    log::warn!("the preview window didn't start: {error}; trying {next} instead");
+                    continue;
+                }
+                return Err(error.to_string());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     match outcome.try_recv() {
         Ok(outcome) => outcome,
         Err(_) if capturing => Err("Window closed before the screenshot completed".into()),

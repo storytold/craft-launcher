@@ -117,6 +117,11 @@ impl AppEntry {
         (newer && !self.installs_here(platform)).then(|| self.latest_label()).flatten()
     }
 
+    /// Whether this app counts as installed on this computer without checking release assets.
+    pub fn is_installed_here(&self, manage_apps: bool) -> bool {
+        (!manage_apps || self.detected) && self.installed.is_some()
+    }
+
     pub fn status(&self, platform: Option<Platform>, manage_apps: bool) -> AppStatus {
         if manage_apps && !self.detected {
             return AppStatus::Checking;
@@ -125,7 +130,18 @@ impl AppEntry {
             None => Latest::Pending,
             Some(LatestRelease::Failed(_)) => Latest::Failed,
             Some(LatestRelease::None) => Latest::NoRelease,
-            Some(LatestRelease::Found(r)) => Latest::Found { version: r.version.as_ref(), has_asset: self.installs_here(platform) },
+            Some(LatestRelease::Found(r)) => {
+                // `status::status` only reads `has_asset` when the app is not installed, or when
+                // a newer release is available for a launcher-managed copy.
+                let needs_asset = match &self.installed {
+                    None => true,
+                    Some(inst) if inst.externally_managed => false,
+                    Some(inst) => {
+                        r.version.as_ref().zip(inst.version.as_ref()).is_some_and(|(l, i)| artcraft_launcher_core::version::is_update(l, i))
+                    }
+                };
+                Latest::Found { version: r.version.as_ref(), has_asset: needs_asset && self.installs_here(platform) }
+            }
         };
         status::status(self.installed.as_ref(), latest)
     }
@@ -136,8 +152,11 @@ impl AppEntry {
     /// Returns `false` before detection or release checking finishes, when offline or failed,
     /// when a stable copy is already installed, or for community apps without a separate Nightly
     /// channel.
-    pub fn is_nightly_only(&self, platform: Option<Platform>, manage_apps: bool) -> bool {
-        self.app.has_separate_nightly_channel() && self.status(platform, manage_apps) == AppStatus::NoRelease
+    pub fn is_nightly_only(&self, _platform: Option<Platform>, manage_apps: bool) -> bool {
+        self.app.has_separate_nightly_channel()
+            && (!manage_apps || self.detected)
+            && self.installed.is_none()
+            && matches!(self.latest, Some(LatestRelease::None))
     }
 
     pub fn installed_without_stable_release(&self) -> bool {
@@ -206,5 +225,47 @@ pub fn status_rank(status: &AppStatus) -> u8 {
         AppStatus::Checking => 4,
         AppStatus::Unavailable => 5,
         AppStatus::NoRelease => 6,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use artcraft_launcher_core::{Arch, InstallSource, Os, version};
+
+    use super::*;
+
+    #[test]
+    fn installed_and_nightly_only_shortcuts_match_full_status() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let platform = Some(Platform { os: Os::Windows, arch: Arch::X64 });
+        let installed_copy = Installed {
+            version: version::parse("0.5.0"),
+            source: InstallSource::Msi,
+            location: String::new(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let found = Release { tag: "v0.5.0".into(), version: version::parse("0.5.0"), ..Default::default() };
+        let latest_cases = [None, Some(LatestRelease::None), Some(LatestRelease::Failed("offline".into())), Some(LatestRelease::Found(found))];
+        for manage_apps in [false, true] {
+            for detected in [false, true] {
+                for installed in [None, Some(installed_copy.clone())] {
+                    for latest in &latest_cases {
+                        let mut entry = AppEntry::new(app);
+                        entry.detected = detected;
+                        entry.installed = installed.clone();
+                        entry.latest = latest.clone();
+                        let status = entry.status(platform, manage_apps);
+                        assert_eq!(entry.is_installed_here(manage_apps), status.is_installed());
+                        assert_eq!(
+                            entry.is_nightly_only(platform, manage_apps),
+                            app.has_separate_nightly_channel() && status == AppStatus::NoRelease
+                        );
+                    }
+                }
+            }
+        }
     }
 }

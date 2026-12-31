@@ -68,6 +68,15 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day)? * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
+/// Whether `(year, month, day)` is a valid date on the Gregorian calendar (via jiff), with no
+/// rollover for days past a month's length.
+pub fn is_valid_civil_date(year: i64, month: u32, day: u32) -> bool {
+    let (Ok(y), Ok(m), Ok(d)) = (i16::try_from(year), i8::try_from(month), i8::try_from(day)) else {
+        return false;
+    };
+    jiff::civil::Date::new(y, m, d).is_ok()
+}
+
 /// Days since 1970-01-01 (through jiff's civil calendar). A day past the month's length rolls over
 /// the way the old Hinnant arithmetic did (e.g. `2026-02-30` → `2026-03-02`). `None` for a year
 /// outside jiff's range.
@@ -236,5 +245,15 @@ mod tests {
         }
         assert_eq!(month_short_en(0), "?");
         assert_eq!(month_short_en(13), "?");
+    }
+
+    #[test]
+    fn validates_gregorian_calendar_dates_without_rollover() {
+        for (y, m, d) in [(2026, 11, 20), (2024, 2, 29), (2000, 2, 29), (2026, 1, 31), (2026, 12, 31)] {
+            assert!(is_valid_civil_date(y, m, d), "{y}-{m:02}-{d:02}");
+        }
+        for (y, m, d) in [(2026, 2, 29), (1900, 2, 29), (2026, 2, 30), (2026, 4, 31), (2026, 0, 10), (2026, 13, 1), (2026, 11, 0), (10_000, 1, 1)] {
+            assert!(!is_valid_civil_date(y, m, d), "{y}-{m:02}-{d:02}");
+        }
     }
 }

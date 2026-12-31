@@ -10,12 +10,10 @@ use egui::Ui;
 use crate::app::LauncherUi;
 use crate::settings_dialog::{context_card, note, setting_row};
 use crate::settings_general::{rows_card, switch_row};
-use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
 impl LauncherUi {
     pub(crate) fn settings_extensions(&mut self, ui: &mut Ui) {
-        let t = Tokens::get(ui.ctx());
         rows_card(ui, |ui| {
             ui.add_enabled_ui(false, |ui| {
                 let help = tl!("Coming later. The launcher does not install or update extensions yet.");
@@ -26,16 +24,13 @@ impl LauncherUi {
                 });
             });
         });
-        ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Safety"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
-        ui.add_space(10.0);
+        crate::settings_dialog::section_heading(ui, tl!("Safety"), "");
         rows_card(ui, |ui| {
             ui.add_enabled_ui(false, |ui| {
                 let help = tl!("Coming later, once review and signing are in place.");
                 switch_row(ui, &mut false, tl!("Extensions from other makers"), help);
             });
         });
-        ui.add_space(14.0);
     }
 
     /// The card beside Extensions: what the launcher does with extensions today, and the way to

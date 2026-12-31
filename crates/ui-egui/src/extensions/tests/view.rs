@@ -12,7 +12,7 @@ fn the_view_button_steps_the_rail_cards_through_small_medium_and_large_then_the_
     items.iter_mut().for_each(|item| item.details.kind = "plugin".into());
     items.push(listing("Dusk", "dusk"));
     items[12].details.kind = "theme".into();
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(13) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(13), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(2560.0, 1400.0))
@@ -38,7 +38,7 @@ fn the_view_button_steps_the_rail_cards_through_small_medium_and_large_then_the_
 fn the_view_button_also_sizes_the_cards_of_a_search() {
     let mut extensions = Extensions { filter: "plugin".into(), ..Default::default() };
     let items: Vec<_> = (1..=12).map(|n| listing(&format!("Plugin {n}"), &format!("plugin-{n}"))).collect();
-    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(12) }, Vec::new());
+    extensions.fixture(CatalogPage { items, next_offset: None, total: Some(12), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(2560.0, 1400.0))
@@ -66,7 +66,7 @@ fn a_listing_with_a_name_of_many_lines_keeps_its_dialogs_footer_in_the_window() 
 ",
     );
     let mut extensions = Extensions { detail: Some(("studio".into(), "brush".into())), ..Default::default() };
-    extensions.fixture(CatalogPage { items: vec![listing(&name, "brush")], next_offset: None, total: Some(1) }, Vec::new());
+    extensions.fixture(CatalogPage { items: vec![listing(&name, "brush")], next_offset: None, total: Some(1), apart: Vec::new() }, Vec::new());
     let mut harness = egui_kittest::Harness::builder()
         .with_context_setup(crate::framework::install_headless)
         .with_size(egui::vec2(720.0, 500.0))

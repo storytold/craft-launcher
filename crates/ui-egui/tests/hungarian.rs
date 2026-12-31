@@ -164,6 +164,9 @@ fn check_settings_layout() {
         // Switch to Appearance and check the mode selector stays inside the screen.
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Megjelenés").click();
         h.run_steps(8);
+        // The mode is on Appearance's Display page.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Display").click();
+        h.run_steps(8);
         h.get_by_label("Rendszerbeállítás szerint").scroll_to_me();
         h.run_steps(8);
         let theme = h.get_by_label("Rendszerbeállítás szerint").rect();
