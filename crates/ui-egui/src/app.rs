@@ -1075,13 +1075,58 @@ impl LauncherUi {
     }
 
     pub(crate) fn open_versions(&mut self, id: &str) {
+        // Discard a completed list, but let an outstanding notes request serve the dialog.
         self.version_lists.remove(id);
-        self.version_requests.remove(id);
         // The dialog edits the saved choice, so a look from the details card ends first.
         self.version_preview = None;
         self.version_before = Some((id.to_string(), self.settings.versions.get(id).cloned().unwrap_or_default()));
         self.dialog = Some(Dialog::Versions(id.to_string()));
         self.request_versions(id);
+    }
+
+    /// Opens an app's release notes. A version list that failed, or that is older than the release,
+    /// is asked for again when the notes have to come from it.
+    pub(crate) fn open_notes(&mut self, id: &str) {
+        if self.entry(id).and_then(AppEntry::release).is_some_and(|release| release.notes.trim().is_empty() && !self.lists_release(id, release)) {
+            self.version_lists.remove(id);
+        }
+        self.dialog = Some(Dialog::Notes(id.to_string()));
+    }
+
+    /// Whether the version list of `id` has `release`. One that failed, or that is older, doesn't.
+    fn lists_release(&self, id: &str, release: &Release) -> bool {
+        matches!(self.version_lists.get(id), Some(Ok(list)) if list.iter().any(|listed| listed.tag == release.tag))
+    }
+
+    /// The notes for `tag`, or `None` after saying in `ui` why there are none to show yet. The
+    /// signed catalog and GitHub's release pages name a release without its notes, so those come
+    /// from the version list. The browser reads each release with its notes and has no such list.
+    pub(crate) fn release_notes(&mut self, ui: &mut egui::Ui, id: &str, tag: &str, notes: &str) -> Option<String> {
+        if !notes.trim().is_empty() || !self.caps.manage_apps {
+            return Some(notes.to_owned());
+        }
+        self.request_versions(id);
+        // The answer comes in away from the focus, so a screen reader is told.
+        let mut say = |text: &str| {
+            let said = ui.label(text);
+            ui.ctx().accesskit_node_builder(said.id, |node| node.set_live(egui::accesskit::Live::Polite));
+        };
+        let why = match self.version_lists.get(id) {
+            None => {
+                say(tl!("Checking…"));
+                return None;
+            }
+            Some(Err(why)) => Some(why),
+            Some(Ok(list)) => match list.iter().find(|listed| listed.tag == tag) {
+                Some(listed) => return Some(listed.notes.clone()),
+                None => None,
+            },
+        };
+        say(tl!("These notes weren't fetched. They're on the release page."));
+        if let Some(why) = why {
+            say(why);
+        }
+        None
     }
 
     /// Asks to install `id`. On a host that supports custom folders and for an app that is not
@@ -1375,6 +1420,12 @@ impl LauncherUi {
 
     // A failed check keeps the release we already know about (and where it came from).
     fn on_latest(&mut self, app: String, latest: LatestRelease, from: artcraft_launcher_core::protocol::Origin) {
+        // What shows the version list asks for it again when it failed or is older than this release.
+        if let LatestRelease::Found(release) = &latest
+            && !self.lists_release(&app, release)
+        {
+            self.version_lists.remove(&app);
+        }
         if let Some(e) = self.entry_mut(&app)
             && !(matches!(latest, LatestRelease::Failed(_)) && matches!(e.latest, Some(LatestRelease::Found(_))))
         {

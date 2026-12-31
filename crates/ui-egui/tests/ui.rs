@@ -6304,6 +6304,124 @@ fn long_notes_get_a_taller_card_when_zoomed() {
     assert!((bottom(&h) - usual).abs() < 0.5, "reset left the card at {}, was {usual}", bottom(&h));
 }
 
+/// PhotoCraft 0.5.0 with `notes`.
+fn photocraft_with_notes(notes: &str) -> Release {
+    Release { notes: notes.into(), ..signed_photocraft("0.5.0") }
+}
+
+/// PhotoCraft's release notes, opened from its menu.
+fn open_photocraft_notes(h: &mut Harness<'_, Option<LauncherUi>>) {
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Release notes").click();
+    h.run_steps(4);
+}
+
+#[test]
+/// The signed catalog lists a release without its notes: they come from the version list, wherever
+/// the release's notes are shown (#1729).
+fn notes_the_catalog_leaves_out_come_from_the_version_list() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let (mut h, sent, _) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![photocraft_with_notes("* Sharper masks")]);
+    open_photocraft_notes(&mut h);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")));
+    assert!(h.query_by_label_contains("Sharper masks").is_some(), "the dialog shows the notes");
+    // The details page has its own layout when it is wide.
+    for width in [1180.0, 1600.0] {
+        let (mut h, _, _) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![photocraft_with_notes("* Sharper masks")]);
+        h.set_size(egui::vec2(width, 1000.0));
+        h.run_steps(8);
+        h.get_by_label("PhotoCraft details").scroll_to_me();
+        h.run_steps(3);
+        h.get_by_label("PhotoCraft details").click();
+        h.run_steps(30);
+        assert!(h.query_by_label_contains("Sharper masks").is_some(), "the details page shows the notes at {width}");
+    }
+}
+
+/// The regular fake leaves the notes request pending while the user opens Choose version.
+#[test]
+fn choose_version_shares_the_request_for_release_notes() {
+    let mut ev = events();
+    ev.push(Event::Latest { app: "photocraft".into(), latest: LatestRelease::Found(photocraft_with_notes("")), from: Origin::GitHub });
+    let (mut h, sent) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.run_steps(6);
+    let requests = || sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")).count();
+    open_photocraft_notes(&mut h);
+    assert_eq!(requests(), 1);
+    h.get_by_label("Close").click();
+    h.run_steps(4);
+    h.get_by_label("More actions for PhotoCraft").click();
+    h.run_steps(3);
+    h.get_by_label("Choose version").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Version");
+    assert_eq!(requests(), 1);
+}
+
+#[test]
+/// Notes that can't be shown give the real reason, and opening them again asks again (#1729).
+fn notes_that_were_not_fetched_say_why_and_are_asked_for_again() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let (mut h, _, queue) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![photocraft_with_notes("* Sharper masks")]);
+    open_photocraft_notes(&mut h);
+    queue.borrow_mut().push(Event::Versions { app: "photocraft".into(), result: Err("no connection".into()) });
+    h.run_steps(4);
+    for said in ["These notes weren't fetched. They're on the release page.", "no connection"] {
+        assert_eq!(h.get_by_label(said).accesskit_node().live(), egui::accesskit::Live::Polite, "{said:?} is shown and announced");
+    }
+    assert!(h.query_by_label_contains("request limit").is_none(), "no limit was reached");
+    h.get_by_label("Close").click();
+    h.run_steps(4);
+    open_photocraft_notes(&mut h);
+    assert!(h.query_by_label_contains("Sharper masks").is_some(), "a second look gets the notes");
+}
+
+#[test]
+/// A version list that is already in when a check finds a newer release, or that had failed, is
+/// asked for again where it is shown: on the details page and in the Choose version dialog (#1729).
+fn a_version_list_older_than_a_release_found_later_is_asked_for_again() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    let newer = || Event::Latest { app: "photocraft".into(), latest: LatestRelease::Found(photocraft_with_notes("")), from: Origin::GitHub };
+    for first in [Ok(vec![signed_photocraft("0.4.0")]), Err("no connection".to_string())] {
+        let old = || Event::Versions { app: "photocraft".into(), result: first.clone() };
+        let answer = || vec![photocraft_with_notes("* Sharper masks")];
+        let (mut h, sent, queue) = details_version_list(Some(signed_photocraft("0.4.0")), answer());
+        queue.borrow_mut().push(old());
+        h.run_steps(3);
+        sent.borrow_mut().clear();
+        queue.borrow_mut().push(newer());
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("Sharper masks").is_some(), "the details page has the notes after {first:?}");
+        let asked = sent.borrow().iter().filter(|c| matches!(c, Command::ListVersions { app } if app == "photocraft")).count();
+        assert_eq!(asked, 1, "one new request after {first:?}");
+
+        let (mut h, _, queue) = version_menu(signed_photocraft("0.4.0"), answer());
+        queue.borrow_mut().push(old());
+        h.run_steps(3);
+        assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Button, "v0.5.0 (latest release)").next().is_none(), "{first:?}");
+        queue.borrow_mut().push(newer());
+        h.run_steps(6);
+        assert!(
+            h.query_all_by_role_and_label(egui::accesskit::Role::Button, "v0.5.0 (latest release)").next().is_some(),
+            "the open dialog lists the newer release after {first:?}"
+        );
+    }
+}
+
+#[test]
+/// "No notes were published" is said only of a release GitHub lists without notes; one that is
+/// not in the list yet may have some.
+fn a_release_missing_from_the_version_list_is_not_called_one_without_notes() {
+    artcraft_launcher_ui_egui::i18n::set_test_lang(artcraft_launcher_ui_egui::i18n::Lang::EN);
+    for (listed, published) in [(photocraft_with_notes(""), true), (signed_photocraft("0.4.0"), false)] {
+        let (mut h, _, _) = versions_harness(Machine::default(), Some(photocraft_with_notes("")), vec![listed]);
+        open_photocraft_notes(&mut h);
+        assert_eq!(h.query_by_label("No notes were published with this release.").is_some(), published);
+        assert_eq!(h.query_by_label_contains("These notes weren't fetched").is_some(), !published);
+    }
+}
+
 #[test]
 fn command_m_minimizes_the_mac_window_only() {
     use artcraft_launcher_ui_egui::TitleBar;
