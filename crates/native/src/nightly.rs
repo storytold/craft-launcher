@@ -539,7 +539,7 @@ pub(crate) fn launch(
                 let profile = adapter.profile_root(paths)?;
                 let _profile = crate::nightly_fs::Dir::ensure(&profile)?;
                 adapter.validate_profile(paths)?;
-                let mut cmd = crate::process::flatpak_command();
+                let mut cmd = crate::process::flatpak_app_command();
                 cmd.args(flatpak_run_args(adapter, paths, &profile, files)?);
                 return crate::process::spawn_observed(cmd);
             }
