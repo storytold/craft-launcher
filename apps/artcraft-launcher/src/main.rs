@@ -242,10 +242,11 @@ fn main() -> ExitCode {
 }
 
 /// The native window and renderer setup. `hidden` only sets the initial visibility; the shell
-/// shows the window after a tray start. `attempt` selects the backend and hardware/software policy
-/// (`StartupBackends`). Non-macOS windows are undecorated because the header draws the title bar,
-/// while macOS keeps its bundle icon and hides the system title. Window state persists to the
-/// portable-aware settings path, system font fallback is off so the deliberate bundled faces stay
+/// shows the window after a tray start. `attempt` selects the renderer and, for wgpu, the backend
+/// and hardware/software policy (`StartupBackends`). Non-macOS windows are undecorated because the
+/// header draws the title bar, while macOS keeps its bundle icon and hides the system title. Window
+/// state persists to the portable-aware settings path, system font fallback is off so the
+/// deliberate bundled faces stay
 /// in charge, and wgpu limits are clamped to the adapter so a short adapter cannot fail device
 /// creation.
 fn native_options(hidden: bool, attempt: RendererAttempt) -> eframe::NativeOptions {
@@ -282,6 +283,7 @@ fn native_options(hidden: bool, attempt: RendererAttempt) -> eframe::NativeOptio
         viewport,
         persist_window: true,
         persistence_path: settings_file::path(APP_ID),
+        renderer: attempt.renderer(),
         wgpu_options: within_adapter_limits(wgpu_options(attempt)),
         // The launcher's typography is deliberate (its bundled Latin and monochrome emoji faces
         // plus, for a CJK language, the one system face read by `theme`). eframe's system-font
@@ -323,9 +325,23 @@ enum RendererAttempt {
     Software,
     #[cfg(any(windows, test))]
     SoftwareOpenGl,
+    /// eframe's OpenGL renderer (glow), which draws through the system's CGL rather than wgpu. macOS
+    /// only: wgpu's own OpenGL backend needs libEGL, which macOS doesn't ship (#841).
+    #[cfg(target_os = "macos")]
+    Glow,
 }
 
 impl RendererAttempt {
+    /// The renderer eframe draws this attempt with: glow for the macOS OpenGL fallback, wgpu for
+    /// every other attempt.
+    fn renderer(self) -> eframe::Renderer {
+        #[cfg(target_os = "macos")]
+        if self == Self::Glow {
+            return eframe::Renderer::Glow;
+        }
+        eframe::Renderer::Wgpu
+    }
+
     fn backends(self) -> Option<eframe::wgpu::Backends> {
         match self {
             Self::Default => None,
@@ -335,6 +351,9 @@ impl RendererAttempt {
             Self::Software => Some(eframe::wgpu::Backends::DX12),
             #[cfg(any(windows, test))]
             Self::SoftwareOpenGl => Some(eframe::wgpu::Backends::GL),
+            // glow draws through its own renderer, not a wgpu backend list.
+            #[cfg(target_os = "macos")]
+            Self::Glow => None,
         }
     }
 
@@ -344,6 +363,8 @@ impl RendererAttempt {
         match self {
             Self::Software | Self::SoftwareOpenGl => software,
             Self::Default | Self::OpenGl => !software,
+            #[cfg(target_os = "macos")]
+            Self::Glow => !software,
         }
     }
 }
@@ -370,6 +391,8 @@ impl std::fmt::Display for RendererAttempt {
             Self::Software => "WARP (software Direct3D 12)",
             #[cfg(any(windows, test))]
             Self::SoftwareOpenGl => "software OpenGL",
+            #[cfg(target_os = "macos")]
+            Self::Glow => "OpenGL",
         };
         f.write_str(name)
     }
@@ -380,8 +403,9 @@ impl std::fmt::Display for RendererAttempt {
 /// Windows tries hardware D3D12, hardware GL, software D3D12 (WARP), then software GL. Both
 /// renderer creation and initial surface configuration errors are returned by egui-wgpu, so broken
 /// drivers can fall back to software without preferring CPU rendering on machines with working
-/// hardware GL (#1907, #2005). Other platforms keep their default backend list and GL fallback
-/// (Metal alone on macOS).
+/// hardware GL (#1907, #2005). Other platforms keep their default backend list and GL fallback.
+/// On macOS a wgpu (Metal) failure is retried once on eframe's OpenGL renderer (glow), since Metal
+/// can't draw the window on every Mac (#841).
 ///
 /// `WGPU_BACKEND` is the user's own choice, so a start that names one tries that alone.
 struct StartupBackends {
@@ -602,8 +626,13 @@ fn startup_failure_message(lang: i18n::Lang, backend: &str, error: &str) -> Stri
 }
 
 /// Names the backend set a start asked wgpu for, for the dialog. `WGPU_BACKEND` outranks the
-/// fallback, so a start that names one is described by it.
+/// fallback, so a start that names one is described by it, except a glow attempt, which draws
+/// with OpenGL whatever `WGPU_BACKEND` names: that choice is for wgpu alone.
 fn backend_label(attempt: RendererAttempt) -> String {
+    #[cfg(target_os = "macos")]
+    if attempt == RendererAttempt::Glow {
+        return name_backends(eframe::wgpu::Backends::GL);
+    }
     match eframe::wgpu::Backends::from_env().or_else(|| attempt.backends()) {
         Some(backends) => name_backends(backends),
         None => DEFAULT_BACKENDS_LABEL.to_owned(),
@@ -651,7 +680,8 @@ fn startup_plan(named_by_env: bool) -> Vec<RendererAttempt> {
     }
     #[cfg(target_os = "macos")]
     {
-        vec![RendererAttempt::Default]
+        // Metal first; eframe's OpenGL renderer (glow) if Metal can't draw the window (#841).
+        vec![RendererAttempt::Default, RendererAttempt::Glow]
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -2130,6 +2160,9 @@ mod tests {
             assert_eq!(backend_label(RendererAttempt::Software), "Direct3D 12");
             assert_eq!(backend_label(RendererAttempt::SoftwareOpenGl), "OpenGL");
         }
+        // The glow attempt names OpenGL even when `WGPU_BACKEND` names a wgpu backend.
+        #[cfg(target_os = "macos")]
+        assert_eq!(backend_label(RendererAttempt::Glow), "OpenGL");
     }
 
     /// Renderer failures exhaust the platform's plan; they never cycle back to a failed attempt.
@@ -2145,6 +2178,22 @@ mod tests {
         }
         assert_eq!(backends.after_failure(&failure()), None);
         assert_eq!(backends.after_failure(&failure()), None);
+    }
+
+    /// On macOS a Metal failure falls back to eframe's OpenGL renderer, and `native_options` hands
+    /// that renderer to `run_native`, so a regression that drops it retries Metal instead of
+    /// drawing with OpenGL (#841).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_metal_failure_falls_back_to_the_opengl_renderer() {
+        // Any renderer failure on Metal; no adapter at all takes the same path.
+        let failure = eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
+        let mut backends = StartupBackends::new(false);
+        assert_eq!(native_options(false, backends.current()).renderer, eframe::Renderer::Wgpu);
+        assert_eq!(backends.after_failure(&failure), Some(RendererAttempt::Glow));
+        assert_eq!(native_options(false, RendererAttempt::Glow).renderer, eframe::Renderer::Glow);
+        // The glow attempt is the last try: a renderer that fails it too ends the launcher.
+        assert_eq!(backends.after_failure(&failure), None);
     }
 
     /// `WGPU_BACKEND` is the user's own choice, so a failure on it ends the start rather than
@@ -2261,7 +2310,7 @@ mod tests {
     #[test]
     fn other_platforms_keep_their_startup_backends() {
         #[cfg(target_os = "macos")]
-        assert_eq!(startup_plan(false), vec![RendererAttempt::Default]);
+        assert_eq!(startup_plan(false), vec![RendererAttempt::Default, RendererAttempt::Glow]);
         #[cfg(not(target_os = "macos"))]
         assert_eq!(startup_plan(false), vec![RendererAttempt::Default, RendererAttempt::OpenGl]);
     }
