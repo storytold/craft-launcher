@@ -8,14 +8,16 @@
 //! the launcher does not know: no address or transport. App access is in
 //! `settings_agents_access.rs`.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::mcp_config::{McpConfigFormat, mcp_config};
-use artcraft_launcher_core::protocol::{Command, McpClientState};
+use artcraft_launcher_core::protocol::{Command, McpClientState, McpWorkspaceChange};
 use egui::{RichText, Ui, vec2};
 
-use crate::app::LauncherUi;
+use crate::app::{Host, LauncherUi};
 use crate::i18n::fmt;
 use crate::settings_dialog::{context_card, note, stacked_row};
 use crate::settings_general::{card_scroll, row_divider, rows_card, switch_row};
+use crate::settings_storage::{StorageFolder, location_row, open_button};
 use crate::theme::Tokens;
 use crate::widgets::{self, Kind};
 
@@ -28,12 +30,12 @@ fn snippet_plate(ui: &mut Ui, text: &str) {
     let t = Tokens::get(ui.ctx());
     crate::boxes::plate(&t).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(text).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink)).wrap());
+        ui.add(crate::controls::Caption::new(RichText::new(text).monospace().size(crate::settings_dialog::scaled(ui, 11.0)).color(t.ink)).wrap());
     });
 }
 
 impl LauncherUi {
-    pub(crate) fn settings_agents(&mut self, ui: &mut Ui) {
+    pub(crate) fn settings_agents(&mut self, ui: &mut Ui, host: &mut dyn Host) {
         // Behind the `AI-MCP` feature flag, set in `ArtCraft/flags.toml` or `CRAFT_FLAGS` only.
         if !self.caps.manage_apps || !self.mcp_agents.flag_on {
             return;
@@ -58,14 +60,16 @@ impl LauncherUi {
             }
         });
         if !agents.enabled {
+            // Also while off: a folder that can't be used is changed here before turning on.
+            self.agent_workspace_rows(ui, host);
             return;
         }
         ui.add_space(24.0);
         ui.horizontal(|ui| {
-            ui.label(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+            ui.caption(widgets::heading(tl!("MCP clients"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let help = tl!("Adds the Craft apps to that client. Restart the client afterwards.");
-                ui.add(egui::Label::new(RichText::new(help).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).truncate());
+                ui.add(crate::controls::Caption::new(RichText::new(help).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted)).truncate());
             });
         });
         ui.add_space(10.0);
@@ -101,9 +105,60 @@ impl LauncherUi {
                 });
             }
         });
+        self.agent_workspace_rows(ui, host);
         self.agent_access_row(ui);
         crate::theme::with_readable_text(ui.ctx(), || self.agent_access_modal(ui.ctx()));
         ui.add_space(14.0);
+    }
+
+    /// "Agent workspace": the folder the apps open and save files in for agents, and whether each
+    /// app gets its own in it.
+    fn agent_workspace_rows(&mut self, ui: &mut Ui, host: &mut dyn Host) {
+        let t = Tokens::get(ui.ctx());
+        let workspace = self.mcp_agents.workspace.clone();
+        ui.add_space(24.0);
+        ui.label(widgets::heading(tl!("Agent workspace"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+        ui.add_space(4.0);
+        note(
+            ui,
+            tl!(
+                "Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same."
+            ),
+        );
+        if let Some(reason) = &workspace.problem {
+            ui.add_space(4.0);
+            ui.colored_label(t.warn, fmt(tl!("Some apps are left out: {reason}"), &[("reason", reason)]));
+        }
+        ui.add_space(10.0);
+        let mut change = None;
+        let mut failure = None;
+        rows_card(ui, |ui| {
+            let name = tl!("Workspace folder");
+            location_row(ui, name, &workspace.folder, "", |ui| {
+                if widgets::labelled_button(ui, tl!("Change"), tl!("Change workspace folder"), Kind::Secondary, 96.0).clicked()
+                    && let Some(picked) = host.pick_folder(Some(workspace.folder.as_str()))
+                {
+                    change = Some(McpWorkspaceChange::Folder(Some(picked)));
+                }
+                if workspace.custom && widgets::button(ui, tl!("Use default"), Kind::Secondary, 110.0).clicked() {
+                    change = Some(McpWorkspaceChange::Folder(None));
+                }
+                failure = open_button(ui, name, !workspace.folder.is_empty(), || {
+                    host.open_storage_folder(StorageFolder::AgentWorkspace, Some(&workspace.folder))
+                });
+            });
+            let mut per_app = workspace.per_app;
+            let help = tl!("Each app works in its own folder inside the workspace. While this is off, all apps share one folder.");
+            if switch_row(ui, &mut per_app, tl!("Subfolder for each app"), help).changed() {
+                change = Some(McpWorkspaceChange::PerApp(per_app));
+            }
+        });
+        if let Some(change) = change {
+            self.act_command(Command::McpSetWorkspace(change));
+        }
+        if let Some(message) = failure {
+            self.toast(message, true);
+        }
     }
 
     /// One MCP client: its name and state, and Add or Remove at the right. Add is offered
@@ -116,10 +171,10 @@ impl LauncherUi {
         line.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(18.0);
-            ui.strong(&c.name);
+            ui.caption(egui::RichText::from(&c.name).strong());
             // A client that is listed is installed, or has our entry left from when it was.
             let (state, ink) = if c.added { (tl!("Added"), t.accent_ink) } else { (tl!("Installed"), t.muted) };
-            ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
+            ui.caption(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
         });
         line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(8.0);

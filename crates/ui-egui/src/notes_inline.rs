@@ -9,6 +9,7 @@
 //! - No text is lost. A mark with no partner (`**` with no closing `**`) stays as plain text.
 //! - A link is only clickable when [`safe_web_link`] accepts it; otherwise its text shows alone.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::release::safe_web_link;
 use egui::{Color32, RichText, Ui};
 
@@ -152,14 +153,16 @@ pub(crate) fn show_spans(ui: &mut Ui, spans: &[OwnedSpan], color: Color32, size:
             text = text.family(theme::semibold());
         }
         match &span.kind {
+            // A selectable label allocates each wrapped row separately, so
+            // the first row can start beside a bullet or another span.
             OwnedKind::Plain => {
-                ui.label(text);
+                ui.add(egui::Label::new(text).selectable(true));
             }
             OwnedKind::Code => {
-                ui.label(text.monospace().color(t.ink));
+                ui.add(egui::Label::new(text.monospace().color(t.ink)).selectable(true));
             }
             OwnedKind::Link(url) => {
-                ui.hyperlink_to(text.color(t.accent_ink), url);
+                ui.web_link(text.color(t.accent_ink), url);
             }
         }
     }
