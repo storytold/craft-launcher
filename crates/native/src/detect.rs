@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use artcraft_launcher_core::protocol::InstallLocations;
 use artcraft_launcher_core::{CraftApp, InstallSource, Installed, version};
 
 use crate::manifest::Manifest;
@@ -20,6 +21,9 @@ use crate::manifest::Manifest;
 pub struct Snapshot {
     #[cfg(target_os = "linux")]
     packages: Vec<crate::packages::Package>,
+    /// The install folders chosen in the settings; AppImages moved or installed there are found too.
+    #[cfg(target_os = "linux")]
+    chosen: InstallLocations,
     /// Pre-scanned `.appimage` files across [`linux::appimage_dirs`] in folder order (sorted by
     /// path within each folder). `None` on [`Snapshot::default`], which falls back to reading disk.
     #[cfg(target_os = "linux")]
@@ -54,7 +58,7 @@ impl Snapshot {
             let packages = linux::packages();
             let flatpak_remotes = linux::flatpak_remotes_for(&packages);
             let appimage_files = Some(linux::scan_appimage_dirs(&linux::appimage_dirs()));
-            Self { packages, appimage_files, flatpak_remotes }
+            Self { packages, chosen: InstallLocations::default(), appimage_files, flatpak_remotes }
         }
         #[cfg(windows)]
         {
@@ -64,6 +68,36 @@ impl Snapshot {
         {
             Self::default()
         }
+    }
+
+    /// Also look in the install folders chosen in the settings.
+    pub fn with_install_locations(self, locations: &InstallLocations) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            Self { chosen: locations.clone(), ..self }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = locations;
+            self
+        }
+    }
+
+    /// The chosen folders `app` can be in: its own, then the shared one. Another app's folder is not one of them.
+    #[cfg(target_os = "linux")]
+    fn chosen_dirs(&self, app: &CraftApp) -> Vec<PathBuf> {
+        let folders = self.chosen.per_app.get(app.id).into_iter().chain(&self.chosen.root);
+        folders
+            .filter_map(|folder| {
+                if folder == "~" {
+                    dirs::home_dir()
+                } else if let Some(relative) = folder.strip_prefix("~/") {
+                    dirs::home_dir().map(|home| home.join(relative))
+                } else {
+                    Some(PathBuf::from(folder))
+                }
+            })
+            .collect()
     }
 }
 
@@ -900,6 +934,17 @@ pub mod linux {
         vec![home.join("Applications"), home.join("AppImages"), home.join(".local").join("bin")]
     }
 
+    /// Whether `path` is directly in one of the usual AppImage folders, also when it is named through a link to one.
+    pub(crate) fn in_appimage_dirs(path: &Path) -> bool {
+        path.parent().is_some_and(|dir| in_dirs(dir, &appimage_dirs()))
+    }
+
+    /// Whether `dir` is one of `dirs`, by its path or by the folder it leads to.
+    pub(crate) fn in_dirs(dir: &Path, dirs: &[PathBuf]) -> bool {
+        let real = std::fs::canonicalize(dir).ok();
+        dirs.iter().any(|one| one == dir || real.is_some() && std::fs::canonicalize(one).ok() == real)
+    }
+
     /// Lists every `.appimage` file across `dirs`, preserving folder order and sorting by path
     /// within each folder. Read once per [`Snapshot::take`] and reused by every app's detection.
     pub(crate) fn scan_appimage_dirs(dirs: &[PathBuf]) -> Vec<(PathBuf, String)> {
@@ -951,9 +996,16 @@ pub mod linux {
         appimages_from_files(app, &scan_appimage_dirs(dirs))
     }
 
-    /// AppImages of `app` in any of the usual folders, newest first.
-    pub fn appimages(app: &CraftApp) -> Vec<(PathBuf, Option<version::Version>)> {
-        appimages_in(app, &appimage_dirs())
+    /// AppImages of `app` in the folders chosen for installs (first, as the launcher installs
+    /// there) and in the usual ones, newest first. `scanned` is the usual folders' listing where
+    /// it has been read already.
+    pub fn appimages(app: &CraftApp, custom_dirs: &[PathBuf], scanned: Option<&[(PathBuf, String)]>) -> Vec<(PathBuf, Option<version::Version>)> {
+        let mut files = scan_appimage_dirs(custom_dirs);
+        match scanned {
+            Some(usual) => files.extend_from_slice(usual),
+            None => files.extend(scan_appimage_dirs(&appimage_dirs())),
+        }
+        appimages_from_files(app, &files)
     }
 
     fn flatpak_externally_managed(p: &Package, snapshot: &Snapshot) -> bool {
@@ -974,12 +1026,13 @@ pub mod linux {
     /// (deb, rpm, pacman or Flatpak), a package the launcher knows no name for but which owns the
     /// app's binary ([`owned_install`]), else a binary found on disk.
     pub fn detect(app: &CraftApp, snapshot: &Snapshot) -> Option<Installed> {
-        let first_appimage = match snapshot.appimage_files.as_deref() {
-            Some(files) => appimages_from_files(app, files).into_iter().find(|(path, _)| path.is_file()),
-            None => appimages(app).into_iter().next(),
-        };
-        if let Some((path, version)) = first_appimage {
+        let found = appimages(app, &snapshot.chosen_dirs(app), snapshot.appimage_files.as_deref());
+        if let Some((path, version)) = found.into_iter().find(|(path, _)| path.is_file()) {
             return Some(appimage_install(app, path, version, |bin, app| {
+                // A chosen folder can hold files the launcher didn't record: only a usual folder's copy is run.
+                if !in_appimage_dirs(bin) {
+                    return None;
+                }
                 let (program, args) = appimage_probe_command(bin, crate::process::in_sandbox())?;
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 let out = crate::process::capture(&program, &args, Duration::from_secs(5))?;
@@ -1164,6 +1217,18 @@ mod linux_tests {
     use super::*;
 
     #[test]
+    fn a_link_to_a_folder_is_that_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let (usual, other, link) = (root.path().join("AppImages"), root.path().join("Other"), root.path().join("link"));
+        std::fs::create_dir(&usual).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&usual, &link).unwrap();
+        let dirs = [root.path().join("missing"), usual.clone()];
+        assert!(linux::in_dirs(&usual, &dirs) && linux::in_dirs(&link, &dirs));
+        assert!(!linux::in_dirs(&other, &dirs) && !linux::in_dirs(&root.path().join("gone"), &dirs));
+    }
+
+    #[test]
     fn renamed_appimage_reports_its_cli_version_and_offers_the_update() {
         use artcraft_launcher_core::status::{AppStatus, Latest, status};
         let app = CraftApp::by_id("photocraft").unwrap();
@@ -1272,7 +1337,7 @@ mod linux_tests {
         assert_eq!(calls, ["--user", "--system", "--installation=failing"]);
 
         // `linux::detect` reads the cached remotes without invoking `flatpak`.
-        let snapshot = Snapshot { packages, appimage_files: Some(Vec::new()), flatpak_remotes: cached };
+        let snapshot = Snapshot { packages, appimage_files: Some(Vec::new()), flatpak_remotes: cached, ..Snapshot::default() };
         let bundle_deck = linux::detect(CraftApp::by_id("deckcraft").unwrap(), &snapshot).unwrap();
         assert_eq!(bundle_deck.source, InstallSource::Flatpak);
         assert!(!bundle_deck.externally_managed, "bundle origin with empty URL is launcher-managed");
@@ -1300,7 +1365,7 @@ mod linux_tests {
 
         let scanned = linux::scan_appimage_dirs(&[apps.clone(), gear.clone()]);
         assert_eq!(scanned.len(), 2);
-        let snapshot = Snapshot { packages: Vec::new(), appimage_files: Some(scanned), flatpak_remotes: std::collections::HashMap::new() };
+        let snapshot = Snapshot { appimage_files: Some(scanned), ..Snapshot::default() };
         // A newer file is invisible until the next scan. Revalidate the saved paths
         // so a vanished AppImage cannot mask a package-managed installation.
         std::fs::write(apps.join("photocraft-0.9.0-linux-x86_64.AppImage"), b"").unwrap();
@@ -1636,6 +1701,48 @@ mod tests {
                 (gear.join("photocraft.appimage"), None),
             ]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finds_an_appimage_in_a_chosen_install_folder() {
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let moved = root.path().join("Craft Apps");
+        std::fs::create_dir_all(&moved).unwrap();
+        let file = moved.join("photocraft-99.0.0-linux-x86_64.AppImage");
+        std::fs::write(&file, b"").unwrap();
+        let manifest = Manifest::default();
+        let locations = InstallLocations { root: Some(moved.display().to_string()), ..Default::default() };
+        // No AppImage of this computer's usual folders.
+        let bare = || Snapshot { appimage_files: Some(Vec::new()), ..Default::default() };
+        let found = detect(app, &manifest, &bare().with_install_locations(&locations)).unwrap();
+        assert_eq!(found.source, InstallSource::AppImage);
+        assert_eq!(found.location, file.display().to_string());
+        let own = InstallLocations { per_app: [("photocraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
+        assert_eq!(detect(app, &manifest, &bare().with_install_locations(&own)).unwrap().location, file.display().to_string());
+        // Another app's own folder is not searched for this one.
+        let other = InstallLocations { per_app: [("pdfcraft".to_string(), moved.display().to_string())].into(), ..Default::default() };
+        let found = detect(app, &manifest, &bare().with_install_locations(&other));
+        assert!(found.is_none_or(|found| found.location != file.display().to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unrecorded_appimage_in_a_chosen_folder_is_not_run() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("ran");
+        let file = root.path().join("photocraft.appimage");
+        std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\necho 'photocraft 99.0.0'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let locations = InstallLocations { root: Some(root.path().display().to_string()), ..Default::default() };
+        let snapshot = Snapshot { appimage_files: Some(Vec::new()), ..Default::default() }.with_install_locations(&locations);
+        let found = detect(app, &Manifest::default(), &snapshot).unwrap();
+        assert_eq!((found.location, found.version), (file.display().to_string(), None));
+        assert!(!marker.exists());
     }
 
     const LEARNING_MACHINES: &str = "Learning Machines LLC";

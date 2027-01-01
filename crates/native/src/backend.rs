@@ -9,8 +9,8 @@ use artcraft_launcher_core::catalog::{LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
-    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused, run_reply_worker,
+    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, InstallLocations, JobPhase, LatestRelease, NightlyOperation,
+    Origin, PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused, run_reply_worker,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -99,9 +99,9 @@ enum HostDetection {
 type HostStub = Arc<dyn Fn(&CraftApp) -> Option<Installed> + Send + Sync>;
 
 impl HostDetection {
-    fn snapshot(&self) -> crate::detect::Snapshot {
+    fn snapshot(&self, locations: &InstallLocations) -> crate::detect::Snapshot {
         match self {
-            Self::System => crate::detect::Snapshot::take(),
+            Self::System => crate::detect::Snapshot::take().with_install_locations(locations),
             #[cfg(test)]
             Self::Stub(_) => crate::detect::Snapshot::default(),
             #[cfg(test)]
@@ -125,7 +125,7 @@ impl HostDetection {
     /// copy a Windows Installer package just put in.
     fn registered(&self, app: &CraftApp) -> Option<Installed> {
         match self {
-            Self::System => crate::detect::detect(app, &Manifest::default(), &self.snapshot()),
+            Self::System => crate::detect::detect(app, &Manifest::default(), &self.snapshot(&InstallLocations::default())),
             #[cfg(test)]
             Self::Stub(host) | Self::Counting { detect: host, .. } => host(app),
         }
@@ -220,6 +220,8 @@ struct Shared {
     counting: AtomicBool,
     /// A detection pass is running; another request waits for the next one.
     detecting: AtomicBool,
+    /// The install folders changed during a detection pass: it runs once more with the new ones.
+    detect_again: AtomicBool,
     /// A Nightly detection request arrived while a pass was already running.
     detect_pending: AtomicBool,
     last_check: Mutex<Option<i64>>,
@@ -262,6 +264,14 @@ struct Shared {
     mcp_refreshed: AtomicBool,
     /// AI agents commands not yet run, oldest first.
     mcp_queue: Mutex<VecDeque<Command>>,
+}
+
+impl Shared {
+    /// A look at the system that includes the install folders chosen in the settings.
+    fn host_snapshot(&self) -> crate::detect::Snapshot {
+        let locations = self.options.lock().unwrap_or_else(PoisonError::into_inner).install_locations.clone();
+        self.host.snapshot(&locations)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -767,6 +777,7 @@ impl NativeBackend {
             checking: AtomicBool::new(false),
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
+            detect_again: AtomicBool::new(false),
             detect_pending: AtomicBool::new(false),
             launcher_release: Mutex::new(None),
             self_install: OnceLock::new(),
@@ -1016,43 +1027,52 @@ impl NativeBackend {
         let paths = self.paths.clone();
         let platform = self.platform;
         std::thread::spawn(move || {
-            let busy = busy;
-            // Leftovers from interrupted installs or older versions of the launcher. A paused
-            // download stays a month; a finished one kept after a failed install, a week.
-            // Not while the folder is being moved or cleared: a file removed here could be one
-            // the move is copying. It runs again at the next detection.
-            if let Ok(_cache) = crate::cache_gate::enter(&paths) {
-                http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+            let mut busy = busy;
+            loop {
+                shared.detect_again.store(false, Ordering::SeqCst);
+                // Leftovers from interrupted installs or older versions of the launcher. A paused
+                // download stays a month; a finished one kept after a failed install, a week.
+                // Not while the folder is being moved or cleared: a file removed here could be one
+                // the move is copying. It runs again at the next detection.
+                if let Ok(_cache) = crate::cache_gate::enter(&paths) {
+                    http::clean_downloads(&paths.downloads(), Duration::from_secs(30 * 86_400), Duration::from_secs(7 * 86_400));
+                }
+                shared.mcp_refreshed.store(false, Ordering::SeqCst);
+                // Each app's revision is read before anything else is: the snapshot and the records
+                // are then no older than it, so a job that changes an app after this is always seen.
+                let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
+                    .iter()
+                    .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
+                    .map(|app| (app, shared.job_revision(app.id)))
+                    .collect();
+                let snapshot = shared.host_snapshot();
+                let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let mut detected = HashMap::with_capacity(apps.len());
+                for (app, revision) in apps {
+                    let found = shared.host.detect(app, &manifest, &snapshot);
+                    // Asked while the report is held, so no job's report can come between the
+                    // question and this answer: one that ends later reports after it.
+                    publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
+                    detected.insert(app.id, (revision, found));
+                }
+                // Downloads paused (or cut off by quitting) in an earlier run.
+                let mut system = None;
+                for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
+                    report_partial_with(app, &shared, &paths, platform, &mut system);
+                }
+                // Local MCP state: which installed apps can be exposed + the unified bridge.
+                {
+                    let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
+                    shared.emit(mcp_state_for(&mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected)));
+                }
+                // Looked at only after the flag is released: folders that change before that are seen
+                // here, and a change after it starts a pass of its own.
+                drop(busy);
+                if !shared.detect_again.load(Ordering::SeqCst) || shared.detecting.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+                busy = BusyGuard::new(shared.clone(), BusyFlag::Detecting);
             }
-            shared.mcp_refreshed.store(false, Ordering::SeqCst);
-            // Each app's revision is read before anything else is: the snapshot and the records
-            // are then no older than it, so a job that changes an app after this is always seen.
-            let apps: Vec<_> = artcraft_launcher_core::hosted_catalog::apps()
-                .iter()
-                .filter(|a| platform.is_none_or(|p| a.runs_on(p.os)))
-                .map(|app| (app, shared.job_revision(app.id)))
-                .collect();
-            let snapshot = shared.host.snapshot();
-            let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let mut detected = HashMap::with_capacity(apps.len());
-            for (app, revision) in apps {
-                let found = shared.host.detect(app, &manifest, &snapshot);
-                // Asked while the report is held, so no job's report can come between the
-                // question and this answer: one that ends later reports after it.
-                publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
-                detected.insert(app.id, (revision, found));
-            }
-            // Downloads paused (or cut off by quitting) in an earlier run.
-            let mut system = None;
-            for app in artcraft_launcher_core::hosted_catalog::apps().iter().filter(|a| platform.is_none_or(|p| a.runs_on(p.os))) {
-                report_partial_with(app, &shared, &paths, platform, &mut system);
-            }
-            // Local MCP state: which installed apps can be exposed + the unified bridge.
-            {
-                let _mcp = MCP_WORK.lock().unwrap_or_else(PoisonError::into_inner);
-                shared.emit(mcp_state_for(&mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected)));
-            }
-            drop(busy);
         });
     }
 
@@ -1731,7 +1751,9 @@ impl NativeBackend {
                 let found = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                     manifest.apps.get(app.id).and_then(|record| crate::nightly::owned_installation(app, record, &paths, platform?).ok())
                 } else {
-                    shared.host.detect(app, &manifest, &shared.host.snapshot())
+                    // The folders as they are now: they may have changed while the job ran, and a
+                    // copy the job installed is found by its record.
+                    shared.host.detect(app, &manifest, &shared.host_snapshot())
                 };
                 // One installer call can cover several apps, and fail after some of them went in.
                 let latest = shared.latest.lock().unwrap_or_else(PoisonError::into_inner).get(app.id).cloned();
@@ -4800,8 +4822,9 @@ impl Backend for NativeBackend {
                         .collect();
                     options.install_locations = Default::default(); // No stable/custom destination may leak into this context.
                 }
-                let changed_pre = {
+                let (changed_pre, folders_changed) = {
                     let mut o = self.shared.options.lock().unwrap_or_else(PoisonError::into_inner);
+                    let folders_changed = o.install_locations != options.install_locations;
                     let changed = o.prereleases != options.prereleases
                         || o.versions != options.versions
                         || o.launcher_version != options.launcher_version
@@ -4818,8 +4841,14 @@ impl Backend for NativeBackend {
                     for cached in self.shared.download_sizes.lock().unwrap_or_else(PoisonError::into_inner).values_mut() {
                         cached.invalidate();
                     }
-                    changed
+                    (changed, folders_changed)
                 };
+                // An AppImage in a newly chosen folder is found by the next detection, which also
+                // runs when the folders arrive after the startup pass (see `detect_again`).
+                if folders_changed {
+                    self.shared.detect_again.store(true, Ordering::SeqCst);
+                    self.detect_all();
+                }
                 // Every Configure, not only on a change: the first one carries the choices saved
                 // before the shared file existed, and the file may have been deleted since.
                 if let Some(path) = &self.pins {
@@ -4913,7 +4942,7 @@ fn mcp_apps_after_scan(
             return found.clone();
         }
         let current = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        shared.host.detect(app, &current, fresh.get_or_init(|| shared.host.snapshot()))
+        shared.host.detect(app, &current, fresh.get_or_init(|| shared.host_snapshot()))
     })
 }
 
@@ -4959,7 +4988,7 @@ fn run_mcp(shared: &Shared, cmd: Command) {
 /// The installed apps with their MCP commands, from a fresh detection snapshot.
 fn detected_apps(shared: &Shared) -> Vec<crate::agents::AppEntry> {
     let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let snapshot = shared.host.snapshot();
+    let snapshot = shared.host_snapshot();
     crate::agents::installed_apps(|app| shared.host.detect(app, &manifest, &snapshot))
 }
 
@@ -5483,6 +5512,7 @@ mod tests {
             checking: AtomicBool::new(false),
             counting: AtomicBool::new(false),
             detecting: AtomicBool::new(false),
+            detect_again: AtomicBool::new(false),
             detect_pending: AtomicBool::new(false),
             last_check: Mutex::new(None),
             last_forced: Mutex::new(None),
@@ -7235,7 +7265,7 @@ prerelease = true
             HostDetection::Stub(Arc::new(move |app| (app.id == APP).then(|| copy_of("0.7.0", InstallSource::Launcher, &bin.display().to_string()))));
         let shared = Arc::new(shared);
         let manifest = shared.manifest.lock().unwrap().clone();
-        let snapshot = shared.host.snapshot();
+        let snapshot = shared.host_snapshot();
         let detected = HashMap::from([(APP, (shared.job_revision(APP), None))]);
         let apps = || mcp_apps_after_scan(&shared, &manifest, &snapshot, &detected);
         assert!(!apps().iter().any(|entry| entry.id == APP));
