@@ -74,6 +74,18 @@ fn action_for_id(id: &str) -> Option<TrayAction> {
     }
 }
 
+/// Dispatch a recognized tray command exactly once, waking even a hidden window. Quit arms
+/// the shutdown watchdog before delivery, so a stalled UI cannot lose the request.
+fn dispatch_action(id: &str, tx: &Sender<TrayAction>, wake: impl Fn(), on_quit: impl Fn()) -> bool {
+    let Some(action) = action_for_id(id) else { return false };
+    if matches!(action, TrayAction::Quit) {
+        on_quit();
+    }
+    let _ = tx.send(action);
+    wake();
+    true
+}
+
 impl Tray {
     /// Creates the tray icon. `wake` repaints the UI so it sees the action, even when hidden.
     /// `on_quit` runs when Quit is picked, before the UI can see it: the UI may never get to.
@@ -100,15 +112,7 @@ impl Tray {
         {
             let tx = tx.clone();
             let wake = wake.clone();
-            let dispatch = move |id: &str| {
-                let Some(action) = action_for_id(id) else { return false };
-                if matches!(action, TrayAction::Quit) {
-                    on_quit();
-                }
-                let _ = tx.send(action);
-                wake();
-                true
-            };
+            let dispatch = move |id: &str| dispatch_action(id, &tx, &wake, &on_quit);
             #[cfg(target_os = "macos")]
             if !craft_menu::mac::register_auxiliary_handler(std::sync::Arc::new(move |id, _| dispatch(id))) {
                 return Err("couldn't register the tray menu handler".into());
@@ -185,6 +189,28 @@ mod tests {
         for id in ["launcher.menu.quit", "launcher.menu.settings", "launcher.menu.check", "launcher.tray.unknown"] {
             assert_eq!(action_for_id(id), None, "{id}");
         }
+    }
+
+    #[test]
+    fn tray_dispatch_wakes_once_and_arms_quit_before_delivery() {
+        use std::cell::RefCell;
+        let (tx, rx) = channel();
+        let events = RefCell::new(Vec::new());
+        let wake = || events.borrow_mut().push("wake");
+        let quit = || {
+            assert!(rx.try_recv().is_err(), "watchdog must arm before delivery");
+            events.borrow_mut().push("quit");
+        };
+        assert!(!dispatch_action("launcher.menu.quit", &tx, wake, quit));
+        assert!(events.borrow().is_empty());
+        assert!(dispatch_action(SHOW_ID, &tx, wake, quit));
+        assert_eq!(rx.try_recv().unwrap(), TrayAction::Show);
+        assert!(dispatch_action(CHECK_ID, &tx, wake, quit));
+        assert_eq!(rx.try_recv().unwrap(), TrayAction::Check);
+        assert!(dispatch_action(QUIT_ID, &tx, wake, quit));
+        assert_eq!(rx.try_recv().unwrap(), TrayAction::Quit);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(*events.borrow(), ["wake", "wake", "quit", "wake"]);
     }
 
     #[test]

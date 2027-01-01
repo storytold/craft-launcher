@@ -2964,6 +2964,20 @@ mod tests {
     }
 
     #[test]
+    fn native_settings_never_replaces_a_pending_install_decision() {
+        let (mut launcher, _sent, _ctx) = launcher();
+        launcher.dialog = Some(Dialog::ConfirmUninstall("photocraft".into()));
+        assert!(!launcher.can_open_settings());
+        assert!(!launcher.open_settings());
+        assert!(matches!(launcher.dialog, Some(Dialog::ConfirmUninstall(ref app)) if app == "photocraft"));
+        launcher.dialog = None;
+        assert!(launcher.open_settings());
+        assert!(launcher.can_open_settings());
+        assert!(launcher.open_settings());
+        assert!(matches!(launcher.dialog, Some(Dialog::Settings)));
+    }
+
+    #[test]
     /// A toast raised through the UI is queued once even when the same visible frame is drawn twice.
     fn a_ui_toast_is_shown_once_across_passes() {
         let (mut launcher, _sent, _ctx) = launcher();
