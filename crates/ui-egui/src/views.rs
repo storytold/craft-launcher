@@ -314,7 +314,7 @@ impl LauncherUi {
                 }
                 let in_settings = matches!(self.dialog, Some(Dialog::Settings));
                 if widgets::nav_icon_joined(ui, crate::icons::settings(), tl!("Settings"), utility, false, false, in_settings).clicked() {
-                    self.dialog = Some(Dialog::Settings);
+                    self.open_settings();
                 }
                 self.bell(ui, utility);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

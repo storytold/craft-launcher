@@ -4,9 +4,12 @@ use artcraft_launcher_ui_egui::i18n;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+#[cfg(not(target_os = "macos"))]
+use tray_icon::menu::MenuEvent;
+use tray_icon::menu::{Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum TrayAction {
     Toggle,
     Show,
@@ -49,22 +52,41 @@ fn identity(builder: TrayIconBuilder) -> TrayIconBuilder {
     if cfg!(any(target_os = "macos", target_os = "windows")) { builder } else { builder.with_id("artcraft-launcher").with_title("ArtCraft Launcher") }
 }
 
+// The tray shares muda's process-wide callback with the application menu on macOS.
+// Never use command IDs from the application menu here.
+const SHOW_ID: &str = "launcher.tray.show";
+const CHECK_ID: &str = "launcher.tray.check";
+const WEBSITE_ID: &str = "launcher.tray.website";
+const GITHUB_ID: &str = "launcher.tray.github";
+const DISCORD_ID: &str = "launcher.tray.discord";
+const QUIT_ID: &str = "launcher.tray.quit";
+
+fn action_for_id(id: &str) -> Option<TrayAction> {
+    use artcraft_launcher_core::catalog::{GITHUB_URL, WEBSITE_URL};
+    match id {
+        SHOW_ID => Some(TrayAction::Show),
+        CHECK_ID => Some(TrayAction::Check),
+        WEBSITE_ID => Some(TrayAction::Open(WEBSITE_URL)),
+        GITHUB_ID => Some(TrayAction::Open(GITHUB_URL)),
+        DISCORD_ID => Some(TrayAction::Open(artcraft_launcher_native::process::discord_url())),
+        QUIT_ID => Some(TrayAction::Quit),
+        _ => None,
+    }
+}
+
 impl Tray {
     /// Creates the tray icon. `wake` repaints the UI so it sees the action, even when hidden.
     /// `on_quit` runs when Quit is picked, before the UI can see it: the UI may never get to.
     pub fn new(wake: impl Fn() + Send + Sync + Clone + 'static, on_quit: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
-        let show = MenuItem::new(i18n::t("Show ArtCraft Launcher"), true, None);
-        let check = MenuItem::new(i18n::t("Check for Updates"), true, None);
-        use artcraft_launcher_core::catalog::{GITHUB_URL, WEBSITE_URL};
-        let website = MenuItem::new(i18n::t("Visit getartcraft.com"), true, None);
-        let github = MenuItem::new(i18n::t("ArtCraft on GitHub"), true, None);
-        let discord = MenuItem::new(i18n::t("Join the ArtCraft Discord"), true, None);
-        let quit = MenuItem::new(i18n::t("Quit ArtCraft Launcher"), true, None);
+        let show = MenuItem::with_id(SHOW_ID, i18n::t("Show ArtCraft Launcher"), true, None);
+        let check = MenuItem::with_id(CHECK_ID, i18n::t("Check for Updates"), true, None);
+        let website = MenuItem::with_id(WEBSITE_ID, i18n::t("Visit getartcraft.com"), true, None);
+        let github = MenuItem::with_id(GITHUB_ID, i18n::t("ArtCraft on GitHub"), true, None);
+        let discord = MenuItem::with_id(DISCORD_ID, i18n::t("Join the ArtCraft Discord"), true, None);
+        let quit = MenuItem::with_id(QUIT_ID, i18n::t("Quit ArtCraft Launcher"), true, None);
         let menu = Menu::new();
         menu.append_items(&[&show, &check, &PredefinedMenuItem::separator(), &website, &github, &discord, &PredefinedMenuItem::separator(), &quit])
             .map_err(|e| e.to_string())?;
-        let links = [(website.id().clone(), WEBSITE_URL), (github.id().clone(), GITHUB_URL)];
-        let discord_id = discord.id().clone();
         let image = load_icon()?;
         let builder = identity(TrayIconBuilder::new()).with_menu(Box::new(menu));
         // macOS draws the icon as a template image (recoloured for light and dark menu bars).
@@ -78,26 +100,22 @@ impl Tray {
         {
             let tx = tx.clone();
             let wake = wake.clone();
-            let ids = (show_id.clone(), check_id.clone(), quit_id.clone(), discord_id);
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-                let action = if e.id == ids.0 {
-                    TrayAction::Show
-                } else if e.id == ids.1 {
-                    TrayAction::Check
-                } else if e.id == ids.2 {
-                    TrayAction::Quit
-                } else if e.id == ids.3 {
-                    TrayAction::Open(artcraft_launcher_native::process::discord_url())
-                } else if let Some((_, url)) = links.iter().find(|(id, _)| *id == e.id) {
-                    TrayAction::Open(url)
-                } else {
-                    return;
-                };
+            let dispatch = move |id: &str| {
+                let Some(action) = action_for_id(id) else { return false };
                 if matches!(action, TrayAction::Quit) {
                     on_quit();
                 }
                 let _ = tx.send(action);
                 wake();
+                true
+            };
+            #[cfg(target_os = "macos")]
+            if !craft_menu::mac::register_auxiliary_handler(std::sync::Arc::new(move |id, _| dispatch(id))) {
+                return Err("couldn't register the tray menu handler".into());
+            }
+            #[cfg(not(target_os = "macos"))]
+            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+                let _ = dispatch(e.id.as_ref());
             }));
         }
         TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
@@ -155,6 +173,19 @@ impl Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_routes_only_its_own_ids() {
+        assert_eq!(action_for_id(SHOW_ID), Some(TrayAction::Show));
+        assert_eq!(action_for_id(CHECK_ID), Some(TrayAction::Check));
+        assert_eq!(action_for_id(QUIT_ID), Some(TrayAction::Quit));
+        assert!(matches!(action_for_id(WEBSITE_ID), Some(TrayAction::Open(_))));
+        assert!(matches!(action_for_id(GITHUB_ID), Some(TrayAction::Open(_))));
+        assert!(matches!(action_for_id(DISCORD_ID), Some(TrayAction::Open(_))));
+        for id in ["launcher.menu.quit", "launcher.menu.settings", "launcher.menu.check", "launcher.tray.unknown"] {
+            assert_eq!(action_for_id(id), None, "{id}");
+        }
+    }
 
     #[test]
     fn linux_tray_has_a_stable_id_not_the_process_id() {
