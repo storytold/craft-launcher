@@ -7,6 +7,7 @@
 //! button and opens the panel under it. Colours come only from [`Tokens`]; every switch, choice
 //! and segment exposes its visible label.
 
+use crate::controls::Controls as _;
 use egui::{RichText, Ui};
 
 use crate::theme::Tokens;
@@ -41,12 +42,9 @@ pub(crate) fn header(ui: &mut Ui) -> bool {
     egui::Frame::new().inner_margin(egui::Margin::symmetric(INSET, 11)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(21.0);
-            ui.label(RichText::new(tl!("Filters")).size(14.0).strong().color(t.ink));
+            ui.caption(RichText::new(tl!("Filters")).size(14.0).strong().color(t.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                reset = ui
-                    .add(egui::Link::new(RichText::new(tl!("Reset")).size(12.0).color(t.accent_ink)))
-                    .accessible_name(tl!("Reset filters"))
-                    .clicked();
+                reset = ui.text_link(tl!("Reset")).accessible_name(tl!("Reset filters")).clicked();
             });
         });
     });
@@ -62,7 +60,7 @@ pub(crate) fn section(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 /// A row's small muted caption.
 pub(crate) fn label(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(text).size(LABEL_SIZE).color(t.muted))
+    ui.caption(RichText::new(text).size(LABEL_SIZE).color(t.muted))
 }
 
 /// A captioned text field, `caption` also its hint while it is empty. It is drawn as [`choice`]
@@ -226,7 +224,7 @@ pub(crate) fn footer(ui: &mut Ui, count: &str) {
     crate::boxes::rule(ui);
     egui::Frame::new().inner_margin(egui::Margin::symmetric(INSET, 9)).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(count).size(LABEL_SIZE).color(t.muted));
+            ui.caption(RichText::new(count).size(LABEL_SIZE).color(t.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::sized_button(ui, tl!("Done"), tl!("Done"), Kind::Consent, egui::vec2(67.0, 28.0)).clicked() {
                     ui.close();

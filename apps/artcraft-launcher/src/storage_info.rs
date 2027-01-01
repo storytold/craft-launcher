@@ -363,7 +363,7 @@ fn measure_flatpak_bytes(
     resolve_host_size(id, installation).unwrap_or(0)
 }
 
-/// Shows the downloads cache, the folder new apps are installed in, the shared AI models folder
+/// Shows the downloads cache, the folder new apps are installed in or agents work in (`apps_folder`), the shared AI models folder
 /// or the shared font folder in the file manager.
 pub fn open(folder: StorageFolder, apps_folder: Option<&str>) -> Result<(), String> {
     let target = resolve_open_target(
@@ -390,6 +390,12 @@ fn resolve_open_target(
             dir
         }
         StorageFolder::Apps => PathBuf::from(apps_folder.ok_or("no install folder is set")?),
+        // Made only once agents are on, so it may not be there yet.
+        StorageFolder::AgentWorkspace => {
+            let dir = PathBuf::from(apps_folder.ok_or("no agent workspace is set")?);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            dir
+        }
         // Asked again here, never taken from the page: the page only holds text to show.
         StorageFolder::Models => models().ok_or("no shared models folder is set")?,
         StorageFolder::Fonts => {

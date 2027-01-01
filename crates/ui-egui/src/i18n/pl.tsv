@@ -1154,3 +1154,10 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio winylu, szablonÃ³w i ciÄ
 	Green	Green
 	Blue	Blue
 	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%
+	Agent workspace	Agent workspace
+	Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same.	Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same.
+	Workspace folder	Workspace folder
+	Change workspace folder	Change workspace folder
+	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.
+	Subfolder for each app	Subfolder for each app
+	Some apps are left out: {reason}	Some apps are left out: {reason}
