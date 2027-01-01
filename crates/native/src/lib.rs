@@ -9,6 +9,7 @@
 
 pub mod agents;
 mod agents_access;
+mod agents_workspace;
 pub mod ai_connections;
 pub mod ai_models;
 pub mod backend;

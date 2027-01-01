@@ -1053,3 +1053,67 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil, şablon ve lazer kesim s
 	{latest} is out, but ArtCraft Launcher can't install it over this copy.	{latest} yayımlandı ancak ArtCraft Launcher bunu mevcut kopyanın üzerine yükleyemiyor.
 	{name} launch options	{name} başlatma seçenekleri
 	{name} wasn't opened: a quote in its launch options isn't closed.	{name} açılamadı: başlatma seçeneklerindeki bir tırnak işareti kapatılmamış.
+	AI agents	Yapay zekâ ajanları
+	Add	Ekle
+	Added	Eklendi
+	Adds the Craft apps to that client. Restart the client afterwards.	Craft uygulamalarını bu istemciye ekler. Ardından istemciyi yeniden başlatın.
+	Apps agents can reach: {count}	Ajanların erişebildiği uygulamalar: {count}
+	ArtCraft Launcher can't install version {version} over this copy.	ArtCraft Launcher, {version} sürümünü bu kopyanın üzerine kuramaz.
+	Ask for permission once when updating all apps	Tüm uygulamaları güncellerken bir kez izin iste
+	Configuration copied.	Yapılandırma kopyalandı.
+	Continuous weight and optical axes	Sürekli kalınlık ve optik boyut eksenleri
+	Copy JSON	JSON'u kopyala
+	Copy for Codex (TOML)	Codex için kopyala (TOML)
+	Copy for VS Code	VS Code için kopyala
+	Copy the configuration and paste it into the client's MCP settings.	Yapılandırmayı kopyalayın ve istemcinin MCP ayarlarına yapıştırın.
+	Download cancelled	İndirme iptal edildi
+	Download size: {size}	İndirme boyutu: {size}
+	GitHub limit hit; back in {min} min	GitHub sınırına ulaşıldı; {min} dk sonra tekrar denenecek
+	GitHub's hourly limit was reached; full details return in {min} min	GitHub'ın saatlik sınırına ulaşıldı; tüm ayrıntılar {min} dk sonra geri dönecek
+	Install cancelled	Kurulum iptal edildi
+	Install cancelled. The download is kept for the next try.	Kurulum iptal edildi. İndirilen dosya bir sonraki deneme için saklanıyor.
+	Let AI agents use Craft apps	Yapay zekâ ajanlarının Craft uygulamalarını kullanmasına izin ver
+	Other clients	Diğer istemciler
+	Quick install	Hızlı kurulum
+	Remove	Kaldır
+	Reorder {name}	{name} sırasını değiştir
+	Restart {client}	{client} uygulamasını yeniden başlat
+	Restarting {client}…	{client} yeniden başlatılıyor…
+	Size	Boyut
+	The Craft gateway (craft-ai-mcp) is not installed beside the launcher.	Craft ağ geçidi (craft-ai-mcp) başlatıcının yanında kurulu değil.
+	Uninstall cancelled	Kaldırma iptal edildi
+	Unlock	Kilidi aç
+	Unlock version?	Sürüm kilidi açılsın mı?
+	Update cancelled	Güncelleme iptal edildi
+	Variable	Değişken
+	Variable fonts only	Yalnızca değişken yazı tipleri
+	Version pinned to {version}. Click to unlock.	Sürüm {version} olarak sabitlendi. Kilidi açmak için tıklayın.
+	Website (coming soon)	Web sitesi (yakında)
+	{app} is pinned to {version}. Follow the latest release instead?	{app}, {version} sürümüne sabitlendi. Bunun yerine en son sürüm takip edilsin mi?
+	{client} loads its MCP servers only when it starts, so the Craft apps appear after a restart. Restarting closes {client}, including a reply it is still writing.	{client}, MCP sunucularını yalnızca başlatıldığında yükler; bu nedenle Craft uygulamaları yeniden başlattıktan sonra görünür. Yeniden başlatmak, hâlâ yazmakta olduğu bir yanıt dahil {client} uygulamasını kapatır.
+@msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher penceresini {backend} üzerinde başlatamadı: {e}
+@msg	couldn't use install folder {path}: choose an absolute path	{path} kurulum klasörü kullanılamadı: mutlak bir yol seçin
+@msg	couldn't use install folder {path}: the folder is unavailable. Create it or reconnect its drive first	{path} kurulum klasörü kullanılamadı: klasör erişilebilir değil. Önce oluşturun veya sürücüsünü yeniden bağlayın
+@msg	couldn't use install folder {path}: the path contains invalid characters	{path} kurulum klasörü kullanılamadı: yol geçersiz karakterler içeriyor
+anicraft	2D vector animation	2B vektör animasyonu
+anicraft	Classic tweens with eight easing presets and custom ease curves, plus shape tweens that morph one vector contour into another.	Sekiz hazır eğri ve özel hız eğrilerine sahip klasik ara kareler ile bir vektör konturunu diğerine dönüştüren şekil ara kareleri.
+anicraft	Familiar by design	Tasarımıyla tanıdık
+anicraft	Open-source 2D vector animation, built in pure Rust.	Tamamen Rust ile geliştirilmiş açık kaynaklı 2B vektör animasyonu.
+anicraft	Stage, tools, timeline, layers, keyframes, Properties and Library sit where animators expect them, with onion skinning for in-betweening.	Sahne, araçlar, zaman çizelgesi, katmanlar, anahtar kareler, Özellikler ve Kitaplık animatörlerin beklediği yerde; ara kare çizimi için soğan kabuğu özelliğiyle.
+anicraft	Tweens that ease	Akıcı ara kareler
+anicraft	Vector animation on a timeline you know.	Bildiğiniz bir zaman çizelgesinde vektör animasyonu.
+artcraft	AI image and video creation	Yapay zekâ ile görsel ve video oluşturma
+mailcraft	Mail, calendar and contacts	E-posta, takvim ve kişiler
+materialcraft	Build materials with node graphs.	Düğüm grafikleriyle materyal oluşturun.
+materialcraft	Combine noises, patterns and filters.	Gürültüleri, desenleri ve filtreleri birleştirin.
+materialcraft	Create tileable PBR materials and export texture maps.	Döşenebilir PBR materyaller oluşturun ve doku haritalarını dışa aktarın.
+materialcraft	Live previews	Canlı önizlemeler
+materialcraft	Node graphs	Düğüm grafikleri
+materialcraft	Preview materials in 2D and on 3D models.	Materyalleri 2B ve 3B modeller üzerinde önizleyin.
+materialcraft	Procedural material design	Prosedürel materyal tasarımı
+texturecraft	3D texture painting	3B doku boyama
+texturecraft	Bake mesh maps and use smart materials.	Ağ haritalarını oluşturun ve akıllı materyaller kullanın.
+texturecraft	Materials	Materyaller
+texturecraft	Mesh maps	Ağ haritaları
+texturecraft	Paint materials on 3D models and export textures.	3B modeller üzerinde materyal boyayın ve dokuları dışa aktarın.
+texturecraft	Paint textures on 3D models.	3B modeller üzerinde doku boyayın.

@@ -9,6 +9,7 @@
 //! through the Customize page's draft. Density and Text size resolve as the suite's Size and text
 //! size, which themes do not carry (storytold/craft-libs#9114).
 
+use crate::controls::Controls as _;
 use egui::{RichText, Ui, vec2};
 
 use crate::app::{Host, LauncherUi};
@@ -93,7 +94,7 @@ impl LauncherUi {
                 let mut pct = self.settings.text_scale_pct.unwrap_or(100);
                 crate::settings_dialog::picker(ui, "appearance-text-scale", format!("{pct}%"), CONTROL_W, label, |ui| {
                     for scale in [90, 100, 110, 125] {
-                        ui.selectable_value(&mut pct, scale, format!("{scale}%"));
+                        ui.choose(&mut pct, scale, format!("{scale}%"));
                     }
                 });
                 if pct != self.settings.text_scale_pct.unwrap_or(100) {
@@ -217,11 +218,11 @@ impl LauncherUi {
                     line.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add_space(10.0);
-                        ui.strong(app.name);
+                        ui.caption(egui::RichText::from(app.name).strong());
                         let (state, ink) = if custom { (tl!("Custom icon"), t.accent_ink) } else { (tl!("Default icon"), t.muted) };
                         let shortcut = self.shortcut_icons.get(app.id).filter(|_| custom && self.settings.update_app_shortcuts);
                         let state = shortcut.map_or_else(|| state.to_owned(), |shortcut| format!("{state} · {}", shortcut.label()));
-                        ui.label(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
+                        ui.caption(RichText::new(state).size(crate::settings_dialog::scaled(ui, 12.0)).color(ink));
                     });
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // Named for the app, so two "Set icon" buttons are not the same control to a screen reader.
