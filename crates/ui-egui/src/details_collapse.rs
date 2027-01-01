@@ -149,6 +149,9 @@ impl LauncherUi {
                 widgets::progress_fill(ui, track, fraction, t.accent);
                 let progress = ui.interact(track, ui.scope_id().with("details-progress"), egui::Sense::hover());
                 progress.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, downloaded(done, total)));
+            } else if entry.job.is_some() {
+                // A queued job may still carry the previous download's paused fraction.
+                widgets::progress_fill(ui, track, None, t.accent);
             } else if fraction.is_some() {
                 widgets::progress_fill(ui, track, fraction, t.accent);
             }

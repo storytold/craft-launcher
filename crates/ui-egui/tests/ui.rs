@@ -5097,8 +5097,16 @@ fn check_folding_action(app: &str, action: &str) {
 }
 
 fn wide_download(total: u64) -> Harness<'static, Option<LauncherUi>> {
+    wide_transfer(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 1 << 20, total } })
+}
+
+fn wide_transfer(event: Event) -> Harness<'static, Option<LauncherUi>> {
     let mut events = events();
-    events.push(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 1 << 20, total } });
+    // A resumed download can still have a saved fraction while waiting for its turn.
+    if matches!(event, Event::Progress { phase: JobPhase::Queued, .. }) {
+        events.push(Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 1 << 20, total: 4 << 20 }) });
+    }
+    events.push(event);
     let (mut h, _) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
     h.set_size(egui::vec2(1600.0, 1000.0));
     h.run_steps(8);
@@ -5114,21 +5122,52 @@ fn wide_download_exposes_the_amount_before_scrolling() {
     dialog.get_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "1 MB of 4 MB downloaded");
 }
 
+fn progress_rects(h: &Harness<'_, Option<LauncherUi>>, caption: &str) -> Vec<egui::Rect> {
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    let line = dialog.get_by_label(caption).rect();
+    h.output()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.top() > line.bottom() && r.rect.top() < line.bottom() + 12.0 && r.rect.height() == 3.0 => Some(r.rect),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn wide_active_jobs_without_totals_animate() {
+    for (phase, caption) in [
+        (JobPhase::Queued, "Waiting for another download…"),
+        (JobPhase::Installing, "Installing…"),
+        (JobPhase::Verifying, "Verifying checksum…"),
+        (JobPhase::Removing, "Removing…"),
+        (JobPhase::Moving, "Moving…"),
+        (JobPhase::Waiting, "Waiting for another app…"),
+        (JobPhase::Reconnecting { done: 1 << 20, total: 0 }, "Reconnecting…"),
+    ] {
+        let mut h = wide_transfer(Event::Progress { app: "photocraft".into(), phase });
+        let first = progress_rects(&h, caption);
+        h.run_steps(4);
+        assert_ne!(first, progress_rects(&h, caption), "{phase:?}");
+    }
+}
+
+#[test]
+fn wide_paused_downloads_stay_still() {
+    for (total, caption, parts) in [(0, "1 MB downloaded", 1), (4 << 20, "1 MB of 4 MB downloaded", 2)] {
+        let mut h = wide_transfer(Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 1 << 20, total }) });
+        let first = progress_rects(&h, caption);
+        assert_eq!(first.len(), parts);
+        h.run_steps(4);
+        assert_eq!(first, progress_rects(&h, caption));
+    }
+}
+
 #[test]
 fn wide_download_without_a_total_moves_the_segment() {
     let mut h = wide_download(0);
-    let segment = |h: &Harness<'_, Option<LauncherUi>>| {
-        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
-        let line = dialog.get_by_label("Downloading PhotoCraft 0.5.0").rect();
-        h.output()
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.rect.top() > line.bottom() && r.rect.top() < line.bottom() + 12.0 && r.rect.height() == 3.0 => Some(r.rect),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
+    let segment = |h: &Harness<'_, Option<LauncherUi>>| progress_rects(h, "Downloading PhotoCraft 0.5.0");
     let first = segment(&h);
     h.run_steps(4);
     assert_ne!(first, segment(&h), "the segment moves along the track");
