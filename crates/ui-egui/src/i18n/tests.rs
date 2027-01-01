@@ -450,6 +450,27 @@ fn polish_locales_resolve() {
 }
 
 #[test]
+fn italian_locales_and_plurals_work() {
+    for tag in ["it", "it-IT", "it_IT.UTF-8", "it-CH", "it_CH.UTF-8", "IT_it"] {
+        assert_eq!(lang_from_tag(tag), Some(Lang::IT), "{tag}");
+    }
+    assert_eq!(super::detect::first_supported(["xx-XX", "it-IT", "en-US"]), Some(Lang::IT));
+    // Only 1 is singular in Italian, as in English; "app" doesn't change in the plural.
+    assert_eq!(trn(Lang::IT, 1, "{n} app", "{n} apps"), "1 app");
+    assert_eq!(trn(Lang::IT, 0, "{n} app", "{n} apps"), "0 app");
+    assert_eq!(trn(Lang::IT, 21, "{n} day ago", "{n} days ago"), "21 giorni fa");
+    assert_eq!(trn(Lang::IT, 1, "{n} day ago", "{n} days ago"), "1 giorno fa");
+    assert_eq!(super::tr_ctx(Lang::IT, "month", "May"), "mag");
+    assert_eq!(tr(Lang::IT, "{month} {day}, {year}"), "{day} {month} {year}");
+    assert_eq!(message(Lang::IT, "PhotoCraft updated to 0.5.0"), "PhotoCraft aggiornata a 0.5.0");
+    // The desktop shell builds this one, so the literal scan doesn't cover it.
+    assert_eq!(
+        message(Lang::IT, "ArtCraft Launcher couldn't start its window on Direct3D 12: boom"),
+        "ArtCraft Launcher non è riuscito ad aprire la sua finestra con Direct3D 12: boom"
+    );
+}
+
+#[test]
 fn chinese_locales_respect_the_script() {
     for tag in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-HK", "ZH_cn"] {
         assert_eq!(lang_from_tag(tag), Some(Lang::ZH_CN), "{tag}");
