@@ -5,6 +5,7 @@
 //! The card beside the page shows only what the launcher's published releases say. It is left
 //! out when the running version's release is not known, so nothing is invented.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::catalog::{LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::protocol::Command;
 use egui::{RichText, Ui};
@@ -27,7 +28,7 @@ impl LauncherUi {
             setting_row(ui, tl!("Check for updates"), tl!("How often the launcher looks for new versions."), |ui, label| {
                 crate::settings_dialog::picker(ui, "every", every.label(), CONTROL_W, label, |ui| {
                     for e in CheckEvery::ALL {
-                        ui.selectable_value(&mut every, e, e.label());
+                        ui.choose(&mut every, e, e.label());
                     }
                 });
             });
@@ -68,9 +69,9 @@ impl LauncherUi {
                         let shown = if at_once == 0 { no_limit.clone() } else { at_once.to_string() };
                         crate::settings_dialog::picker(ui, "at_once", shown, CONTROL_W, label, |ui| {
                             for n in 1..=4 {
-                                ui.selectable_value(&mut at_once, n, n.to_string());
+                                ui.choose(&mut at_once, n, n.to_string());
                             }
-                            ui.selectable_value(&mut at_once, 0, no_limit.clone());
+                            ui.choose(&mut at_once, 0, no_limit.clone());
                         });
                     },
                 );
@@ -147,7 +148,7 @@ impl LauncherUi {
                 Some(at) => format!("{} · {channel}", fmt(tl!("Released {date}"), &[("date", &crate::views::date_text(at))])),
                 None => channel.to_string(),
             };
-            ui.label(RichText::new(released).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
+            ui.caption(RichText::new(released).size(crate::settings_dialog::scaled(ui, 12.0)).color(t.muted));
             if !release.notes.trim().is_empty() {
                 ui.add_space(12.0);
                 egui::ScrollArea::vertical().id_salt("whats-new-notes").max_height(260.0).show(ui, |ui| {

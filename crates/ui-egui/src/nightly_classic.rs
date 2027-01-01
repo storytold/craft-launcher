@@ -117,7 +117,7 @@ impl LauncherUi {
             self.nightly_actions(&mut actions, entry, true, false, tl!("Install"), main);
         } else {
             let said = if blocked { tl!("This build can’t be installed.") } else { "" };
-            let label = egui::Label::new(RichText::new(said).size(12.0).color(t.muted)).truncate();
+            let label = crate::controls::Caption::new(RichText::new(said).size(12.0).color(t.muted)).truncate();
             actions.allocate_ui_with_layout(vec2(main, action_h), row, |ui| ui.add(label));
         }
         actions.spacing_mut().button_padding = egui::Vec2::splat(4.0);
