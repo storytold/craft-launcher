@@ -1033,6 +1033,48 @@ fn a_freebsd_version_row_sizes_the_tarball() {
     assert!(facts.ends_with(", 2026 · 140 MB"), "{facts:?}");
 }
 
+/// Drag through a label using its accessible bounds, then check the actual clipboard command.
+fn assert_caption_copies(h: &mut Harness<'_, Option<LauncherUi>>, text: &str) {
+    let rect = h.get_all_by_value(text).find(|n| n.accesskit_node().role() == egui::accesskit::Role::Label).unwrap().rect();
+    let start = rect.left_center() + egui::vec2(0.5, 0.0);
+    let end = rect.right_center() - egui::vec2(0.5, 0.0);
+    h.hover_at(start);
+    h.run_steps(2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(2);
+    h.drop_at(end);
+    h.run_steps(2);
+    h.event(egui::Event::Copy);
+    h.step();
+    let commands = &h.output().platform_output.commands;
+    assert!(commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == text)), "copying {text:?} produced {commands:?}");
+}
+
+#[test]
+fn copy_caption_in_launcher_settings() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.set_size(egui::vec2(1180.0, 820.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "General");
+    assert_caption_copies(&mut h, concat!("Version ", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn copy_caption_in_launcher_version_menu() {
+    let message = "Could not load releases (error 503)";
+    let mut ev = events();
+    ev.push(Event::Versions { app: artcraft_launcher_core::catalog::LAUNCHER_ID.into(), result: Err(message.into()) });
+    let (mut h, _) = harness_with(ev, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1180.0, 920.0));
+    h.run_steps(6);
+    open_settings_category(&mut h, "Updates");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Launcher version").click();
+    h.run_steps(5);
+    assert_caption_copies(&mut h, message);
+}
+
 /// The launcher's own list in Settings sizes the launcher's download for this machine.
 #[test]
 fn the_launcher_version_list_sizes_the_launchers_download() {
@@ -4590,6 +4632,16 @@ fn details_drawer_hides_reorder_grip_for_pinned_apps() {
     h.get_by_label("Unpin");
     assert!(h.query_by_label("Move up").is_none());
     assert!(h.query_by_label("Move down").is_none());
+}
+
+#[test]
+fn clicking_a_card_title_still_opens_details() {
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    let title = h.get_by_role_and_label(egui::accesskit::Role::Label, "PhotoCraft").rect();
+    click_at(&mut h, title.center());
+    h.run_steps(6);
+    h.get_by_label("Website ↗");
 }
 
 #[test]
@@ -10899,4 +10951,100 @@ fn save_as_new_asks_for_the_themes_name() {
     h.run_steps(8);
     appearance_page(&mut h, "Themes");
     assert!(h.query_by_label("Moss 2 · Theme").is_some(), "duplicate name should be numbered");
+}
+
+#[test]
+fn keyboard_selection_applies_the_language_and_closes_only_its_list() {
+    use egui::accesskit::Role;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(8);
+    h.get_by_label("Settings").click();
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::ComboBox, "Language").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(egui::Popup::is_any_open(&h.ctx), "open via Enter");
+    h.get_by_label("English").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en", "English selected");
+    assert!(!egui::Popup::is_any_open(&h.ctx), "keyboard activation closes list");
+    h.get_by_role_and_label(Role::ComboBox, "Language").click();
+    h.run_steps(4);
+    assert!(egui::Popup::is_any_open(&h.ctx), "reopen via click");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "close via Escape");
+    h.get_by_role_and_label(Role::ComboBox, "Language");
+}
+
+fn navigate_picker(h: &mut Harness<'_, Option<LauncherUi>>, label: &str, nav: egui::Key, steps: usize, row: &str, accept: egui::Key) {
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, label).focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    for _ in 0..steps {
+        h.key_press(nav);
+        h.run_steps(3);
+    }
+    assert!(h.get_by_label(row).accesskit_node().is_focused(), "{label} should move focus to {row} via {nav:?}");
+    h.key_press(accept);
+    h.run_steps(5);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "{label} should close after {accept:?}");
+}
+
+#[test]
+fn keyboard_navigation_changes_the_grid_sort() {
+    use artcraft_launcher_ui_egui::settings::SortKey;
+    use egui::Key;
+    for (nav, accept) in [(Key::ArrowDown, Key::Enter), (Key::Tab, Key::Space)] {
+        let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+        h.run_steps(6);
+        navigate_picker(&mut h, "Installed, Sort", nav, 2, "Name (Z–A)", accept);
+        assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Name (Z–A), Sort").accesskit_node().is_focused());
+        let settings = &h.state().as_ref().unwrap().settings;
+        assert_eq!((settings.sort, settings.sort_descending), (SortKey::Name, true));
+    }
+}
+
+#[test]
+fn keyboard_navigation_reaches_settings_choices() {
+    use egui::Key;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Light, true);
+    h.run_steps(6);
+    open_settings_category(&mut h, "General");
+    navigate_picker(&mut h, "Language", Key::ArrowDown, 2, "English", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en");
+    // Reopen without moving focus explicitly, then cancel a different choice.
+    for key in [Key::Enter, Key::Tab, Key::Tab] {
+        h.key_press(key);
+        h.run_steps(4);
+    }
+    h.key_press_modifiers(egui::Modifiers::SHIFT, Key::Tab);
+    h.run_steps(4);
+    assert!(h.get_by_label("Automatic").accesskit_node().is_focused());
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Language").accesskit_node().is_focused());
+    assert_eq!(h.state().as_ref().unwrap().settings.language, "en");
+}
+
+#[test]
+fn keyboard_navigation_applies_the_update_schedule_and_text_size() {
+    use egui::Key;
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    open_settings_category(&mut h, "Updates");
+    navigate_picker(&mut h, "Check for updates", Key::ArrowDown, 2, "Only when I ask", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.check_every.label(), "Only when I ask");
+    navigate_picker(&mut h, "Launcher version", Key::ArrowDown, 1, "Latest release", Key::Enter);
+
+    let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    h.run_steps(6);
+    open_settings_page(&mut h, "Appearance", "Display");
+    navigate_picker(&mut h, "Text size", Key::ArrowUp, 1, "125%", Key::Enter);
+    assert_eq!(h.state().as_ref().unwrap().settings.text_scale_pct, Some(125));
 }

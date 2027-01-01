@@ -34,6 +34,7 @@ mod cjk_font;
 mod color_columns;
 mod color_dropper;
 mod color_picker;
+mod controls;
 pub mod density;
 mod details;
 mod details_collapse;

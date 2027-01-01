@@ -142,7 +142,7 @@ impl LauncherUi {
             let left = lerp(area.center().x..=area.left() + 16.0, (2.0 * p - 1.0).max(0.0));
             let text = Rect::from_min_size(pos2(left, row.bottom() + 8.0), vec2(area.right() - 16.0 - left, 14.0));
             let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            line_ui.add(egui::Label::new(RichText::new(line).size(12.0).color(t.muted)).truncate().selectable(false));
+            line_ui.add(crate::controls::Caption::new(RichText::new(line).size(12.0).color(t.muted)).selectable(false).truncate());
             let track = Rect::from_min_size(text.left_bottom() + vec2(0.0, 6.0), vec2(text.width(), PROGRESS_H));
             ui.painter().rect_filled(track, egui::CornerRadius::ZERO, t.line);
             if let Some(JobPhase::Downloading { done, total } | JobPhase::Reconnecting { done, total }) = entry.job {

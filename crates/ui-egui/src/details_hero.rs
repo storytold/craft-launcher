@@ -2,6 +2,7 @@
 //! main action button. The wide card draws them on one row, so the header is only as tall as the
 //! icon needs; narrower cards stack them. `details_collapse.rs` measures this hero and folds it.
 
+use crate::controls::Controls as _;
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::status::AppStatus;
 use egui::{Color32, CornerRadius, Id, Margin, Rect, RichText, Sense, Stroke, Ui, lerp, pos2, vec2};
@@ -173,11 +174,11 @@ impl LauncherUi {
     }
 
     fn hero_description(&mut self, ui: &mut Ui, entry: &AppEntry, details: &AppDetails, status: &AppStatus, t: &Tokens) {
-        ui.add(egui::Label::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
+        ui.add(crate::controls::Caption::new(RichText::new(tr_ctx(current(), details.id, details.headline)).size(15.0).color(t.ink)).wrap());
         let version = crate::views::version_line(entry, status);
         if !version.trim().is_empty() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(version).size(12.5).color(t.muted));
+                ui.caption(RichText::new(version).size(12.5).color(t.muted));
                 self.version_lock(ui, entry.app.id);
             });
         }
