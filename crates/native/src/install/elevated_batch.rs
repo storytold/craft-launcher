@@ -46,6 +46,9 @@ pub(in crate::install) const ALONE: &str = "install this one by itself";
 pub(in crate::install) struct Member {
     pub app: String,
     pub package: Package,
+    /// The installed program an update replaces. Only the launcher looks at it, before the prompt;
+    /// it doesn't go to the helper.
+    pub replacing: Option<PathBuf>,
 }
 
 /// How a member ended, as the helper records it.
@@ -68,7 +71,7 @@ fn parameters(run: &str, members: &[Member]) -> Result<String, String> {
 }
 
 /// One member's part of the command line.
-fn argument(Member { app, package }: &Member) -> Result<String, String> {
+fn argument(Member { app, package, .. }: &Member) -> Result<String, String> {
     if !valid_app(app) || !valid_version(&package.version) || !valid_sha256(package.sha256.trim()) {
         return Err(format!("couldn't prepare the installer helper for {app}"));
     }
@@ -90,7 +93,7 @@ pub(super) fn parse_args(args: &[OsString]) -> Option<Result<(String, Vec<Member
             if !valid_app(app) || members.iter().any(|m| m.app == *app) {
                 return None;
             }
-            members.push(Member { app: (*app).to_string(), package: package(version, sha256, file)? });
+            members.push(Member { app: (*app).to_string(), package: package(version, sha256, file)?, replacing: None });
         }
         (valid_run(run) && !members.is_empty()).then(|| ((*run).to_string(), members))
     };
@@ -155,6 +158,17 @@ fn fitting(members: Vec<(usize, Member)>, max: usize) -> (Vec<(usize, Member)>, 
     (fit, alone)
 }
 
+/// Whether `member` can still go in the batch, now that its wait is over. `idle_servers` is
+/// `in_use::check`. An app that is open or at work is refused. One with idle MCP servers installs by
+/// itself, where they are looked at right before its own `msiexec`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn still_free(member: &Member, idle_servers: &dyn Fn(&Path) -> Result<usize, String>) -> Result<(), String> {
+    match member.replacing.as_deref().map_or(Ok(0), idle_servers)? {
+        0 => Ok(()),
+        _ => Err(ALONE.into()),
+    }
+}
+
 /// The one call the batch shares. Every target is a [`target`]; every member hears its own
 /// outcome, [`ALONE`] when it is to install by itself.
 #[cfg(windows)]
@@ -185,6 +199,14 @@ pub(in crate::install) fn call(_command: &[OsString], targets: &[OsString]) -> V
             Err(e) => set(at, Err(e)),
         }
     }
+    // Last, since the wait and the checks above may take minutes.
+    joined.retain(|(at, app, member)| match still_free(member, &|installed| crate::install::in_use::check(app, installed)) {
+        Ok(()) => true,
+        Err(e) => {
+            set(*at, Err(e));
+            false
+        }
+    });
     let asked: Vec<Member> = joined.iter().map(|(_, _, member)| member.clone()).collect();
     if asked.is_empty() {
         return outcomes;

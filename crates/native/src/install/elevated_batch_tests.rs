@@ -4,7 +4,21 @@ use super::*;
 
 fn member(app: &str, sha256: &str) -> Member {
     let file = PathBuf::from(format!(r"C:\Users\Jo O'Neil\downloads\{app}-0.13.0.msi"));
-    Member { app: app.into(), package: Package { file, sha256: sha256.into(), version: "0.13.0".into() } }
+    Member { app: app.into(), package: Package { file, sha256: sha256.into(), version: "0.13.0".into() }, replacing: None }
+}
+
+/// A window opened while the batch waited stops only its own app, also after the queue has passed
+/// the member on as text.
+#[test]
+fn an_app_opened_during_the_wait_leaves_the_batch() {
+    let waiting = Member { replacing: Some(PathBuf::from("installed.exe")), ..member("filmcraft", &"a".repeat(64)) };
+    let waited = super::member(&target(&waiting).unwrap()).unwrap();
+    let now = |found: Result<usize, String>| still_free(&waited, &move |_| found.clone());
+    assert_eq!(now(Ok(0)), Ok(()));
+    assert_eq!(now(Err("it is open".into())), Err("it is open".into()));
+    assert_eq!(now(Ok(2)), Err(ALONE.into()), "its idle servers are looked at again when it installs by itself");
+    let new = member("filmcraft", &"a".repeat(64));
+    assert_eq!(still_free(&new, &|_| Err("nothing is replaced".into())), Ok(()));
 }
 
 fn copy(folder: Option<&str>) -> Copy {
@@ -124,7 +138,7 @@ fn an_unsigned_launcher_never_starts_a_batch() {
     let file = dir.path().join("filmcraft.msi");
     std::fs::write(&file, b"not a signed package").unwrap();
     let sha256 = crate::http::sha256_file(&file).unwrap();
-    let member = Member { app: "filmcraft".into(), package: Package { file, sha256, version: "0.13.0".into() } };
+    let member = Member { app: "filmcraft".into(), package: Package { file, sha256, version: "0.13.0".into() }, replacing: None };
     let outcomes = call(&command(), &[target(&member).unwrap(), "not a member".into()]);
     assert!(outcomes.iter().all(Result::is_err), "{outcomes:?}");
     assert_eq!(outcomes.get(1), Some(&Err(ALONE.to_string())));

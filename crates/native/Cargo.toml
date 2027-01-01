@@ -58,6 +58,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.55"
+# Which processes run from an app being updated, and how they were started. The version craft-platform pins.
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
 # Resolves junctions/symlinks without forcing short MSI paths into the verbatim namespace.
 dunce = "1"
 # Pure-Rust MS-SHLINK (.lnk) writer — no PowerShell (see antivirus incident notes).
