@@ -36,14 +36,14 @@ const REACH: usize = 4096;
 
 /// The start of `sample` that a line can show: all of it up to [`REACH`], else what comes before the
 /// grapheme cluster at the limit, which may have lost some of its marks. A single cluster longer
-/// than the limit is cut between two characters.
+/// than the limit is dropped.
 pub(super) fn reachable(sample: &str) -> &str {
     let start = &sample[..sample.floor_char_boundary(REACH)];
     if start.len() == sample.len() {
         return sample;
     }
     let last = start.graphemes(true).next_back().map_or(0, str::len);
-    if last < start.len() { &start[..start.len() - last] } else { start }
+    &start[..start.len() - last]
 }
 
 /// How far past the line's width the sample is read, in ems. The letters after a cut can make the
@@ -421,9 +421,9 @@ pub(super) mod tests {
     fn a_long_sample_is_not_cut_between_a_letter_and_its_accent() {
         let before = "x".repeat(REACH - 1);
         assert_eq!(reachable(&format!("{before}e\u{301} and more")), before);
-        // One letter with more accents than are read still shows.
+        // One letter with more accents than are read is dropped rather than cut.
         let accents = format!("e{}", "\u{301}".repeat(REACH));
-        assert!(!reachable(&accents).is_empty() && reachable(&accents).len() <= REACH);
+        assert!(reachable(&accents).is_empty());
     }
 
     #[test]
