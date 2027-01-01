@@ -305,7 +305,8 @@ fn refresh_at(path: &Path, program: impl FnOnce() -> Result<PathBuf, String>) ->
 #[cfg(any(test, not(any(target_os = "macos", windows))))]
 fn is_stale(entry: &str) -> bool {
     !is_turned_off(entry)
-        && crate::desktop_entry::exec_program(entry)
+        && desktop_entry_key(entry, "Exec")
+            .and_then(crate::desktop_entry::exec_value_program)
             .map(PathBuf::from)
             .is_some_and(|program| program.is_absolute() && matches!(program.try_exists(), Ok(false)))
 }
@@ -599,6 +600,19 @@ mod tests {
         std::fs::write(&entry, on).unwrap();
         assert!(refresh());
         assert_eq!(starts().as_ref(), Some(&new));
+    }
+
+    /// A hand-edited entry may put spaces around `=` or add actions with programs of their own.
+    #[test]
+    fn only_the_program_the_desktop_starts_at_login_decides_whether_an_entry_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let (here, gone) = (dir.path().join("here"), dir.path().join("gone"));
+        std::fs::write(&here, b"").unwrap();
+        let entry = |main: &Path, action: &str| format!("[Desktop Entry]\nExec = \"{}\" --hidden\n{action}", main.display());
+        let action = |program: &Path| format!("\n[Desktop Action new]\nExec={}\n", program.display());
+        assert!(!is_stale(&entry(&here, &action(&gone))));
+        assert!(is_stale(&entry(&gone, &action(&here))));
+        assert!(is_stale(&entry(&gone, "")));
     }
 
     /// The host session has `flatpak`, whatever the launcher's working folder holds.

@@ -112,7 +112,11 @@ pub fn is_ours(text: &str) -> bool {
 /// The program an entry's `Exec=` runs: its first argument, unquoted. Reads the launcher's own
 /// quoting and the plain `Exec="<path>" %F` the apps' AppImages write for themselves.
 pub fn exec_program(text: &str) -> Option<String> {
-    let line = text.lines().find_map(|l| l.strip_prefix("Exec="))?;
+    exec_value_program(text.lines().find_map(|l| l.strip_prefix("Exec="))?)
+}
+
+/// [`exec_program`] for an `Exec` value that was already picked out of its entry.
+pub(crate) fn exec_value_program(line: &str) -> Option<String> {
     // String-value escapes first, then the quoting rule.
     let mut unescaped = String::with_capacity(line.len());
     let mut chars = line.chars();
