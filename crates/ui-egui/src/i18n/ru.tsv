@@ -1053,7 +1053,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Spacing	Интервалы
 	Card style	Стиль карточек
 	Classic	Classic
-	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	В классическом стиле версия и ссылка на GitHub располагаются вверху каждой карточки в разделах «Приложения» и «Ночная сборка».
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	В стиле Classic версия и ссылка на GitHub располагаются вверху каждой карточки в разделах «Приложения» и «Ночная сборка».
 	Modern	Современный
 	GitHub: {name}	GitHub: {name}
 	Card height	Высота карточек
