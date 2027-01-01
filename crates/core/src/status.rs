@@ -20,6 +20,8 @@ pub enum InstallSource {
     /// An Arch Linux package: the release's own (`ai.storyteller.<app>`), or `<app>`, `<app>-bin`
     /// or `<app>-git` from the AUR or a repository.
     Pacman,
+    /// A native FreeBSD release package.
+    FreeBsdPkg,
     /// A Flatpak.
     Flatpak,
     /// An `AppImage` file found on disk.
@@ -37,6 +39,7 @@ impl InstallSource {
             Self::Deb => "Debian package",
             Self::Rpm => "RPM package",
             Self::Pacman => "Arch package",
+            Self::FreeBsdPkg => "FreeBSD package (.pkg)",
             Self::Flatpak => "Flatpak",
             Self::AppImage => "AppImage",
             Self::Binary => "System binary",
@@ -46,7 +49,7 @@ impl InstallSource {
     /// Whether the launcher may replace or remove this copy itself. Packages owned by a system
     /// package manager (deb, rpm, Flatpak) are updated through that manager instead.
     pub fn launcher_can_update(self) -> bool {
-        matches!(self, Self::Launcher | Self::MacApp | Self::Msi | Self::AppImage)
+        matches!(self, Self::Launcher | Self::MacApp | Self::Msi | Self::AppImage | Self::FreeBsdPkg)
     }
 }
 

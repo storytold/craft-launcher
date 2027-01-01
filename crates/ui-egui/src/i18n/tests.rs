@@ -140,13 +140,29 @@ fn complete_catalogs_cover_every_ui_literal() {
         include_str!("../app.rs"),
         include_str!("../bell.rs"),
         include_str!("../details.rs"),
+        include_str!("../details_gallery.rs"),
+        include_str!("../details_hero.rs"),
+        include_str!("../details_manage.rs"),
         include_str!("../dialogs.rs"),
         include_str!("../card_parts.rs"),
         include_str!("../model.rs"),
         include_str!("../notes.rs"),
         include_str!("../nightly.rs"),
         include_str!("../settings.rs"),
+        include_str!("../settings_appearance.rs"),
         include_str!("../settings_dialog.rs"),
+        include_str!("../settings_general.rs"),
+        include_str!("../settings_theme_builder.rs"),
+        include_str!("../settings_theme_editor.rs"),
+        include_str!("../settings_theme_library.rs"),
+        include_str!("../settings_theme_preview.rs"),
+        include_str!("../settings_theme_save.rs"),
+        include_str!("../settings_theme_tiles.rs"),
+        include_str!("../theme_builder.rs"),
+        include_str!("../theme_draft.rs"),
+        include_str!("../theme_suite.rs"),
+        include_str!("../theme_suite_library.rs"),
+        include_str!("../version_menu.rs"),
         include_str!("../views.rs"),
         include_str!("../widgets.rs"),
         // The desktop shell's tray menu and tooltip.
@@ -200,6 +216,15 @@ fn complete_catalogs_translate_every_tagline() {
         for app in &artcraft_launcher_core::SUITE {
             assert_ne!(super::tr_ctx(lang, app.id, app.tagline), app.tagline, "{}: {}", lang.code(), app.id);
         }
+    }
+}
+
+#[test]
+fn update_all_accessible_name_starts_with_visible_caption_in_every_language() {
+    for lang in Lang::all() {
+        let caption = tr(lang, "Update all");
+        let accessible_name = tr(lang, "Update all ({count})");
+        assert!(accessible_name.starts_with(caption), "{}: {accessible_name:?} must start with {caption:?}", lang.code());
     }
 }
 
@@ -425,6 +450,27 @@ fn polish_locales_resolve() {
 }
 
 #[test]
+fn italian_locales_and_plurals_work() {
+    for tag in ["it", "it-IT", "it_IT.UTF-8", "it-CH", "it_CH.UTF-8", "IT_it"] {
+        assert_eq!(lang_from_tag(tag), Some(Lang::IT), "{tag}");
+    }
+    assert_eq!(super::detect::first_supported(["xx-XX", "it-IT", "en-US"]), Some(Lang::IT));
+    // Only 1 is singular in Italian, as in English; "app" doesn't change in the plural.
+    assert_eq!(trn(Lang::IT, 1, "{n} app", "{n} apps"), "1 app");
+    assert_eq!(trn(Lang::IT, 0, "{n} app", "{n} apps"), "0 app");
+    assert_eq!(trn(Lang::IT, 21, "{n} day ago", "{n} days ago"), "21 giorni fa");
+    assert_eq!(trn(Lang::IT, 1, "{n} day ago", "{n} days ago"), "1 giorno fa");
+    assert_eq!(super::tr_ctx(Lang::IT, "month", "May"), "mag");
+    assert_eq!(tr(Lang::IT, "{month} {day}, {year}"), "{day} {month} {year}");
+    assert_eq!(message(Lang::IT, "PhotoCraft updated to 0.5.0"), "PhotoCraft aggiornata a 0.5.0");
+    // The desktop shell builds this one, so the literal scan doesn't cover it.
+    assert_eq!(
+        message(Lang::IT, "ArtCraft Launcher couldn't start its window on Direct3D 12: boom"),
+        "ArtCraft Launcher non è riuscito ad aprire la sua finestra con Direct3D 12: boom"
+    );
+}
+
+#[test]
 fn chinese_locales_respect_the_script() {
     for tag in ["zh", "zh-CN", "zh_CN.UTF-8", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-HK", "ZH_cn"] {
         assert_eq!(lang_from_tag(tag), Some(Lang::ZH_CN), "{tag}");
@@ -635,8 +681,8 @@ fn language_labels_come_from_the_registry() {
     assert_eq!(Settings::language_label(Lang::JA.code(), Some(Lang::JA)), "Japanese (日本語)");
     assert_eq!(Settings::language_label(Lang::KA.code(), None), "Georgian");
     assert_eq!(Settings::language_label(Lang::KA.code(), Some(Lang::KA)), "Georgian (ქართული)");
-    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Auto");
-    assert_eq!(Settings::language_label("xx", None), "Auto");
+    assert_eq!(Settings::language_label(Settings::LANGUAGE_AUTO, None), "Automatic");
+    assert_eq!(Settings::language_label("xx", None), "Automatic");
 }
 
 // The parser.
@@ -694,6 +740,7 @@ fn complete_catalogs_translate_package_formats() {
         PackageKind::Rpm,
         PackageKind::ArchPkg,
         PackageKind::Flatpak,
+        PackageKind::FreeBsdPkg,
         PackageKind::TarGz,
     ];
     for lang in Lang::all().filter(|l| l.complete_menus()) {

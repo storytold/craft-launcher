@@ -99,7 +99,7 @@ fn fixture(root: &Path) -> (Paths, Record) {
     let adapter = adapter();
     let program = paths.apps().join(adapter.app());
     std::fs::create_dir_all(&program).unwrap();
-    let mut files = vec![adapter.executable().to_path_buf(), PathBuf::from("NOTICE")];
+    let mut files = vec![adapter.executable(), PathBuf::from("NOTICE")];
     if !cfg!(windows) {
         files.push(PathBuf::from("photocraft-nightly.png"));
     }

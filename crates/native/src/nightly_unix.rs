@@ -8,6 +8,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use artcraft_launcher_core::Os;
+
 use crate::manifest::Record;
 use crate::nightly_profile::Adapter;
 use crate::paths::Paths;
@@ -78,7 +80,7 @@ fn disjoint(paths: &[PathBuf], protected: &[PathBuf]) -> Result<(), String> {
     for path in paths {
         let path = resolved_missing(path)?;
         if protected.iter().any(|stable| path.starts_with(stable) || stable.starts_with(&path)) {
-            return Err("The nightly namespace overlaps PhotoCraft's stable data or installation; nothing was changed.".into());
+            return Err("The nightly namespace overlaps the stable app's data or installation; nothing was changed.".into());
         }
     }
     Ok(())
@@ -91,40 +93,71 @@ fn xdg_root(value: Option<std::ffi::OsString>, home: &Path, fallback: &str) -> P
     value.map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(fallback))
 }
 
-pub(crate) fn validate_namespaces(paths: &Paths) -> Result<(), String> {
-    let home = dirs::home_dir().ok_or("No home directory is available for the nightly isolation check.")?;
+/// The stable app's macOS data and installation, by every name it is stored under: its display
+/// name, the capitalised id some libraries derive (`Photocraft`), and its stable bundle id.
+#[cfg(any(target_os = "macos", test))]
+fn mac_stable_paths_for(app: &str, display: &str, stable: &str, home: &Path) -> Vec<PathBuf> {
+    let capitalised: String = app.chars().take(1).flat_map(char::to_uppercase).chain(app.chars().skip(1)).collect();
+    let mut paths = Vec::new();
+    for name in [display, capitalised.as_str()] {
+        for folder in ["Library/Application Support", "Library/Caches", "Library/Preferences"] {
+            paths.push(home.join(folder).join(name));
+        }
+    }
+    paths.push(home.join("Library/Caches").join(stable));
+    paths.push(home.join("Library/Preferences").join(format!("{stable}.plist")));
+    paths.push(home.join("Library/Saved Application State").join(format!("{stable}.savedState")));
+    paths.push(home.join("Library/WebKit").join(stable));
+    paths.push(home.join("Library/HTTPStorages").join(stable));
+    paths.push(home.join("Applications").join(format!("{display}.app")));
+    paths.push(PathBuf::from("/Applications").join(format!("{display}.app")));
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// The stable copy the Nightly namespace must stay clear of, named by this row's own app.
+#[cfg(any(target_os = "macos", test))]
+fn mac_stable_paths(adapter: Adapter, home: &Path) -> Vec<PathBuf> {
+    let stable =
+        artcraft_launcher_core::CraftApp::by_id(adapter.app()).map_or_else(|| format!("ai.storyteller.{}", adapter.app()), |app| app.bundle_id());
+    mac_stable_paths_for(adapter.app(), &adapter.display(), &stable, home)
+}
+
+/// The Linux equivalents: the XDG roots for this row's app and its usual system install paths.
+#[cfg(any(target_os = "linux", test))]
+fn linux_stable_paths(adapter: Adapter, home: &Path, roots: [Option<std::ffi::OsString>; 4]) -> Result<Vec<PathBuf>, String> {
+    let app = adapter.app();
+    let [config, data, cache, state] = roots;
     let mut protected = Vec::new();
-    #[cfg(target_os = "linux")]
-    for (variable, fallback) in
-        [("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache"), ("XDG_STATE_HOME", ".local/state")]
-    {
-        let base = xdg_root(std::env::var_os(variable), &home, fallback);
+    for (value, fallback) in [(config, ".config"), (data, ".local/share"), (cache, ".cache"), (state, ".local/state")] {
+        let base = xdg_root(value, home, fallback);
         if !base.is_absolute() {
             return Err("A stable XDG root is relative; nightly isolation cannot be established.".into());
         }
-        protected.push(base.join("photocraft"));
+        protected.push(base.join(app));
     }
+    protected.extend([PathBuf::from("/usr/bin").join(app), PathBuf::from("/usr/local/bin").join(app), PathBuf::from("/opt").join(app)]);
+    Ok(protected)
+}
+
+pub(crate) fn validate_namespaces(adapter: Adapter, paths: &Paths) -> Result<(), String> {
+    let home = dirs::home_dir().ok_or("No home directory is available for the nightly isolation check.")?;
+    let app = adapter.app();
+    let mut protected = Vec::new();
     #[cfg(target_os = "linux")]
-    protected.extend([PathBuf::from("/usr/bin/photocraft"), PathBuf::from("/usr/local/bin/photocraft"), PathBuf::from("/opt/photocraft")]);
+    protected.extend(linux_stable_paths(
+        adapter,
+        &home,
+        [
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("XDG_DATA_HOME"),
+            std::env::var_os("XDG_CACHE_HOME"),
+            std::env::var_os("XDG_STATE_HOME"),
+        ],
+    )?);
     #[cfg(target_os = "macos")]
-    {
-        for relative in [
-            "Library/Application Support/Photocraft",
-            "Library/Application Support/PhotoCraft",
-            "Library/Caches/Photocraft",
-            "Library/Caches/ai.storyteller.photocraft",
-            "Library/Preferences/Photocraft",
-            "Library/Caches/PhotoCraft",
-            "Library/Preferences/ai.storyteller.photocraft.plist",
-            "Library/Saved Application State/ai.storyteller.photocraft.savedState",
-            "Library/WebKit/ai.storyteller.photocraft",
-            "Library/HTTPStorages/ai.storyteller.photocraft",
-            "Applications/PhotoCraft.app",
-        ] {
-            protected.push(home.join(relative));
-        }
-        protected.push(PathBuf::from("/Applications/PhotoCraft.app"));
-    }
+    protected.extend(mac_stable_paths(adapter, &home));
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         let _ = &home;
         return Err("No nightly isolation contract is staged for this Unix platform.".into());
@@ -132,7 +165,7 @@ pub(crate) fn validate_namespaces(paths: &Paths) -> Result<(), String> {
     // Read only the stable Launcher's existing record for an additional custom installation
     // fence. Never adopt it, detect an OS package or use it as a fallback installation.
     let stable_data = paths.data.parent().and_then(Path::parent).ok_or("The nightly data folder has no stable namespace owner.")?;
-    protected.push(stable_data.join("apps/photocraft"));
+    protected.push(stable_data.join("apps").join(app));
     let stable_manifest = stable_data.join("installed.json");
     match std::fs::symlink_metadata(&stable_manifest) {
         Ok(_) => {
@@ -147,7 +180,7 @@ pub(crate) fn validate_namespaces(paths: &Paths) -> Result<(), String> {
             }
             let manifest: crate::manifest::Manifest =
                 serde_json::from_slice(&bytes).map_err(|_| "The stable ownership record cannot be checked safely.")?;
-            if let Some(record) = manifest.apps.get("photocraft") {
+            if let Some(record) = manifest.apps.get(app) {
                 protected.push(record.path.clone());
             }
         }
@@ -158,27 +191,101 @@ pub(crate) fn validate_namespaces(paths: &Paths) -> Result<(), String> {
 }
 
 fn notice(text: &str) -> bool {
-    ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "NOTICE", "ATTRIBUTION.md"].contains(&text)
+    ["README.md", "LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "NOTICE", "ATTRIBUTION.md", "ASSETS.md", "SECURITY.md"].contains(&text)
         || (text.starts_with("OFL-") && text.ends_with(".txt") && !text.contains('/') && text.len() > "OFL-.txt".len())
+}
+
+/// BoxCraft's reviewed macOS Virtualization.framework helper inside `Contents/MacOS/`.
+fn boxcraft_mac_helper(adapter: Adapter) -> Option<PathBuf> {
+    (adapter.app() == "boxcraft" && adapter.os() == Os::MacOs)
+        .then(|| adapter.bundle().map(|(folder, _)| PathBuf::from(format!("{folder}/Contents/MacOS/boxcraft-vz"))))
+        .flatten()
+}
+
+fn is_qemu_executable_rel(rel: &str) -> bool {
+    rel == "qemu/bin/qemu-img" || rel.strip_prefix("qemu/bin/qemu-system-").is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
+fn is_qemu_library_rel(os: Os, rel: &str) -> bool {
+    match os {
+        Os::MacOs => rel.strip_prefix("qemu/lib/").is_some_and(|name| !name.contains('/') && name.ends_with(".dylib")),
+        Os::Linux => rel.strip_prefix("qemu/lib/").is_some_and(|rest| {
+            let file = rest.strip_prefix("qemu/").unwrap_or(rest);
+            !file.contains('/') && (file.ends_with(".so") || file.contains(".so."))
+        }),
+        _ => false,
+    }
+}
+
+/// BoxCraft's reviewed runtime payload directories (`osinfo-db`, `virtio-win`, and optional
+/// bundled `qemu` with only `qemu/bin/{qemu-img,qemu-system-*}`, platform-expected `qemu/lib/`
+/// shared libraries, and `qemu/share/**`), relative to the payload root (archive root on Linux,
+/// `Contents/Resources/` inside the `.app` bundle on macOS). No other app admits subdirectories.
+fn boxcraft_payload_relative(adapter: Adapter, path: &Path) -> Option<&str> {
+    if adapter.app() != "boxcraft" {
+        return None;
+    }
+    let text = path.to_str()?;
+    let relative = match adapter.os() {
+        Os::Linux => text,
+        Os::MacOs => {
+            let (folder, _) = adapter.bundle()?;
+            text.strip_prefix(folder.as_str())?.strip_prefix("/Contents/Resources/")?
+        }
+        _ => return None,
+    };
+    let admitted = matches!(relative, "osinfo-db" | "virtio-win" | "qemu" | "qemu/bin" | "qemu/lib" | "qemu/share")
+        || (adapter.os() == Os::Linux && relative == "qemu/lib/qemu")
+        || relative.starts_with("osinfo-db/")
+        || relative.starts_with("virtio-win/")
+        || relative.starts_with("qemu/share/")
+        || is_qemu_executable_rel(relative)
+        || is_qemu_library_rel(adapter.os(), relative);
+    admitted.then_some(relative)
+}
+
+/// Bundled QEMU executables BoxCraft may ship under `qemu/bin/`.
+fn boxcraft_qemu_executable(adapter: Adapter, path: &Path) -> bool {
+    boxcraft_payload_relative(adapter, path).is_some_and(is_qemu_executable_rel)
+}
+
+/// Bundled QEMU shared libraries BoxCraft may ship under `qemu/lib/`.
+fn boxcraft_qemu_library(adapter: Adapter, path: &Path) -> bool {
+    boxcraft_payload_relative(adapter, path).is_some_and(|rel| is_qemu_library_rel(adapter.os(), rel))
+}
+
+/// Non-executable BoxCraft runtime data files (`osinfo-db/**`, `virtio-win/**`, and `qemu/share/**`).
+/// Upstream `virtio-win` ISO files carry mode 0o755; stripping `+x` on extract keeps guest Windows
+/// binaries non-executable on the Unix host while preserving macOS code signing and Gatekeeper.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn boxcraft_data_payload(adapter: Adapter, path: &Path) -> bool {
+    boxcraft_payload_relative(adapter, path)
+        .is_some_and(|rel| rel.starts_with("osinfo-db/") || rel.starts_with("virtio-win/") || rel.starts_with("qemu/share/"))
 }
 
 // No arbitrary executable/resource tree is admitted. If the real signed package needs a
 // native framework or dependency, its inventory must be reviewed before this private row grows.
-fn mac_entry(path: &Path) -> bool {
-    const CONTENTS: &str = "PhotoCraft Nightly.app/Contents";
-    let text = path.to_str().unwrap_or("");
-    if ["PhotoCraft Nightly.app", CONTENTS].contains(&text) {
+fn mac_entry(adapter: Adapter, path: &Path) -> bool {
+    let Some((folder, _)) = adapter.bundle() else { return false };
+    let contents = format!("{folder}/Contents");
+    let Some(text) = path.to_str() else { return false };
+    if text == folder || text == contents {
         return true;
     }
-    let Ok(relative) = path.strip_prefix(CONTENTS) else { return false };
-    let Some(relative) = relative.to_str() else { return false };
+    if boxcraft_mac_helper(adapter).is_some_and(|helper| path == helper) || boxcraft_payload_relative(adapter, path).is_some() {
+        return true;
+    }
+    let Some(relative) = text.strip_prefix(contents.as_str()).and_then(|rest| rest.strip_prefix('/')) else { return false };
+    let executable_path = adapter.executable();
+    let executable = executable_path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let badge_prefix = format!("{contents}/");
+    let badge_path = adapter.badge();
+    let badge = badge_path.as_deref().and_then(|badge| badge.to_str()).and_then(|badge| badge.strip_prefix(badge_prefix.as_str()));
     [
         "Info.plist",
         "PkgInfo",
         "MacOS",
-        "MacOS/PhotoCraft",
         "Resources",
-        "Resources/photocraft-nightly.icns",
         "Resources/docs",
         "_CodeSignature",
         "_CodeSignature/CodeResources",
@@ -186,39 +293,55 @@ fn mac_entry(path: &Path) -> bool {
         "CodeResources",
     ]
     .contains(&relative)
+        || relative == format!("MacOS/{executable}")
+        || badge == Some(relative)
         || relative.strip_prefix("Resources/docs/").is_some_and(notice)
 }
 
 fn layout(adapter: Adapter, files: &[PathBuf], entries: &[PathBuf]) -> Result<(), String> {
-    if !files.iter().any(|file| file == adapter.executable()) {
+    if !matches!(adapter.os(), Os::Linux | Os::MacOs) {
+        return Err("This is not a Unix nightly flavor.".into());
+    }
+    let executable = adapter.executable();
+    if !files.iter().any(|file| file == &executable) {
         return Err("The nightly archive is missing its source-owned GUI executable.".into());
     }
-    let badge = match adapter {
-        Adapter::PhotoCraftLinuxV1 => Path::new("photocraft-nightly.png"),
-        Adapter::PhotoCraftMacV1 => Path::new("PhotoCraft Nightly.app/Contents/Resources/photocraft-nightly.icns"),
-        Adapter::PhotoCraftWindowsV1 => return Err("This is not a Unix nightly flavor.".into()),
-    };
-    if !files.iter().any(|file| file == badge) {
+    if let Some(binary) = adapter.binary()
+        && !files.iter().any(|file| file == &binary)
+    {
+        return Err("The nightly archive is missing the program its launcher script starts.".into());
+    }
+    if let Some(badge) = adapter.badge()
+        && !files.iter().any(|file| file == &badge)
+    {
         return Err("The nightly archive is missing its declared badge resource.".into());
     }
     for entry in entries {
         safe_relative(entry)?;
         let text = entry.to_str().ok_or("Invalid nightly path.")?;
-        let allowed = match adapter {
-            Adapter::PhotoCraftLinuxV1 => {
-                entry.components().count() == 1 && (text == "photocraft" || text == "photocraft-nightly.png" || notice(text))
+        if entry == &adapter.cli() && files.contains(entry) {
+            continue;
+        }
+        let allowed = match adapter.os() {
+            Os::Linux => {
+                (entry.components().count() == 1
+                    && (entry == &executable
+                        || adapter.binary().is_some_and(|binary| entry == &binary)
+                        || adapter.badge().is_some_and(|badge| entry == &badge)
+                        || notice(text)))
+                    || boxcraft_payload_relative(adapter, entry).is_some()
             }
-            Adapter::PhotoCraftMacV1 => mac_entry(entry),
-            Adapter::PhotoCraftWindowsV1 => false,
+            _ => mac_entry(adapter, entry),
         };
         if !allowed {
             return Err("The nightly archive contains content outside its dedicated GUI flavor.".into());
         }
     }
-    if adapter == Adapter::PhotoCraftMacV1
-        && files.iter().any(|file| file.starts_with("PhotoCraft Nightly.app/Contents/MacOS") && file != adapter.executable())
+    if adapter.app() == "boxcraft"
+        && entries.iter().any(|entry| boxcraft_payload_relative(adapter, entry).is_some_and(|rel| rel == "qemu" || rel.starts_with("qemu/")))
+        && !files.iter().any(|file| boxcraft_payload_relative(adapter, file) == Some("qemu/share/doc/boxcraft-qemu/SOURCE-OFFER"))
     {
-        return Err("The nightly bundle contains an unexpected command-line executable.".into());
+        return Err("The bundled QEMU payload is missing its SOURCE-OFFER notice.".into());
     }
     Ok(())
 }
@@ -264,7 +387,8 @@ fn write_entry(
     output.sync_all().map_err(|e| e.to_string())
 }
 
-fn extract_tar(file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
+#[cfg(any(target_os = "linux", test))]
+fn extract_tar(adapter: Adapter, file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
     let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(input));
     let mut inventory = Inventory::new();
@@ -281,6 +405,7 @@ fn extract_tar(file: &Path, preparation: &mut crate::nightly_transaction::Prepar
         if kind.is_dir() {
             preparation.directories(&Path::new("unpacked").join(path))?;
         } else {
+            let mode = if boxcraft_data_payload(adapter, &path) { 0o644 } else { mode };
             write_entry(&mut entry, size, &path, preparation, mode)?;
         }
     }
@@ -288,7 +413,7 @@ fn extract_tar(file: &Path, preparation: &mut crate::nightly_transaction::Prepar
 }
 
 #[cfg(target_os = "macos")]
-fn extract_zip(file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
+fn extract_zip(adapter: Adapter, file: &Path, preparation: &mut crate::nightly_transaction::Preparation<'_>) -> Result<Inventory, String> {
     let input = std::fs::File::open(file).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(input).map_err(|e| e.to_string())?;
     if archive.len() > MAX_FILES {
@@ -310,6 +435,7 @@ fn extract_zip(file: &Path, preparation: &mut crate::nightly_transaction::Prepar
         if is_dir {
             preparation.directories(&Path::new("unpacked").join(path))?;
         } else {
+            let mode = if boxcraft_data_payload(adapter, &path) { 0o644 } else { mode };
             write_entry(&mut entry, size, &path, preparation, mode)?;
         }
     }
@@ -323,9 +449,20 @@ fn exact_full_version(found: Option<&str>, expected: &str) -> bool {
     version.pre.as_str().split('.').next() == Some("nightly") && found == Some(version.to_string().as_str())
 }
 
+/// The plist key carrying the full prerelease version: `<Display>Version`, the same shape for
+/// every app (`PhotoCraftVersion`, `CADCraftVersion`), taken from the row rather than guessed.
+#[cfg(any(target_os = "macos", test))]
+fn mac_version_key(display: &str) -> String {
+    format!("{display}Version")
+}
+
 #[cfg(target_os = "macos")]
-fn verify_mac_metadata(root: &Path, version: &str) -> Result<(), String> {
-    let bundle = root.join("PhotoCraft Nightly.app");
+fn verify_mac_metadata(adapter: Adapter, root: &Path, version: &str) -> Result<(), String> {
+    let (folder, bundle_id) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
+    let version_key = mac_version_key(&adapter.display());
+    let executable_path = adapter.executable();
+    let executable = executable_path.file_name().and_then(|name| name.to_str());
+    let bundle = root.join(folder);
     let plist_path = bundle.join("Contents/Info.plist");
     if regular(&plist_path)?.len() > 1024 * 1024 {
         return Err("The nightly Info.plist is too large to check safely.".into());
@@ -337,48 +474,164 @@ fn verify_mac_metadata(root: &Path, version: &str) -> Result<(), String> {
     }
     let value = plist::Value::from_reader(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let dict = value.as_dictionary().ok_or("The nightly bundle has no plist dictionary.")?;
-    if dict.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some("ai.storyteller.photocraft.nightly")
-        || dict.get("CFBundleExecutable").and_then(plist::Value::as_string) != Some("PhotoCraft")
-        || !exact_full_version(dict.get("PhotoCraftVersion").and_then(plist::Value::as_string), version)
+    if dict.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some(bundle_id.as_str())
+        || dict.get("CFBundleExecutable").and_then(plist::Value::as_string) != executable
+        || !exact_full_version(dict.get(&version_key).and_then(plist::Value::as_string), version)
         || dict.contains_key("CFBundleDocumentTypes")
         || dict.contains_key("CFBundleURLTypes")
     {
-        return Err("The nightly bundle identity, full PhotoCraftVersion or association policy does not match.".into());
+        return Err("The nightly bundle identity, full version or association policy does not match.".into());
     }
     Ok(())
 }
+
 #[cfg(target_os = "macos")]
-fn verify_mac(root: &Path, version: &str) -> Result<(), String> {
-    verify_mac_metadata(root, version)?;
-    let bundle = root.join("PhotoCraft Nightly.app");
-    let executable = root.join(Adapter::PhotoCraftMacV1.executable());
-    let path = executable.to_str().ok_or("The nightly executable path cannot be checked losslessly.")?;
-    let architecture = crate::process::run_with_output("/usr/bin/lipo", &["-archs", path], std::time::Duration::from_secs(60))?;
-    if !architecture.success || architecture.stdout.trim() != "arm64" {
-        return Err("The nightly bundle is not the source-owned aarch64 target.".into());
+fn verify_mac(adapter: Adapter, root: &Path, version: &str, files: &[PathBuf]) -> Result<(), String> {
+    verify_mac_metadata(adapter, root, version)?;
+    let (folder, _) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
+    let bundle = root.join(folder);
+    let executable = root.join(adapter.executable());
+    let cli = root.join(adapter.cli());
+    let helper = boxcraft_mac_helper(adapter).map(|rel| root.join(rel));
+    let mut signed_binaries: Vec<PathBuf> = Vec::new();
+    if cli.is_file() {
+        signed_binaries.push(cli.clone());
     }
-    verify_mac_signature(&bundle, crate::process::run_with_output)
+    if let Some(helper) = helper
+        && helper.is_file()
+    {
+        signed_binaries.push(helper);
+    }
+    for file in files {
+        if boxcraft_qemu_executable(adapter, file) || boxcraft_qemu_library(adapter, file) {
+            signed_binaries.push(root.join(file));
+        }
+    }
+    let expected = if adapter.arch_str() == "aarch64" { "arm64" } else { adapter.arch_str() };
+    for binary in std::iter::once(&executable).chain(signed_binaries.iter()) {
+        let path = binary.to_str().ok_or("The nightly executable path cannot be checked losslessly.")?;
+        let architecture = crate::process::run_with_output("/usr/bin/lipo", &["-archs", path], std::time::Duration::from_secs(60))?;
+        if !architecture.success || architecture.stdout.trim() != expected {
+            return Err(format!("The nightly bundle must contain exactly the {expected} target."));
+        }
+    }
+    if !signed_binaries.is_empty() {
+        let team = crate::nightly_profile::mac_team(adapter.app())?;
+        let requirement = crate::install::macos_verify::developer_id_requirement(team)?;
+        for binary in &signed_binaries {
+            let path = binary.to_str().ok_or("The nightly binary path cannot be checked losslessly.")?;
+            let checked = crate::process::run_with_output(
+                "/usr/bin/codesign",
+                &["--verify", "--strict", "-R", &requirement, path],
+                std::time::Duration::from_secs(60),
+            )?;
+            if !checked.success {
+                let label = if binary == &cli { "The nightly CLI" } else { "A nightly helper binary" };
+                return Err(format!("{label} does not have the expected Developer ID signature."));
+            }
+        }
+    }
+    verify_mac_signature(adapter, &bundle, crate::process::run_with_output)
 }
 
 /// The stable Mac checks (integrity, Developer ID identity, notarization, Gatekeeper policy),
-/// with the source-owned Nightly team and only the Nightly bundle identifier.
+/// with this app's source-owned Nightly team and only its Nightly bundle identifier.
 #[cfg(target_os = "macos")]
 fn verify_mac_signature(
+    adapter: Adapter,
     bundle: &Path,
     run: impl FnMut(&str, &[&str], std::time::Duration) -> Result<crate::process::RunOutput, String>,
 ) -> Result<(), String> {
-    let app = artcraft_launcher_core::CraftApp::by_id("photocraft").ok_or("Unknown nightly app.")?;
-    let team = crate::nightly_profile::mac_team()?;
+    let _app = artcraft_launcher_core::CraftApp::by_id(adapter.app()).ok_or("Unknown nightly app.")?;
+    let team = crate::nightly_profile::mac_team(adapter.app())?;
+    let (_, bundle_id) = adapter.bundle().ok_or("This nightly flavor declares no macOS bundle.")?;
     // Pin only the Nightly identifier. Never accept the stable/former identifiers here.
-    let identity = artcraft_launcher_core::CraftApp { bundle: Some("ai.storyteller.photocraft.nightly"), former_bundles: &[], ..*app };
-    crate::install::macos_verify::verify_with(&identity, bundle, team, run)
+    crate::install::macos_verify::verify_bundle_id_with(&bundle_id, bundle, team, run)
 }
 
+/// Check every executable role and keep notices and resources non-executable.
 fn verify_content(adapter: Adapter, root: &Path, files: &[PathBuf]) -> Result<(), String> {
+    let executable = adapter.executable();
+    let mac_helper = boxcraft_mac_helper(adapter);
     for file in files {
-        if file != adapter.executable() && regular(&root.join(file))?.permissions().mode() & 0o111 != 0 {
+        if file == &adapter.cli() {
+            let path = root.join(file);
+            if regular(&path)?.permissions().mode() & 0o111 == 0 {
+                return Err("The nightly CLI is not executable.".into());
+            }
+            #[cfg(target_os = "linux")]
+            elf_x86_64_for(&path, "CLI")?;
+            continue;
+        }
+        if mac_helper.as_ref() == Some(file) {
+            let path = root.join(file);
+            if regular(&path)?.permissions().mode() & 0o111 == 0 {
+                return Err("The nightly helper binary is not executable.".into());
+            }
+            continue;
+        }
+        if boxcraft_qemu_executable(adapter, file) {
+            let path = root.join(file);
+            if regular(&path)?.permissions().mode() & 0o111 == 0 {
+                return Err("The bundled QEMU executable is not executable.".into());
+            }
+            #[cfg(target_os = "linux")]
+            elf_x86_64_for(&path, "QEMU")?;
+            continue;
+        }
+        if boxcraft_qemu_library(adapter, file) {
+            let path = root.join(file);
+            regular(&path)?;
+            #[cfg(target_os = "linux")]
+            elf_x86_64_for(&path, "QEMU library")?;
+            continue;
+        }
+        if file != &executable
+            && !adapter.binary().is_some_and(|binary| file == &binary)
+            && regular(&root.join(file))?.permissions().mode() & 0o111 != 0
+        {
             return Err("The nightly archive contains an unexpected executable notice or resource.".into());
         }
+    }
+    Ok(())
+}
+
+/// The x86_64 Linux header every app's GUI program must still carry.
+#[cfg(any(target_os = "linux", test))]
+fn elf_x86_64(path: &Path) -> Result<(), String> {
+    elf_x86_64_for(path, "GUI")
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn elf_x86_64_for(path: &Path, program: &str) -> Result<(), String> {
+    let mut header = [0u8; 20];
+    std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)).map_err(|e| e.to_string())?;
+    if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [62, 0] || !matches!(header[16..18], [2, 0] | [3, 0]) {
+        return Err(format!("The nightly {program} is not an x86_64 Linux ELF executable."));
+    }
+    Ok(())
+}
+
+/// A row with a separate binary ships a launcher script that hands over to it (Infra starts the
+/// script, never `<app>-bin`). That entrypoint is either an ELF too or a `#!` text program.
+#[cfg(any(target_os = "linux", test))]
+fn verify_linux_structure(adapter: Adapter, root: &Path, entrypoint: &Path) -> Result<(), String> {
+    let Some(binary) = adapter.binary() else {
+        // PhotoCraft ships its GUI program itself, with no launcher script in between.
+        return elf_x86_64(entrypoint);
+    };
+    let binary = root.join(binary);
+    if regular(&binary)?.permissions().mode() & 0o111 == 0 {
+        return Err("The program beside the nightly launcher script is not executable.".into());
+    }
+    elf_x86_64(&binary)?;
+    if elf_x86_64(entrypoint).is_ok() {
+        return Ok(());
+    }
+    let mut head = [0u8; 2];
+    let mut file = std::fs::File::open(entrypoint).map_err(|e| e.to_string())?;
+    if file.read_exact(&mut head).is_err() || &head != b"#!" {
+        return Err("The nightly launcher script does not start with a shebang.".into());
     }
     Ok(())
 }
@@ -389,28 +642,33 @@ fn verify_structure(adapter: Adapter, root: &Path, version: &str) -> Result<(), 
     if meta.permissions().mode() & 0o111 == 0 {
         return Err("The nightly GUI program is not executable.".into());
     }
-    match adapter {
-        Adapter::PhotoCraftLinuxV1 if cfg!(target_os = "linux") => {
-            let mut header = [0u8; 20];
-            std::fs::File::open(executable).and_then(|mut file| file.read_exact(&mut header)).map_err(|e| e.to_string())?;
-            if &header[..7] != b"\x7fELF\x02\x01\x01" || header[18..20] != [62, 0] || !matches!(header[16..18], [2, 0] | [3, 0]) {
-                return Err("The nightly GUI is not an x86_64 Linux ELF executable.".into());
-            }
-            Ok(())
-        }
+    let _ = version;
+    match adapter.os() {
+        #[cfg(target_os = "linux")]
+        Os::Linux => verify_linux_structure(adapter, root, &executable),
         #[cfg(target_os = "macos")]
-        Adapter::PhotoCraftMacV1 => verify_mac_metadata(root, version),
-        _ => {
-            let _ = version;
-            Err("This nightly adapter is not available on the current platform.".into())
-        }
+        Os::MacOs => verify_mac_metadata(adapter, root, version),
+        _ => Err("This nightly adapter is not available on the current platform.".into()),
     }
 }
 
 pub(crate) fn validate_record(adapter: Adapter, paths: &Paths, record: &Record) -> Result<(), String> {
-    validate_namespaces(paths)?;
+    validate_namespaces(adapter, paths)?;
     let root = paths.apps().join(adapter.app());
     directory(&root)?;
+    if adapter.os() == Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage {
+        let expected = root.join(adapter.appimage_name());
+        if record.path != expected || record.files != [expected] {
+            return Err("The nightly AppImage record does not own this program location.".into());
+        }
+        let meta = regular(&record.path)?;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err("The nightly AppImage is not executable.".into());
+        }
+        #[cfg(target_os = "linux")]
+        elf_x86_64(&record.path)?;
+        return Ok(());
+    }
     if record.path != root.join(adapter.executable()) || record.files.len() > MAX_FILES || !record.files.contains(&record.path) {
         return Err("The nightly record does not own this program location.".into());
     }
@@ -434,19 +692,47 @@ pub(crate) fn validate_record(adapter: Adapter, paths: &Paths, record: &Record) 
     Ok(())
 }
 
-fn verify_program(adapter: Adapter, root: &Path, version: &str) -> Result<(), String> {
+fn verify_program(adapter: Adapter, root: &Path, version: &str, files: &[PathBuf]) -> Result<(), String> {
+    let _ = files;
     verify_structure(adapter, root, version)?;
     #[cfg(target_os = "macos")]
-    if adapter == Adapter::PhotoCraftMacV1 {
-        verify_mac(root, version)?;
+    if adapter.os() == Os::MacOs {
+        verify_mac(adapter, root, version, files)?;
     }
     Ok(())
 }
 
 pub(crate) fn approve(adapter: Adapter, paths: &Paths, record: &Record) -> Result<(), String> {
-    verify_program(adapter, &paths.apps().join(adapter.app()), &record.version)
+    if adapter.os() == Os::Linux && record.kind == artcraft_launcher_core::PackageKind::AppImage {
+        let meta = regular(&record.path)?;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err("The nightly AppImage is not executable.".into());
+        }
+        #[cfg(target_os = "linux")]
+        elf_x86_64(&record.path)?;
+        return Ok(());
+    }
+    let root = paths.apps().join(adapter.app());
+    let relative = record
+        .files
+        .iter()
+        .map(|file| file.strip_prefix(&root).map(Path::to_path_buf).map_err(|_| "The nightly record escapes its program folder.".to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    verify_program(adapter, &root, &record.version, &relative)
 }
 
+pub(crate) fn validate_layout_for_kind(adapter: Adapter, kind: artcraft_launcher_core::PackageKind, files: &[PathBuf]) -> Result<(), String> {
+    if adapter.os() == Os::Linux && kind == artcraft_launcher_core::PackageKind::AppImage {
+        let expected = PathBuf::from(adapter.appimage_name());
+        if files != [expected] {
+            return Err("The nightly AppImage layout must contain only its single private executable.".into());
+        }
+        return Ok(());
+    }
+    layout(adapter, files, files)
+}
+
+#[cfg(test)]
 pub(crate) fn validate_layout(adapter: Adapter, files: &[PathBuf]) -> Result<(), String> {
     layout(adapter, files, files)
 }
@@ -497,16 +783,20 @@ pub(crate) fn install_with_checkpoints(
     let root = paths.apps().join(adapter.app());
     let prepared = (|| {
         preparation.directories(Path::new("unpacked"))?;
-        let inventory = match adapter {
-            Adapter::PhotoCraftLinuxV1 if cfg!(target_os = "linux") => extract_tar(file, &mut preparation)?,
+        // On FreeBSD there is no admitted Nightly archive format. Keep the result typed
+        // even when both extraction arms are compiled out, and refuse through the same
+        // preparation-abort path as an extraction error on Linux or macOS.
+        let inventory: Inventory = match adapter.os() {
+            #[cfg(target_os = "linux")]
+            Os::Linux => extract_tar(adapter, file, &mut preparation),
             #[cfg(target_os = "macos")]
-            Adapter::PhotoCraftMacV1 => extract_zip(file, &mut preparation)?,
-            _ => return Err("The Nightly archive format is unsupported on this platform.".into()),
-        };
+            Os::MacOs => extract_zip(adapter, file, &mut preparation),
+            _ => Err(String::from("The Nightly archive format is unsupported on this platform.")),
+        }?;
         let unpacked = preparation.path().join("unpacked");
         layout(adapter, &inventory.files, &inventory.entries)?;
         verify_content(adapter, &unpacked, &inventory.files)?;
-        verify_program(adapter, &unpacked, version)?;
+        verify_program(adapter, &unpacked, version, &inventory.files)?;
         checkpoint(Checkpoint::ArchiveExtracted)?;
         verify_archive_digest(file, &archive_sha256)?;
         let record = Record {
@@ -535,6 +825,73 @@ pub(crate) fn install_with_checkpoints(
         commit(&record)?;
         committed = true;
         checkpoint(Checkpoint::AfterCommit)
+    })();
+    preparation.finish(transaction, held, committed)?;
+    Ok(record)
+}
+
+/// Transactional install of a verified Linux Nightly AppImage into the private program folder
+/// (`<data>/apps/<app>/<app>-nightly.AppImage`), using the same journaled preparation, rollback
+/// and ownership checks as [`install`].
+#[cfg(target_os = "linux")]
+pub(crate) fn install_appimage(package: Package<'_>, commit: &mut dyn FnMut(&Record) -> Result<(), String>) -> Result<Record, String> {
+    let Package { adapter, file, version, previous, paths, archive_sha256, lease } = package;
+    if adapter.os() != Os::Linux {
+        return Err("Nightly AppImage installation is only supported on Linux.".into());
+    }
+    verify_archive_digest(file, &archive_sha256)?;
+    adapter.validate_profile(paths)?;
+    if let Some(previous) = previous {
+        adapter.validate_record(paths, previous)?;
+    }
+    let own_lease;
+    let lease = match lease {
+        Some(lease) => lease,
+        None => {
+            own_lease = crate::nightly_transaction::Lease::acquire(paths, adapter)?;
+            &own_lease
+        }
+    };
+    let mut preparation = lease.prepare()?;
+    let root = paths.apps().join(adapter.app());
+    let appimage_name = adapter.appimage_name();
+    let prepared = (|| {
+        preparation.directories(Path::new("unpacked"))?;
+        let mut input = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        let size = input.metadata().map_err(|e| e.to_string())?.len();
+        if size == 0 || size > MAX_BYTES {
+            return Err("The nightly AppImage is empty or exceeds its size limit.".into());
+        }
+        write_entry(&mut input, size, Path::new(&appimage_name), &mut preparation, 0o755)?;
+        let staged = preparation.path().join("unpacked").join(&appimage_name);
+        elf_x86_64(&staged)?;
+        verify_archive_digest(file, &archive_sha256)?;
+        let installed_path = root.join(&appimage_name);
+        let record = Record {
+            version: version.into(),
+            kind: artcraft_launcher_core::PackageKind::AppImage,
+            path: installed_path.clone(),
+            installed_at: crate::now(),
+            files: vec![installed_path],
+            needs_root: false,
+        };
+        preparation.seal(previous, Some(&record))?;
+        Ok(record)
+    })();
+    let record = match prepared {
+        Ok(record) => record,
+        Err(error) => return Err(preparation.abort(error)),
+    };
+    let mut held = None;
+    let mut committed = false;
+    let transaction = (|| {
+        preparation.apply(&mut held, &mut |_| Ok(()))?;
+        adapter.validate_record(paths, &record)?;
+        approve(adapter, paths, &record)?;
+        preparation.verify_installed()?;
+        commit(&record)?;
+        committed = true;
+        Ok(())
     })();
     preparation.finish(transaction, held, committed)?;
     Ok(record)
