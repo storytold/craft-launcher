@@ -136,10 +136,12 @@ fn is_enabled_at(path: &Path, flatpak: Option<&str>) -> bool {
 #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 fn is_flatpak_entry(entry: &str, app_id: &str) -> bool {
     let key = |name| desktop_entry_key(entry, name);
-    key("Hidden") != Some("true")
-        && key("X-GNOME-Autostart-enabled") != Some("false")
-        && key("X-Flatpak") == Some(app_id)
-        && key("Exec") == Some(format!("{} {HIDDEN_FLAG}", flatpak_exec(app_id)).as_str())
+    !is_turned_off(entry) && key("X-Flatpak") == Some(app_id) && key("Exec") == Some(format!("{} {HIDDEN_FLAG}", flatpak_exec(app_id)).as_str())
+}
+
+/// Whether a startup manager turned `entry` off, so the desktop skips it at login.
+fn is_turned_off(entry: &str) -> bool {
+    desktop_entry_key(entry, "Hidden") == Some("true") || desktop_entry_key(entry, "X-GNOME-Autostart-enabled") == Some("false")
 }
 
 /// The value of `key` in the entry's `[Desktop Entry]` group, as desktop-entry parsers read it:
@@ -251,6 +253,9 @@ fn repointed(stored: &str, exe: &std::path::Path, exists: impl Fn(&std::path::Pa
 /// login starts it instead of a missing one. An entry whose program still exists, or that cannot be
 /// checked, is not touched. Environment variables in the stored path are expanded first, as for a
 /// `REG_EXPAND_SZ` value.
+///
+/// Linux and FreeBSD: the same for the autostart entry, for example after an AppImage was moved or
+/// replaced by a newer download. The Flatpak's entry names no file, so it can't go stale.
 pub fn refresh() {
     #[cfg(windows)]
     {
@@ -272,6 +277,37 @@ pub fn refresh() {
             }
         }
     }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if this_flatpak().is_none() {
+        match autostart(None).and_then(|path| refresh_at(&path, program)) {
+            Ok(true) => log::info!("start at login named a program that is gone; it now starts this one"),
+            Ok(false) => {}
+            Err(e) => log::warn!("start at login not refreshed: {e}"),
+        }
+    }
+}
+
+/// Rewrites the host build's entry at `path` to start `program` when it [`is_stale`]. Returns
+/// whether it did.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+fn refresh_at(path: &Path, program: impl FnOnce() -> Result<PathBuf, String>) -> Result<bool, String> {
+    match std::fs::read_to_string(path) {
+        Ok(entry) if is_stale(&entry) => enable_at(path, None, program).map(|()| true),
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("couldn't read {} ({e})", path.display())),
+    }
+}
+
+/// Whether the desktop would run `entry` at login but the program it names no longer exists. An
+/// entry a startup manager turned off stays as it is, and so does one that names a bare command
+/// (`flatpak run …`) or a path that cannot be checked.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+fn is_stale(entry: &str) -> bool {
+    !is_turned_off(entry)
+        && crate::desktop_entry::exec_program(entry)
+            .map(PathBuf::from)
+            .is_some_and(|program| program.is_absolute() && matches!(program.try_exists(), Ok(false)))
 }
 
 #[cfg(windows)]
@@ -530,6 +566,45 @@ mod tests {
                 "[Desktop Entry]\nType=Application\nName=ArtCraft Launcher\nComment=Install and update the Craft App Suite\nExec=\"/usr/bin/artcraft-launcher\" --hidden\nIcon=ai.storyteller.artcraft-launcher\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
             )
         );
+    }
+
+    /// An AppImage moved to another folder, or replaced by a download with the new version in its
+    /// name, leaves the entry naming a file that is gone.
+    #[test]
+    fn an_entry_for_a_missing_program_is_repointed_at_this_one_unless_it_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("autostart").join(format!("{ID}.desktop"));
+        let (old, new) = (dir.path().join("old 100%.AppImage"), dir.path().join("new.AppImage"));
+        let starts = || crate::desktop_entry::exec_program(&std::fs::read_to_string(&entry).unwrap()).map(PathBuf::from);
+        let refresh = || refresh_at(&entry, || Ok(new.clone())).unwrap();
+
+        // Start at login is off: nothing turns it on.
+        assert!(!refresh());
+        assert!(!entry.exists());
+
+        // Another copy that is still there keeps the entry.
+        std::fs::write(&old, b"").unwrap();
+        enable_at(&entry, None, || Ok(old.clone())).unwrap();
+        assert!(!refresh());
+        assert_eq!(starts().as_ref(), Some(&old));
+
+        std::fs::remove_file(&old).unwrap();
+        let on = std::fs::read_to_string(&entry).unwrap();
+        for off in [format!("{on}Hidden=true\n"), on.replace("Autostart-enabled=true", "Autostart-enabled=false")] {
+            std::fs::write(&entry, off).unwrap();
+            assert!(!refresh());
+            assert_eq!(starts().as_ref(), Some(&old));
+        }
+
+        std::fs::write(&entry, on).unwrap();
+        assert!(refresh());
+        assert_eq!(starts().as_ref(), Some(&new));
+    }
+
+    /// The host session has `flatpak`, whatever the launcher's working folder holds.
+    #[test]
+    fn an_entry_that_starts_a_bare_command_is_left_alone() {
+        assert!(!is_stale(&flatpak_autostart_entry(ID)));
     }
 
     #[test]
