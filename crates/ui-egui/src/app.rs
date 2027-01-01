@@ -880,6 +880,21 @@ impl LauncherUi {
         self.backend.has_active_jobs() || self.nightly.busy() || self.launcher_job.is_some() || self.entries.iter().any(|e| e.job.is_some())
     }
 
+    /// Opens Settings through the same path as the header. A native menu can be used while
+    /// the window is hidden, but must not throw away another dialog's pending decision.
+    pub fn open_settings(&mut self) -> bool {
+        if !self.can_open_settings() {
+            return false;
+        }
+        self.dialog = Some(Dialog::Settings);
+        true
+    }
+
+    /// Whether Settings may replace the main page without discarding another dialog.
+    pub fn can_open_settings(&self) -> bool {
+        self.dialog.as_ref().is_none_or(|dialog| matches!(dialog, Dialog::Settings))
+    }
+
     /// Looks for updates now (the tray's "Check for Updates").
     pub fn check_now(&mut self) {
         self.auto_update_attempted.clear();
@@ -2946,6 +2961,20 @@ mod tests {
         assert_eq!(launcher.drawn(), Drawn::Nothing, "the gate returns before any content");
         frame(&mut launcher, &ctx, 0.25);
         assert_ne!(launcher.drawn(), Drawn::Nothing, "the pass after it draws a page");
+    }
+
+    #[test]
+    fn native_settings_never_replaces_a_pending_install_decision() {
+        let (mut launcher, _sent, _ctx) = launcher();
+        launcher.dialog = Some(Dialog::ConfirmUninstall("photocraft".into()));
+        assert!(!launcher.can_open_settings());
+        assert!(!launcher.open_settings());
+        assert!(matches!(launcher.dialog, Some(Dialog::ConfirmUninstall(ref app)) if app == "photocraft"));
+        launcher.dialog = None;
+        assert!(launcher.open_settings());
+        assert!(launcher.can_open_settings());
+        assert!(launcher.open_settings());
+        assert!(matches!(launcher.dialog, Some(Dialog::Settings)));
     }
 
     #[test]

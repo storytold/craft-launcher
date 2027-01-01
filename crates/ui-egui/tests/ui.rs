@@ -7819,6 +7819,9 @@ fn search_scoped_to_fonts_waits_for_the_fonts_and_keeps_the_keyboard_in_the_fiel
     use craft_font_manager::{Catalog, FontEnv, Options};
     use std::sync::Arc;
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
+    // This headless keyboard-focus fixture deliberately has no system font provider.
+    // Font family names may contain glyphs outside its bundled Latin/symbol faces.
+    h.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.run_steps(4);
     let (release, held) = std::sync::mpsc::channel();
     let store: Arc<dyn Installer> = Arc::new(HeldFontStore(std::sync::Mutex::new(held)));

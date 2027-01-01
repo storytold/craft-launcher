@@ -12,6 +12,8 @@ mod hiding;
 mod logging;
 mod mock;
 mod motion;
+#[cfg(target_os = "macos")]
+mod native_menu;
 mod runtime_info;
 mod settings_file;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -1208,6 +1210,8 @@ struct Launcher {
     system_theme: system_theme::Monitor,
     ui: LauncherUi,
     tray: Option<tray::Tray>,
+    #[cfg(target_os = "macos")]
+    native_menu: Option<native_menu::Native>,
     host: DesktopHost,
     /// Requests from later starts of the launcher.
     starts: Receiver<single_instance::Request>,
@@ -1237,6 +1241,8 @@ impl Launcher {
             system_theme: system_theme::Monitor::default(),
             ui: LauncherUi::new_detached(backend, Settings::default()),
             tray: None,
+            #[cfg(target_os = "macos")]
+            native_menu: None,
             host: DesktopHost {
                 software: false,
                 tray: false,
@@ -1307,6 +1313,10 @@ impl Launcher {
             software
         });
         self.ui.attach(&cc.egui_ctx);
+        #[cfg(target_os = "macos")]
+        if self.native_menu.is_none() {
+            self.native_menu = native_menu::Native::install(&cc.egui_ctx, waker);
+        }
         Ok(())
     }
 
@@ -1332,6 +1342,26 @@ impl Launcher {
     fn tick(&mut self, ctx: &egui::Context) -> Vec<Request> {
         self.ui.logic(ctx, &mut self.host);
         let mut requests = Vec::new();
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.native_menu {
+            for action in menu.actions(ctx, self.ui.can_open_settings()) {
+                match action {
+                    native_menu::Action::About => native_menu::show_about(),
+                    native_menu::Action::Settings => {
+                        if self.ui.open_settings() {
+                            requests.push(Request::Show);
+                        }
+                    }
+                    native_menu::Action::Check => self.ui.check_now(),
+                    native_menu::Action::Quit => {
+                        if let Some(waker) = &self.waker {
+                            waker.quit_seen();
+                        }
+                        requests.push(Request::Quit);
+                    }
+                }
+            }
+        }
         let starts: Vec<single_instance::Request> = self.starts.try_iter().collect();
         if starts.contains(&single_instance::Request::Replace) && !self.ui.busy() {
             // A newer launcher is starting and takes over once this one has quit.
@@ -1617,8 +1647,15 @@ impl eframe::App for Shell<'_> {
         #[cfg(target_os = "macos")]
         self.sync_tray_visibility();
         #[cfg(target_os = "macos")]
-        if should_restore_after_system_unhide(self.app_hidden_by_launcher, hiding::is_hidden()) {
-            self.show(ctx);
+        {
+            let hidden = hiding::is_hidden();
+            if self.visible && hidden == Some(true) {
+                self.visible = false;
+                self.app_hidden_by_launcher = true;
+                self.launcher.ui.set_hidden_in_tray(true);
+            } else if should_restore_after_system_unhide(self.app_hidden_by_launcher, hidden) {
+                self.show(ctx);
+            }
         }
         #[cfg(target_os = "macos")]
         if self.applied_follow != Some(self.launcher.ui.settings.show_on_current_desktop) {
@@ -1667,6 +1704,10 @@ impl eframe::App for Shell<'_> {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         #[cfg(target_os = "linux")]
         self.launcher.system_theme.apply(raw_input);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.launcher.native_menu {
+            menu.poll(ctx);
+        }
         self.launcher.ui.raw_input(ctx, raw_input);
     }
 
