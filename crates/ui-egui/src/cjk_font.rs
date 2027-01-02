@@ -427,6 +427,25 @@ fn japanese_candidates() -> Vec<Candidate> {
     out
 }
 
+/// The Korean faces in Noto's CJK collections and standalone releases. Use the same names
+/// for system packages and fonts installed for just one account.
+const NOTO_KR_FILES: [(&str, &str); 12] = [
+    ("NotoSansCJK-Regular.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJKkr-Regular.otf", "Noto Sans CJK KR"),
+    ("NotoSansCJK-VF.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJK-VF.otf.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJK-VF.ttf.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJKkr-VF.otf", "Noto Sans CJK KR"),
+    ("NotoSansCJKkr-VF.ttf", "Noto Sans CJK KR"),
+    ("NotoSansKR-Regular.otf", "Noto Sans KR"),
+    ("NotoSansKR-Regular.ttf", "Noto Sans KR"),
+    ("NotoSansKR-VF.otf", "Noto Sans KR"),
+    ("NotoSansKR-VF.ttf", "Noto Sans KR"),
+    ("NotoSansKR-VariableFont_wght.ttf", "Noto Sans KR"),
+];
+
+const NANUM_GOTHIC_FILES: [&str; 2] = ["NanumGothic.ttf", "NanumGothic-Regular.ttf"];
+
 /// Where each system keeps a Korean font, best first. No font is bundled.
 fn korean_candidates() -> Vec<Candidate> {
     let mut out = Vec::new();
@@ -447,9 +466,10 @@ fn korean_candidates() -> Vec<Candidate> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        const NOTO_DIRS: [&str; 9] = [
+        const NOTO_DIRS: [&str; 10] = [
             "/usr/share/fonts/opentype/noto",
             "/usr/share/fonts/truetype/noto",
+            "/usr/share/fonts/truetype",
             "/usr/share/fonts/noto-cjk",
             "/usr/share/fonts/google-noto-cjk",
             "/usr/share/fonts/google-noto-sans-cjk-fonts",
@@ -458,29 +478,23 @@ fn korean_candidates() -> Vec<Candidate> {
             "/usr/local/share/fonts/noto",
             "/usr/local/share/fonts/noto-cjk",
         ];
-        for file in ["NotoSansCJK-Regular.ttc", "NotoSansCJKkr-Regular.otf", "NotoSansCJK-VF.ttc"] {
+        for (file, family) in NOTO_KR_FILES {
             for dir in NOTO_DIRS {
-                add(Path::new(dir).join(file), "Noto Sans CJK KR");
-            }
-        }
-        for file in ["NotoSansKR-Regular.otf", "NotoSansKR-Regular.ttf", "NotoSansKR-VF.ttf", "NotoSansKR-VariableFont_wght.ttf"] {
-            for dir in NOTO_DIRS {
-                add(Path::new(dir).join(file), "Noto Sans KR");
+                add(Path::new(dir).join(file), family);
             }
         }
         for dir in ["/usr/share/fonts/truetype/nanum", "/usr/share/fonts/nanum", "/usr/local/share/fonts/nanum"] {
-            add(Path::new(dir).join("NanumGothic.ttf"), "NanumGothic");
+            for file in NANUM_GOTHIC_FILES {
+                add(Path::new(dir).join(file), "NanumGothic");
+            }
         }
     }
     for dir in user_font_dirs() {
-        for (file, family) in [
-            ("NotoSansCJK-Regular.ttc", "Noto Sans CJK KR"),
-            ("NotoSansCJKkr-Regular.otf", "Noto Sans CJK KR"),
-            ("NotoSansKR-Regular.ttf", "Noto Sans KR"),
-            ("NotoSansKR-VariableFont_wght.ttf", "Noto Sans KR"),
-            ("NanumGothic.ttf", "NanumGothic"),
-        ] {
+        for (file, family) in NOTO_KR_FILES {
             add(dir.join(file), family);
+        }
+        for file in NANUM_GOTHIC_FILES {
+            add(dir.join(file), "NanumGothic");
         }
     }
     out
@@ -644,6 +658,22 @@ mod tests {
         let first_misans = chinese_candidates().iter().position(|c| c.family == "MiSans").unwrap();
         assert!(chinese_candidates()[..first_misans].iter().all(|c| c.family != "MiSans"));
         assert!(first_misans > 0, "the system's own fonts come first");
+    }
+
+    #[test]
+    fn korean_searches_for_standalone_and_collection_faces_in_user_directories() {
+        let found = korean_candidates();
+        for dir in user_font_dirs() {
+            for (file, family) in [
+                ("NotoSansKR-Regular.otf", "Noto Sans KR"),
+                ("NotoSansKR-VF.ttf", "Noto Sans KR"),
+                ("NotoSansCJK-VF.ttc", "Noto Sans CJK KR"),
+                ("NanumGothic-Regular.ttf", "NanumGothic"),
+            ] {
+                let path = dir.join(file);
+                assert!(found.iter().any(|c| c.path == path && c.family == family), "{path:?}");
+            }
+        }
     }
 
     /// Traditional Chinese prefers an installed Noto CJK TC over the system's own face, matching
