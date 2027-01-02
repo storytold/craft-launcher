@@ -18,10 +18,12 @@ pub const HIDDEN_FLAG: &str = "--hidden";
 #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 const FLATPAK_COMMAND: &str = "artcraft-launcher";
 
-/// The program to start at login: the AppImage when running from one, else this executable.
-/// Windows has no AppImage, so a leftover `$APPIMAGE` is ignored there and the running
+/// The program that starts this launcher again (at login, or a relaunch): the AppImage when
+/// running from one, else this executable. Inside an AppImage the executable sits in a FUSE
+/// mount that goes away when this process exits, so only the AppImage itself can be started
+/// again. Windows has no AppImage, so a leftover `$APPIMAGE` is ignored there and the running
 /// executable is used instead.
-fn program() -> Result<PathBuf, String> {
+pub fn program() -> Result<PathBuf, String> {
     program_from(std::env::var_os("APPIMAGE"), std::env::current_exe)
 }
 
