@@ -303,6 +303,7 @@ filter	Installed	Nainstalováno
 @msg	Couldn't open {name}: {e}	{name} nelze otevřít: {e}
 @msg	ArtCraft Launcher couldn't start its window on {backend}: {e}	ArtCraft Launcher nemohl spustit své okno na {backend}: {e}
 @msg	Download cancelled	Stahování zrušeno
+@msg	The download paused because the connection keeps dropping. Press Resume to continue where it stopped.	Stahování se pozastavilo, protože se připojení opakovaně přerušuje. Stiskněte „Pokračovat“ a stahování naváže tam, kde skončilo.
 @msg	{name} updated to {version}	Aplikace {name} byla aktualizována na verzi {version}
 @msg	{name} installed: {version}	Aplikace {name} byla nainstalována ve verzi {version}
 @msg	{name} updated to {version} (this release publishes no checksum, so only its size was checked)	Aplikace {name} byla aktualizována na verzi {version} (toto vydání neobsahuje kontrolní součet, ověřena byla pouze velikost)
