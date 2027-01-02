@@ -285,7 +285,8 @@ pub static LANGUAGES: [LangInfo; 16] = [
         source: include_str!("it.tsv"),
         plural: plural_one_other,
         plural_forms: 2,
-        complete_menus: true,
+        // Not finished: no row for the NOTHING_DOWNLOADED message yet (added with it in #590). It shows in English until craft-i18n adds it; set back to true then.
+        complete_menus: false,
         catalog: OnceLock::new(),
     },
 ];
