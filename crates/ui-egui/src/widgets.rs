@@ -1008,6 +1008,8 @@ pub enum Glyph {
     Pin,
     /// Tabler pin in a selected control: unpin a pinned app.
     PinFilled,
+    /// A solid square: end a running app.
+    Stop,
 }
 
 /// Paints one of the launcher's symbols with the painter, centred in `rect`.
@@ -1034,6 +1036,7 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
         Glyph::Play => {
             vec![egui::Shape::convex_polygon(vec![m + vec2(-3.5, -5.5), m + vec2(5.0, 0.0), m + vec2(-3.5, 5.5)], color, Stroke::NONE)]
         }
+        Glyph::Stop => vec![egui::Shape::rect_filled(Rect::from_center_size(m, vec2(9.0, 9.0)), CornerRadius::ZERO, color)],
         Glyph::Close => {
             let s = 4.5;
             vec![
@@ -1113,8 +1116,14 @@ fn glyph_shapes(rect: Rect, glyph: Glyph, color: Color32) -> Vec<egui::Shape> {
 
 /// A small outlined square button with a drawn glyph; inverts on hover.
 pub fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> Response {
+    let side = crate::density::control_h(ui);
+    glyph_button_sized(ui, glyph, tip, side)
+}
+
+/// [`glyph_button`] as a square of `side` points, to match a taller row (a grid card's footer).
+pub fn glyph_button_sized(ui: &mut Ui, glyph: Glyph, tip: &str, side: f32) -> Response {
     let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(crate::density::control_h(ui), crate::density::control_h(ui)), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     let hovered = resp.hovered();
     let p = ui.painter();
     let corner = shape::corner(t.shape.control, rect);

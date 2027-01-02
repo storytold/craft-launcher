@@ -1225,20 +1225,136 @@ fn asked_running(path: &Path, sure: bool) -> Option<bool> {
         Some(out.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
     } else {
         let pattern = pgrep_pattern(path.to_str()?);
-        // pgrep exits 0 when something matches. It never matches itself, and the pattern
-        // doesn't match the command line that carries it (flatpak-spawn's).
-        if in_sandbox() {
-            let host = |args: &[&str]| run_with_output("flatpak-spawn", args, Duration::from_secs(5)).ok();
-            if sure {
-                // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none
-                // found". The count is in the same call's output, and only `pgrep` writes one.
-                pgrep_count(&host(&["--host", "pgrep", "-c", "-f", "--", &pattern])?.stdout)
-            } else {
-                pgrep_answer(host(&["--host", "pgrep", "-f", "--", &pattern])?.code)
-            }
-        } else {
-            pgrep_answer(run_with_output("pgrep", &["-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
+        if sure || !in_sandbox() {
+            return pgrep_checked(&pattern);
         }
+        pgrep_answer(run_with_output("flatpak-spawn", &["--host", "pgrep", "-f", "--", &pattern], Duration::from_secs(5)).ok()?.code)
+    }
+}
+
+/// Whether a command line matches `pattern`, or `None` when the system gave no answer. pgrep
+/// never matches itself, and the patterns here don't match the command line that carries them
+/// (flatpak-spawn's).
+fn pgrep_checked(pattern: &str) -> Option<bool> {
+    let timeout = Duration::from_secs(5);
+    if in_sandbox() {
+        // `flatpak-spawn` that cannot reach the host exits 1, as `pgrep` does for "none found".
+        // The count is in the same call's output, and only `pgrep` writes one.
+        pgrep_count(&run_with_output("flatpak-spawn", &["--host", "pgrep", "-c", "-f", "--", pattern], timeout).ok()?.stdout)
+    } else {
+        pgrep_answer(run_with_output("pgrep", &["-f", "--", pattern], timeout).ok()?.code)
+    }
+}
+
+/// Whether a process that [`quit`] would end is running: one whose own program is `path`, or lies
+/// inside it for a `.app`. Stricter than [`is_running`], which also counts a process that only
+/// names `path` in its arguments (an editor, `tail`).
+///
+/// Always `false` for an AppImage: the app runs from a temporary mount, and the process that
+/// carries the AppImage's path only serves its files. Also `false` for a Flatpak, whose location
+/// is an app ID.
+pub fn can_quit(path: &Path) -> bool {
+    can_quit_checked(path).unwrap_or(false)
+}
+
+/// [`can_quit`], with `None` when the system gave no answer (see [`is_running_checked`]).
+fn can_quit_checked(path: &Path) -> Option<bool> {
+    #[cfg(windows)]
+    return windows_processes(path).map(|processes| !processes.is_empty());
+    #[cfg(not(windows))]
+    match program_pattern(path) {
+        Some(pattern) => pgrep_checked(&pattern),
+        None => Some(false),
+    }
+}
+
+/// Ends the processes [`can_quit`] finds. `Ok(false)` when there were none, `Ok(true)` once none is
+/// left, `Err` when one is still running afterwards or the system doesn't say.
+///
+/// Without `force` they are asked to end: SIGTERM, or a close request to each window on Windows
+/// (a worker without a window can't be asked and stays). With `force` they end at once.
+pub fn quit(path: &Path, force: bool) -> Result<bool, String> {
+    quit_within(path, force, Duration::from_secs(10))
+}
+
+fn quit_within(path: &Path, force: bool, patience: Duration) -> Result<bool, String> {
+    const NO_ANSWER: &str = "the running programs couldn't be checked";
+    if !can_quit_checked(path).ok_or(NO_ANSWER)? {
+        return Ok(false);
+    }
+    // Neither tool's exit code says whether everything ended; can_quit_checked does.
+    #[cfg(windows)]
+    {
+        let processes = windows_processes(path).ok_or(NO_ANSWER)?;
+        let mut cmd = command(windows_system_program(r"System32\taskkill.exe")?);
+        for (id, _) in &processes {
+            cmd.args(["/PID", &id.to_string()]);
+        }
+        if force {
+            cmd.arg("/F");
+        }
+        let _ = run_command(cmd, "taskkill", Duration::from_secs(10));
+    }
+    #[cfg(not(windows))]
+    if let Some(pattern) = program_pattern(path) {
+        let _ = on_host("pkill", &[if force { "-KILL" } else { "-TERM" }, "-f", "--", &pattern]);
+    }
+    let deadline = Instant::now() + patience;
+    loop {
+        let running = can_quit_checked(path);
+        if running == Some(false) {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Err(running.map_or(NO_ANSWER, |_| "it is still running").into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The running processes whose program is the file at `path`, not another copy with the same name.
+/// Holding a handle keeps its process id from being reused before the process is stopped. `None`
+/// when Windows didn't list the processes.
+#[cfg(windows)]
+fn windows_processes(path: &Path) -> Option<Vec<(u32, winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>)>> {
+    use winsafe::{HPROCESS, HPROCESSLIST, co};
+
+    let (Some(name), Ok(program)) = (path.file_name().and_then(OsStr::to_str), path.canonicalize()) else { return Some(Vec::new()) };
+    let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None).ok()?;
+    let mut found = Vec::new();
+    for entry in list.iter_processes() {
+        let entry = entry.ok()?;
+        if !entry.szExeFile().eq_ignore_ascii_case(name) {
+            continue;
+        }
+        // Another account's process, or one that has just exited, can't be opened: not ours to stop.
+        let Ok(process) = HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) else { continue };
+        let Ok(image) = process.QueryFullProcessImageName(co::PROCESS_NAME::WIN32) else { continue };
+        if Path::new(&image).canonicalize().is_ok_and(|image| image == program) {
+            found.push((entry.th32ProcessID, process));
+        }
+    }
+    Some(found)
+}
+
+/// The pgrep pattern for command lines that start with `path` (see [`can_quit`]).
+#[cfg(not(windows))]
+fn program_pattern(path: &Path) -> Option<String> {
+    let extension = path.extension().unwrap_or_default();
+    if !path.is_absolute() || extension.eq_ignore_ascii_case("AppImage") {
+        return None;
+    }
+    let end = if extension == "app" { "/" } else { "( |$)" };
+    Some(format!("^{}{end}", pgrep_pattern(path.to_str()?)))
+}
+
+/// Runs a process tool where the apps run: on the host, also from inside the Flatpak sandbox.
+#[cfg(not(windows))]
+fn on_host(tool: &str, args: &[&str]) -> Option<String> {
+    if in_sandbox() {
+        capture("flatpak-spawn", &[&["--host", tool], args].concat(), Duration::from_secs(5))
+    } else {
+        capture(tool, args, Duration::from_secs(5))
     }
 }
 
@@ -1304,6 +1420,41 @@ fn pgrep_pattern(path: &str) -> String {
         pattern.push(c);
     }
     pattern
+}
+
+#[cfg(all(test, windows))]
+mod windows_quit_tests {
+    use std::process::Child;
+
+    use super::*;
+
+    struct Copy(Child);
+
+    impl Drop for Copy {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Another copy with the same exe name in a different folder keeps running.
+    #[test]
+    fn quit_leaves_another_copy_with_the_same_name_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = |folder: &str| {
+            let exe = dir.path().join(folder).join("photocraft.exe");
+            std::fs::create_dir(exe.parent().unwrap()).unwrap();
+            std::fs::copy(windows_system_program(r"System32\cmd.exe").unwrap(), &exe).unwrap();
+            // Waits for input that never comes.
+            let child = command(&exe).args(["/D", "/Q", "/K"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            (exe, Copy(child))
+        };
+        let (installed, _installed) = start("installed");
+        let (portable, _portable) = start("portable");
+        assert_eq!(quit(&installed, true), Ok(true));
+        assert!(!can_quit(&installed));
+        assert!(can_quit(&portable));
+    }
 }
 
 #[cfg(test)]
@@ -1405,6 +1556,62 @@ mod tests {
             let _spawner = RunningProbe::start(&pgrep_pattern(&path));
             assert!(!is_running(Path::new(&path)), "{path}");
         }
+    }
+
+    /// Starts a shell whose own program name is `program`. It ends when the returned pipe is dropped.
+    fn start_as(program: &str, script: &str) -> std::process::ChildStdin {
+        use std::os::unix::process::CommandExt as _;
+        let mut child = command("/bin/sh")
+            .arg0(program)
+            .args(["-c", &format!("{script} echo ready; read line")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+        let stdin = child.stdin.take().unwrap();
+        // Reaped here: an ended child that nobody waits for would still be listed.
+        std::thread::spawn(move || child.wait());
+        stdin
+    }
+
+    #[test]
+    fn quit_ends_only_the_apps_own_processes() {
+        let root = format!("/tmp/artcraft-launcher-process-quit-{}", std::process::id());
+        let app = format!("{root}/Word (Craft).app");
+        let other = format!("{root}/PhotoCraft.app");
+        let _window = start_as(&format!("{app}/Contents/MacOS/wordcraft"), "");
+        let _worker = start_as(&format!("{app}/Contents/MacOS/wordcraft-cli"), "");
+        let _other = start_as(&format!("{other}/Contents/MacOS/photocraft"), "");
+        // Names the app's path as an argument only, as an editor or `tail` would.
+        let _reader = RunningProbe::start(&format!("{app}/Contents/Info.plist"));
+
+        assert_eq!(quit(Path::new(&app), false), Ok(true));
+        assert!(!can_quit(Path::new(&app)));
+        assert!(can_quit(Path::new(&other)), "another app keeps running");
+        assert!(is_running(Path::new(&app)), "a process that only names the app keeps running");
+        assert_eq!(quit(Path::new(&app), false), Ok(false), "nothing left to quit");
+    }
+
+    #[test]
+    fn only_a_forced_quit_ends_an_app_that_ignores_the_request() {
+        let app = format!("/tmp/artcraft-launcher-process-decline-{}/wordcraft", std::process::id());
+        let app = Path::new(&app);
+        let _process = start_as(app.to_str().unwrap(), "trap '' TERM;");
+
+        assert!(quit_within(app, false, Duration::from_secs(1)).is_err());
+        assert!(can_quit(app));
+        assert_eq!(quit(app, true), Ok(true));
+    }
+
+    /// The process carrying an AppImage's path serves the running app's files: never signal it.
+    #[test]
+    fn an_appimage_is_never_signalled() {
+        let app = format!("/tmp/artcraft-launcher-process-image-{}/WordCraft.AppImage", std::process::id());
+        let _mount = start_as(&app, "");
+        assert_eq!(quit(Path::new(&app), true), Ok(false));
+        assert!(is_running(Path::new(&app)));
     }
 }
 

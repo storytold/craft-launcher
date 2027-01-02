@@ -71,6 +71,19 @@
 	Discard download	Удалить скачанное
 	Release notes	Заметки к релизу
 	Show in Finder	Показать в Finder
+	Quit {name}	Закрыть {name}
+	Quit {name}?	Закрыть {name}?
+	Unsaved work in {name} may be lost.	Несохранённая работа в {name} может быть потеряна.
+	Quit	Закрыть
+	{name} has quit	{name} закрыт
+	{name} isn't running	{name} не запущен
+	Couldn't quit {name}: {error}	Не удалось закрыть {name}: {error}
+	{name} is running	{name} запущен
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} нельзя обновить, пока он запущен. Закрыть и обновить сейчас? Несохранённая работа в {name} может быть потеряна.
+	{name} is still running	{name} всё ещё запущен
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} попросили закрыться, но он всё ещё запущен. Возможно, он ждёт, пока вы сохраните работу, или фоновый процесс {name} нельзя попросить. Всё равно закрыть? Несохранённая работа в {name} будет потеряна.
+	Quit anyway	Всё равно закрыть
+	Quit and update	Закрыть и обновить
 	Show in Explorer	Показать в Проводнике
 	Show in Files	Показать в файловом менеджере
 	Reinstall	Переустановить

@@ -73,6 +73,19 @@
 	Discard download	Letöltött fájl törlése
 	Release notes	Kiadási információk
 	Show in Finder	Megjelenítés a Finderben
+	Quit {name}	{name} bezárása
+	Quit {name}?	Bezárod ezt: {name}?
+	Unsaved work in {name} may be lost.	A(z) {name} mentetlen munkája elveszhet.
+	Quit	Bezárás
+	{name} has quit	{name} bezárult
+	{name} isn't running	{name} nem fut
+	Couldn't quit {name}: {error}	{name} bezárása nem sikerült: {error}
+	{name} is running	{name} fut
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} nem frissíthető, amíg fut. Bezárod és most frissíted? A(z) {name} mentetlen munkája elveszhet.
+	{name} is still running	{name} még fut
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	A(z) {name} bezárási kérést kapott, de még fut. Lehet, hogy arra vár, hogy mentsd a munkádat, vagy a(z) {name} egy háttérfolyamata nem kérhető meg. Bezárod mindenképp? A(z) {name} mentetlen munkája elvész.
+	Quit anyway	Bezárás mindenképp
+	Quit and update	Bezárás és frissítés
 	Show in Explorer	Megjelenítés a Fájlkezelőben
 	Show in Files	Megjelenítés a fájlkezelőben
 	Reinstall	Újratelepítés

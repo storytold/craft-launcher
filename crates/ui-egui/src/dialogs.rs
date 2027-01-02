@@ -20,10 +20,22 @@ impl LauncherUi {
     /// so a smaller prompt cannot inherit a taller one's last size, and closing (button, Escape or
     /// a click outside) discards the dialog.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        // These ask before something is removed, replaced or changed back: what they say has to be read.
+        if self.dialog.is_none() && !self.nightly.consent_open {
+            self.dialog = self.quit_prompts.pop_front();
+        }
+        // These ask before something is removed, replaced or changed back, or an app is quit with
+        // work unsaved: what they say has to be read.
         let asks = matches!(
             self.dialog,
-            Some(Dialog::ConfirmUninstall(_) | Dialog::Replace { .. } | Dialog::GoBackFallback { .. } | Dialog::UnlockVersion { .. })
+            Some(
+                Dialog::ConfirmUninstall(_)
+                    | Dialog::Replace { .. }
+                    | Dialog::GoBackFallback { .. }
+                    | Dialog::UnlockVersion { .. }
+                    | Dialog::ConfirmQuit(_)
+                    | Dialog::AppRunning { .. }
+                    | Dialog::NotResponding { .. }
+            )
         );
         if asks {
             theme::with_readable_text(ctx, || self.dialog(ctx, host));
@@ -74,6 +86,9 @@ impl LauncherUi {
             Dialog::LauncherUpdate(r) => modal.show(ctx, |ui| close = self.launcher_update_dialog(ui, r)),
             Dialog::Versions(id) => modal.show(ctx, |ui| close = self.version_dialog(ui, id)),
             Dialog::LaunchFlags { app, flags } => modal.show(ctx, |ui| close = self.launch_flags_dialog(ui, app, flags)),
+            Dialog::ConfirmQuit(id) => modal.show(ctx, |ui| close = self.confirm_quit_dialog(ui, id)),
+            Dialog::AppRunning { app, install } => modal.show(ctx, |ui| close = self.app_running_dialog(ui, app, install)),
+            Dialog::NotResponding { app, install } => modal.show(ctx, |ui| close = self.not_responding_dialog(ui, app, install.as_ref())),
             Dialog::SwitchFormat { app, to } => modal.show(ctx, |ui| close = self.switch_format_dialog(ui, app, *to)),
         };
         if self.dialog.as_ref().is_some_and(|active| active.key() != dialog.key()) {
@@ -418,6 +433,69 @@ impl LauncherUi {
                 if widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked() {
                     close = true;
                 }
+            });
+        });
+        close
+    }
+
+    /// Asks before the stop button quits an app, which may not offer to save first. Returns `true`
+    /// when the dialog should close.
+    fn confirm_quit_dialog(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
+        let text = tl!("Unsaved work in {name} may be lost.");
+        self.quit_dialog(ui, id, (tl!("Quit {name}?"), text), (tl!("Quit"), Kind::Primary), false, None)
+    }
+
+    /// An update stopped because the app is running: offers to quit it and update then. Returns
+    /// `true` when the dialog should close.
+    fn app_running_dialog(&mut self, ui: &mut egui::Ui, id: &str, install: &Command) -> bool {
+        let title = tl!("{name} is running");
+        let text = tl!("{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.");
+        self.quit_dialog(ui, id, (title, text), (tl!("Quit and update"), Kind::Primary), false, Some(install))
+    }
+
+    /// The app was asked to quit and is still running: offers to end it anyway. Returns `true` when
+    /// the dialog should close.
+    fn not_responding_dialog(&mut self, ui: &mut egui::Ui, id: &str, install: Option<&Command>) -> bool {
+        let title = tl!("{name} is still running");
+        let text = tl!(
+            "{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost."
+        );
+        self.quit_dialog(ui, id, (title, text), (tl!("Quit anyway"), Kind::Danger), true, install)
+    }
+
+    /// Asks before quitting an app; `install` goes on once it has ended. Closes when the app is no
+    /// longer installed.
+    fn quit_dialog(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        (title, text): (&str, &str),
+        (action, kind): (&str, Kind),
+        force: bool,
+        install: Option<&Command>,
+    ) -> bool {
+        let Some(app) = self.entry(id).filter(|e| e.installed.is_some()).map(|e| e.app) else { return true };
+        let name = [("name", app.name)];
+        let t = Tokens::get(ui.ctx());
+        ui.set_width(440.0f32.min(ui.ctx().content_rect().width() - 80.0));
+        Self::title(ui, crate::icons::app(id), &fmt(title, &name), "");
+        ui.label(RichText::new(fmt(text, &name)).color(t.muted));
+        ui.add_space(20.0);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, action, kind, 150.0).clicked() {
+                    if let Some(install) = install {
+                        self.install_after_quit.insert(id.to_string(), install.clone());
+                    }
+                    // A quit still under way goes on with `install` too: a second one could finish
+                    // after the first had already taken it. A forced one always goes out.
+                    if self.quitting.insert(id.to_string()) || force {
+                        self.act_command(Command::Quit { app: id.to_string(), force });
+                    }
+                    close = true;
+                }
+                close |= widgets::button(ui, tl!("Cancel"), Kind::Secondary, 90.0).clicked();
             });
         });
         close

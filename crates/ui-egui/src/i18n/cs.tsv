@@ -60,6 +60,19 @@
 	Discard download	Zahodit stahování
 	Release notes	Poznámky k vydání
 	Show in Finder	Zobrazit ve Finderu
+	Quit {name}	Ukončit {name}
+	Quit {name}?	Ukončit {name}?
+	Unsaved work in {name} may be lost.	Neuložená práce v {name} může být ztracena.
+	Quit	Ukončit
+	{name} has quit	{name} byl ukončen
+	{name} isn't running	{name} neběží
+	Couldn't quit {name}: {error}	{name} se nepodařilo ukončit: {error}
+	{name} is running	{name} běží
+	{name} can't be updated while it is running. Quit it and update now? Unsaved work in {name} may be lost.	{name} nelze aktualizovat, dokud běží. Ukončit a aktualizovat nyní? Neuložená práce v {name} může být ztracena.
+	{name} is still running	{name} stále běží
+	{name} was asked to quit but is still running. It may be waiting for you to save your work, or a background process of {name} can't be asked. Quit it anyway? Unsaved work in {name} is lost.	{name} byl požádán o ukončení, ale stále běží. Možná čeká, až uložíte svou práci, nebo proces {name} na pozadí nelze požádat. Přesto ukončit? Neuložená práce v {name} bude ztracena.
+	Quit anyway	Přesto ukončit
+	Quit and update	Ukončit a aktualizovat
 	Show in Explorer	Zobrazit v Průzkumníku
 	Show in Files	Zobrazit v Souborech
 	Reinstall	Znovu nainstalovat

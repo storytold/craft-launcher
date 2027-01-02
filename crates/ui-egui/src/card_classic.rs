@@ -102,7 +102,8 @@ impl LauncherUi {
             action_and_tip = Some((action, size_tip));
         }
 
-        // One row of actions: the main button, then Pin and the menu, each as wide as the row is tall.
+        // One row of actions: the main button, Quit while the app runs, then Pin and the menu, each
+        // as wide as the row is tall.
         let mut actions = part(ui, "classic-actions", footer, row);
         actions.spacing_mut().item_spacing.x = 8.0;
         actions.spacing_mut().interact_size.y = action_h;
@@ -119,7 +120,8 @@ impl LauncherUi {
         if style.minimal && !status.is_installed() {
             self.info_then_primary(&mut actions, entry, id, status, action_h, keep);
         } else {
-            let main = (footer.width() - keep).max(0.0);
+            let quit_w = if entry.can_quit() { side + 8.0 } else { 0.0 };
+            let main = (footer.width() - keep - quit_w).max(0.0);
             match action_and_tip {
                 Some((action, size_tip)) => {
                     self.primary_button_with(&mut actions, entry, id, status, (action, size_tip.as_deref()), (main, Place::Card))
@@ -127,6 +129,7 @@ impl LauncherUi {
                 None => self.primary_button(&mut actions, entry, id, status, main, Place::Card),
             }
         }
+        self.quit_button(&mut actions, entry, side);
         // A hidden app is not pinned, as on a Modern card: its place stays empty so the row keeps its widths.
         if self.settings.hidden.contains(id) {
             actions.add_space(side);
