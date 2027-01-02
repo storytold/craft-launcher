@@ -112,7 +112,7 @@ pub(crate) fn blurb(ui: &mut Ui, text: &str, color: Color32, rows: usize) {
     job.wrap.break_anywhere = false;
     job.wrap.overflow_character = Some('…');
     // Not selectable, so a click on the text still opens the app's page.
-    ui.add(egui::Label::new(job).selectable(false));
+    ui.add(crate::controls::Caption::new(job).selectable(false));
 }
 
 /// An app card's description in `rows` lines ([`CardGeometry::blurb_rows`]): the tagline as a
@@ -313,7 +313,7 @@ pub(crate) fn classic_identity(
         let name = egui::vec2(wide.min((ui.available_width() - badge_w).max(0.0)), name_h);
         let row = egui::Layout::left_to_right(egui::Align::Center);
         // Preserve the wordmark's letter spacing used to measure the space beside the badge.
-        ui.allocate_ui_with_layout(name, row, |ui| ui.add(egui::Label::new(text).selectable(false).truncate()));
+        ui.allocate_ui_with_layout(name, row, |ui| ui.add(crate::controls::Caption::new(text).selectable(false).truncate()));
         if !minimal {
             widgets::badge(ui, badge, t.accent_ink);
         }
