@@ -17,12 +17,17 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 
 PKG=artcraft-launcher
+GATEWAY_BIN=craft-ai-mcp
 APP_NAME="ArtCraft Launcher"
 
 ARCH=universal
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --arch) ARCH="$2"; shift 2 ;;
+    --arch)
+      [[ $# -ge 2 ]] || { echo "error: --arch requires a value" >&2; exit 2; }
+      ARCH="$2"
+      shift 2
+      ;;
     -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -87,8 +92,13 @@ fi
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/$PKG-verify.XXXXXX")"
 MNT="$WORK/mnt"
+MOUNTED=0
 cleanup() {
-  hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true
+  if [[ "$MOUNTED" = 1 ]]; then
+    hdiutil detach "$MNT" -quiet >/dev/null 2>&1 \
+      || hdiutil detach -force "$MNT" -quiet >/dev/null 2>&1 \
+      || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -105,21 +115,46 @@ fi
 # ---- the app inside ----------------------------------------------------------------------------
 mkdir -p "$MNT"
 hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$MNT" -quiet
+MOUNTED=1
 APP="$MNT/$APP_NAME.app"
 EXE="$APP/Contents/MacOS/$APP_NAME"
-if [[ ! -x "$EXE" ]]; then
-  echo "error: $(basename "$DMG") has no $APP_NAME.app/Contents/MacOS/$APP_NAME" >&2
-  exit 1
-fi
-echo "==> $APP_NAME.app"
-
-for bin in "$EXE" "$APP/Contents/MacOS/craft-ai-mcp"; do
-  archs="$(lipo -archs "$bin" | tr ' ' '\n' | LC_ALL=C sort | paste -sd ' ' -)"
-  if [[ "$archs" != "$WANT_ARCHS" ]]; then
-    echo "error: $bin has $archs, expected $WANT_ARCHS" >&2
+GATEWAY="$APP/Contents/MacOS/$GATEWAY_BIN"
+for required_bin in "$EXE" "$GATEWAY"; do
+  if [[ ! -f "$required_bin" || ! -x "$required_bin" ]]; then
+    echo "error: $(basename "$DMG") lacks executable ${required_bin#"$MNT/"}" >&2
     exit 1
   fi
 done
+echo "==> $APP_NAME.app"
+
+check_macho_arch() {
+  local bin="$1" info archs
+  info="$(lipo -info "$bin")"
+  archs="$(lipo -archs "$bin" | tr ' ' '\n' | awk 'NF' | LC_ALL=C sort | paste -sd ' ' -)"
+  if [[ "$archs" != "$WANT_ARCHS" ]]; then
+    echo "error: ${bin#"$MNT/"} has $archs, expected $WANT_ARCHS" >&2
+    exit 1
+  fi
+  if [[ "$ARCH" != universal && "$info" != "Non-fat file:"* ]]; then
+    echo "error: ${bin#"$MNT/"} must be a thin (non-fat) Mach-O for --arch $ARCH ($info)" >&2
+    exit 1
+  fi
+  if [[ "$ARCH" = universal && "$info" != "Architectures in the fat file:"* ]]; then
+    echo "error: ${bin#"$MNT/"} must be a universal (fat) Mach-O for --arch $ARCH ($info)" >&2
+    exit 1
+  fi
+}
+
+checked_bins=0
+for bin in "$APP/Contents/MacOS"/*; do
+  [[ -f "$bin" && -x "$bin" ]] || continue
+  checked_bins=$((checked_bins + 1))
+  check_macho_arch "$bin"
+done
+if [[ "$checked_bins" -eq 0 ]]; then
+  echo "error: $(basename "$DMG") has no executables in $APP_NAME.app/Contents/MacOS" >&2
+  exit 1
+fi
 
 if /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist" >/dev/null 2>&1; then
   echo "error: Info.plist sets LSUIElement; the launcher must stay a normal Dock app" >&2
@@ -161,6 +196,19 @@ fi
 if [[ "$FAILED" != 0 ]]; then
   echo "error: macOS artifacts failed verification" >&2
   exit 1
+fi
+
+# Smoke-test the installed copy only after every trust check has passed.
+HOST_ARCH="$(uname -m)"
+COPY_EXE="$WORK/copy/$APP_NAME.app/Contents/MacOS/$APP_NAME"
+if [[ "$ARCH" = universal || ( "$ARCH" = aarch64 && "$HOST_ARCH" = arm64 ) || ( "$ARCH" = x86_64 && "$HOST_ARCH" = x86_64 ) ]]; then
+  "$COPY_EXE" --version
+elif [[ "$ARCH" = x86_64 ]] && arch -x86_64 /usr/bin/true 2>/dev/null; then
+  arch -x86_64 "$COPY_EXE" --version
+elif [[ "$ARCH" = x86_64 ]]; then
+  warn "macOS: skipped $APP_NAME --version (cannot execute $ARCH binary on $HOST_ARCH host without Rosetta)"
+else
+  warn "macOS: skipped $APP_NAME --version (cannot execute $ARCH binary on $HOST_ARCH host)"
 fi
 
 if [[ "$STRICT" = 1 ]]; then
