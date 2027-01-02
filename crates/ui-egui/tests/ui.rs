@@ -5020,42 +5020,159 @@ fn the_compact_details_bar_keeps_primary_actions_while_scrolled() {
 }
 
 #[test]
-fn the_details_header_crossfade_has_only_one_active_update_button() {
+fn the_details_header_paints_only_one_primary_action_throughout_the_fold() {
+    check_folding_action("PhotoCraft", "Update to 0.5.0");
+    check_folding_action("VectorCraft", "Install");
+}
+
+fn check_folding_action(app: &str, action: &str) {
     let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
     h.set_size(egui::vec2(1600.0, 1000.0));
     h.run_steps(8);
-    h.get_by_label("PhotoCraft details").click();
+    let card = format!("{app} details");
+    h.get_by_label(&card).scroll_to_me();
+    h.run_steps(8);
+    h.get_by_label(&card).click();
     h.run_steps(30);
     let frame = details_frame(&h);
     let over_header = egui::pos2(frame.center().x, frame.top() + 60.0);
     h.hover_at(over_header);
     h.run_steps(2);
-    // The header's own button scrolls away with the page; the bar's stays where the bar is.
-    let update_y = |h: &Harness<'static, Option<LauncherUi>>| {
-        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
-        let active: Vec<_> = dialog
-            .query_all_by_role_and_label(egui::accesskit::Role::Button, "Update to 0.5.0")
-            .filter(|node| !node.accesskit_node().is_disabled())
-            .collect();
-        assert_eq!(active.len(), 1, "one actionable Update while the header crossfades");
-        active[0].rect().center().y
+    let title = format!("App details: {app}");
+    let header_layout = |h: &Harness<'static, Option<LauncherUi>>| {
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, &title);
+        let active: Vec<_> =
+            dialog.query_all_by_role_and_label(egui::accesskit::Role::Button, action).filter(|node| !node.accesskit_node().is_disabled()).collect();
+        assert_eq!(active.len(), 1, "one actionable {action} while the header folds");
+        // A disabled, accessibility-hidden duplicate can still be painted over the active one.
+        // Only count labels clipped to the header, excluding the grid behind the dialog.
+        let header = frame.with_max_y(dialog.get_by_label("Overview").rect().top());
+        let painted = h.output().shapes.iter().filter(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text)
+                if text.galley.text() == action && header.contains_rect(clipped.clip_rect)
+                    && clipped.clip_rect.intersects(text.visual_bounding_rect()))
+        });
+        assert_eq!(painted.count(), 1, "only one {action} painted in the {app} header");
+        let name = dialog.get_by_role_and_label(egui::accesskit::Role::Label, app).rect();
+        let button = active[0].rect();
+        let close = dialog.get_by_label("Close (Esc)").rect();
+        assert!(header.contains_rect(name) && header.contains_rect(button) && header.contains_rect(close));
+        assert!(name.right() < button.left() && button.right() < close.left());
+        (name, button.center().y)
     };
-    let at_rest = update_y(&h);
-    for (early, scrolled) in [(true, 24.0), (false, 48.0)] {
-        // Stop in the middle of the scroll-driven crossfade: 24 px then 48 px of the 80 px
-        // transition. Neither endpoint is reached, so both visual headers are painted.
+    let (expanded, at_rest) = header_layout(&h);
+    let mut previous = 0.0;
+    let mut scroll_to = |scrolled: f32| {
         h.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -24.0),
+            delta: egui::vec2(0.0, previous - scrolled),
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::NONE,
         });
         h.run_steps(60);
-        let y = update_y(&h);
-        let with_the_page = (y - (at_rest - scrolled)).abs() < 2.0;
-        assert_eq!(with_the_page, early, "the dominant header owns the action: {y} from {at_rest} after {scrolled}");
+        let direction = if scrolled > previous { "down" } else { "up" };
+        snapshot(&mut h, &format!("details-{app}-{direction}-{scrolled}"));
+        previous = scrolled;
+        header_layout(&h)
+    };
+    let early = scroll_to(12.0);
+    let before = scroll_to(24.0);
+    let after = scroll_to(26.0);
+    let late = scroll_to(36.0);
+    let (compact, pinned) = scroll_to(48.0);
+    // A small wheel movement across the old swap must only move the name partway.
+    assert!(expanded.left() > before.0.left() && before.0.left() > after.0.left() && after.0.left() > compact.left());
+    assert!(expanded.height() > before.0.height() && after.0.height() > compact.height());
+    assert!(before.0.left() - after.0.left() < (expanded.left() - compact.left()) / 4.0);
+    assert!((before.1 - (at_rest - 24.0)).abs() < 2.0, "button follows the page until pinned");
+    assert!((late.1 - pinned).abs() < 2.0 && (after.1 - pinned).abs() < 2.0, "button stays pinned");
+    for (offset, (expected, row)) in [(36.0, late), (26.0, after), (24.0, before), (12.0, early), (0.0, (expanded, at_rest))] {
+        let (name, y) = scroll_to(offset);
+        assert!(
+            (name.min - expected.min).length() < 2.0 && (name.height() - expected.height()).abs() < 2.0 && (row - y).abs() < 2.0,
+            "reversing the scroll must retrace the same layout at {offset}"
+        );
     }
+}
+
+fn wide_download(total: u64) -> Harness<'static, Option<LauncherUi>> {
+    wide_transfer(Event::Progress { app: "photocraft".into(), phase: JobPhase::Downloading { done: 1 << 20, total } })
+}
+
+fn wide_transfer(event: Event) -> Harness<'static, Option<LauncherUi>> {
+    let mut events = events();
+    // A resumed download can still have a saved fraction while waiting for its turn.
+    if matches!(event, Event::Progress { phase: JobPhase::Queued, .. }) {
+        events.push(Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 1 << 20, total: 4 << 20 }) });
+    }
+    events.push(event);
+    let (mut h, _) = harness_with(events, ViewMode::Grid, egui::Theme::Dark, true, 1.0);
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    h.run_steps(8);
+    h.get_by_label("PhotoCraft details").click();
+    h.run_steps(30);
+    h
+}
+
+#[test]
+fn wide_download_exposes_the_amount_before_scrolling() {
+    let h = wide_download(4 << 20);
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "1 MB of 4 MB downloaded");
+}
+
+fn progress_rects(h: &Harness<'_, Option<LauncherUi>>, caption: &str) -> Vec<egui::Rect> {
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    let line = dialog.get_by_label(caption).rect();
+    h.output()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.top() > line.bottom() && r.rect.top() < line.bottom() + 12.0 && r.rect.height() == 3.0 => Some(r.rect),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn wide_active_jobs_without_totals_animate() {
+    for (phase, caption) in [
+        (JobPhase::Queued, "Waiting for another download…"),
+        (JobPhase::Installing, "Installing…"),
+        (JobPhase::Verifying, "Verifying checksum…"),
+        (JobPhase::Removing, "Removing…"),
+        (JobPhase::Moving, "Moving…"),
+        (JobPhase::Waiting, "Waiting for another app…"),
+        (JobPhase::Reconnecting { done: 1 << 20, total: 0 }, "Reconnecting…"),
+    ] {
+        let mut h = wide_transfer(Event::Progress { app: "photocraft".into(), phase });
+        let first = progress_rects(&h, caption);
+        h.run_steps(4);
+        assert_ne!(first, progress_rects(&h, caption), "{phase:?}");
+    }
+}
+
+#[test]
+fn wide_paused_downloads_stay_still() {
+    for (total, caption, parts) in [(0, "1 MB downloaded", 1), (4 << 20, "1 MB of 4 MB downloaded", 2)] {
+        let mut h = wide_transfer(Event::Paused { app: "photocraft".into(), download: Some(PausedDownload { done: 1 << 20, total }) });
+        let first = progress_rects(&h, caption);
+        assert_eq!(first.len(), parts);
+        h.run_steps(4);
+        assert_eq!(first, progress_rects(&h, caption));
+    }
+}
+
+#[test]
+fn wide_download_without_a_total_moves_the_segment() {
+    let mut h = wide_download(0);
+    let segment = |h: &Harness<'_, Option<LauncherUi>>| progress_rects(h, "Downloading PhotoCraft 0.5.0");
+    let first = segment(&h);
+    h.run_steps(4);
+    assert_ne!(first, segment(&h), "the segment moves along the track");
+    let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+    dialog.get_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "1 MB downloaded");
 }
 
 /// Opens PhotoCraft's details on a wide window and scrolls until the header folds to its bar.
@@ -8792,7 +8909,7 @@ fn table_view_has_no_sort_picker_at_any_width() {
 
 #[test]
 fn folding_details_keeps_keyboard_focus_on_close() {
-    // Both layouts replace their Close control at the midpoint of the crossfade.
+    // Both layouts must keep the same keyboard target through the fold.
     for width in [1440.0, 1180.0] {
         let (mut h, _) = harness(ViewMode::Grid, egui::Theme::Dark, true);
         h.set_size(egui::vec2(width, 1000.0));
@@ -8805,9 +8922,8 @@ fn folding_details_keeps_keyboard_focus_on_close() {
         let frame = details_frame(&h);
         h.hover_at(egui::pos2(frame.center().x, frame.top() + 60.0));
         h.run_steps(2);
-        // Swap during the crossfade, finish folding, swap back during the crossfade,
-        // then finish expanding. Endpoint-only transfer misses the first swap.
-        for points in [48.0, 100.0, -124.0, -24.0] {
+        // Reverse near the old swap point as well as at the ends of the fold.
+        for points in [24.0, 2.0, -2.0, -24.0, 48.0, 100.0, -124.0, -24.0] {
             h.event(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, -points),
@@ -8816,6 +8932,9 @@ fn folding_details_keeps_keyboard_focus_on_close() {
                 modifiers: egui::Modifiers::NONE,
             });
             h.run_steps(60);
+            if points == 48.0 || points == 24.0 || points == -124.0 {
+                snapshot(&mut h, &format!("details-focus-{width}-{points}"));
+            }
             let active: Vec<_> = h
                 .query_all_by_role_and_label(egui::accesskit::Role::Button, "Close (Esc)")
                 .filter(|node| !node.accesskit_node().is_disabled())
@@ -8825,7 +8944,7 @@ fn folding_details_keeps_keyboard_focus_on_close() {
         }
         h.key_press(egui::Key::Enter);
         h.run_steps(30);
-        assert!(h.query_by_label("Close (Esc)").is_none(), "Enter still closes the drawer after both header replacements");
+        assert!(h.query_by_label("Close (Esc)").is_none(), "Enter still closes the drawer after folding and expanding");
         h.check_accessibility();
     }
 }
