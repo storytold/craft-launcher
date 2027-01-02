@@ -9,8 +9,8 @@ use artcraft_launcher_core::catalog::{LAUNCHER, LAUNCHER_ID};
 use artcraft_launcher_core::feed::{Feed, FeedAnswer};
 use artcraft_launcher_core::platform::{Arch, Os, Platform, pick_asset};
 use artcraft_launcher_core::protocol::{
-    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NightlyOperation, Origin,
-    PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused, run_reply_worker,
+    Backend, BackendOptions, CANCELLED, Capabilities, Command, Event, INSTALL_CANCELLED, JobPhase, LatestRelease, NOTHING_DOWNLOADED,
+    NightlyOperation, Origin, PAUSED_BY_CONNECTION, PausedDownload, Source, VersionTrack, WayBack, is_paused, run_reply_worker,
 };
 use artcraft_launcher_core::release::{Asset, Priority, Release, ReleaseQuery};
 use artcraft_launcher_core::{CraftApp, Installed, PackageKind, version};
@@ -1764,6 +1764,7 @@ impl NativeBackend {
                 shared.advance_revision(&shared.job_key(app.id));
                 publish_detected(app, found, &shared, platform);
                 report_partial(app, &shared, &paths, platform);
+                let result = result.map_err(|e| pause_or_failure(e, app, &shared, &paths, platform));
                 if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
                     job.finish_nightly(work.nightly_operation(), result);
                 } else {
@@ -3467,6 +3468,19 @@ fn report_partial_with(app: &CraftApp, shared: &Shared, paths: &Paths, platform:
             return;
         }
     }
+}
+
+/// The error a job for `app` ends with. A pause caused by the connection stays one only when
+/// [`report_partial`] had a partial file to report: without one the card has no button to resume
+/// with, so the text must not name it (#576).
+fn pause_or_failure(error: String, app: &CraftApp, shared: &Shared, paths: &Paths, platform: Option<Platform>) -> String {
+    if error != PAUSED_BY_CONNECTION {
+        return error;
+    }
+    let options = shared.options.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let resumable =
+        planned_download(app, shared, paths, platform, &options).is_some_and(|(dest, _, size)| http::partial_bytes(&dest, size).is_some());
+    if resumable { error } else { NOTHING_DOWNLOADED.into() }
 }
 
 /// Where the planned download of `app` is kept, its package format and published size.
@@ -7411,6 +7425,38 @@ prerelease = true
         std::fs::create_dir_all(backend.paths.downloads()).unwrap();
         std::fs::write(&dest, vec![0u8; size as usize]).unwrap();
         dest
+    }
+
+    /// A download the connection stopped says Resume exactly when the card can offer it: when part
+    /// of the file is on disk. Without a byte it is a failure that names no such button (#576).
+    #[test]
+    fn a_stopped_download_offers_resume_only_with_part_of_the_file_on_disk() {
+        let Some(platform) = native_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut backend = backend(dir.path(), platform, None);
+        let app = CraftApp::by_id(APP).unwrap();
+        let (dest, _, size) = planned_download(app, &backend.shared, &backend.paths, backend.platform, &BackendOptions::default()).unwrap();
+        let part = http::part_path(&dest, size);
+        std::fs::create_dir_all(backend.paths.downloads()).unwrap();
+        let mut ends = |error: &str| {
+            report_partial(app, &backend.shared, &backend.paths, backend.platform);
+            let on_card = backend.poll().into_iter().rev().find_map(|e| match e {
+                Event::Paused { app, download } if app == APP => Some(download.is_some()),
+                _ => None,
+            });
+            (on_card, pause_or_failure(error.into(), app, &backend.shared, &backend.paths, backend.platform))
+        };
+
+        // The connection was never made, or it dropped before the first byte.
+        assert_eq!(ends(PAUSED_BY_CONNECTION), (Some(false), NOTHING_DOWNLOADED.to_string()));
+        std::fs::write(&part, []).unwrap();
+        assert_eq!(ends(PAUSED_BY_CONNECTION).1, NOTHING_DOWNLOADED);
+        assert_eq!(ends(CANCELLED).1, CANCELLED, "only a pause by the connection is reworded");
+
+        std::fs::write(&part, [0u8]).unwrap();
+        assert_eq!(ends(PAUSED_BY_CONNECTION), (Some(true), PAUSED_BY_CONNECTION.to_string()));
     }
 
     /// A report uses the settings as they are when it is worked out, not as the worker that sends

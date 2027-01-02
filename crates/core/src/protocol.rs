@@ -282,6 +282,10 @@ pub const PAUSED: &str = "paused";
 /// download stopped where it was, and Resume continues it. Still a pause, not a failure
 /// ([`is_paused`]), so the UI keeps the request that started the job and sends it again.
 pub const PAUSED_BY_CONNECTION: &str = "The download paused because the connection keeps dropping. Press Resume to continue where it stopped.";
+/// What a job says instead of [`PAUSED_BY_CONNECTION`] when no part of its download is on disk.
+/// There is nothing to resume, so this is a failure and not a pause ([`is_paused`]).
+pub const NOTHING_DOWNLOADED: &str =
+    "Nothing was downloaded: the server couldn't be reached or didn't send the file. Check your connection, then try again.";
 /// The `JobFinished` error a cancelled job ends with (not a failure).
 pub const CANCELLED: &str = "cancelled";
 /// The `JobFinished` error of an install whose system prompt (password, Windows Installer) the

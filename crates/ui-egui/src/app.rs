@@ -2465,7 +2465,7 @@ mod tests {
     #[test]
     fn design_transfer_transitions_follow_backend_events() {
         use crate::model::TransferState::*;
-        use artcraft_launcher_core::protocol::{PAUSED_BY_CONNECTION, PausedDownload};
+        use artcraft_launcher_core::protocol::{NOTHING_DOWNLOADED, PAUSED_BY_CONNECTION, PausedDownload};
         let (mut launcher, _, _) = launcher();
         let id = "photocraft";
         let app = || id.to_owned();
@@ -2488,6 +2488,11 @@ mod tests {
         assert_eq!(state(&launcher), Downloading);
         launcher.handle(Event::Paused { app: app(), download: None });
         launcher.handle(end(CANCELLED));
+        assert_eq!(state(&launcher), Available);
+        // Nothing arrived: the card offers the install again, not a download to resume (#576).
+        launcher.handle(downloading());
+        launcher.handle(Event::Paused { app: app(), download: None });
+        launcher.handle(end(NOTHING_DOWNLOADED));
         assert_eq!(state(&launcher), Available);
         launcher.handle(downloading());
         launcher.handle(Event::Progress { app: app(), phase: JobPhase::Installing });

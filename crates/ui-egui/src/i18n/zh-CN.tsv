@@ -357,6 +357,7 @@ boxcraft	Virtual machine manager	虚拟机管理器
 @msg	{name} installed: {version} (this release publishes no checksum, so only its size was checked)	{name} 已安装：{version}（此版本未发布校验和，因此只检查了文件大小）
 @msg	{name} was removed	{name} 已卸载
 @msg	{name} is running. Quit it, then try again.	{name} 正在运行。请先退出，然后重试。
+@msg	Nothing was downloaded: the server couldn't be reached or didn't send the file. Check your connection, then try again.	未下载任何内容：无法连接服务器，或服务器没有发送文件。请检查网络连接，然后重试。
 
 	Download size: {size}	下载大小：{size}
 @msg	{name} was installed from the {repo} repository or the AUR ({pkg}). Update it with {cmd} or sudo pacman -Syu	{name} 是从 {repo} 软件仓库或 AUR 安装的（{pkg}）。请使用 {cmd} 或 sudo pacman -Syu 更新。

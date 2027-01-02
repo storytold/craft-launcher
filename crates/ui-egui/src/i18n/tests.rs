@@ -120,6 +120,16 @@ fn every_msg_row_translates_its_own_text() {
     }
 }
 
+/// The backend ends a download that got nothing with this English message, which is translated only
+/// where it is shown, so the scan for UI literals never sees it.
+#[test]
+fn complete_catalogs_translate_the_nothing_downloaded_message() {
+    let english = artcraft_launcher_core::protocol::NOTHING_DOWNLOADED;
+    for lang in Lang::all().filter(|l| l.complete_menus()) {
+        assert_ne!(message(lang, english), english, "{} shows it in English", lang.code());
+    }
+}
+
 #[test]
 fn ellipsis_preserved() {
     for lang in catalogs() {
