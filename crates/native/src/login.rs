@@ -307,19 +307,27 @@ fn refresh_at(path: &Path, program: impl FnOnce() -> Result<PathBuf, String>) ->
 }
 
 /// `entry` starting `program` instead: only the Exec line that counts (see [`desktop_entry_key`])
-/// changes, so what the user added, such as `OnlyShowIn=KDE;`, stays.
+/// changes, so what the user added, such as `OnlyShowIn=KDE;`, stays. A `TryExec` that names the
+/// program `entry` started goes, as the desktop skips an entry whose `TryExec` is missing.
 #[cfg(any(test, not(any(target_os = "macos", windows))))]
 fn with_program(entry: &str, program: &Path) -> Option<String> {
     let exec = format!("Exec={} {HIDDEN_FLAG}", crate::desktop_entry::exec_quote(program)?);
+    let old = desktop_entry_key(entry, "Exec").and_then(crate::desktop_entry::exec_value_program);
     let mut in_group = false;
     let mut at = None;
-    let mut lines: Vec<&str> = entry.lines().collect();
-    for (i, line) in lines.iter().map(|l| l.trim()).enumerate() {
-        if line.starts_with('[') {
-            in_group = line == "[Desktop Entry]";
-        } else if in_group && line.split_once('=').is_some_and(|(name, _)| name.trim_end() == "Exec") {
-            at = Some(i);
+    let mut lines: Vec<&str> = Vec::new();
+    for line in entry.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_group = trimmed == "[Desktop Entry]";
+        } else if in_group && let Some((name, value)) = trimmed.split_once('=') {
+            match name.trim_end() {
+                "Exec" => at = Some(lines.len()),
+                "TryExec" if old.as_deref() == Some(value.trim_start()) => continue,
+                _ => {}
+            }
         }
+        lines.push(line);
     }
     *lines.get_mut(at?)? = &exec;
     Some(lines.join("\n") + "\n")
@@ -634,11 +642,12 @@ mod tests {
 
         // Only the program changes: what the user added stays.
         let action = "\n[Desktop Action about]\nExec=about\n";
-        std::fs::write(&entry, format!("{on}OnlyShowIn=KDE;\n{action}")).unwrap();
+        std::fs::write(&entry, format!("{on}TryExec={}\nOnlyShowIn=KDE;\n{action}", old.display())).unwrap();
         assert!(refresh());
         assert_eq!(starts().as_ref(), Some(&new));
         let now = std::fs::read_to_string(&entry).unwrap();
         assert_eq!(desktop_entry_key(&now, "OnlyShowIn"), Some("KDE;"));
+        assert_eq!(desktop_entry_key(&now, "TryExec"), None, "it named the missing program");
         assert!(now.ends_with(action), "{now}");
     }
 
