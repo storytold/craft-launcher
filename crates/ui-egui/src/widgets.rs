@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::controls::Controls as _;
 use egui::{Color32, CornerRadius, Galley, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 
+use crate::app::TitleBar;
 use crate::theme::{self, Tokens};
 use crate::theme_shape as shape;
 use crate::update_look::UpdateLook;
@@ -254,14 +255,43 @@ pub fn title_bar_drag(ui: &mut Ui) {
     };
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let held_move = false;
-    if (resp.drag_started_by(egui::PointerButton::Primary) || held_move) && !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
-        ui.ctx().data_mut(|d| d.insert_temp(sent, true));
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        let_the_button_go(ui.ctx());
+    if window_drag_started(&resp) || held_move {
+        start_window_move(ui);
     }
     if resp.double_clicked() {
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+}
+
+/// The logo is also the Apps button. Keep clicks (including keyboard activation) separate
+/// from window moves, and leave the system title bar in charge when it is present.
+pub(crate) fn brand_home(ui: &mut Ui, cell: Rect, bar: TitleBar) -> Response {
+    // Only the custom frame reserves the outer band for window_edges.
+    let cell = if bar == TitleBar::Custom { cell.intersect(ui.ctx().content_rect().shrink(resize_band(ui.ctx()))) } else { cell };
+    let draggable = bar != TitleBar::Native;
+    let sense = if draggable { Sense::click_and_drag() } else { Sense::click() };
+    let home = ui.interact(cell, ui.scope_id().with("brand-home"), sense);
+    if draggable && window_drag_started(&home) {
+        start_window_move(ui);
+    }
+    home
+}
+
+// egui's interaction radius can award a drag to a nearby widget even when
+// the press itself belonged to the resize band.
+fn window_drag_started(response: &Response) -> bool {
+    response.drag_started_by(egui::PointerButton::Primary)
+        && response.ctx.input(|i| i.pointer.press_origin().is_some_and(|p| response.rect.contains(p)))
+}
+
+fn start_window_move(ui: &Ui) {
+    // The title bar's held-press fallback and the logo can see the same gesture.
+    let sent = egui::Id::unique("window-move-sent");
+    if !ui.ctx().data_mut(|d| d.get_temp::<bool>(sent).unwrap_or(false)) {
+        ui.ctx().data_mut(|d| d.insert_temp(sent, true));
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        let_the_button_go(ui.ctx());
     }
 }
 
@@ -1436,6 +1466,77 @@ pub fn heading(text: &str, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logo_click_opens_apps_but_only_a_custom_header_drag_moves_the_window() {
+        let origin = egui::pos2(40.0, 20.0);
+        let destination = egui::pos2(90.0, 20.0);
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for bar in [TitleBar::Custom, TitleBar::MacOs, TitleBar::Native] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, None);
+            let frame = |events: Vec<egui::Event>| {
+                let mut clicked = false;
+                let input = egui::RawInput { events, ..Default::default() };
+                let out = ctx.run_ui(input, |ui| {
+                    let cell = Rect::from_min_size(egui::Pos2::ZERO, vec2(160.0, 48.0));
+                    clicked = brand_home(ui, cell, bar).clicked();
+                });
+                let moves = out
+                    .viewport_output
+                    .values()
+                    .flat_map(|viewport| viewport.commands.iter())
+                    .filter(|command| matches!(command, egui::ViewportCommand::StartDrag))
+                    .count();
+                out.drop_without_applying_deltas();
+                (clicked, moves)
+            };
+            frame(vec![egui::Event::PointerMoved(origin)]);
+            assert_eq!(frame(vec![button(origin, true)]), (false, 0));
+            assert_eq!(frame(vec![button(origin, false)]), (true, 0));
+            assert_eq!(frame(vec![button(origin, true)]), (false, 0));
+            assert_eq!(frame(vec![egui::Event::PointerMoved(destination)]), (false, usize::from(bar != TitleBar::Native)));
+            assert_eq!(frame(vec![button(destination, false)]), (false, 0));
+        }
+    }
+
+    #[test]
+    fn a_resize_over_the_logo_does_not_also_move_the_window() {
+        for (y, maximized) in [(2.0, false), (8.0, false), (2.0, true)] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, None);
+            let origin = egui::pos2(40.0, y);
+            let frame = |events| {
+                let mut input =
+                    egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() };
+                input.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximized);
+                let out = ctx.run_ui(input, |ui| {
+                    title_bar_drag(ui);
+                    brand_home(ui, Rect::from_min_size(egui::Pos2::ZERO, vec2(160.0, 48.0)), TitleBar::Custom);
+                    window_edges(ui.ctx());
+                });
+                let mut resize = false;
+                let mut moved = false;
+                for cmd in out.viewport_output.values().flat_map(|v| &v.commands) {
+                    resize |= matches!(cmd, egui::ViewportCommand::BeginResize(_));
+                    moved |= matches!(cmd, egui::ViewportCommand::StartDrag);
+                }
+                out.drop_without_applying_deltas();
+                (resize, moved)
+            };
+            frame(vec![egui::Event::PointerMoved(origin)]);
+            let press = frame(vec![egui::Event::PointerButton {
+                pos: origin,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            let pull = frame(vec![egui::Event::PointerMoved(egui::pos2(90.0, 20.0))]);
+            let edge = y == 2.0 && !maximized;
+            assert_eq!((press.0 || pull.0, press.1 || pull.1), (edge, !edge), "y={y}, maximized={maximized}");
+        }
+    }
 
     /// With solid Update buttons, those that install an update are filled and no other button
     /// changes. Outlined, they look like the buttons around them.
