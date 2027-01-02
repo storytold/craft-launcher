@@ -1553,7 +1553,7 @@ pub(crate) mod linux {
 
     use super::{
         Checked, CraftApp, INSTALLER, InstallSource, Installed, JobPhase, PackageKind, Path, PathBuf, Paths, Record, SHARED_CALL, SYSTEM_BIN_DIRS,
-        Stop, cancelled, find_in, pkexec, process, root_step, run_as_root, swap_into_place, tree, turn, with_absolute_program,
+        Stop, cancelled, find_in, pkexec, process, root_outcome, root_step, run_as_root, swap_into_place, tree, turn, with_absolute_program,
     };
 
     /// apt waits this long for another package tool (a software centre, automatic updates) to
@@ -1890,11 +1890,16 @@ pub(crate) mod linux {
                 let scope = installation.map_or_else(|| "--user".to_string(), |name| crate::packages::flatpak_scope(Some(name)));
                 let install_one = || {
                     log::info!("executing flatpak install --reinstall --bundle for {}", file.display());
-                    let output = process::flatpak_command()
+                    let system = scope != "--user";
+                    let output = bundle_install_command(root.dirs, system, process::in_sandbox())?
                         .args(["install", &scope, "-y", "--noninteractive", "--reinstall", "--bundle"])
                         .arg(file)
                         .output()
                         .map_err(|e| format!("couldn't start Flatpak ({e})"))?;
+                    // pkexec's own exits: the password prompt was dismissed or refused.
+                    if system && matches!(output.status.code(), Some(126 | 127)) {
+                        return root_outcome(output.status.code());
+                    }
                     if output.status.success() {
                         log::info!("flatpak install succeeded for {}", file.display());
                         Ok(())
@@ -1914,6 +1919,26 @@ pub(crate) mod linux {
             }
             other => Err(format!("{} isn't a system package", other.label())),
         }
+    }
+
+    /// The `flatpak` that installs a bundle. Flatpak's system helper refuses a system-wide bundle
+    /// install without asking for a password ("ConfigureRemote/InstallBundle not allowed for user"),
+    /// so a system or named installation is written as root through `pkexec`, which does ask.
+    /// Both tools come from `dirs`, as the package tools do.
+    pub(super) fn bundle_install_command(dirs: &[&str], system: bool, sandbox: bool) -> Result<std::process::Command, String> {
+        if !system {
+            return Ok(process::flatpak_command());
+        }
+        if sandbox {
+            let mut cmd = process::command("flatpak-spawn");
+            cmd.args(["--host", "pkexec", "/usr/bin/flatpak"]);
+            return Ok(cmd);
+        }
+        let pkexec = find_in(dirs, OsStr::new("pkexec")).ok_or("installing system-wide needs polkit (pkexec), which isn't installed")?;
+        let flatpak = find_in(dirs, OsStr::new("flatpak")).ok_or("flatpak isn't installed")?;
+        let mut cmd = process::command(pkexec);
+        cmd.arg(flatpak);
+        Ok(cmd)
     }
 
     pub fn remove_package(app: &CraftApp, installed: &Installed, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
@@ -4916,6 +4941,53 @@ mod tests {
         assert_eq!(calls.len(), 2, "each dnf reinstall must run on its own: {calls:?}");
         assert!(calls.iter().all(|(command, files)| *command == ["dnf", "reinstall", "-y"] && files.len() == 1));
         assert_eq!(results, (Ok(()), Err("reinstall failed".into())));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_bundle_installs_ask_for_root() {
+        let args = |cmd: std::process::Command| {
+            std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        let tools = tempfile::tempdir().unwrap();
+        let dirs = [tools.path().to_str().unwrap()];
+        let host = args(linux::bundle_install_command(&dirs, true, true).unwrap());
+        assert!(host.starts_with(&["flatpak-spawn".into(), "--host".into(), "pkexec".into()]), "{host:?}");
+        assert!(!args(linux::bundle_install_command(&dirs, false, true).unwrap()).contains(&"pkexec".to_string()));
+        assert!(!args(linux::bundle_install_command(&dirs, false, false).unwrap()).contains(&"pkexec".to_string()));
+        assert!(linux::bundle_install_command(&dirs, true, false).unwrap_err().contains("pkexec"), "no polkit, no system-wide install");
+        std::fs::write(tools.path().join("pkexec"), "").unwrap();
+        assert_eq!(linux::bundle_install_command(&dirs, true, false).unwrap_err(), "flatpak isn't installed");
+        std::fs::write(tools.path().join("flatpak"), "").unwrap();
+        let direct = args(linux::bundle_install_command(&dirs, true, false).unwrap());
+        assert!(direct[0].ends_with("/pkexec") && direct[1].ends_with("/flatpak"), "{direct:?}");
+    }
+
+    /// A system-wide bundle whose password prompt is dismissed ends as any cancelled root step.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dismissed_prompt_cancels_a_system_bundle_install() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::process::in_sandbox() {
+            return;
+        }
+        let tools = tempfile::tempdir().unwrap();
+        let pkexec = tools.path().join("pkexec");
+        std::fs::write(&pkexec, "#!/bin/sh\nexit 126\n").unwrap();
+        std::fs::set_permissions(&pkexec, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(tools.path().join("flatpak"), "").unwrap();
+        let queue = crate::queue::Queue::new();
+        let root = linux::Root { queue: &queue, run: &|_| Ok(()), dirs: &[tools.path().to_str().unwrap()] };
+        let result = linux::install_package_via(
+            &root,
+            PackageKind::Flatpak,
+            &checked_as("/nonexistent/file.flatpak"),
+            Some("system"),
+            None,
+            &Stop::default(),
+            &mut |_| (),
+        );
+        assert_eq!(result, Err("cancelled".into()));
     }
 
     #[cfg(target_os = "linux")]
