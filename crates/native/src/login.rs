@@ -279,6 +279,10 @@ pub fn refresh() {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     if this_flatpak().is_none() {
+        if std::env::var_os("APPIMAGE").is_some() && !std::env::current_exe().is_ok_and(|exe| appimage_is_ours(std::env::var_os("APPDIR"), &exe)) {
+            log::info!("start at login not checked: $APPIMAGE names another program");
+            return;
+        }
         match autostart(None).and_then(|path| refresh_at(&path, program)) {
             Ok(true) => log::info!("start at login named a program that is gone; it now starts this one"),
             Ok(false) => {}
@@ -292,11 +296,42 @@ pub fn refresh() {
 #[cfg(any(test, not(any(target_os = "macos", windows))))]
 fn refresh_at(path: &Path, program: impl FnOnce() -> Result<PathBuf, String>) -> Result<bool, String> {
     match std::fs::read_to_string(path) {
-        Ok(entry) if is_stale(&entry) => enable_at(path, None, program).map(|()| true),
+        Ok(entry) if is_stale(&entry) => {
+            let entry = with_program(&entry, &program()?).ok_or("this program's path can't be used in a startup entry")?;
+            crate::paths::write_atomic(path, entry.as_bytes()).map(|()| true)
+        }
         Ok(_) => Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("couldn't read {} ({e})", path.display())),
     }
+}
+
+/// `entry` starting `program` instead: only the Exec line that counts (see [`desktop_entry_key`])
+/// changes, so what the user added, such as `OnlyShowIn=KDE;`, stays.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+fn with_program(entry: &str, program: &Path) -> Option<String> {
+    let exec = format!("Exec={} {HIDDEN_FLAG}", crate::desktop_entry::exec_quote(program)?);
+    let mut in_group = false;
+    let mut at = None;
+    let mut lines: Vec<&str> = entry.lines().collect();
+    for (i, line) in lines.iter().map(|l| l.trim()).enumerate() {
+        if line.starts_with('[') {
+            in_group = line == "[Desktop Entry]";
+        } else if in_group && line.split_once('=').is_some_and(|(name, _)| name.trim_end() == "Exec") {
+            at = Some(i);
+        }
+    }
+    *lines.get_mut(at?)? = &exec;
+    Some(lines.join("\n") + "\n")
+}
+
+/// Whether this process, running `exe`, is the one `$APPIMAGE` names: the AppImage runtime mounts
+/// its program under `$APPDIR`. A launcher started from another AppImage's terminal inherits that
+/// one's variables, and its file must not become the login program.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+fn appimage_is_ours(appdir: Option<OsString>, exe: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    appdir.is_some_and(|dir| !dir.is_empty() && real(exe).starts_with(real(Path::new(&dir))))
 }
 
 /// Whether the desktop would run `entry` at login but the program it names no longer exists. An
@@ -597,9 +632,24 @@ mod tests {
             assert_eq!(starts().as_ref(), Some(&old));
         }
 
-        std::fs::write(&entry, on).unwrap();
+        // Only the program changes: what the user added stays.
+        let action = "\n[Desktop Action about]\nExec=about\n";
+        std::fs::write(&entry, format!("{on}OnlyShowIn=KDE;\n{action}")).unwrap();
         assert!(refresh());
         assert_eq!(starts().as_ref(), Some(&new));
+        let now = std::fs::read_to_string(&entry).unwrap();
+        assert_eq!(desktop_entry_key(&now, "OnlyShowIn"), Some("KDE;"));
+        assert!(now.ends_with(action), "{now}");
+    }
+
+    /// An installed launcher started from another AppImage's terminal inherits its `$APPIMAGE`.
+    #[test]
+    fn an_inherited_appimage_is_not_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mount, exe) = (dir.path().join("mount"), dir.path().join("mount/usr/bin/launcher"));
+        assert!(appimage_is_ours(Some(mount.clone().into()), &exe));
+        assert!(!appimage_is_ours(Some(mount.into()), &dir.path().join("bin/launcher")));
+        assert!(!appimage_is_ours(None, &exe));
     }
 
     /// A hand-edited entry may put spaces around `=` or add actions with programs of their own.
