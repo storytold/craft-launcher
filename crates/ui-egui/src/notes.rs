@@ -399,7 +399,7 @@ fn draw(ui: &mut Ui, block: &ParsedBlock, t: &Tokens, scale: f32) {
                 if let Some(link) = link {
                     let short = link.short.as_deref().unwrap_or_else(|| tl!("link"));
                     ui.caption(" ");
-                    ui.hyperlink_to(RichText::new(short).size(12.0 * scale), &link.url);
+                    ui.web_link(RichText::new(short).size(12.0 * scale), &link.url);
                 }
             });
         }
