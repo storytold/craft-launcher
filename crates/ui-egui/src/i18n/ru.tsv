@@ -1157,3 +1157,5 @@ stencilcraft	Vinyl, stencil and laser cut studio	Студия винила, тр
 	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.
 	Subfolder for each app	Subfolder for each app
 	Some apps are left out: {reason}	Some apps are left out: {reason}
+	Installed first	Сначала установленные
+	Not installed first	Сначала не установленные
