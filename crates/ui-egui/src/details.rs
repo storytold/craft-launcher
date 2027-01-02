@@ -754,7 +754,8 @@ impl LauncherUi {
                     None => placeholder(ui, pic, Id::unique("lightbox-placeholder"), self.failure(details.id, shot.key), t, true),
                 }
                 ui.painter().rect_stroke(pic, CornerRadius::ZERO, Stroke::new(1.0, theme::backdrop_ink(40)), egui::StrokeKind::Outside);
-                let caption = if count > 1 { format!("{} · {}/{count}", shot.caption, at + 1) } else { shot.caption.to_string() };
+                let text = tr_ctx(current(), details.id, shot.caption);
+                let caption = if count > 1 { format!("{text} · {}/{count}", at + 1) } else { text.to_owned() };
                 let ink = theme::backdrop_ink(190);
                 let galley = widgets::hud_galley(ui, &caption, ink);
                 let caption_at = pos2(rect.center().x - galley.size().x / 2.0, pic.bottom() + 14.0);

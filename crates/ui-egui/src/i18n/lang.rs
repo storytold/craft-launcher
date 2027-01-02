@@ -14,18 +14,19 @@ pub enum Script {
     Chinese,
     TraditionalChinese,
     Japanese,
+    Korean,
     Georgian,
 }
 
 impl Script {
     /// Every script a language can be written in.
-    pub const ALL: [Script; 4] = [Script::Chinese, Script::TraditionalChinese, Script::Japanese, Script::Georgian];
+    pub const ALL: [Script; 5] = [Script::Chinese, Script::TraditionalChinese, Script::Japanese, Script::Korean, Script::Georgian];
 }
 
 /// One supported UI language.
 pub struct LangInfo {
     /// Canonical BCP 47 code (`en`, `ru`, `zh-CN`, `zh-TW`, `de`, `fr`, `pt-BR`, `es`, `cs`, `pl`,
-    /// `hu`, `ja`, `ka`, `uk`, `bs`, `it`). Also the `interfaceLanguage` value.
+    /// `hu`, `ja`, `ka`, `uk`, `bs`, `it`, `ko`). Also the `interfaceLanguage` value.
     pub code: &'static str,
     /// The language's name in itself, shown in the Preferences dropdown.
     pub name: &'static str,
@@ -111,7 +112,7 @@ pub(super) fn plural_bosnian(n: u64) -> usize {
 }
 
 /// The registry. English first: it is the fallback and the source language.
-pub static LANGUAGES: [LangInfo; 16] = [
+pub static LANGUAGES: [LangInfo; 17] = [
     LangInfo {
         code: "en",
         name: "English",
@@ -288,6 +289,17 @@ pub static LANGUAGES: [LangInfo; 16] = [
         complete_menus: true,
         catalog: OnceLock::new(),
     },
+    LangInfo {
+        code: "ko",
+        name: "한국어",
+        english_name: "Korean",
+        script: Some(Script::Korean),
+        source: include_str!("ko.tsv"),
+        plural: plural_none,
+        plural_forms: 1,
+        complete_menus: true,
+        catalog: OnceLock::new(),
+    },
 ];
 
 impl LangInfo {
@@ -332,6 +344,7 @@ impl Lang {
     pub const UK: Lang = Lang(&LANGUAGES[13]);
     pub const BS: Lang = Lang(&LANGUAGES[14]);
     pub const IT: Lang = Lang(&LANGUAGES[15]);
+    pub const KO: Lang = Lang(&LANGUAGES[16]);
 
     pub fn code(self) -> &'static str {
         self.0.code

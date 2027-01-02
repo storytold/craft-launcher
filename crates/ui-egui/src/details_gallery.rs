@@ -11,6 +11,7 @@ use egui::{CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::app::LauncherUi;
 use crate::details::{SHOT_ASPECT, placeholder};
+use crate::i18n::{current, tr_ctx};
 use crate::theme::Tokens;
 use crate::widgets;
 
@@ -94,10 +95,11 @@ impl LauncherUi {
             let stroke = if tile.hovered() || tile.has_focus() { Stroke::new(1.0, t.line_strong) } else { t.hairline() };
             ui.painter().rect_stroke(rect, CornerRadius::ZERO, stroke, egui::StrokeKind::Inside);
             widgets::paint_focus(ui, &tile, t);
-            let name = format!("{}: {}", tl!("Enlarge picture"), shot.caption);
+            let caption = tr_ctx(current(), details.id, shot.caption);
+            let name = format!("{}: {caption}", tl!("Enlarge picture"));
             tile.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
             let from = tile.id;
-            if tile.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(shot.caption).clicked() {
+            if tile.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text(caption).clicked() {
                 self.detail_shot = i;
                 self.detail_zoom = true;
                 self.detail_zoom_from = Some(from);
