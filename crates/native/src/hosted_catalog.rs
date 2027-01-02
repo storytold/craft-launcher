@@ -71,7 +71,7 @@ pub fn load_once(http: Option<&Http>, paths: &Paths) {
 /// feed check in the same cycle can reuse it without a second download or signature check.
 pub(crate) fn load_once_with_payload(http: Option<&Http>, paths: &Paths) -> Option<VerifiedCatalogPayload> {
     let mut payload = None;
-    LOADED.call_once(|| {
+    run_once(&LOADED, || {
         let cache = paths.feed_cache().with_file_name("launcher-catalog.json");
         let (catalog, fresh) = match http {
             Some(h) => {
@@ -191,6 +191,15 @@ fn activate_catalog(catalog: VerifiedCatalog, http: Option<&Http>, cache: &Path)
     catalog.activate_with_nightly_icons(icons, nightly_icons);
 }
 
+/// Runs `load` unless an earlier call got through it. A panic in it ends neither the check that
+/// asked, which the window waits for, nor the next try (#1577).
+fn run_once(loaded: &Once, load: impl FnOnce()) {
+    let attempt = std::panic::AssertUnwindSafe(|| loaded.call_once_force(|_| load()));
+    if std::panic::catch_unwind(attempt).is_err() {
+        log::error!("loading the app catalog panicked; the next check tries again");
+    }
+}
+
 fn fetch_cached_icon(http: Option<&Http>, cache: &Path, prefix: &str, url: &str, digest: &str, network_available: &mut bool) -> Option<Vec<u8>> {
     let saved = cache.with_file_name(format!("{prefix}-{digest}.png"));
     read_capped(&saved, MAX_ICON_BYTES).filter(|b| valid_icon(b, digest)).or_else(|| {
@@ -240,6 +249,17 @@ pub(crate) fn read_capped(path: &Path, max: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_while_the_catalog_loads_ends_neither_the_check_nor_the_next_try() {
+        let loaded = Once::new();
+        run_once(&loaded, || panic!("no transport for this proxy"));
+        let mut times = 0;
+        for _ in 0..3 {
+            run_once(&loaded, || times += 1);
+        }
+        assert_eq!(times, 1, "the next try loads it, and later ones leave it");
+    }
 
     #[test]
     fn fetch_cached_icon_reads_valid_disk_cache_and_rejects_tampered_bytes() {
