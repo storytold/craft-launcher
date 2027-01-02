@@ -11,6 +11,7 @@
 use std::sync::{Arc, mpsc};
 
 use craft_font_manager::Catalog;
+use craft_font_manager::craft_font_catalog::{FaceInfo, FontFileError, read_single_face};
 use craft_font_manager::index::Index;
 use craft_font_manager::store::Installer;
 
@@ -19,8 +20,8 @@ use super::LibraryFamily;
 /// A running read of the indexes: its one result arrives here.
 pub(super) type IndexJob = mpsc::Receiver<Result<Index, String>>;
 
-/// The largest installed font file loaded whole as a card or row preview.
-pub(super) const MAX_INSTALLED_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
+/// The largest installed face drawn as a card or row preview: every registered face stays in memory.
+pub(super) const MAX_INSTALLED_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Maximum in-flight installed-font preview requests; fast scrolling leaves off-screen cards
 /// unqueued instead of piling up background disk reads.
@@ -35,7 +36,7 @@ struct InstalledRequest {
 /// One completed background load of an installed font's preview face.
 pub(super) struct InstalledPreview {
     pub(super) key: String,
-    pub(super) face: Option<(Vec<u8>, u32)>,
+    pub(super) face: Option<egui::FontData>,
 }
 
 /// Single-worker bounded loader for installed font preview faces, keeping disk reads off the UI thread.
@@ -44,21 +45,37 @@ pub(super) struct InstalledLoader {
     rx: mpsc::Receiver<InstalledPreview>,
 }
 
-/// Reads the first usable face of installed `family` within [`MAX_INSTALLED_PREVIEW_BYTES`],
-/// skipping files already known to exceed the limit without reading them from disk.
-pub(super) fn load_installed_preview(catalog: &Catalog, family: &str) -> Option<(Vec<u8>, u32)> {
-    let name = catalog.family(family)?;
-    for face in catalog.styles(&name) {
-        if face.file_bytes.is_some_and(|bytes| bytes > MAX_INSTALLED_PREVIEW_BYTES as u64) {
-            continue;
+/// The installed `family`'s Regular as a font of its own, or the nearest style whose face is within
+/// [`MAX_INSTALLED_PREVIEW_BYTES`] and can be read. `None` when no style is.
+pub(super) fn load_installed_preview(catalog: &Catalog, family: &str) -> Option<egui::FontData> {
+    let regular = catalog.resolve(family, "Regular").map(|(face, _)| face);
+    let mut others = catalog.styles(family);
+    let from_regular = |face: &FaceInfo| (face.weight - 400.0).abs();
+    others.sort_by(|a, b| a.italic.cmp(&b.italic).then(from_regular(a).total_cmp(&from_regular(b))));
+    regular.into_iter().chain(others).find_map(|face| preview_face(catalog, &face))
+}
+
+/// `face` as a font of its own. Only that face is read, and only its size counts, so a large
+/// collection costs what one of its faces does. `None` when it is over the limit or can't be read.
+fn preview_face(catalog: &Catalog, face: &FaceInfo) -> Option<egui::FontData> {
+    // Refuses a face over the limit before it reads any of its tables.
+    let alone = face.path.as_deref().map(|path| read_single_face(path, face.index, MAX_INSTALLED_PREVIEW_BYTES));
+    let mut data = match alone {
+        Some(Ok(bytes)) => egui::FontData::from_owned(bytes),
+        // Not in a plain font file: in a Mac suitcase, or added as bytes. Or the file was damaged since
+        // the scan, and egui panics on a font that it can't parse.
+        None | Some(Err(FontFileError::NotAFont)) => {
+            let loaded = catalog.load(face).ok().filter(|loaded| loaded.bytes.len() as u64 <= MAX_INSTALLED_PREVIEW_BYTES)?;
+            skrifa::FontRef::from_index(&loaded.bytes, loaded.index).ok()?;
+            let mut data = egui::FontData::from_owned(loaded.bytes.to_vec());
+            data.index = loaded.index;
+            data
         }
-        if let Ok(data) = catalog.load(&face)
-            && data.bytes.len() <= MAX_INSTALLED_PREVIEW_BYTES
-        {
-            return Some((data.bytes.to_vec(), data.index));
-        }
-    }
-    None
+        Some(Err(_)) => return None,
+    };
+    // Regular can be a named setting of a variable font whose own default is another weight.
+    data.tweak.coords = egui::epaint::text::VariationCoords::new(face.variations.iter().map(|(tag, value)| (tag, *value)));
+    Some(data)
 }
 
 impl InstalledLoader {

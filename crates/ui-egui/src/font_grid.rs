@@ -537,8 +537,8 @@ impl FontGrid {
         }
         // Fallback only when no worker thread could be started.
         self.preview_fonts.ask(key);
-        if let Some((bytes, index)) = load::load_installed_preview(catalog, family) {
-            self.register(ui, key, bytes, index);
+        if let Some(data) = load::load_installed_preview(catalog, family) {
+            self.register_data(ui, key, data);
         }
     }
 
@@ -578,9 +578,16 @@ impl FontGrid {
     /// Registers `key`'s font, dropping the previews drawn longest ago when the budget is full
     /// ([`preview_fonts`]). A font that cannot fit yet is asked for again later.
     fn register(&mut self, ui: &Ui, key: &str, bytes: Vec<u8>, index: u32) {
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        self.register_data(ui, key, data);
+    }
+
+    /// [`Self::register`] for a font that comes with settings of its own.
+    fn register_data(&mut self, ui: &Ui, key: &str, data: egui::FontData) {
         use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
         let pass = ui.ctx().cumulative_pass_nr();
-        let len = bytes.len();
+        let len = (*data.font).as_ref().len();
         let Some(dropped) = self.preview_fonts.make_room(key, len, pass) else { return };
         if !dropped.is_empty() {
             // The drop happens on a later pass (`drop_previews`): ask for one, so the dropped fonts
@@ -589,8 +596,6 @@ impl FontGrid {
             ui.ctx().request_repaint();
         }
         self.preview_fonts.hold(key, len, pass);
-        let mut data = egui::FontData::from_owned(bytes);
-        data.index = index;
         ui.ctx().add_font(FontInsert::new(
             key,
             data,
@@ -638,8 +643,8 @@ impl FontGrid {
         }
         for loaded in ready {
             self.pending_installed.remove(&loaded.key);
-            if let Some((bytes, index)) = loaded.face {
-                self.register(ui, &loaded.key, bytes, index);
+            if let Some(data) = loaded.face {
+                self.register_data(ui, &loaded.key, data);
                 // A queued font change may only take effect on the next pass.
                 ui.ctx().request_repaint();
             }
