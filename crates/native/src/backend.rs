@@ -2558,6 +2558,7 @@ fn run_install(
             replace: false,
             approved_path: None,
             downgrade: None,
+            quiet: &|| false,
             batch: None,
             place,
             put_back: None,
@@ -2704,6 +2705,7 @@ fn run_install(
     };
     let approved_path = occupied.as_deref().filter(|_| replace);
     let mut phase = progress_events(shared, app.id.to_string());
+    let quiet = || shared.options.lock().unwrap_or_else(PoisonError::into_inner).quiet_installs;
     // Before the job takes the place in an "Update all": when this fails, the place is still
     // `batch`'s to give up, and the other updates do not wait for this one.
     let guard = guard_folder(shared, paths, record)?;
@@ -2716,6 +2718,7 @@ fn run_install(
         replace,
         approved_path,
         downgrade,
+        quiet: &quiet,
         batch: batch.take(),
         place,
         put_back: None,

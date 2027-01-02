@@ -12,6 +12,17 @@ fn copy(folder: Option<&str>) -> Copy {
 }
 
 #[test]
+fn a_legacy_quiet_field_cannot_change_the_elevated_batch_command() {
+    let run = new_run().unwrap();
+    let original = member("filmcraft", SHA_A);
+    let mut json = serde_json::to_value(&original).unwrap();
+    json["quiet"] = serde_json::json!(true);
+    let target = OsString::from(json.to_string());
+    let decoded = super::member(&target).unwrap();
+    assert_eq!(parameters(&run, &[decoded]).unwrap(), parameters(&run, &[original]).unwrap());
+}
+
+#[test]
 fn a_batch_round_trips_on_the_command_line() {
     let run = new_run().unwrap();
     let members = vec![member("filmcraft", SHA_A), member("photocraft", SHA_B)];
