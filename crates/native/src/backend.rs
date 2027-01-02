@@ -1431,8 +1431,8 @@ impl NativeBackend {
             } else {
                 None
             };
-            let (feed, fallback) = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
-                (None, Fallback { trust_feed: false, github_every: EARLY_GITHUB_EVERY })
+            let (feed, fallback, feed_failed) = if shared.channel == artcraft_launcher_core::nightly::InstallChannel::Nightly {
+                (None, Fallback { trust_feed: false, github_every: EARLY_GITHUB_EVERY }, false)
             } else {
                 check_plan(&http, mirror.as_ref(), pre, &paths, &shared, prefetched.as_ref())
             };
@@ -1481,7 +1481,7 @@ impl NativeBackend {
                     report_partial_with(app, &shared, &paths, platform, &mut system);
                 }
             }
-            let source_used = source_used_of(&sources);
+            let source_used = source_used_of(&sources, feed_failed);
             let at = crate::now();
             *shared.last_check.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
             let rate_limited_until = limit_notice(source_used, source.rate_limited_until());
@@ -3539,18 +3539,20 @@ fn check_plan(
     paths: &Paths,
     shared: &Arc<Shared>,
     prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
-) -> (Option<Feed>, Fallback) {
+) -> (Option<Feed>, Fallback, bool) {
     // Backend harnesses use a stub release source; do not let current production releases
     // supersede the fixture. The signed catalog paths have their own deterministic tests.
     #[cfg(test)]
     if matches!(&shared.host, HostDetection::Stub(_)) {
-        return (None, Fallback { trust_feed: false, github_every: EARLY_GITHUB_EVERY });
+        return (None, Fallback { trust_feed: false, github_every: EARLY_GITHUB_EVERY }, false);
     }
     if let Some(base) = mirror {
         // A local mirror answers for everything: GitHub is never asked.
-        (local_feed(http, base), Fallback { trust_feed: true, github_every: GITHUB_FALLBACK_EVERY })
+        (local_feed(http, base), Fallback { trust_feed: true, github_every: GITHUB_FALLBACK_EVERY }, false)
     } else {
-        remote_plan(pre, feed_and_fallback(http, paths, shared, prefetched))
+        let (feed, fallback, feed_failed) = feed_and_fallback(http, paths, shared, prefetched);
+        let (feed, fallback) = remote_plan(pre, (feed, fallback));
+        (feed, fallback, feed_failed)
     }
 }
 
@@ -3667,8 +3669,10 @@ fn launcher_update(paths: &Paths, latest: Option<LatestRelease>, repo: &str, sha
 }
 
 /// The weakest source that answered this check; it sets the wording of the "checked with" line.
-fn source_used_of(sources: &[Source]) -> Source {
-    if sources.contains(&Source::Cache) {
+/// Saved answers count if any app had to settle for them, and also when the feed is failing (asked
+/// this time or held back) and its saved copy answered every app.
+fn source_used_of(sources: &[Source], feed_failed: bool) -> Source {
+    if sources.contains(&Source::Cache) || (feed_failed && sources.iter().all(|s| *s == Source::Feed)) {
         Source::Cache
     } else if sources.contains(&Source::GitHubPages) {
         Source::GitHubPages
@@ -3703,7 +3707,7 @@ fn feed_and_fallback(
     paths: &Paths,
     shared: &Shared,
     prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
-) -> (Option<Feed>, Fallback) {
+) -> (Option<Feed>, Fallback, bool) {
     let url = feed_url();
     feed_and_fallback_with(http, paths, &url, shared, prefetched, |url, max, etag| http.get_catalog_feed_bytes_conditional(url, max, etag))
 }
@@ -3715,7 +3719,7 @@ fn feed_and_fallback_with(
     shared: &Shared,
     prefetched: Option<&crate::hosted_catalog::VerifiedCatalogPayload>,
     get: impl Fn(&str, usize, Option<&str>) -> Result<http::CatalogFetch, FeedError>,
-) -> (Option<Feed>, Fallback) {
+) -> (Option<Feed>, Fallback, bool) {
     let loaded = shared.loaded.load(Ordering::SeqCst);
     let (saved, first_time, fetched) = if let Some(payload) = prefetched.filter(|_| url == artcraft_launcher_core::hosted_catalog::CATALOG_URL) {
         let now = crate::now();
@@ -3758,25 +3762,26 @@ fn feed_and_fallback_with(
         (saved, first_time, fetched)
     };
     let now = crate::now();
-    let (fresh, answered, failures) = {
+    let backing_off = shared.feed_throttle.lock().unwrap_or_else(PoisonError::into_inner).failing(now);
+    let (fresh, answered, failures, feed_failed) = {
         let mut failures = shared.feed_failures.lock().unwrap_or_else(PoisonError::into_inner);
         match fetched {
             FeedFetch::Answered(feed) => {
                 *failures = 0;
                 *shared.feed_ok_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
-                (Some(feed), true, 0)
+                (Some(feed), true, 0, false)
             }
             FeedFetch::Failed => {
                 *failures = failures.saturating_add(1);
-                (None, false, *failures)
+                (None, false, *failures, true)
             }
             // Not asked this time: things stand as the last request left them.
-            FeedFetch::Held => (None, *failures == 0 && saved.is_some(), *failures),
+            FeedFetch::Held => (None, *failures == 0 && saved.is_some(), *failures, *failures > 0 || backing_off),
         }
     };
     let ok_at = *shared.feed_ok_at.lock().unwrap_or_else(PoisonError::into_inner);
     let fallback = decide_fallback(answered, loaded, first_time, failures, ok_at, now);
-    (fresh.or_else(|| saved.map(|c| c.feed)), fallback)
+    (fresh.or_else(|| saved.map(|c| c.feed)), fallback, feed_failed)
 }
 
 /// The policy in [`feed_and_fallback`], on its own so it can be tested.
@@ -3911,11 +3916,20 @@ fn track_answer(
         if due {
             // A due or pressed check asks GitHub now, past the saved version list however recent.
             let answer = source.chosen_within(&query, track, 0);
-            return (Some(answer.latest), Origin::GitHub, Some(answer.source));
+            let used = live_source(&answer);
+            return (Some(answer.latest), Origin::GitHub, used);
         }
     }
     let answer = source.chosen(&query, track);
-    (Some(answer.latest), Origin::GitHub, Some(answer.source))
+    // This lookup may use a recently saved version list, so a miss doesn't show that GitHub answered.
+    let used = live_source(&answer).filter(|_| answer.latest != LatestRelease::None);
+    (Some(answer.latest), Origin::GitHub, used)
+}
+
+/// The service that answered a pinned or nightly lookup, if one did. A saved pinned version is never
+/// asked about again and a failed lookup reached nobody, so neither says how the whole check went.
+fn live_source(answer: &crate::source::Answer) -> Option<Source> {
+    (answer.source != Source::Cache).then_some(answer.source)
 }
 
 /// Who a GitHub request about `app` is for, when the GitHub budget runs short.
@@ -5540,6 +5554,42 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_feed_with_only_saved_answers_reports_saved_results() {
+        // Offline: the saved feed answered every app, but nothing was reached this time.
+        assert_eq!(source_used_of(&[Source::Feed, Source::Feed], true), Source::Cache);
+        assert_eq!(source_used_of(&[], true), Source::Cache);
+        // Online, or GitHub really answered: the live source is named.
+        assert_eq!(source_used_of(&[Source::Feed, Source::Feed], false), Source::Feed);
+        assert_eq!(source_used_of(&[Source::Feed, Source::GitHubApi], true), Source::GitHubApi);
+        assert_eq!(source_used_of(&[Source::GitHubApi, Source::Cache], false), Source::Cache);
+    }
+
+    #[test]
+    fn a_feed_held_back_after_failing_still_counts_as_failed() {
+        // A refresh soon after the feed failed doesn't ask it again: its saved copy is all there is.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let shared = shared();
+        *shared.feed_failures.lock().unwrap() = 1;
+        shared.feed_throttle.lock().unwrap().finished(Outcome::Failed { retry_after: Some(600) }, crate::now(), 0.0);
+        let (_, _, feed_failed) = feed_and_fallback(&http, &paths, &shared, None);
+        assert!(feed_failed);
+    }
+
+    #[test]
+    fn a_feed_held_back_by_a_backoff_from_an_earlier_run_counts_as_failed() {
+        // After a restart `feed_failures` is zero, but the saved backoff still holds the request back.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        let http = Http::new().unwrap();
+        let shared = shared();
+        shared.feed_throttle.lock().unwrap().finished(Outcome::Failed { retry_after: Some(600) }, crate::now(), 0.0);
+        let (_, _, feed_failed) = feed_and_fallback(&http, &paths, &shared, None);
+        assert!(feed_failed);
+    }
+
+    #[test]
     fn signed_feed_round_trips_through_offline_cache_and_rejects_tampering() {
         use artcraft_launcher_core::hosted_catalog::{BUILD_CATALOG_SIG, BUILD_CATALOG_TOML, CATALOG_URL, SIGNATURE_URL};
         let (feed, mut saved) = signed_feed(CATALOG_URL, |url, _| match url {
@@ -5628,7 +5678,7 @@ mod tests {
             crate::hosted_catalog::VerifiedCatalogPayload::from_verified_for_test(catalog_text, sig_text, Some("\"cat-v1\"".into()), false).unwrap();
 
         let hits = AtomicUsize::new(0);
-        let (feed, fallback) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
+        let (feed, fallback, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
             hits.fetch_add(1, Ordering::SeqCst);
             Err(FeedError::failed("prefetched catalog must not trigger a duplicate download"))
         });
@@ -5642,7 +5692,7 @@ mod tests {
         let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
         std::fs::File::options().write(true).open(paths.feed_cache()).unwrap().set_modified(old_mtime).unwrap();
         let before_mtime = std::fs::metadata(paths.feed_cache()).unwrap().modified().unwrap();
-        let (again, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
+        let (again, ..) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &shared, Some(&payload), |_, _, _| {
             hits.fetch_add(1, Ordering::SeqCst);
             Err(FeedError::failed("unexpected fetch"))
         });
@@ -5654,7 +5704,7 @@ mod tests {
         let staging_shared = self::shared();
         let staging_hits = AtomicUsize::new(0);
         let staging_url = "https://staging.example/launcher-catalog.toml";
-        let (staging_feed, _) = feed_and_fallback_with(&http, &paths, staging_url, &staging_shared, Some(&payload), |url, _, _| {
+        let (staging_feed, ..) = feed_and_fallback_with(&http, &paths, staging_url, &staging_shared, Some(&payload), |url, _, _| {
             staging_hits.fetch_add(1, Ordering::SeqCst);
             if url == staging_url {
                 Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None })
@@ -5669,7 +5719,7 @@ mod tests {
         // the feed check fetches normally.
         let later_shared = self::shared();
         let later_hits = AtomicUsize::new(0);
-        let (later_feed, _) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &later_shared, None, |url, _, _| {
+        let (later_feed, ..) = feed_and_fallback_with(&http, &paths, CATALOG_URL, &later_shared, None, |url, _, _| {
             later_hits.fetch_add(1, Ordering::SeqCst);
             match url {
                 CATALOG_URL => Ok(http::CatalogFetch::Body { bytes: BUILD_CATALOG_TOML.to_vec(), etag: None }),
@@ -6078,12 +6128,46 @@ prerelease = true
         let shared = shared();
         let (latest, _, used) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, false, NOW);
         assert!(matches!(latest, Some(LatestRelease::Failed(_))), "a first due check asked GitHub: {latest:?}");
-        assert_eq!(used, Some(Source::GitHubApi));
+        assert_eq!(used, None, "a failed lookup is not an answer from GitHub");
         let (latest, _, _) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, false, NOW + 60);
         assert!(!matches!(latest, Some(LatestRelease::Failed(_))), "the recent list stands in within the three hours: {latest:?}");
         let (latest, _, used) = track_answer(word, &VersionTrack::Nightly, None, &source, &shared, true, NOW + 120);
         assert!(matches!(latest, Some(LatestRelease::Failed(_))), "a pressed check asked GitHub: {latest:?}");
-        assert_eq!(used, Some(Source::GitHubApi));
+        assert_eq!(used, None, "a failed lookup is not an answer from GitHub");
+    }
+
+    #[test]
+    fn a_pin_missing_from_a_recently_saved_list_is_not_a_live_github_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("releases.json");
+        let word = CraftApp::by_id("wordcraft").unwrap();
+        let list = vec![Release { tag: "v0.5.0".into(), version: version::parse("v0.5.0"), ..Default::default() }];
+        let cache = serde_json::json!({ "entries": {}, "versions": { word.repo: [crate::now() - 60, list] } });
+        std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
+        let http = Http::new().unwrap().with_budget(crate::github_budget::GitHubBudget::in_memory(0)).without_token();
+        let source = crate::source::GitHubSource::new(http, path);
+        let pin = VersionTrack::Pinned("v9.9.9".into());
+        let (latest, _, used) = track_answer(word, &pin, None, &source, &shared(), false, NOW);
+        assert!(matches!(latest, Some(LatestRelease::None)), "{latest:?}");
+        assert_eq!(used, None);
+    }
+
+    /// A pinned version saved earlier is never asked about again, so it must not turn a check the
+    /// feed answered into saved results (#575).
+    #[test]
+    fn a_saved_pinned_version_does_not_count_as_a_saved_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("releases.json");
+        let word = CraftApp::by_id("wordcraft").unwrap();
+        let list = vec![Release { tag: "v0.5.0".into(), version: version::parse("v0.5.0"), ..Default::default() }];
+        let cache = serde_json::json!({ "entries": {}, "versions": { word.repo: [crate::now() - 86_400, list] } });
+        std::fs::write(&path, serde_json::to_vec(&cache).unwrap()).unwrap();
+        let http = Http::new().unwrap().with_budget(crate::github_budget::GitHubBudget::in_memory(0)).without_token();
+        let source = crate::source::GitHubSource::new(http, path);
+        let pin = VersionTrack::Pinned("v0.5.0".into());
+        let (latest, _, used) = track_answer(word, &pin, None, &source, &shared(), false, NOW);
+        assert!(matches!(latest, Some(LatestRelease::Found(_))), "{latest:?}");
+        assert_eq!(used, None);
     }
 
     /// A due Nightly check asks GitHub even if Choose version saved a list a moment ago, so that
