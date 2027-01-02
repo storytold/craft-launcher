@@ -117,7 +117,7 @@ impl LauncherUi {
         let t = Tokens::get(ui.ctx());
         let workspace = self.mcp_agents.workspace.clone();
         ui.add_space(24.0);
-        ui.label(widgets::heading(tl!("Agent workspace"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
+        ui.caption(widgets::heading(tl!("Agent workspace"), crate::settings_dialog::scaled(ui, 15.0), t.ink));
         ui.add_space(4.0);
         note(
             ui,

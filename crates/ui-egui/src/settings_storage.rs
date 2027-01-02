@@ -336,7 +336,7 @@ impl LauncherUi {
             if storage.measuring {
                 // Folders are being walked off this thread: the list below is empty until then.
                 crate::widgets::busy_spinner(&mut line, Some(16.0), Some(t.muted));
-                line.label(RichText::new(tl!("Measuring…")).color(t.muted));
+                line.caption(RichText::new(tl!("Measuring…")).color(t.muted));
             } else {
                 let total = human_bytes(sizes.iter().map(|(_, bytes)| bytes).sum());
                 line.label(widgets::heading(&fmt(tl!("{size} in total"), &[("size", &total)]), crate::settings_dialog::scaled(ui, 15.0), t.ink));
