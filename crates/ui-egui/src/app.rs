@@ -2844,6 +2844,9 @@ mod tests {
         assert_eq!(drawable_lang("zh-CN", Some(Lang::JA)), Lang::EN);
         assert_eq!(drawable_lang("ja", Some(Lang::ZH_CN)), Lang::EN);
         assert_eq!(drawable_lang("ja", Some(Lang::JA)), Lang::JA);
+        assert_eq!(drawable_lang("ko", None), Lang::EN);
+        assert_eq!(drawable_lang("ko", Some(Lang::JA)), Lang::EN);
+        assert_eq!(drawable_lang("ko", Some(Lang::KO)), Lang::KO);
         assert_eq!(drawable_lang("fr", Some(Lang::ZH_CN)), Lang::FR);
     }
 

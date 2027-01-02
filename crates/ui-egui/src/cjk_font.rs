@@ -46,6 +46,7 @@ fn script_name(script: Script) -> &'static str {
         Script::Chinese => "Chinese",
         Script::TraditionalChinese => "Traditional Chinese",
         Script::Japanese => "Japanese",
+        Script::Korean => "Korean",
         Script::Georgian => "Georgian",
     }
 }
@@ -56,6 +57,7 @@ fn script_families(script: Script) -> &'static str {
         Script::Chinese => "PingFang SC, Hiragino Sans GB, Heiti SC, Microsoft YaHei, SimSun, Noto Sans CJK SC, WenQuanYi and MiSans",
         Script::TraditionalChinese => "Noto Sans CJK TC, Noto Sans TC, PingFang TC, Heiti TC, Microsoft JhengHei and MingLiU",
         Script::Japanese => "Hiragino Sans, Yu Gothic, Meiryo, MS Gothic, Noto Sans CJK JP, Noto Sans JP, IPAGothic and TakaoGothic",
+        Script::Korean => "Apple SD Gothic Neo, AppleGothic, Malgun Gothic, Gulim, Noto Sans CJK KR, Noto Sans KR and NanumGothic",
         Script::Georgian => "SF Georgian, Arial Unicode MS, Sylfaen, Noto Sans Georgian and DejaVu Sans",
     }
 }
@@ -153,6 +155,7 @@ fn candidates(script: Script) -> Vec<Candidate> {
         Script::Chinese => chinese_candidates(),
         Script::TraditionalChinese => traditional_chinese_candidates(),
         Script::Japanese => japanese_candidates(),
+        Script::Korean => korean_candidates(),
         Script::Georgian => georgian_candidates(),
     };
     let mut out = Vec::with_capacity(found.len() * 2);
@@ -424,6 +427,79 @@ fn japanese_candidates() -> Vec<Candidate> {
     out
 }
 
+/// The Korean faces in Noto's CJK collections and standalone releases. Use the same names
+/// for system packages and fonts installed for just one account.
+const NOTO_KR_FILES: [(&str, &str); 12] = [
+    ("NotoSansCJK-Regular.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJKkr-Regular.otf", "Noto Sans CJK KR"),
+    ("NotoSansCJK-VF.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJK-VF.otf.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJK-VF.ttf.ttc", "Noto Sans CJK KR"),
+    ("NotoSansCJKkr-VF.otf", "Noto Sans CJK KR"),
+    ("NotoSansCJKkr-VF.ttf", "Noto Sans CJK KR"),
+    ("NotoSansKR-Regular.otf", "Noto Sans KR"),
+    ("NotoSansKR-Regular.ttf", "Noto Sans KR"),
+    ("NotoSansKR-VF.otf", "Noto Sans KR"),
+    ("NotoSansKR-VF.ttf", "Noto Sans KR"),
+    ("NotoSansKR-VariableFont_wght.ttf", "Noto Sans KR"),
+];
+
+const NANUM_GOTHIC_FILES: [&str; 2] = ["NanumGothic.ttf", "NanumGothic-Regular.ttf"];
+
+/// Where each system keeps a Korean font, best first. No font is bundled.
+fn korean_candidates() -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut add = |path: PathBuf, family: &'static str| out.push(Candidate { path, family });
+    #[cfg(target_os = "macos")]
+    {
+        add("/System/Library/Fonts/AppleSDGothicNeo.ttc".into(), "Apple SD Gothic Neo");
+        for path in mac_font_assets("AppleSDGothicNeo.ttc") {
+            add(path, "Apple SD Gothic Neo");
+        }
+        add("/System/Library/Fonts/Supplemental/AppleGothic.ttf".into(), "AppleGothic");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        add(root.join("Fonts").join("malgun.ttf"), "Malgun Gothic");
+        add(root.join("Fonts").join("gulim.ttc"), "Gulim");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        const NOTO_DIRS: [&str; 10] = [
+            "/usr/share/fonts/opentype/noto",
+            "/usr/share/fonts/truetype/noto",
+            "/usr/share/fonts/truetype",
+            "/usr/share/fonts/noto-cjk",
+            "/usr/share/fonts/google-noto-cjk",
+            "/usr/share/fonts/google-noto-sans-cjk-fonts",
+            "/usr/share/fonts/google-noto-sans-cjk-vf-fonts",
+            "/usr/share/fonts/noto",
+            "/usr/local/share/fonts/noto",
+            "/usr/local/share/fonts/noto-cjk",
+        ];
+        for (file, family) in NOTO_KR_FILES {
+            for dir in NOTO_DIRS {
+                add(Path::new(dir).join(file), family);
+            }
+        }
+        for dir in ["/usr/share/fonts/truetype/nanum", "/usr/share/fonts/nanum", "/usr/local/share/fonts/nanum"] {
+            for file in NANUM_GOTHIC_FILES {
+                add(Path::new(dir).join(file), "NanumGothic");
+            }
+        }
+    }
+    for dir in user_font_dirs() {
+        for (file, family) in NOTO_KR_FILES {
+            add(dir.join(file), family);
+        }
+        for file in NANUM_GOTHIC_FILES {
+            add(dir.join(file), "NanumGothic");
+        }
+    }
+    out
+}
+
 /// Where each system keeps a Georgian font, best first. These faces are small (about 0.1–1 MB),
 /// except Arial Unicode MS, which macOS ships too.
 fn georgian_candidates() -> Vec<Candidate> {
@@ -584,6 +660,22 @@ mod tests {
         assert!(first_misans > 0, "the system's own fonts come first");
     }
 
+    #[test]
+    fn korean_searches_for_standalone_and_collection_faces_in_user_directories() {
+        let found = korean_candidates();
+        for dir in user_font_dirs() {
+            for (file, family) in [
+                ("NotoSansKR-Regular.otf", "Noto Sans KR"),
+                ("NotoSansKR-VF.ttf", "Noto Sans KR"),
+                ("NotoSansCJK-VF.ttc", "Noto Sans CJK KR"),
+                ("NanumGothic-Regular.ttf", "NanumGothic"),
+            ] {
+                let path = dir.join(file);
+                assert!(found.iter().any(|c| c.path == path && c.family == family), "{path:?}");
+            }
+        }
+    }
+
     /// Traditional Chinese prefers an installed Noto CJK TC over the system's own face, matching
     /// GridCraft's Taiwan font order.
     #[test]
@@ -634,9 +726,12 @@ mod tests {
         ] {
             assert_eq!(flatpak_host_path(Path::new(path)), host.map(PathBuf::from), "{path}");
         }
-        for (script, family) in
-            [(Script::Chinese, "Noto Sans CJK SC"), (Script::TraditionalChinese, "Noto Sans CJK TC"), (Script::Japanese, "Noto Sans CJK JP")]
-        {
+        for (script, family) in [
+            (Script::Chinese, "Noto Sans CJK SC"),
+            (Script::TraditionalChinese, "Noto Sans CJK TC"),
+            (Script::Japanese, "Noto Sans CJK JP"),
+            (Script::Korean, "Noto Sans CJK KR"),
+        ] {
             let found = candidates(script);
             let at = found.iter().position(|c| c.path == Path::new("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc")).unwrap();
             assert_eq!(found[at + 1].path, Path::new("/run/host/fonts/noto-cjk/NotoSansCJK-Regular.ttc"));

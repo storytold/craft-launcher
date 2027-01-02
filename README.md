@@ -100,15 +100,15 @@ The browser build offers the app catalog, platform downloads and a link to craft
 
 The interface is in English, Bosnian (Bosanski), Brazilian Portuguese (Português (Brasil)), Czech
 (Čeština), French (Français), Georgian (ქართული), German (Deutsch), Hungarian (Magyar), Italian
-(Italiano), Japanese (日本語), Polish (Polski), Russian (Русский), Simplified Chinese (简体中文),
+(Italiano), Japanese (日本語), Korean (한국어), Polish (Polski), Russian (Русский), Simplified Chinese (简体中文),
 Traditional Chinese (繁體中文), Spanish (Español) or Ukrainian (Українська). **Auto**, the default,
 follows the system or browser language; **Settings → Language** picks one and switches at once, and
 the choice is kept between runs. Bosnian locales (`bs`, `bs-BA`, `bs_BA.UTF-8`…) select Bosnian,
 Czech ones (`cs-CZ`, `cs_CZ.UTF-8`…) Czech, Georgian ones (`ka`, `ka-GE`, `ka_GE.UTF-8`…) Georgian,
 German ones (`de-DE`, `de-AT`, `de-CH`, `de_DE.UTF-8`…) German, French ones (`fr-FR`, `fr-CA`…)
 French, Hungarian ones (`hu`, `hu-HU`, `hu_HU.UTF-8`…) Hungarian, Italian ones (`it`, `it-IT`,
-`it-CH`, `it_IT.UTF-8`…) Italian, Japanese ones (`ja`, `ja-JP`, `ja_JP.UTF-8`…) Japanese, Polish
-ones (`pl`, `pl-PL`, `pl_PL.UTF-8`) Polish, Ukrainian ones (`uk`, `uk-UA`, `uk_UA.UTF-8`…)
+`it-CH`, `it_IT.UTF-8`…) Italian, Japanese ones (`ja`, `ja-JP`, `ja_JP.UTF-8`…) Japanese, Korean ones
+(`ko-KR`, `ko_KR.UTF-8`…) Korean, Polish ones (`pl`, `pl-PL`, `pl_PL.UTF-8`) Polish, Ukrainian ones (`uk`, `uk-UA`, `uk_UA.UTF-8`…)
 Ukrainian, Spanish ones (`es-ES`, `es-MX`, `es-419`…) Spanish, and Portuguese ones (`pt-BR`, and
 `pt-PT` too, for now) Brazilian Portuguese. Simplified Chinese locales (`zh-CN`, `zh-SG`, `zh-Hans`,
 and POSIX forms such as `zh_CN.UTF-8`) select Simplified Chinese; Traditional Chinese ones (`zh-TW`,
@@ -119,7 +119,9 @@ the desktop app with `ARTCRAFT_LAUNCHER_LOCALE=pt-BR`, or add `?lang=ru` to the 
 The CJK languages are drawn with the system's own CJK font (Hiragino Sans or PingFang on macOS,
 Yu Gothic, Meiryo or Microsoft YaHei on Windows, Noto Sans CJK, IPA, Takao or WenQuanYi on Linux and
 FreeBSD); Traditional Chinese prefers an installed Noto Sans CJK TC, then PingFang TC, Microsoft
-JhengHei or MingLiU. Georgian is drawn the same way, with the system's Georgian font (SF Georgian or
+JhengHei or MingLiU. Korean uses Apple SD Gothic Neo or AppleGothic on macOS, Malgun Gothic or
+Gulim on Windows, and Noto Sans CJK KR, Noto Sans KR or NanumGothic on Linux and FreeBSD.
+Georgian is drawn the same way, with the system's Georgian font (SF Georgian or
 Arial Unicode on macOS, Sylfaen on Windows, Noto Sans Georgian or DejaVu Sans on Linux and FreeBSD).
 Where the system has no font for one, and in the web version, the interface stays in English and
 Settings says why. Product names and release notes stay as published; text without a translation
