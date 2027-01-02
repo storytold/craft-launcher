@@ -23,16 +23,20 @@ pub(crate) fn set_georgian_caps(on: bool) {
     GEORGIAN_CAPS.store(on, Ordering::Relaxed);
 }
 
-/// `text` in upper case. Georgian goes to Mtavruli only when the face draws it.
+/// `text` in upper case. Georgian goes to Mtavruli only when the face draws it; Turkish maps
+/// dotted `i` to `İ`.
 fn upper(text: &str) -> String {
-    upper_with(text, GEORGIAN_CAPS.load(Ordering::Relaxed))
+    upper_with(text, GEORGIAN_CAPS.load(Ordering::Relaxed), crate::i18n::current() == crate::i18n::Lang::TR)
 }
 
-/// [`upper`] with the face's Georgian capitals given rather than read from [`GEORGIAN_CAPS`].
-fn upper_with(text: &str, georgian_caps: bool) -> String {
+/// [`upper`] with the face's Georgian capitals and Turkish dotted-`i` rule given rather than read
+/// from process-wide state.
+fn upper_with(text: &str, georgian_caps: bool, turkish: bool) -> String {
     text.chars().fold(String::with_capacity(text.len()), |mut out, c| {
         if !georgian_caps && ('\u{10d0}'..='\u{10ff}').contains(&c) {
             out.push(c);
+        } else if turkish && c == 'i' {
+            out.push('İ');
         } else {
             out.extend(c.to_uppercase());
         }
@@ -1857,9 +1861,16 @@ mod tests {
     #[test]
     fn upper_keeps_georgian_unless_the_face_has_capitals() {
         // The capability is passed in: `GEORGIAN_CAPS` is shared with tests that load a face.
-        assert_eq!(super::upper_with("Update all (2)", false), "UPDATE ALL (2)");
-        assert_eq!(super::upper_with("ყველას განახლება (2) · ArtCraft", false), "ყველას განახლება (2) · ARTCRAFT");
-        assert_eq!(super::upper_with("ყველას განახლება · ArtCraft", true), "ᲧᲕᲔᲚᲐᲡ ᲒᲐᲜᲐᲮᲚᲔᲑᲐ · ARTCRAFT");
+        assert_eq!(super::upper_with("Update all (2)", false, false), "UPDATE ALL (2)");
+        assert_eq!(super::upper_with("ყველას განახლება (2) · ArtCraft", false, false), "ყველას განახლება (2) · ARTCRAFT");
+        assert_eq!(super::upper_with("ყველას განახლება · ArtCraft", true, false), "ᲧᲕᲔᲚᲐᲡ ᲒᲐᲜᲐᲮᲚᲔᲑᲐ · ARTCRAFT");
+    }
+
+    #[test]
+    fn upper_uses_turkish_dotted_i_when_turkish() {
+        assert_eq!(super::upper_with("Özellikler", false, true), "ÖZELLİKLER");
+        assert_eq!(super::upper_with("kısa bilgi", false, true), "KISA BİLGİ");
+        assert_eq!(super::upper_with("Özellikler", false, false), "ÖZELLIKLER");
     }
 
     /// The bar with no percentage keeps moving without asking for a redraw on every frame: the next
