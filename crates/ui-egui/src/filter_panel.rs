@@ -127,9 +127,9 @@ pub(crate) fn choice(ui: &mut Ui, caption: &str, any: &str, value: &mut String, 
                     ));
                 });
             widgets::filter_dropdown(ui, combo, |ui| {
-                let mut response = ui.selectable_value(value, String::new(), any);
+                let mut response = ui.choose(value, String::new(), any);
                 for (key, name) in choices {
-                    response |= ui.selectable_value(value, key, name);
+                    response |= ui.choose(value, key, name);
                 }
                 response
             })
