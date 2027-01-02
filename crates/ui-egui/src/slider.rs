@@ -1,6 +1,6 @@
 //! The house slider: egui's own slider for dragging, the arrow keys and the accessibility tree,
 //! with the launcher's face painted over it (a 2 px track, the accent up to the value, an upright
-//! thumb). Fonts' preview size and the Theme page's roundness and spacing use it.
+//! thumb in the colour of a switch's knob). Fonts' preview size and the Theme page's roundness and spacing use it.
 //!
 //! Invariants: colours and the thumb's corners come only from [`Tokens`]; the native slider keeps
 //! its keyboard steps, value and name for assistive technology, and only its paint is replaced.
@@ -69,17 +69,59 @@ pub(crate) fn slider<N: Numeric>(ui: &mut Ui, value: &mut N, range: RangeInclusi
     let x = egui::lerp(left..=right, ratio.clamp(0.0, 1.0));
     let painter = ui.painter();
     let track = egui::Rect::from_min_max(egui::pos2(left, y - 1.0), egui::pos2(right, y + 1.0));
-    painter.rect_filled(track, 0.0, t.line_strong);
+    painter.rect_filled(track, 0.0, t.slider_track);
     painter.rect_filled(track.with_max_x(x), 0.0, t.accent);
     let thumb = egui::Rect::from_center_size(egui::pos2(x, y), 2.0 * egui::vec2(thumb_x, thumb_y));
     let corner = crate::theme_shape::corner(t.shape.sm, thumb);
-    painter.rect_filled(thumb, corner, if t.dark { t.ink } else { t.surface });
-    if !t.dark {
-        // A light thumb would vanish on a light page without its edge.
-        painter.rect_stroke(thumb, corner, egui::Stroke::new(1.0, t.muted), egui::StrokeKind::Inside);
+    painter.rect_filled(thumb, corner, t.toggle_knob);
+    if !t.dark || craft_theme::contrast_ratio(t.toggle_knob.into(), t.surface.into()) < 3.0 {
+        // A light thumb would vanish on a light card or page without its edge.
+        let edge = crate::theme_map::mark_on(t.muted, t.surface);
+        painter.rect_stroke(thumb, corner, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     }
     if response.has_focus() {
         painter.rect_stroke(response.rect.expand(1.0), 0.0, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In dark mode with light cards picked, the pale slider thumb gets a contrasting edge so it
+    /// stays visible on the card.
+    #[test]
+    fn dark_slider_thumb_is_outlined_on_light_cards() {
+        let own = crate::theme_suite::own_theme(crate::theme::Palette::ArtCraft).expect("the Modern theme");
+        let picked = crate::theme_draft::set_part(own, crate::theme_draft::Part::Cards, craft_theme::Rgba::rgb(255, 255, 255)).expect("valid");
+        let [dark, light] = crate::theme_suite::tests::drafted(&picked);
+        let look = crate::theme_suite::Look {
+            palette: crate::theme::Palette::ArtCraft,
+            dark,
+            light,
+            themes: [None, None],
+            contrast: craft_theme::Contrast::Standard,
+        };
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(240.0, 60.0)).build_ui(|ui| {
+            let mut value = 50.0_f32;
+            let label = ui.label("Roundness").id;
+            slider(ui, &mut value, 0.0..=100.0, 1.0, 160.0, label);
+        });
+        crate::theme::apply_look(&harness.ctx, crate::theme::ThemeChoice::Dark, &look);
+        harness.run();
+        let mut strokes = Vec::new();
+        fn collect(shape: &egui::Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => out.push(rect.stroke.color),
+                _ => {}
+            }
+        }
+        harness.output().shapes.iter().for_each(|c| collect(&c.shape, &mut strokes));
+        assert!(
+            strokes.iter().any(|&color| craft_theme::contrast_ratio(color.into(), egui::Color32::WHITE.into()) >= 3.0),
+            "thumb should have a contrasting outline on white cards: {strokes:?}"
+        );
+    }
 }

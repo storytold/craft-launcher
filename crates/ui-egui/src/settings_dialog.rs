@@ -201,7 +201,11 @@ pub(crate) fn picker<R>(
 ) -> egui::Response {
     ui.scope(|ui| {
         crate::bar::dropdown_style(ui);
-        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, choices).response.labelled_by(label)
+        let list = |ui: &mut Ui| {
+            crate::widgets::menu_rows(ui);
+            choices(ui)
+        };
+        egui::ComboBox::from_id_salt(salt).selected_text(shown).width(width).show_ui(ui, list).response.labelled_by(label)
     })
     .inner
 }
@@ -267,7 +271,7 @@ impl LauncherUi {
                 }
             },
             Storage => self.settings_storage(ui, host),
-            Agents => self.settings_agents(ui),
+            Agents => self.settings_agents(ui, host),
             AiConnections => self.settings_ai_connections(ui, host),
             Fonts => {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -282,7 +286,7 @@ impl LauncherUi {
     fn settings_save_bar(&mut self, ui: &mut Ui) {
         if self.settings_category == Category::Appearance && self.settings_page == SubPage::Customize {
             let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
-            self.theme_save_bar(ui, shown.as_ref());
+            self.theme_save_bar(ui, shown.as_deref());
         }
     }
 

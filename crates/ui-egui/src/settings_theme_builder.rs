@@ -45,7 +45,7 @@ pub(crate) fn choice_tile(
     let picture = rect.with_max_y(rect.bottom() - scaled(ui, TILE_NAME_H));
     let (fill, ink) = match (on, resp.hovered()) {
         (true, _) => (t.segment_selected, t.ink_strong),
-        (false, true) => (t.hover, t.ink_strong),
+        (false, true) => (t.hover_on(t.sunken), t.ink_strong),
         (false, false) => (t.sunken, t.muted),
     };
     ui.painter().rect_filled(rect, 0.0, fill);
@@ -94,18 +94,20 @@ fn percent(ui: &mut Ui, pct: u16) {
 }
 
 /// Card height: one slider with three fixed points, marked under the track (`card_style`). The
-/// helper names the shape at each of them.
+/// helper names the shape at each of them, then says what a window one column wide does: there
+/// the slider changes nothing to see (`card_parts::card_row_height`), whatever its value.
 fn card_height_row(ui: &mut Ui, layout: &mut ThemeLayout) {
     use crate::card_style::{SHAPE, SQUARE};
     let (first, last) = (*SHAPE.start(), *SHAPE.end());
-    let helper = match layout.card_shape_pct {
+    let shape = match layout.card_shape_pct {
         pct if pct == first => tl!("Cards have their original shape. Drag to make them taller in Apps and Nightly."),
-        SQUARE => tl!("Square cards (1:1). They stay square at any window size."),
+        SQUARE => tl!("Square cards (1:1)."),
         pct if pct >= last => tl!("Cards are as tall for their width as the original is wide for its height."),
         pct if pct < SQUARE => tl!("Between the original shape and square."),
         _ => tl!("Taller than square."),
     };
-    setting_row(ui, tl!("Card height"), helper, |ui, label| {
+    let helper = format!("{shape} {}", tl!("In a window one column wide, a card keeps its own height."));
+    setting_row(ui, tl!("Card height"), &helper, |ui, label| {
         let pct = &mut layout.card_shape_pct;
         percent(ui, *pct);
         let slider = crate::slider::slider(ui, pct, SHAPE, 5.0, CONTROL_W - SLIDER_VALUE_W, label);
@@ -123,10 +125,8 @@ impl LauncherUi {
     /// Appearance > Customize: the builder's sections in order. Its save bar is under the Live
     /// preview (`settings_context_cards`).
     pub(crate) fn settings_appearance_customize(&mut self, ui: &mut Ui) {
-        // The theme the editor and the saves work on, as it is before this frame's edits.
-        let shown = self.theme_to_edit(ui.ctx().theme() == egui::Theme::Dark);
         // No heading above the first card, as on every Settings page.
-        self.settings_theme_editor(ui, shown.as_ref());
+        self.settings_theme_editor(ui);
         section_heading(ui, tl!("Cards"), tl!("In Apps and Nightly"));
         self.theme_cards(ui);
         section_heading(ui, tl!("Spacing"), tl!("In the whole launcher"));

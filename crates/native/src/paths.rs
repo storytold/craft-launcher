@@ -286,12 +286,40 @@ fn resolve_existing(path: &std::path::Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Copies all bytes from `src` to `dst` using the caller's buffer instead of `std::io::copy`'s
+/// 8 KiB stack buffer, retrying interrupted reads.
+pub(crate) fn copy_buffered(
+    src: &mut (impl std::io::Read + ?Sized),
+    dst: &mut (impl std::io::Write + ?Sized),
+    buf: &mut [u8],
+) -> std::io::Result<u64> {
+    let mut total = 0u64;
+    loop {
+        match src.read(buf) {
+            Ok(0) => return Ok(total),
+            Ok(n) => {
+                let Some(chunk) = buf.get(..n) else {
+                    return Err(std::io::Error::other("read past the buffer"));
+                };
+                dst.write_all(chunk)?;
+                total = total.saturating_add(n as u64);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Portable mode: a `portable.txt` beside the executable keeps everything in
 /// `ArtCraftLauncherData` next to it (the Windows portable zip ships one).
 pub fn portable_root() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    dir.join("portable.txt").is_file().then(|| dir.join("ArtCraftLauncherData"))
+    static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        dir.join("portable.txt").is_file().then(|| dir.join("ArtCraftLauncherData"))
+    })
+    .clone()
 }
 
 #[cfg(test)]

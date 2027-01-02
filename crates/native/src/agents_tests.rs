@@ -24,12 +24,13 @@ fn detected_copy(location: &Path, source: InstallSource) -> artcraft_launcher_co
     }
 }
 
-/// Gives the file at `path` execute permission, where the system has one.
+/// Gives the file at `path` execute permission for the user running the test, where the system
+/// has one. Nobody else needs to run a test fixture.
 fn make_executable(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     #[cfg(not(unix))]
     let _ = path;
@@ -48,7 +49,7 @@ fn the_app_list_has_every_app_with_a_cli_started_as_plain_mcp() {
     assert_eq!(apps.len(), 2, "apps without a CLI are left out");
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("photocraft", "PhotoCraft"));
     assert_eq!(apps[0].command, cli("photocraft-cli.exe"));
-    // Every app's plain `mcp` works in its open window when it may: no per-app arguments.
+    // The same command for every app; the list adds the workspace folder (`agents_workspace`).
     assert!(apps.iter().all(|a| a.args == ["mcp"]), "{apps:?}");
     // Written in the gateway's format, which the gateway reads back the same.
     let list = dir.path().join("list");
@@ -71,8 +72,9 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     let services: Vec<_> =
         ["photocraft", "vectorcraft"].into_iter().filter_map(|id| native_entry(app(id), &detected_copy(&cli(id), InstallSource::Msi))).collect();
     let list = dir.path().join("list");
+    let workspace = Workspace { folder: Some(dir.path().join("work")), per_app: true };
     let only_vectorcraft = crate::agents_access::Access::new(false, vec!["vectorcraft".into()]);
-    write_allowed(&list, &only_vectorcraft, &services).unwrap();
+    write_allowed(&list, &only_vectorcraft, &workspace, &services).unwrap();
     let (listed, _) = craft_ai_agents::load(&list).unwrap().unwrap();
     assert!(listed.iter().all(|entry| entry.id != "photocraft"), "an app left out is not in the list agents read: {listed:?}");
     let ids = |apps: Vec<AppEntry>| apps.into_iter().map(|entry| entry.id).collect::<std::collections::BTreeSet<_>>();
@@ -83,7 +85,7 @@ fn an_app_left_out_of_the_list_is_still_remembered_as_found() {
     assert_eq!(ids(found_before(&older)), ids(services.clone()));
     // The found apps could not be written while the list was: what the list names is still known.
     let stale = dir.path().join("stale");
-    write_allowed(&stale, &only_vectorcraft, &services[1..]).unwrap();
+    write_allowed(&stale, &only_vectorcraft, &workspace, &services[1..]).unwrap();
     write_apps(&stale, &services).unwrap();
     assert_eq!(ids(found_before(&stale)), ids(services));
 }
@@ -461,6 +463,46 @@ fn a_gateway_of_the_same_size_but_other_bytes_replaces_the_copy() {
     drop(old);
     install_gateway(&src, dir.path()).unwrap();
     assert_eq!(std::fs::read(&copy).unwrap(), b"bbbb");
+}
+
+#[test]
+fn streaming_gateway_comparison_handles_multi_chunk_and_short_reads() {
+    struct Chunked<'a> {
+        bytes: &'a [u8],
+        step: usize,
+    }
+    impl std::io::Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.bytes.len().min(buf.len()).min(self.step);
+            buf[..n].copy_from_slice(&self.bytes[..n]);
+            self.bytes = &self.bytes[n..];
+            Ok(n)
+        }
+    }
+
+    let data: Vec<u8> = (0..(COMPARE_BUF_SIZE * 2 + 137)).map(|i| (i % 251) as u8).collect();
+    let mut tail_diff = data.clone();
+    *tail_diff.last_mut().unwrap() ^= 0xff;
+    let mut head_diff = data.clone();
+    head_diff[0] ^= 0xff;
+
+    assert!(readers_equal(Chunked { bytes: &[], step: 7 }, Chunked { bytes: &[], step: 19 }).unwrap());
+    assert!(readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &data, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &tail_diff, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &head_diff, step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data, step: 7 }, Chunked { bytes: &data[..data.len() - 1], step: 19 }).unwrap());
+    assert!(!readers_equal(Chunked { bytes: &data[..data.len() - 1], step: 7 }, Chunked { bytes: &data, step: 19 }).unwrap());
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = src_dir.path().join("craft-ai-mcp");
+    std::fs::write(&src, &data).unwrap();
+    let copy = install_gateway(&src, dir.path()).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    // Change only the last byte past two 64 KiB chunks: detected and refreshed.
+    std::fs::write(&src, &tail_diff).unwrap();
+    install_gateway(&src, dir.path()).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), tail_diff);
 }
 
 #[test]

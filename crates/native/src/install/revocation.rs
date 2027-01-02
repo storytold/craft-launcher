@@ -60,6 +60,13 @@ pub fn check_cached(file: &std::path::Path) -> Result<(), String> {
     check_status(file, status(file, false)?)
 }
 
+/// Whether Windows' cache can't say if `file`'s certificates were withdrawn. The cache belongs to
+/// the account that asks.
+#[cfg(windows)]
+pub(super) fn unanswered_from_cache(file: &std::path::Path) -> Result<bool, String> {
+    Ok(status(file, false)? == Status::Unknown)
+}
+
 fn check_status(file: &std::path::Path, status: Status) -> Result<(), String> {
     let shown = file.display();
     match status {

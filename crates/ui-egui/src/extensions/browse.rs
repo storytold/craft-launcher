@@ -56,28 +56,47 @@ fn tile(ui: &mut Ui, t: &Tokens, width: f32, salt: (&str, &str), picture: Option
     response.clicked()
 }
 
-/// A tile for a Craft app that listings work with.
-struct AppTile<'a> {
+/// A cached tile for a Craft app that listings work with.
+pub(super) struct CachedAppTile {
     id: &'static str,
     name: &'static str,
     /// The app's name as a listing in sight writes it: what the app filter is set to, so that it
     /// is one of the choices the Filters popover offers.
-    listed: &'a str,
+    listed: String,
     count: usize,
 }
 
 /// The Craft apps the `visible` listings work with, in order of name, each with how many of
 /// them work with it. An app is one tile however a listing writes its name, and is matched as
 /// the results filter matches it. Pressing a tile keeps the filters that chose `visible`, so the
-/// count is what pressing it shows.
-fn app_tiles<'a>(visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
-    let mut tiles: Vec<_> = artcraft_launcher_core::SUITE
+/// count is what pressing it shows. Computed in a single pass over `visible`.
+pub(super) fn build_tiles(items: &[Listing], visible: &[usize]) -> Vec<CachedAppTile> {
+    let suite = artcraft_launcher_core::SUITE;
+    let mut hits: Vec<(Option<&str>, usize, Option<usize>)> = vec![(None, 0, None); suite.len()];
+    for (pos, &item_idx) in visible.iter().enumerate() {
+        let Some(item) = items.get(item_idx) else {
+            continue;
+        };
+        for compat in &item.compatibility {
+            if let Some(app_idx) = suite.iter().position(|app| app.name.eq_ignore_ascii_case(&compat.host))
+                && let Some((listed, count, last_pos)) = hits.get_mut(app_idx)
+            {
+                if listed.is_none() {
+                    *listed = Some(compat.host.as_str());
+                }
+                if *last_pos != Some(pos) {
+                    *last_pos = Some(pos);
+                    *count += 1;
+                }
+            }
+        }
+    }
+    let mut tiles: Vec<_> = suite
         .iter()
-        .filter_map(|app| {
-            let named = |host: &str| app.name.eq_ignore_ascii_case(host);
-            let listed = visible.iter().flat_map(|item| &item.compatibility).map(|c| c.host.as_str()).find(|host| named(host))?;
-            let count = visible.iter().filter(|item| item.compatibility.iter().any(|c| named(&c.host))).count();
-            Some(AppTile { id: app.id, name: app.name, listed, count })
+        .zip(hits)
+        .filter_map(|(app, (listed, count, _))| {
+            let listed = listed?;
+            Some(CachedAppTile { id: app.id, name: app.name, listed: listed.to_owned(), count })
         })
         .collect();
     tiles.sort_by_key(|tile| tile.name);
@@ -86,8 +105,7 @@ fn app_tiles<'a>(visible: &[&'a Listing]) -> Vec<AppTile<'a>> {
 
 impl Extensions {
     /// The Craft apps the `visible` listings work with, one tile each. A pressed tile sets `host`.
-    pub(super) fn browse(ui: &mut Ui, visible: &[&Listing], t: &Tokens, host: &mut String) {
-        let apps = app_tiles(visible);
+    pub(super) fn browse(ui: &mut Ui, apps: &[CachedAppTile], t: &Tokens, host: &mut String) {
         if apps.is_empty() {
             return;
         }
@@ -95,7 +113,7 @@ impl Extensions {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(16.0, 12.0);
             let width = tile_width(ui, apps.len().min(MOST));
-            for app in apps.into_iter().take(MOST) {
+            for app in apps.iter().take(MOST) {
                 let picture = crate::icons::app_image(ui.ctx(), app.id, true);
                 if tile(ui, t, width, ("extension-app-tile", app.id), picture, app.name, app.count) {
                     app.listed.clone_into(host);
@@ -116,13 +134,13 @@ mod tests {
         let of = |name: &str, kind: &str| {
             let mut item = super::super::tests::listing(name, name);
             item.details.kind = kind.into();
-            item.compatibility = vec![Compatibility { host: "PhotoCraft".into() }];
+            item.compatibility = vec![Compatibility { host: "PhotoCraft".into() }, Compatibility { host: "photocraft".into() }];
             item
         };
         let items = [of("plugin", "plugin"), of("theme", "theme")];
-        let count = |visible: &[&Listing]| app_tiles(visible).iter().map(|tile| tile.count).collect::<Vec<_>>();
-        assert_eq!(count(&[&items[0], &items[1]]), [2]);
+        let count = |visible: &[usize]| build_tiles(&items, visible).iter().map(|tile| tile.count).collect::<Vec<_>>();
+        assert_eq!(count(&[0, 1]), [2]);
         // With the Plugin kind chosen only the plugin is in sight, and the tile keeps that filter.
-        assert_eq!(count(&[&items[0]]), [1]);
+        assert_eq!(count(&[0]), [1]);
     }
 }

@@ -1,6 +1,8 @@
 //! The browser backend and entry point.
 
+use crate::concurrent::{Gallery, Stop, shared_limit};
 use std::cell::RefCell;
+use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use artcraft_launcher_core::details::{AppDetails, MAX_SCREENSHOT_BYTES, looks_like_jpeg};
@@ -12,6 +14,40 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 const SETTINGS_KEY: &str = "settings";
+/// Cap simultaneous GitHub API requests to speed up startup without tripping secondary rate limits
+/// or saturating browser connections.
+const MAX_CONCURRENT_RELEASE_FETCHES: usize = 4;
+/// Cap simultaneous screenshot downloads so the lead picture finishes quickly while the remaining
+/// shots load in parallel.
+const MAX_CONCURRENT_SCREENSHOT_FETCHES: usize = 4;
+
+enum CheckTarget {
+    App(&'static catalog::CraftApp),
+    Launcher,
+}
+
+/// Abort the browser fetch if its Rust future is dropped before the reply has arrived.
+struct FetchGuard(web_sys::AbortController);
+
+impl FetchGuard {
+    fn attach(init: &web_sys::RequestInit) -> Option<Self> {
+        let controller = web_sys::AbortController::new().ok()?;
+        init.set_signal(Some(&controller.signal()));
+        Some(Self(controller))
+    }
+}
+
+impl Drop for FetchGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn latest_from_result(result: Result<LatestRelease, Option<i64>>) -> LatestRelease {
+    result.unwrap_or_else(|e| {
+        LatestRelease::Failed(if e.is_some() { "GitHub's hourly limit was reached".into() } else { "couldn't reach GitHub".into() })
+    })
+}
 
 /// Tell the UI the browser's languages (`?lang=ru` in the address first, as `ARTCRAFT_LAUNCHER_LOCALE`
 /// does on the desktop) before the first frame, so the Automatic interface language follows the
@@ -119,6 +155,8 @@ impl eframe::App for WebApp {
     }
 }
 
+type PictureBatch = (&'static str, Vec<&'static str>);
+
 struct WebBackend {
     events: Rc<RefCell<Vec<Event>>>,
     ctx: egui::Context,
@@ -126,7 +164,7 @@ struct WebBackend {
     checking: Rc<RefCell<bool>>,
     prereleases: bool,
     /// Apps whose details pictures are on their way (a second request meanwhile does nothing).
-    pictures_busy: Rc<RefCell<std::collections::HashSet<&'static str>>>,
+    pictures_busy: Rc<RefCell<std::collections::HashSet<PictureBatch>>>,
 }
 
 impl WebBackend {
@@ -134,33 +172,51 @@ impl WebBackend {
         Self { events: Rc::default(), ctx, visitor, checking: Rc::default(), prereleases: false, pictures_busy: Rc::default() }
     }
 
-    /// Fetches the pictures of an app's details page, lead first. The browser keeps them in its own
-    /// cache, so there is nothing to save here.
+    /// Fetches the pictures of an app's details page, lead first, with bounded concurrency.
+    /// The browser keeps them in its own cache, so there is nothing to save here.
     fn fetch_screenshots(&self, app: &str) {
         let Some(details) = AppDetails::by_id(app) else { return };
-        if !self.pictures_busy.borrow_mut().insert(details.id) {
+        let batch: PictureBatch = (details.id, details.shots.iter().map(|shot| shot.key).collect());
+        if !self.pictures_busy.borrow_mut().insert(batch.clone()) {
             return;
         }
         let (events, ctx, busy) = (self.events.clone(), self.ctx.clone(), self.pictures_busy.clone());
         wasm_bindgen_futures::spawn_local(async move {
-            // Once the network has failed the rest would fail the same way: say so at once.
+            // Once the network has failed the rest would fail the same way: stop starting new
+            // fetches and say so for any remaining shots at once.
             let mut offline: Option<String> = None;
-            for shot in details.shots {
-                let result = match (&offline, details.screenshot_url(shot.key)) {
-                    (Some(why), _) => Err(why.clone()),
-                    (None, Some(url)) => picture_or_fallback(details, shot.key, &url).await.map_err(|failure| match failure {
-                        PictureError::Network(why) => {
-                            offline = Some(why.clone());
-                            why
-                        }
-                        PictureError::Picture(why) => why,
-                    }),
-                    (None, None) => Err("this page has no such picture".to_string()),
-                };
-                events.borrow_mut().push(Event::Screenshot { app: details.id.to_string(), key: shot.key.to_string(), result });
+            let mut shots = details.shots.iter().enumerate();
+            let mut gallery = Gallery::new(details.shots.len());
+            let emit = |index: usize, result| {
+                events.borrow_mut().push(Event::Screenshot { app: details.id.to_string(), key: details.shots[index].key.to_string(), result });
                 ctx.request_repaint();
-            }
-            busy.borrow_mut().remove(details.id);
+            };
+            crate::concurrent::for_each_bounded(
+                &mut shots,
+                MAX_CONCURRENT_SCREENSHOT_FETCHES,
+                move |(index, shot)| async move {
+                    let result = match details.screenshot_url(shot.key) {
+                        Some(url) => picture_or_fallback(details, shot.key, &url).await,
+                        None => Err(PictureError::Picture("this page has no such picture".to_string())),
+                    };
+                    (index, result)
+                },
+                |(index, result)| {
+                    let result = match result {
+                        Err(PictureError::Network(why)) => {
+                            offline = Some(why);
+                            return ControlFlow::Break(if index == 0 { Stop::Cancel } else { Stop::Drain });
+                        }
+                        Err(PictureError::Picture(why)) => Err(why),
+                        Ok(bytes) => Ok(bytes),
+                    };
+                    gallery.receive(index, result, emit);
+                    ControlFlow::Continue(())
+                },
+            )
+            .await;
+            busy.borrow_mut().remove(&batch);
+            gallery.finish(offline, emit);
         });
     }
 
@@ -177,31 +233,61 @@ impl WebBackend {
             crate::hosted_catalog::refresh_once().await;
             events.borrow_mut().push(Event::CatalogUpdated);
             ctx.request_repaint();
-            let mut limited = None;
-            for app in artcraft_launcher_core::hosted_catalog::apps() {
-                let query = release::ReleaseQuery::for_app(app, app.repo);
-                let mut latest = latest(&query, pre).await;
-                // No release under `repo`: its former name may have one (storytold/craft-launcher#1593).
-                if let (Ok(LatestRelease::None), Some(former)) = (&latest, query.former()) {
-                    latest = self::latest(&former, pre).await;
+            let mut rate_limited = None;
+            let apps = artcraft_launcher_core::hosted_catalog::apps();
+            let mut reported = std::collections::HashSet::new();
+            let mut targets = std::iter::once(CheckTarget::Launcher).chain(apps.iter().map(CheckTarget::App));
+            crate::concurrent::for_each_bounded(
+                &mut targets,
+                MAX_CONCURRENT_RELEASE_FETCHES,
+                move |target| async move {
+                    let result = match target {
+                        CheckTarget::App(app) => latest_for_app(app, pre).await,
+                        CheckTarget::Launcher => latest(&release::ReleaseQuery::for_app(&catalog::LAUNCHER, catalog::LAUNCHER_REPO), false).await,
+                    };
+                    (target, result)
+                },
+                |(target, result)| {
+                    if let Err(Some(reset)) = &result {
+                        rate_limited = rate_limited.max(Some(*reset));
+                    }
+                    match target {
+                        CheckTarget::App(app) => {
+                            reported.insert(app.id);
+                            events.borrow_mut().push(Event::Latest {
+                                app: app.id.to_string(),
+                                latest: latest_from_result(result),
+                                from: Origin::GitHub,
+                            });
+                            ctx.request_repaint();
+                        }
+                        CheckTarget::Launcher => {
+                            if let Ok(LatestRelease::Found(r)) = result
+                                && let (Some(l), Some(c)) = (r.version.as_ref(), version::parse(env!("CARGO_PKG_VERSION")))
+                                && version::is_newer(l, &c)
+                            {
+                                events.borrow_mut().push(Event::LauncherUpdate(r));
+                                ctx.request_repaint();
+                            }
+                        }
+                    }
+                    if rate_limited.is_some() { ControlFlow::Break(Stop::Drain) } else { ControlFlow::Continue(()) }
+                },
+            )
+            .await;
+            if rate_limited.is_some() {
+                for app in apps {
+                    if !reported.contains(app.id) {
+                        events.borrow_mut().push(Event::Latest {
+                            app: app.id.to_string(),
+                            latest: LatestRelease::Failed("GitHub's hourly limit was reached".into()),
+                            from: Origin::GitHub,
+                        });
+                    }
                 }
-                if let Err(Some(reset)) = &latest {
-                    limited = Some(*reset);
-                }
-                let latest = latest.unwrap_or_else(|e| {
-                    LatestRelease::Failed(if e.is_some() { "GitHub's hourly limit was reached".into() } else { "couldn't reach GitHub".into() })
-                });
-                events.borrow_mut().push(Event::Latest { app: app.id.to_string(), latest, from: Origin::GitHub });
-                ctx.request_repaint();
-            }
-            if let Ok(LatestRelease::Found(r)) = latest(&release::ReleaseQuery::for_app(&catalog::LAUNCHER, catalog::LAUNCHER_REPO), false).await
-                && let (Some(l), Some(c)) = (r.version.as_ref(), version::parse(env!("CARGO_PKG_VERSION")))
-                && version::is_newer(l, &c)
-            {
-                events.borrow_mut().push(Event::LauncherUpdate(r));
             }
             let at = (js_sys::Date::now() / 1000.0) as i64;
-            events.borrow_mut().push(Event::CheckFinished { at, source: Source::GitHubApi, rate_limited_until: limited });
+            events.borrow_mut().push(Event::CheckFinished { at, source: Source::GitHubApi, rate_limited_until: rate_limited });
             *checking.borrow_mut() = false;
             ctx.request_repaint();
         });
@@ -239,6 +325,7 @@ async fn picture(url: &str) -> Result<Vec<u8>, PictureError> {
     let init = web_sys::RequestInit::new();
     init.set_method("GET");
     init.set_mode(web_sys::RequestMode::Cors);
+    let _guard = FetchGuard::attach(&init);
     let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(|_| offline("bad request"))?;
     let resp: web_sys::Response = JsFuture::from(window.fetch_with_request(&request))
         .await
@@ -276,6 +363,7 @@ async fn release_answer(url: &str) -> Result<Option<String>, Option<i64>> {
     let init = web_sys::RequestInit::new();
     init.set_method("GET");
     init.set_mode(web_sys::RequestMode::Cors);
+    let _guard = FetchGuard::attach(&init);
     let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(|_| None)?;
     let _ = request.headers().set("Accept", "application/vnd.github+json");
     let resp: web_sys::Response = JsFuture::from(window.fetch_with_request(&request)).await.map_err(|_| None)?.dyn_into().map_err(|_| None)?;
@@ -283,6 +371,11 @@ async fn release_answer(url: &str) -> Result<Option<String>, Option<i64>> {
         200 => {}
         404 => return Ok(None),
         403 | 429 => {
+            let remaining = resp.headers().get("x-ratelimit-remaining").ok().flatten();
+            let retry = resp.headers().get("retry-after").ok().flatten();
+            if !shared_limit(resp.status(), remaining.as_deref(), retry.as_deref()) {
+                return Err(None);
+            }
             let reset = resp.headers().get("x-ratelimit-reset").ok().flatten().and_then(|r| r.parse().ok());
             return Err(Some(reset.unwrap_or(0)));
         }
@@ -296,6 +389,17 @@ async fn release_answer(url: &str) -> Result<Option<String>, Option<i64>> {
 fn page_items(text: &str) -> Result<usize, Option<i64>> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|_| None)?;
     value.as_array().map(Vec::len).ok_or(None)
+}
+
+/// The latest release for an app, falling back to its former repository name if needed.
+async fn latest_for_app(app: &'static catalog::CraftApp, pre: bool) -> Result<LatestRelease, Option<i64>> {
+    let query = release::ReleaseQuery::for_app(app, app.repo);
+    let result = latest(&query, pre).await;
+    // No release under `repo`: its former name may have one (storytold/craft-launcher#1593).
+    if let (Ok(LatestRelease::None), Some(former)) = (&result, query.former()) {
+        return latest(&former, pre).await;
+    }
+    result
 }
 
 /// The latest release; `Err(Some(reset))` when rate-limited, `Err(None)` on other failures.

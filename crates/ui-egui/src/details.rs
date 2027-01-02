@@ -3,8 +3,10 @@
 //! and screenshots come from `core::details`; the live facts (version, date, download size, release
 //! notes) from the app's latest GitHub release.
 
-use artcraft_launcher_core::CraftApp;
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use artcraft_launcher_core::CraftApp;
 
 use artcraft_launcher_core::details::AppDetails;
 use artcraft_launcher_core::platform::pick_asset;
@@ -27,6 +29,78 @@ const TABS_TOP: i8 = 12;
 const ARROW: f32 = 36.0;
 const SLIDE_SECS: f32 = 0.22;
 const PLATFORM_ICON_SIZE: f32 = 18.0;
+/// Keep nearby releases laid out while scrolling with a pointer.
+const RELEASE_HISTORY_OVERSCAN_Y: f32 = 120.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ReleaseHistoryLayoutKey {
+    width: f32,
+    body_size: f32,
+    heading_size: f32,
+    item_spacing_y: f32,
+    interact_size: egui::Vec2,
+    button_padding: egui::Vec2,
+    indent: f32,
+    notes_zoom: f32,
+    pixels_per_point: f32,
+    text_percent: u16,
+    lang: &'static str,
+    releases_fingerprint: u64,
+}
+
+#[derive(Clone, Default)]
+struct ReleaseHistoryHeights {
+    key: Option<ReleaseHistoryLayoutKey>,
+    heights: Vec<Option<f32>>,
+}
+
+fn release_history_fingerprint(shown: &[&artcraft_launcher_core::release::Release]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    shown.len().hash(&mut hasher);
+    for release in shown {
+        release.tag.hash(&mut hasher);
+        release.published_at.hash(&mut hasher);
+        release.notes.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn release_history_layout_key(ui: &Ui, notes_zoom: f32, shown: &[&artcraft_launcher_core::release::Release]) -> ReleaseHistoryLayoutKey {
+    ReleaseHistoryLayoutKey {
+        width: ui.available_width(),
+        body_size: egui::TextStyle::Body.resolve(ui.style()).size,
+        heading_size: egui::TextStyle::Heading.resolve(ui.style()).size,
+        item_spacing_y: ui.spacing().item_spacing.y,
+        interact_size: ui.spacing().interact_size,
+        button_padding: ui.spacing().button_padding,
+        indent: ui.spacing().indent,
+        notes_zoom,
+        pixels_per_point: ui.ctx().pixels_per_point(),
+        text_percent: ui.ctx().data(|d| d.get_temp::<u16>(Id::unique("launcher-text-size"))).unwrap_or(100),
+        lang: current().code(),
+        releases_fingerprint: release_history_fingerprint(shown),
+    }
+}
+
+fn release_history_heights_id(app_id: &str) -> Id {
+    Id::unique(("details-release-history-heights", app_id))
+}
+
+fn render_release_section(ui: &mut Ui, idx: usize, release: &artcraft_launcher_core::release::Release, width: f32) -> Option<f32> {
+    let section = ui.push_id((idx, &release.tag), |ui| {
+        ui.set_width(width);
+        ui.heading(&release.tag);
+        if let Some(at) = release.published_at {
+            ui.label(date_text(at));
+        }
+        let stable = crate::notes::show_scaled(ui, &release.notes, 1.0);
+        ui.separator();
+        stable
+    });
+    let height = section.response.rect.height();
+    (section.inner && height.is_finite() && height >= 0.0).then_some(height)
+}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DetailTab {
@@ -66,56 +140,147 @@ pub(crate) fn platform_icons(ui: &mut Ui, platforms: &str, t: &Tokens) {
 pub(crate) enum Picture {
     /// Asked for, not here yet.
     Loading,
-    Ready(Arc<[u8]>),
+    Ready {
+        /// Pre-formatted `bytes://screenshots/{app}/{key}.jpg` URI passed to egui and forgotten on eviction.
+        uri: String,
+        bytes: Arc<[u8]>,
+    },
     /// Why it couldn't be had (offline, not published…).
     Failed(String),
 }
 
 impl Picture {
-    pub(crate) fn from_result(result: Result<Vec<u8>, String>) -> Self {
+    pub(crate) fn from_result(app: &str, key: &str, result: Result<Vec<u8>, String>) -> Self {
         match result {
             // The backend already enforces the pixel budget; re-check here so bytes can never
             // reach egui's image loader (which allocates from the JPEG header) unvalidated.
-            Ok(bytes) if artcraft_launcher_core::details::screenshot_within_budget(&bytes) => Self::Ready(bytes.into()),
+            Ok(bytes) if artcraft_launcher_core::details::screenshot_within_budget(&bytes) => {
+                Self::Ready { uri: format!("bytes://screenshots/{app}/{key}.jpg"), bytes: bytes.into() }
+            }
             Ok(_) => Self::Failed("the picture's dimensions are too large".into()),
             Err(why) => Self::Failed(why),
         }
     }
 }
 
-impl LauncherUi {
-    /// Asks the backend for the pictures of `app`'s page that we don't have. Pictures that failed
-    /// earlier are asked for again: opening the page is the "try again".
-    fn request_pictures(&mut self, app: &str) {
-        let Some(details) = AppDetails::by_id(app) else { return };
+/// Cache a single completed Details gallery and preserve partial replies until their batch ends.
+///
+/// Forgetting egui's loaded images when Details closes or switches apps frees decoded RGBA buffers
+/// and GPU textures while keeping the single most-recently-viewed app's compressed bytes so
+/// immediately reopening the same page does not re-fetch them.
+#[derive(Default)]
+pub(crate) struct AppPictures {
+    app: Option<String>,
+    shots: HashMap<String, Picture>,
+    // Both backends coalesce duplicate requests. Keep in-flight bytes until every key has
+    // answered so returning to an app mid-fetch can still display the shots already sent.
+    pending: HashMap<String, HashMap<String, Picture>>,
+}
+
+impl AppPictures {
+    /// Forgets every uploaded screenshot in `ctx` while keeping the compressed bytes here.
+    pub(crate) fn forget_textures(&self, ctx: &egui::Context) {
+        for picture in self.shots.values() {
+            if let Picture::Ready { uri, .. } = picture {
+                ctx.forget_image(uri);
+            }
+        }
+    }
+
+    /// Evicts any cached screenshots belonging to another app, forgetting their egui images first.
+    pub(crate) fn keep_only(&mut self, ctx: &egui::Context, app: Option<&str>) {
+        if self.app.as_deref() == app {
+            return;
+        }
+        self.forget_textures(ctx);
+        if let Some(previous) = self.app.take()
+            && self.shots.values().any(|shot| matches!(shot, Picture::Loading))
+        {
+            self.pending.insert(previous, std::mem::take(&mut self.shots));
+        }
+        self.shots = app.and_then(|id| self.pending.remove(id)).unwrap_or_default();
+        self.app = app.map(str::to_owned);
+    }
+
+    /// Clears every cached screenshot and forgets its egui image.
+    pub(crate) fn clear(&mut self, ctx: &egui::Context) {
+        self.keep_only(ctx, None);
+    }
+
+    /// Stores an arriving screenshot if it still belongs to the active/retained app.
+    pub(crate) fn receive(&mut self, app: &str, key: String, result: Result<Vec<u8>, String>) {
+        let active = self.app.as_deref() == Some(app);
+        let shots = if active {
+            &mut self.shots
+        } else if let Some(shots) = self.pending.get_mut(app) {
+            shots
+        } else {
+            return;
+        };
+        // Retrying a failed picture fetches every key. Keep already loaded pictures and
+        // their URI ownership even if a repeat download fails.
+        if let Some(slot @ Picture::Loading) = shots.get_mut(&key) {
+            *slot = Picture::from_result(app, &key, result);
+        }
+        if !active && !shots.values().any(|shot| matches!(shot, Picture::Loading)) {
+            self.pending.remove(app);
+        }
+    }
+
+    fn get(&self, app: &str, key: &str) -> Option<&Picture> {
+        (self.app.as_deref() == Some(app)).then(|| self.shots.get(key)).flatten()
+    }
+
+    /// Evicts any other app, marks missing or failed shots of `details` as loading, and returns
+    /// whether the backend needs to fetch them.
+    fn prepare(&mut self, ctx: &egui::Context, details: &AppDetails) -> bool {
+        if details.shots.is_empty() {
+            self.clear(ctx);
+            return false;
+        }
+        self.keep_only(ctx, Some(details.id));
+        if self.shots.values().any(|shot| matches!(shot, Picture::Loading)) {
+            return false;
+        }
         let mut missing = false;
         for shot in details.shots {
-            let key = (details.id.to_string(), shot.key.to_string());
-            if !matches!(self.pictures.get(&key), Some(Picture::Ready(_) | Picture::Loading)) {
-                self.pictures.insert(key, Picture::Loading);
+            if !matches!(self.shots.get(shot.key), Some(Picture::Ready { .. } | Picture::Loading)) {
+                self.shots.insert(shot.key.to_string(), Picture::Loading);
                 missing = true;
             }
         }
-        if missing {
+        missing
+    }
+}
+
+impl LauncherUi {
+    /// Asks the backend for the pictures of `app`'s page that we don't have, evicting any previous
+    /// app's screenshots first. Pictures that failed earlier are asked for again: opening the page
+    /// is the "try again".
+    fn request_pictures(&mut self, ctx: &egui::Context, app: &str) {
+        let Some(details) = AppDetails::by_id(app) else {
+            self.pictures.clear(ctx);
+            return;
+        };
+        if self.pictures.prepare(ctx, details) {
             self.act_command(Command::FetchScreenshots { app: details.id.to_string() });
         }
     }
 
     /// Why the picture couldn't be had, if that is what happened to it.
-    pub(crate) fn failure(&self, app: &str, key: &str) -> Option<String> {
-        match self.pictures.get(&(app.to_string(), key.to_string())) {
-            Some(Picture::Failed(why)) => Some(why.clone()),
+    pub(crate) fn failure(&self, app: &str, key: &str) -> Option<&str> {
+        match self.pictures.get(app, key) {
+            Some(Picture::Failed(why)) => Some(why.as_str()),
             _ => None,
         }
     }
 
     /// The picture to draw, once it has arrived.
     pub(crate) fn picture_source(&self, app: &str, key: &str) -> Option<egui::ImageSource<'static>> {
-        match self.pictures.get(&(app.to_string(), key.to_string())) {
-            Some(Picture::Ready(bytes)) => Some(egui::ImageSource::Bytes {
-                uri: format!("bytes://screenshots/{app}/{key}.jpg").into(),
-                bytes: egui::load::Bytes::Shared(bytes.clone()),
-            }),
+        match self.pictures.get(app, key) {
+            Some(Picture::Ready { uri, bytes }) => {
+                Some(egui::ImageSource::Bytes { uri: uri.clone().into(), bytes: egui::load::Bytes::Shared(bytes.clone()) })
+            }
             _ => None,
         }
     }
@@ -132,7 +297,7 @@ impl LauncherUi {
             self.detail_tab = DetailTab::Overview;
             self.detail_zoom = false;
             let app = id.clone();
-            self.request_pictures(&app);
+            self.request_pictures(ctx, &app);
         }
         // Asked every frame, even while closed, so the first opening starts from 0 and slides.
         let open = self.detail.is_some();
@@ -143,10 +308,12 @@ impl LauncherUi {
             self.detail = None;
             self.detail_catalog_navigation = false;
             self.detail_shown = None;
+            self.pictures.clear(ctx);
             return;
         };
         if k <= 0.0 && !open {
             self.detail_shown = None;
+            self.pictures.forget_textures(ctx);
             return;
         }
         if self.entry(&id).is_none() {
@@ -175,10 +342,11 @@ impl LauncherUi {
 
     /// The card: the panel's chrome and the scrollable page inside it, at `panel`.
     fn details_page(&mut self, ctx: &egui::Context, details: &AppDetails, id: &str, panel: Rect, k: f32, t: &Tokens) {
-        let entry = self.entry(id).cloned();
-        let Some(entry) = entry else { return };
+        let Some(entry) = self.entry_arc(id) else { return };
         let wide = panel.width() >= theme::PAGE_COLUMNS_FROM;
-        let (previous, next) = self.neighbour_apps(id);
+        // Wide mockup layout discards previous/next arrows (`hero_top_row`, `wide_compact_bar`),
+        // so skip computing neighbours there.
+        let (previous, next) = if crate::details_wide::mockup_layout(ctx) { (None, None) } else { self.neighbour_apps(id) };
         egui::Area::new(Id::unique("details-drawer"))
             .order(Order::Foreground)
             .fixed_pos(panel.min)
@@ -315,15 +483,46 @@ impl LauncherUi {
         let shown: Vec<_> = releases.iter().filter(|r| !(separate && artcraft_launcher_core::release::separate_channel_nightly(r))).collect();
         if shown.is_empty() {
             ui.label(tl!("No release published yet"));
+            return;
         }
-        for release in shown {
-            ui.heading(&release.tag);
-            if let Some(at) = release.published_at {
-                ui.label(date_text(at));
+        let available_width = ui.available_width().max(0.0);
+        let layout_key = release_history_layout_key(ui, self.notes_zoom, &shown);
+        let cache_id = release_history_heights_id(id);
+        let mut heights = ui.ctx().data_mut(|d| {
+            let state = d.get_temp_mut_or_default::<ReleaseHistoryHeights>(cache_id);
+            if state.key != Some(layout_key) || state.heights.len() != shown.len() {
+                state.key = Some(layout_key);
+                state.heights.clear();
+                state.heights.resize(shown.len(), None);
             }
-            crate::notes::show_scaled(ui, &release.notes, 1.0);
-            ui.separator();
+            std::mem::take(&mut state.heights)
+        });
+        // Keep every link and fold in the accessibility tree and in egui's focus order
+        // during keyboard navigation, including the first Tab from an unfocused window.
+        let can_skip = ui.ctx().with_accesskit_parents(|_| ()).is_none()
+            && ui.memory(|memory| memory.focused().is_none())
+            && !ui.input(|input| input.raw.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+        let clip = ui.clip_rect();
+        let visible_min = clip.min.y - RELEASE_HISTORY_OVERSCAN_Y;
+        let visible_max = clip.max.y + RELEASE_HISTORY_OVERSCAN_Y;
+        for (idx, release) in shown.iter().enumerate() {
+            let y_min = ui.cursor().top();
+            if can_skip
+                && let Some(height) = heights.get(idx).copied().flatten()
+                && (y_min + height < visible_min || y_min > visible_max)
+            {
+                ui.allocate_space(vec2(available_width, height));
+                continue;
+            }
+            // A fold click or animation clears the old height until the new one settles.
+            heights[idx] = render_release_section(ui, idx, release, available_width);
         }
+        ui.ctx().data_mut(|d| {
+            let state = d.get_temp_mut_or_default::<ReleaseHistoryHeights>(cache_id);
+            if state.key == Some(layout_key) {
+                state.heights = heights;
+            }
+        });
     }
 
     /// The Overview tab: the story, features and release facts, in two columns when the card is
@@ -375,33 +574,31 @@ impl LauncherUi {
 
     /// The apps before and after `id` in the order the grid shows them (wrapping round), among
     /// those that have a page.
-    fn neighbour_apps(&self, id: &str) -> (Option<String>, Option<String>) {
-        let ids: Vec<&str> = self.visible_ids().into_iter().filter(|i| AppDetails::by_id(i).is_some()).collect();
-        if self.detail_catalog_navigation || !ids.contains(&id) {
-            // The open app keeps its place in the catalog even when a filter now hides it (Hide
-            // App while the drawer is open); only the apps offered as neighbours must be searchable.
-            let catalog: Vec<&AppEntry> = self.entries.iter().filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
-            let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
-            let n = catalog.len();
-            let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));
-            if eligible < 2 {
-                return (None, None);
+    fn neighbour_apps(&mut self, id: &str) -> (Option<String>, Option<String>) {
+        if !self.detail_catalog_navigation {
+            let ids: Vec<&str> = self.cached_visible_ids().iter().copied().filter(|i| AppDetails::by_id(i).is_some()).collect();
+            if let Some(at) = ids.iter().position(|i| *i == id) {
+                if ids.len() < 2 {
+                    return (None, None);
+                }
+                let n = ids.len();
+                let around = |i: usize| ids.get(i % n).map(|s| (*s).to_string());
+                return (around(at + n - 1), around(at + 1));
             }
-            let step = |forward: bool| {
-                (1..n)
-                    .map(|k| catalog[if forward { (at + k) % n } else { (at + n - k) % n }])
-                    .find(|e| self.searchable(e))
-                    .map(|e| e.app.id.to_string())
-            };
-            return (step(false), step(true));
         }
-        let Some(at) = ids.iter().position(|i| *i == id) else { return (None, None) };
-        if ids.len() < 2 {
+        // The open app keeps its place in the catalog even when a filter now hides it (Hide
+        // App while the drawer is open); only the apps offered as neighbours must be searchable.
+        let catalog: Vec<&AppEntry> = self.entries.iter().map(std::sync::Arc::as_ref).filter(|e| AppDetails::by_id(e.app.id).is_some()).collect();
+        let Some(at) = catalog.iter().position(|e| e.app.id == id) else { return (None, None) };
+        let n = catalog.len();
+        let eligible = catalog.iter().filter(|e| self.searchable(e)).count() + usize::from(!self.searchable(catalog[at]));
+        if eligible < 2 {
             return (None, None);
         }
-        let n = ids.len();
-        let around = |i: usize| ids.get(i % n).map(|s| (*s).to_string());
-        (around(at + n - 1), around(at + 1))
+        let step = |forward: bool| {
+            (1..n).map(|k| catalog[if forward { (at + k) % n } else { (at + n - k) % n }]).find(|e| self.searchable(e)).map(|e| e.app.id.to_string())
+        };
+        (step(false), step(true))
     }
 
     /// Esc closes the enlarged picture first, then the drawer; ← and → flip through the pictures.
@@ -532,8 +729,6 @@ impl LauncherUi {
             self.detail_zoom = false;
             return;
         };
-        let src = self.picture_source(details.id, shot.key);
-        let failed = self.failure(details.id, shot.key);
         let full = crate::sheet::content_rect(ctx);
         egui::Area::new(Id::unique("details-lightbox"))
             .order(Order::Tooltip)
@@ -550,10 +745,10 @@ impl LauncherUi {
                 let room = rect.shrink2(vec2(112.0, 96.0));
                 let w = room.width().min(room.height() / SHOT_ASPECT).clamp(1.0, 1400.0);
                 let pic = Rect::from_center_size(rect.center(), vec2(w, w * SHOT_ASPECT));
-                match src {
+                match self.picture_source(details.id, shot.key) {
                     Some(src) => egui::Image::new(src).paint_at(ui, pic),
                     // Flipped to a picture that hasn't arrived: the same frame, saying so.
-                    None => placeholder(ui, pic, Id::unique("lightbox-placeholder"), failed.as_deref(), t, true),
+                    None => placeholder(ui, pic, Id::unique("lightbox-placeholder"), self.failure(details.id, shot.key), t, true),
                 }
                 ui.painter().rect_stroke(pic, CornerRadius::ZERO, Stroke::new(1.0, theme::backdrop_ink(40)), egui::StrokeKind::Outside);
                 let caption = if count > 1 { format!("{} · {}/{count}", shot.caption, at + 1) } else { shot.caption.to_string() };
@@ -673,4 +868,270 @@ fn arrow_button(ui: &mut Ui, rect: Rect, id: Id, left: bool, tip: &str, t: &Toke
     widgets::paint_focus(ui, &resp, t);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use artcraft_launcher_core::protocol::{Backend, Capabilities, Command, Event};
+    use artcraft_launcher_core::release::Release;
+    use artcraft_launcher_core::version;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::app::Host;
+    use crate::settings::Settings;
+
+    struct NoHost;
+    impl Host for NoHost {}
+
+    struct IdleBackend;
+    impl Backend for IdleBackend {
+        fn send(&mut self, _command: Command) {}
+        fn poll(&mut self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities { manage_apps: false, reveal_label: "Show", self_update: false, desktop_shortcuts: false }
+        }
+        fn platform(&self) -> Option<artcraft_launcher_core::Platform> {
+            None
+        }
+        fn now(&self) -> i64 {
+            1_760_000_000
+        }
+    }
+
+    fn make_release(index: usize, extra_bullets: bool) -> Release {
+        let tag = format!("v0.{index}.0");
+        let mut notes = format!(
+            "## What's Changed\n\
+* Improve **rendering** for release `{index}` with [details](https://example.org/r/{index}) by @dev in https://github.com/storytold/photocraft/pull/{index}\n\
+* Second change with enough prose to wrap across narrower widths cleanly for release {index}\n"
+        );
+        if extra_bullets {
+            for b in 3..=10 {
+                notes.push_str(&format!("* Additional bullet {b} in release {index}\n"));
+            }
+        }
+        Release {
+            tag: tag.clone(),
+            version: version::parse(&tag),
+            published_at: Some(1_750_000_000 + index as i64 * 86_400),
+            notes,
+            ..Default::default()
+        }
+    }
+
+    fn release_history_harness(count: usize) -> egui_kittest::Harness<'static, Option<LauncherUi>> {
+        let releases: Vec<Release> = (1..=count).rev().map(|i| make_release(i, i == count)).collect();
+        let mut harness =
+            egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_size(vec2(1200.0, 800.0)).build_ui_state(
+                move |ui, state: &mut Option<LauncherUi>| {
+                    let launcher = state.get_or_insert_with(|| {
+                        let settings = Settings { language: "en".into(), notify: false, ..Settings::default() };
+                        let mut launcher = LauncherUi::new(ui.ctx(), Box::new(IdleBackend), settings);
+                        launcher.reduce_motion = true;
+                        launcher.version_lists.insert("photocraft".into(), Ok(releases.clone()));
+                        launcher.detail = Some("photocraft".into());
+                        launcher.detail_shown = Some("photocraft".into());
+                        launcher.detail_tab = DetailTab::Notes;
+                        launcher
+                    });
+                    launcher.ui(ui, &mut NoHost);
+                },
+                None,
+            );
+        harness.run_steps(6);
+        harness
+    }
+
+    #[test]
+    fn pointer_scroll_skips_distant_releases_until_an_equal_length_edit_changes_layout() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let mut launcher = LauncherUi::new(&ctx, Box::new(IdleBackend), Settings::default());
+        let entry = launcher.entry_arc("photocraft").expect("PhotoCraft");
+        let mut releases: Vec<_> = (1..=20).map(|index| make_release(index, false)).collect();
+        releases[19].notes = "a ".repeat(512);
+        let draw = |launcher: &mut LauncherUi, scroll_y: f32| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 240.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                ui.set_clip_rect(ui.clip_rect().translate(vec2(0.0, scroll_y)));
+                launcher.detail_release_history(ui, &entry);
+            })
+            .drop_without_applying_deltas();
+            crate::notes::take_cached_notes(&ctx)
+        };
+        launcher.version_lists.insert("photocraft".into(), Ok(releases.clone()));
+        let first = draw(&mut launcher, 0.0);
+        let next = draw(&mut launcher, 0.0);
+        assert!(!next.is_empty() && next.len() < first.len());
+        assert!(!next.iter().any(|text| **text == releases[19].notes));
+        let cache = release_history_heights_id("photocraft");
+        let state = ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache)).expect("measurements");
+        let offset = state.heights[..19].iter().flatten().sum::<f32>() + 19.0 * state.key.expect("layout").item_spacing_y;
+        let bottom = draw(&mut launcher, offset);
+        assert!(!bottom.iter().any(|text| **text == releases[0].notes));
+        assert!(bottom.iter().any(|text| **text == releases[19].notes));
+
+        releases[19].notes.replace_range(100..200, &"a\n".repeat(50));
+        launcher.version_lists.insert("photocraft".into(), Ok(releases.clone()));
+        let changed = draw(&mut launcher, 0.0);
+        assert!(changed.iter().any(|text| **text == releases[19].notes));
+    }
+
+    #[test]
+    fn accessible_release_history_handles_scroll_width_and_zoom() {
+        let count = 40;
+        let mut h = release_history_harness(count);
+        let cache_id = release_history_heights_id("photocraft");
+
+        // AccessKit must retain even the off-screen headings and links.
+        let initial = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("release heights cached");
+        assert_eq!(initial.heights.len(), count);
+        assert!(initial.heights.iter().all(Option::is_some), "every release height should be measured");
+        assert!(h.query_by_label("v0.40.0").is_some(), "top release must render");
+        // The dialog is an accessibility group without bounds. Its egui area owns the frame.
+        let dialog = h.get_by_role_and_label(egui::accesskit::Role::Dialog, "App details: PhotoCraft");
+        let panel = h.ctx.memory(|memory| memory.area_rect(Id::unique("details-drawer"))).expect("details drawer");
+        assert!(dialog.get_by_label("v0.1.0").rect().top() > panel.bottom());
+        assert!(dialog.get_by_label("#1").rect().top() > panel.bottom());
+        h.check_accessibility();
+
+        // Expanding "Show N more changes" on a visible release keeps its stable ID and updates its
+        // cached section height immediately.
+        let before_expand = initial.heights[0].expect("top release height");
+        h.get_by_label("Show 4 more changes").click();
+        h.run_steps(16);
+        assert!(h.query_by_label_contains("Additional bullet 10 in release 40").is_some(), "expanded bullets must render");
+        let after_expand =
+            h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).and_then(|s| s.heights[0]).expect("expanded height recorded");
+        assert!(after_expand > before_expand + 20.0, "expanding folded notes must grow the cached height: {before_expand} -> {after_expand}");
+
+        // Scrolling down brings the bottom release into view while retaining the first heading in the tree.
+        h.hover_at(panel.center());
+        for _ in 0..35 {
+            h.input_mut().events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                phase: egui::TouchPhase::Move,
+                delta: vec2(0.0, -400.0),
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Unknown,
+            });
+            h.step();
+        }
+        h.run_steps(4);
+        assert!(h.query_by_label("v0.1.0").is_some(), "bottom release must render after scrolling down");
+        assert!(h.get_by_label("v0.40.0").rect().bottom() < panel.top());
+        assert!(h.get_by_label("v0.1.0").rect().intersects(panel));
+        h.check_accessibility();
+
+        // Changing available width invalidates the layout key and re-measures every release cleanly.
+        let key_before_resize = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).and_then(|s| s.key).expect("key before resize");
+        h.set_size(vec2(720.0, 800.0));
+        h.run_steps(4);
+        let after_resize = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("state after resize");
+        assert_ne!(after_resize.key, Some(key_before_resize), "narrowing the drawer must invalidate cached layout key");
+        assert!(after_resize.heights.iter().all(Option::is_some), "all releases re-measure after width change");
+        assert!(h.query_by_label("v0.1.0").is_some(), "visible release stays rendered after width change");
+
+        // Changing notes_zoom also invalidates the cached layout key cleanly.
+        let key_before_zoom = after_resize.key;
+        h.state_mut().as_mut().expect("launcher state").notes_zoom = 1.25;
+        h.run_steps(4);
+        let after_zoom = h.ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("state after zoom");
+        assert_ne!(after_zoom.key, key_before_zoom, "changing notes_zoom must invalidate cached layout key");
+        assert!(after_zoom.heights.iter().all(Option::is_some), "all releases re-measure after zoom change");
+        assert!(h.query_by_label("v0.1.0").is_some(), "visible release stays rendered after zoom change");
+
+        let ctx = h.ctx.clone();
+        let launcher = h.state_mut().as_mut().expect("launcher state");
+        launcher.settings.text_scale_pct = Some(125);
+        launcher.apply_text_scale(&ctx);
+        h.run_steps(4);
+        let after_scale = ctx.data(|d| d.get_temp::<ReleaseHistoryHeights>(cache_id)).expect("text scale change");
+        assert_ne!(after_scale.key, after_zoom.key, "the font adjustments must invalidate the measured heights");
+    }
+
+    /// Handwritten test JPEG header within the screenshot pixel budget (2×2 SOF0).
+    fn valid_jpeg() -> Vec<u8> {
+        vec![
+            0xFF, 0xD8, // SOI
+            0xFF, 0xC0, 0x00, 0x11, 0x08, // SOF0, len 17, 8-bit
+            0x00, 0x02, // height = 2
+            0x00, 0x02, // width = 2
+            0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, // components
+            0xFF, 0xD9, // EOI
+        ]
+    }
+
+    #[test]
+    fn returning_to_an_inflight_gallery_reuses_completed_shots_and_releases_finished_batches() {
+        let ctx = egui::Context::default();
+        let photo = AppDetails::by_id("photocraft").unwrap();
+        let lead = photo.shots[0].key;
+        assert!(photo.shots.len() > 1);
+        let mut pictures = AppPictures::default();
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, lead.into(), Ok(valid_jpeg()));
+        pictures.clear(&ctx);
+        assert!(!pictures.prepare(&ctx, photo));
+        assert!(matches!(pictures.get(photo.id, lead), Some(Picture::Ready { .. })));
+        for shot in &photo.shots[1..] {
+            pictures.receive(photo.id, shot.key.into(), Err("offline".into()));
+        }
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, lead.into(), Err("offline".into()));
+        assert!(matches!(pictures.get(photo.id, lead), Some(Picture::Ready { .. })));
+        pictures.clear(&ctx);
+        for shot in &photo.shots[1..] {
+            pictures.receive(photo.id, shot.key.into(), Ok(valid_jpeg()));
+        }
+        assert!(pictures.pending.is_empty());
+        assert!(pictures.prepare(&ctx, photo));
+    }
+
+    #[test]
+    fn switching_apps_evicts_previous_screenshots_and_forgets_their_uris() {
+        let ctx = egui::Context::default();
+        let photo = AppDetails::by_id("photocraft").unwrap();
+        let vector = AppDetails::by_id("vectorcraft").unwrap();
+        let empty = AppDetails { id: "empty", shots: &[], ..*photo };
+        let photo_key = photo.shots[0].key;
+        let vector_key = vector.shots[0].key;
+
+        let mut pictures = AppPictures::default();
+        assert!(pictures.prepare(&ctx, photo));
+        pictures.receive(photo.id, photo_key.into(), Ok(valid_jpeg()));
+
+        let Picture::Ready { uri: photo_uri, bytes } = pictures.get(photo.id, photo_key).unwrap() else {
+            panic!("expected photo screenshot to be ready");
+        };
+        let photo_uri = photo_uri.clone();
+        assert_eq!(photo_uri, format!("bytes://screenshots/{}/{photo_key}.jpg", photo.id));
+        ctx.include_bytes(photo_uri.clone(), egui::load::Bytes::Shared(bytes.clone()));
+        assert!(ctx.try_load_bytes(&photo_uri).is_ok(), "bytes should be registered before eviction");
+
+        // Closing forgets egui's cached image/texture while keeping compressed bytes for quick reopen.
+        pictures.forget_textures(&ctx);
+        assert!(ctx.try_load_bytes(&photo_uri).is_err(), "closing must forget the screenshot URI in egui");
+        assert!(pictures.get(photo.id, photo_key).is_some(), "reopening the same app reuses compressed bytes");
+
+        // Re-registering as if reopened, then switching to another app evicts the first app completely.
+        ctx.include_bytes(photo_uri.clone(), egui::load::Bytes::Shared(valid_jpeg().into()));
+        assert!(ctx.try_load_bytes(&photo_uri).is_ok());
+        assert!(pictures.prepare(&ctx, vector));
+        assert!(ctx.try_load_bytes(&photo_uri).is_err(), "switching apps must forget previous app URIs in egui");
+        assert!(pictures.get(photo.id, photo_key).is_none(), "previous app entries must be evicted");
+
+        // Late arrivals for an evicted app must be ignored so memory stays bounded.
+        pictures.receive(photo.id, photo_key.into(), Ok(valid_jpeg()));
+        assert!(pictures.get(photo.id, photo_key).is_none());
+
+        // Switching to an app with no screenshots evicts the previous app cleanly without requesting any.
+        pictures.receive(vector.id, vector_key.into(), Ok(valid_jpeg()));
+        assert!(pictures.get(vector.id, vector_key).is_some());
+        assert!(!pictures.prepare(&ctx, &empty));
+        assert!(pictures.get(vector.id, vector_key).is_none());
+    }
 }

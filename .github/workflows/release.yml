@@ -42,6 +42,8 @@ jobs:
       app-title: ArtCraft Launcher
       macos-runner: macos-15
       version: ${{ inputs.version }}
+      # Block Harden-Runner egress to the shared list (craft-common-actions#611)
+      egress-policy: block
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}

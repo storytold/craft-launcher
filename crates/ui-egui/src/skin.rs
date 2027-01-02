@@ -1,4 +1,5 @@
-//! Type and button style. They are the same in every theme: a theme (Settings > Appearance > Theme,
+//! Type and button style. They are the same in every theme, but for the parts of a Classic card
+//! (`card_type`): a theme (Settings > Appearance > Theme,
 //! or the suite theme chosen in ThemeCraft) changes the colours, and the corners and edge
 //! (`theme_shape.rs`).
 //!
@@ -49,7 +50,7 @@ impl Skin {
         [
             (t.bg, t.line, t.muted),
             (t.control, t.line_strong, t.ink),
-            (t.hover, t.hover_border, t.ink_strong),
+            (t.hover_on(t.control), t.hover_border, t.ink_strong),
             (t.pressed, t.accent, t.ink_strong),
             (t.selected, t.line_strong, t.ink_strong),
         ]

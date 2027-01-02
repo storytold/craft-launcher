@@ -33,8 +33,8 @@ fn a_run_id_is_32_hex_digits_and_nothing_else_passes() {
     }
 }
 
-const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const SHA_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+pub(super) const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub(super) const SHA_B: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
 fn job(folder: Option<&str>) -> Job {
     let downloads = r"C:\Users\Jo O'Neil\AppData\Local\ArtCraft Launcher\downloads";
@@ -51,7 +51,7 @@ fn job(folder: Option<&str>) -> Job {
 }
 
 /// Splits a command line the way the helper receives it: quotes group, and are removed.
-fn split(line: &str) -> Vec<OsString> {
+pub(super) fn split(line: &str) -> Vec<OsString> {
     let mut out = Vec::new();
     let mut current = String::new();
     let (mut quoted, mut any) = (false, false);
@@ -218,6 +218,7 @@ fn old_runs_are_cleared_file_by_file_and_nothing_else_is_touched() {
     std::fs::create_dir(&run).unwrap();
     std::fs::write(run.join(RESULT), "ok\n").unwrap();
     std::fs::write(run.join("chosen.log"), "log").unwrap();
+    std::fs::write(run.join("filmcraft.result"), "a batch's").unwrap();
     let stranger = run_dir(base.path(), &new_run().unwrap());
     std::fs::create_dir(&stranger).unwrap();
     std::fs::write(stranger.join("not ours.txt"), "keep").unwrap();
@@ -265,7 +266,7 @@ fn the_launcher_waits_while_the_lock_is_held_and_goes_on_once_it_is_let_go() {
 fn a_helper_that_never_starts_is_reported_without_waiting_for_ever() {
     let dir = tempfile::tempdir().unwrap();
     let error = wait(&dir.path().join(LOCK), std::time::Duration::from_millis(300)).unwrap_err();
-    assert!(error.contains("nothing was changed"), "{error}");
+    assert!(error.contains("may still run") && !error.contains("nothing was changed"), "{error}");
 }
 
 /// The source stays exactly as hashed until it is copied: nobody can write, move or delete it.

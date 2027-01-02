@@ -48,9 +48,10 @@ Packaging facts the code relies on:
 ## Signed catalog at build and runtime
 
 For an offline or reproducible build, set `ARTCRAFT_CATALOG_DIR` to a pinned snapshot containing
-`launcher-catalog.toml`, its detached `.sig`, and the `launcher-app-icons/<id>-<sha256>.png`
-files. The build verifies the signature and icon digests. The default network build uses a
-verified cache under the Cargo target directory (or `ARTCRAFT_CATALOG_CACHE_DIR`).
+`launcher-catalog.toml`, its detached `.sig`, the `launcher-app-icons/<id>-<sha256>.png` files,
+and (optionally) the `launcher-nightly-icons/<id>-<sha256>.png` files. The build verifies the
+signature and icon digests. The default network build uses a verified cache under the Cargo target
+directory (or `ARTCRAFT_CATALOG_CACHE_DIR`).
 Windows packaging consumes the verified icons emitted by that exact build, without a second
 network fetch. With `-SkipBuild`, pass `-CatalogOutputDir` if multiple core build outputs exist.
 

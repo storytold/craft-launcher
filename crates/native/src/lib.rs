@@ -9,6 +9,7 @@
 
 pub mod agents;
 mod agents_access;
+mod agents_workspace;
 pub mod ai_connections;
 pub mod ai_models;
 pub mod backend;
@@ -22,6 +23,7 @@ pub mod downloads;
 mod extension_cache;
 pub mod feed_throttle;
 pub mod flags;
+mod format_switch;
 mod github_budget;
 pub mod hosted_catalog;
 pub mod http;

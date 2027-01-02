@@ -33,6 +33,8 @@ craft-ui = { workspace = true }
 craft-window = { workspace = true }
 # `Network`, for the downloads default.
 craft-font-store = { workspace = true }
+# An older font store's manifest, whose families the launcher installs again.
+serde_json = { workspace = true }
 # The OS's preferred UI languages, without spawning `defaults` or `reg.exe`.
 sys-locale = "0.3"
 # Finding the Simplified Chinese face in a system font collection; egui already uses it.
