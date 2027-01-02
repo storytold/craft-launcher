@@ -8,19 +8,24 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::t;
 use crate::theme::ThemeChoice;
 
+// One value serde can't read costs the whole settings file. So each choice below reads a value it
+// doesn't know, from a newer launcher, as its default (`serde(other)`, which must come last).
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
-    #[default]
-    Grid,
     Table,
+    #[default]
+    #[serde(other)]
+    Grid,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IconSize {
     Small,
-    #[default]
-    Medium,
     Large,
+    #[default]
+    #[serde(other)]
+    Medium,
 }
 
 /// The catalog View button's single-click cycle (#1803, P1-1): Small, Medium, Large, Table, then
@@ -36,22 +41,19 @@ pub fn next_view(view: ViewMode, size: IconSize) -> (ViewMode, IconSize) {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
-    #[default]
-    All,
     // These three no longer appear in the toolbar but must remain deserializable from old settings.
     Installed,
     Updates,
     NotInstalled,
     /// Apps the user chose to hide from the other lists.
     Hidden,
+    #[default]
+    #[serde(other)]
+    All,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortKey {
-    /// Suite order: classic apps, then new. Settings saved with the removed "Inspired by" sort load as this.
-    #[default]
-    #[serde(alias = "InspiredBy")]
-    Suite,
     Name,
     Description,
     Publisher,
@@ -68,6 +70,10 @@ pub enum SortKey {
     Installation,
     /// The user's own order, made by dragging cards: `Settings::card_order`. It has no direction.
     Custom,
+    /// Suite order: classic apps, then new. Settings saved with the removed "Inspired by" sort load as this.
+    #[default]
+    #[serde(other)]
+    Suite,
 }
 
 impl SortKey {
@@ -81,10 +87,11 @@ impl SortKey {
 /// How often to look for updates in the background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckEvery {
-    Hour,
     FourHours,
     Day,
     Never,
+    #[serde(other)]
+    Hour,
 }
 
 impl CheckEvery {

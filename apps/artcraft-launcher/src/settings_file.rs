@@ -143,6 +143,45 @@ mod tests {
         assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(settings));
     }
 
+    /// Someone who goes back to an older launcher has a file with choices it does not know. Each
+    /// one reads as its default, with every other setting kept.
+    #[test]
+    fn an_unknown_choice_keeps_the_other_saved_settings() {
+        use artcraft_launcher_ui_egui::settings::{CheckEvery, Filter, IconSize, SortKey, ViewMode};
+        use artcraft_launcher_ui_egui::theme::ThemeChoice;
+
+        let defaults = Settings::default();
+        let saved = Settings {
+            notify: false,
+            language: "fr".into(),
+            view: ViewMode::Table,
+            icon_size: IconSize::Large,
+            filter: Filter::Hidden,
+            sort: SortKey::Name,
+            theme: ThemeChoice::Dark,
+            check_every: CheckEvery::Never,
+            ..Settings::default()
+        };
+        for (choice, expected) in [
+            ("view:Table", Settings { view: defaults.view, ..saved.clone() }),
+            ("icon_size:Large", Settings { icon_size: defaults.icon_size, ..saved.clone() }),
+            ("filter:Hidden", Settings { filter: defaults.filter, ..saved.clone() }),
+            ("sort:Name", Settings { sort: defaults.sort, ..saved.clone() }),
+            ("theme:Dark", Settings { theme: defaults.theme, ..saved.clone() }),
+            ("check_every:Never", Settings { check_every: defaults.check_every, ..saved.clone() }),
+        ] {
+            let dir = Scratch::new("settings-future-choice");
+            save(&dir.file(), "settings", &saved).unwrap();
+            let mut file = RonFile::read(&dir.file());
+            let value = file.0.get_mut("settings").unwrap();
+            assert_eq!(value.matches(choice).count(), 1, "{choice} in {value}");
+            let field = choice.split(':').next().unwrap();
+            *value = value.replace(choice, &format!("{field}:FromANewerLauncher"));
+            file.write(&dir.file()).unwrap();
+            assert_eq!(load::<Settings>(&dir.file(), "settings"), Some(expected), "{field}");
+        }
+    }
+
     #[test]
     fn saving_keeps_what_eframe_stored() {
         let dir = Scratch::new("settings-keeps-window");

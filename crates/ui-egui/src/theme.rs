@@ -11,11 +11,13 @@ pub use crate::skin::{HUD_SIZE, Skin};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeChoice {
-    /// Follow the system's light or dark setting.
-    #[default]
-    System,
     Dark,
     Light,
+    /// Follow the system's light or dark setting. Default, including for a choice a newer launcher
+    /// saved, so an unknown one does not cost the other settings.
+    #[default]
+    #[serde(other)]
+    System,
 }
 
 impl ThemeChoice {
