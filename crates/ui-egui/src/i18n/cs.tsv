@@ -1128,3 +1128,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Studio pro vinyl, šablony a la
 	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.
 	Subfolder for each app	Subfolder for each app
 	Some apps are left out: {reason}	Some apps are left out: {reason}
+
+# App sort directions (explicit English fallback; translations are maintained in craft-i18n).
+	Installed first	Installed first
+	Not installed first	Not installed first
