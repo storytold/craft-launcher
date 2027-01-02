@@ -200,8 +200,6 @@ impl Logs {
 /// An env_logger builder (filter from `RUST_LOG`, else [`DEFAULT_FILTER`]) writing through a [`Tee`].
 fn builder(sink: Arc<Mutex<Sink>>, stderr: bool) -> env_logger::Builder {
     let mut b = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(DEFAULT_FILTER));
-    // Suppress raw HTTP wire TRACE records before formatting and output, regardless of RUST_LOG (CWE-532).
-    b.filter_module("ureq_proto", log::LevelFilter::Debug);
     b.target(env_logger::Target::Pipe(Box::new(Tee { sink, stderr })));
     b
 }
@@ -215,9 +213,7 @@ fn is_wire_dump(metadata: &log::Metadata<'_>) -> bool {
     metadata.level() == log::Level::Trace && (target == "ureq_proto" || target.starts_with("ureq_proto::"))
 }
 
-/// env_logger behind a gate that drops wire dumps whatever `RUST_LOG` says. A filter directive
-/// alone isn't enough: env_logger lets the longest matching module win, so
-/// `RUST_LOG=ureq_proto::util=trace` outranks a `ureq_proto=debug` cap (CWE-532).
+/// env_logger behind a gate that drops wire dumps whatever `RUST_LOG` says (CWE-532).
 struct Guarded(env_logger::Logger);
 
 impl log::Log for Guarded {
@@ -396,16 +392,20 @@ mod tests {
         record(log::Level::Info, "artcraft_launcher_native::proxy", "proxy in use");
         record(log::Level::Info, "zbus::connection", "too chatty");
         record(log::Level::Debug, "artcraft_launcher", "below info");
+        record(log::Level::Debug, "ureq_proto::client", "Call<Redirect>");
         let text = read(&path);
         assert!(text.contains("artcraft_launcher] before the file\n"), "{text}");
         assert!(text.contains("WARN  wgpu_hal::vulkan] a real warning\n"), "{text}");
         assert!(text.contains("artcraft_launcher_native::proxy] proxy in use\n"), "{text}");
-        assert!(!text.contains("too chatty") && !text.contains("below info") && !text.contains('\u{1b}'), "{text}");
+        assert!(
+            !text.contains("too chatty") && !text.contains("below info") && !text.contains("Call<Redirect>") && !text.contains('\u{1b}'),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A wire dump never reaches the file, even when `RUST_LOG` names `ureq_proto`'s own module
-    /// at `trace`, which outranks the builder's `ureq_proto=debug` cap.
+    /// at `trace`.
     #[test]
     fn http_wire_dumps_are_dropped_whatever_rust_log_says() {
         let dir = temp_dir("wire");
