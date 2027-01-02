@@ -62,7 +62,9 @@ const PREVIOUS: &str = "previous.msi";
 /// The helper's own log, so a run stopped part way (by antivirus, say) still says how far it got.
 pub const LOG: &str = "artcraft-launcher.log";
 /// Every name a downgrade's run folder can hold (a batch's: [`batch::is_run_file`]), so an old one is cleared file by file, never recursively.
-const RUN_FILES: [&str; 7] = [LOCK, RESULT, CHOSEN, PREVIOUS, "chosen.log", "previous.log", LOG];
+const RUN_FILES: [&str; 8] = [LOCK, RESULT, CHOSEN, PREVIOUS, "chosen.log", "previous.log", LOG, REMOVE_LOG];
+const REMOVE_LOG: &str = "remove.log";
+const REMOVE_FLAG: &str = "--remove-windows-installer";
 
 /// One downloaded package: where it is, the checksum it was checked against, and its version.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -487,7 +489,6 @@ fn start(parameters: &str) -> Result<std::fs::File, NotStarted> {
         verb: Some("runas"),
         file: &helper,
         parameters: Some(parameters),
-        // Nothing is hidden: the helper opens no window of its own, and msiexec shows its progress.
         show: co::SW::SHOWNORMAL,
         ..Default::default()
     });
@@ -503,27 +504,55 @@ fn start(parameters: &str) -> Result<std::fs::File, NotStarted> {
 /// [`CANCELLED`](artcraft_launcher_core::protocol::CANCELLED) and changes nothing.
 #[cfg(windows)]
 pub(super) fn run(job: &Job, app: &str) -> Result<(), Failed> {
-    use artcraft_launcher_core::protocol::CANCELLED;
-
     let run = new_run()?;
     let parameters = parameters(&run, job)?;
     log::info!("{app}: going back to {} under one permission prompt", job.chosen.version);
-    let _held = start(&parameters).map_err(|e| match e {
+    launch(&run, &parameters, app)
+}
+
+fn removal_args(args: &[OsString]) -> Option<(&str, &str, &str)> {
+    let [flag, run, app, code] = args else { return None };
+    let (run, app, code) = (run.to_str()?, app.to_str()?, code.to_str()?);
+    (flag == REMOVE_FLAG && valid_run(run) && valid_app(app) && crate::msi_context::valid_product_code(code)).then_some((run, app, code))
+}
+
+/// No executable, log path or user-supplied catalogue crosses this boundary.
+#[cfg(windows)]
+pub(super) fn remove(app: &CraftApp, code: &str) -> Result<(), String> {
+    if !valid_app(app.id) || !crate::msi_context::valid_product_code(code) {
+        return Err("invalid Windows Installer removal request".into());
+    }
+    let run = new_run()?;
+    launch(&run, &format!("{REMOVE_FLAG} {run} {} {code}", app.id), app.name).map_err(|failed| failed.error)
+}
+
+#[cfg(windows)]
+fn launch(run: &str, parameters: &str, app: &str) -> Result<(), Failed> {
+    use artcraft_launcher_core::protocol::CANCELLED;
+    let _held = start(parameters).map_err(|e| match e {
         NotStarted::Declined => CANCELLED.to_string(),
         NotStarted::Failed(e) => e,
     })?;
     // Only an administrator can make or fill this folder, so the result is the helper's.
-    let dir = run_dir(&runs_base()?, &run);
+    let dir = run_dir(&runs_base()?, run);
     wait(&dir.join(LOCK), std::time::Duration::from_secs(60))?;
     read_result(&dir, app)
 }
 
-/// The helper's work, when it was started for a downgrade or a [`batch`]; `args` are its arguments without the
+/// The helper's work, when started for a removal, downgrade or [`batch`]; `args` are its arguments without the
 /// program name. `None` otherwise. `facts` reads each package's signing root and UpgradeCode
 /// (the helper's own Windows calls). `log_to` is given the run folder as soon as it exists, for
 /// the log ([`LOG`]).
 #[cfg(windows)]
 pub fn finish(args: &[OsString], facts: &dyn super::identity::PackageFacts, log_to: impl FnOnce(&Path)) -> Option<Result<(), String>> {
+    if args.first().is_some_and(|flag| flag == REMOVE_FLAG) {
+        let Some((run, app, code)) = removal_args(args) else { return Some(Err("invalid removal request".into())) };
+        return Some(open_run(run, log_to).and_then(|(dir, _lock)| {
+            let done = super::msi_removal::all_users(app, code, &dir.join(REMOVE_LOG)).map_err(Failed::from);
+            write_result(&dir, &done).map_err(|e| format!("couldn't record the removal result ({e})"))?;
+            done.map_err(|failed| failed.error)
+        }));
+    }
     if let Some(parsed) = batch::parse_args(args) {
         return Some(parsed.and_then(|(run, members)| {
             let (dir, _lock) = open_run(&run, log_to)?;
@@ -604,7 +633,7 @@ fn downgrade(dir: &Path, job: &Job, facts: &dyn super::identity::PackageFacts) -
         previous: job.previous.version(),
         // Only the machine's registrations: an elevated `msiexec /x` must never take a product
         // code from HKCU, which the person's own programs can write.
-        remove: &mut || windows::remove_listed(app, &installs),
+        remove: &mut || windows::remove_listed(app, &installs, None),
         install_chosen: &mut || windows::run_direct(&chosen, folder, scope),
         reinstall_previous: reinstall.as_mut().map(|r| r as &mut dyn FnMut() -> Result<(), String>),
     });

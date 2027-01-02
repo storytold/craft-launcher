@@ -262,7 +262,7 @@ pub(super) fn install_all(dir: &Path, members: &[Member], install: &mut dyn FnMu
 /// One member in the helper: finds its folder, stages and checks its package, and installs it.
 #[cfg(windows)]
 pub(super) fn install_one(dir: &Path, member: &Member, facts: &dyn crate::install::identity::PackageFacts) -> Result<Outcome, String> {
-    use crate::install::{MsiScope, identity, revocation, windows};
+    use crate::install::{identity, revocation, windows};
 
     // An app added to the online catalogue since this build: the helper knows only its own.
     let Some(app) = CraftApp::by_id(&member.app) else { return Ok(Outcome::Alone) };
@@ -284,7 +284,7 @@ pub(super) fn install_one(dir: &Path, member: &Member, facts: &dyn crate::instal
     }
     let products: Vec<String> = copies.iter().map(|c| c.product_code.clone()).collect();
     identity::check(facts, &package, app.name, &products, identity::linked_upgrade_code)?;
-    windows::run_direct(&package, Some(folder), Some(MsiScope::PerMachine)).map(|()| Outcome::Installed)
+    windows::run_batch_member(&package, folder).map(|()| Outcome::Installed)
 }
 
 #[cfg(test)]

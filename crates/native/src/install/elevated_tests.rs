@@ -218,6 +218,7 @@ fn old_runs_are_cleared_file_by_file_and_nothing_else_is_touched() {
     std::fs::create_dir(&run).unwrap();
     std::fs::write(run.join(RESULT), "ok\n").unwrap();
     std::fs::write(run.join("chosen.log"), "log").unwrap();
+    std::fs::write(run.join(REMOVE_LOG), "removal log").unwrap();
     std::fs::write(run.join("filmcraft.result"), "a batch's").unwrap();
     let stranger = run_dir(base.path(), &new_run().unwrap());
     std::fs::create_dir(&stranger).unwrap();
@@ -382,7 +383,7 @@ fn an_unsigned_helper_is_never_started() {
 fn a_held_program_can_still_be_started_but_not_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join(HELPER);
-    std::fs::copy(super::super::windows::msiexec().with_file_name("hostname.exe"), &program).unwrap();
+    std::fs::copy(super::super::windows::msiexec().unwrap().with_file_name("hostname.exe"), &program).unwrap();
     let held = open_unchangeable(&program).unwrap();
     assert!(std::fs::OpenOptions::new().write(true).open(&program).is_err(), "changed while held");
     assert!(std::fs::rename(&program, dir.path().join("moved.exe")).is_err(), "moved while held");
@@ -398,4 +399,19 @@ fn a_community_app_is_refused_before_any_prompt() {
     let refused = refusal(community).unwrap();
     assert!(refused.contains("Nothing was changed") && refused.contains(community.name), "{refused}");
     assert_eq!(refusal(CraftApp::by_id("photocraft").unwrap()), None);
+}
+
+#[test]
+fn a_removal_accepts_only_a_run_app_and_product_code() {
+    let run = "0123456789abcdef0123456789abcdef";
+    let code = "{01234567-89AB-CDEF-0123-456789ABCDEF}";
+    let mut args = [REMOVE_FLAG, run, "photocraft", code].map(OsString::from).to_vec();
+    assert_eq!(removal_args(&args), Some((run, "photocraft", code)));
+    for (i, bad) in [(1, "../log"), (2, "name with spaces"), (3, "not-a-product-code")] {
+        let mut invalid = args.clone();
+        invalid[i] = bad.into();
+        assert!(removal_args(&invalid).is_none());
+    }
+    args.push("extra".into());
+    assert!(removal_args(&args).is_none());
 }
