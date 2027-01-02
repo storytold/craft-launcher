@@ -1917,7 +1917,22 @@ pub(crate) mod linux {
     }
 
     pub fn remove_package(app: &CraftApp, installed: &Installed, stop: &Stop, phase: &mut dyn FnMut(JobPhase)) -> Result<(), String> {
-        let mut remove = |command: &[&str], package: &str| remove_as_root(&SYSTEM, command, package, stop, phase);
+        let flatpak = |args: &[&str]| process::flatpak_command().args(args).status().is_ok_and(|s| s.success());
+        remove_package_with(&SYSTEM, &flatpak, process::in_sandbox(), app, installed, stop, phase)
+    }
+
+    /// [`remove_package`] with the root runner, Flatpak runner and sandbox state supplied, so a
+    /// test can assert the exact commands that would run without touching the host.
+    pub(super) fn remove_package_with(
+        root: &Root<'_>,
+        flatpak: &dyn Fn(&[&str]) -> bool,
+        sandboxed: bool,
+        app: &CraftApp,
+        installed: &Installed,
+        stop: &Stop,
+        phase: &mut dyn FnMut(JobPhase),
+    ) -> Result<(), String> {
+        let mut remove = |command: &[&str], package: &str| remove_as_root(root, command, package, stop, phase);
         let package = installed.package.as_deref().unwrap_or(app.id);
         match installed.source {
             // The package detected (photocraft, or ai.storyteller.photocraft).
@@ -1934,28 +1949,21 @@ pub(crate) mod linux {
             InstallSource::Pacman => remove(&["pacman", "-R", "--noconfirm"], package),
             InstallSource::Flatpak => {
                 let id = installed.package.clone().unwrap_or_else(|| app.bundle_id());
-                // A named installation is neither --user nor --system: remove it from there.
-                if let Some(name) = installed.installation.as_deref().filter(|name| !matches!(*name, "user" | "system")) {
-                    let scope = crate::packages::flatpak_scope(Some(name));
-                    let named = process::flatpak_command().args(["uninstall", &scope, "-y", "--noninteractive", &id]).status();
-                    return if named.is_ok_and(|s| s.success()) {
+                // Select the recorded installation once, before any destructive command, and never
+                // fall back to another copy of the same id when it fails.
+                let scope = crate::packages::flatpak_uninstall_scope(installed.installation.as_deref());
+                let args = ["uninstall", scope.as_str(), "-y", "--noninteractive", id.as_str()];
+                if sandboxed || scope != "--system" {
+                    if flatpak(&args) {
                         Ok(())
-                    } else {
+                    } else if let Some(name) = installed.installation.as_deref().filter(|name| !matches!(*name, "user" | "system" | "")) {
                         Err(format!("couldn't uninstall {id} from the {name} installation"))
-                    };
-                }
-                let user = process::flatpak_command().args(["uninstall", "--user", "-y", "--noninteractive", &id]).status();
-                if user.is_ok_and(|s| s.success()) {
-                    return Ok(());
-                }
-                if process::in_sandbox() {
-                    let system = process::flatpak_command().args(["uninstall", "--system", "-y", "--noninteractive", &id]).status();
-                    if system.is_ok_and(|s| s.success()) {
-                        return Ok(());
+                    } else {
+                        Err(format!("couldn't uninstall {id}"))
                     }
-                    return Err(format!("couldn't uninstall {id}"));
+                } else {
+                    remove(&["flatpak", "uninstall", scope.as_str(), "-y", "--noninteractive"], &id)
                 }
-                remove(&["flatpak", "uninstall", "--system", "-y", "--noninteractive"], &id)
             }
             other => Err(format!("{} isn't a system package", other.label())),
         }
@@ -5363,6 +5371,68 @@ mod tests {
         assert!(!bundle_installed.is_externally_managed());
         assert_eq!(choose_kinds_with(app, Some(&bundle_installed), None, &[], &[PackageKind::Flatpak], false), vec![PackageKind::Flatpak]);
         assert_eq!(managed_elsewhere_with(app, &bundle_installed, false, |_| None), None);
+    }
+
+    /// The same Flatpak id may be installed in user, system and named scopes. Uninstall targets
+    /// only the recorded scope, has no fallback when that removal fails, and fakes both command
+    /// routes (the Flatpak runner and root) so it never touches the host's installations.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_flatpak_is_removed_only_from_its_recorded_installation() {
+        use std::sync::Mutex;
+        let app = CraftApp::by_id("photocraft").unwrap();
+        let id = "ai.storyteller.photocraft";
+        let attempt = |installation: Option<&str>, sandboxed: bool, succeeds: bool| -> (Result<(), String>, Vec<Vec<String>>) {
+            let installed = Installed {
+                version: None,
+                source: InstallSource::Flatpak,
+                location: id.into(),
+                package: Some(id.into()),
+                externally_managed: false,
+                origin: None,
+                installation: installation.map(str::to_string),
+            };
+            let queue = crate::queue::Queue::new();
+            let ran = Mutex::new(Vec::new());
+            let flatpak = |args: &[&str]| {
+                ran.lock().unwrap().push(std::iter::once("flatpak").chain(args.iter().copied()).map(|a| a.to_string()).collect::<Vec<_>>());
+                succeeds
+            };
+            let root_run = |args: &[&std::ffi::OsStr]| {
+                ran.lock().unwrap().push(args.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>());
+                if succeeds { Ok(()) } else { Err("the system installer stopped with error 1".into()) }
+            };
+            let root = linux::Root { queue: &queue, run: &root_run, dirs: &[] };
+            let result = linux::remove_package_with(&root, &flatpak, sandboxed, app, &installed, &Stop::default(), &mut |_| ());
+            let ran = ran.lock().unwrap().clone();
+            (result, ran)
+        };
+        let expected = |scope: &str| -> Vec<Vec<String>> {
+            vec![vec!["flatpak".into(), "uninstall".into(), scope.into(), "-y".into(), "--noninteractive".into(), id.into()]]
+        };
+
+        for (installation, scope) in [(Some("user"), "--user"), (Some("extra"), "--installation=extra"), (Some("system"), "--system")] {
+            let (result, ran) = attempt(installation, false, true);
+            assert_eq!(result, Ok(()), "{installation:?}");
+            assert_eq!(ran, expected(scope), "{installation:?} targets only its recorded scope");
+
+            let (result, ran) = attempt(installation, false, false);
+            assert!(result.is_err(), "{installation:?}");
+            assert_eq!(ran, expected(scope), "a failed removal of {installation:?} must not fall through to another scope");
+        }
+
+        // Inside the sandbox, system removal uses the host Flatpak runner too (still recorded scope only).
+        let (result, ran) = attempt(Some("system"), true, true);
+        assert_eq!(result, Ok(()));
+        assert_eq!(ran, expected("--system"));
+        let (result, ran) = attempt(Some("system"), true, false);
+        assert!(result.is_err());
+        assert_eq!(ran, expected("--system"));
+
+        // An older record with no installation keeps the default system scope, with no user probe.
+        let (result, ran) = attempt(None, false, true);
+        assert_eq!(result, Ok(()));
+        assert_eq!(ran, expected("--system"));
     }
 
     #[test]

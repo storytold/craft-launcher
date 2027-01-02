@@ -120,6 +120,16 @@ pub fn flatpak_scope(installation: Option<&str>) -> String {
     }
 }
 
+/// The `flatpak` scope to uninstall from: the recorded installation, with no fallback to another
+/// scope. A missing or empty installation record keeps the default `--system` scope.
+pub fn flatpak_uninstall_scope(installation: Option<&str>) -> String {
+    match installation {
+        Some("user") => "--user".into(),
+        Some("system" | "") | None => "--system".into(),
+        Some(name) => format!("--installation={name}"),
+    }
+}
+
 /// The `Version:` line of `flatpak info <id>`.
 pub fn parse_flatpak_info(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.trim().strip_prefix("Version:").map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
@@ -334,6 +344,17 @@ mod tests {
         assert!(!is_flatpark_origin("cadcraft-origin"));
         assert!(!is_flatpark_origin("flathub"));
         assert!(!is_flatpark_origin(""));
+    }
+
+    /// Uninstall selects the recorded installation scope itself: user, system, a named
+    /// installation (`system (extra)`), and an old record with no installation (default system).
+    #[test]
+    fn flatpak_uninstall_uses_the_recorded_installation() {
+        assert_eq!(flatpak_uninstall_scope(Some("extra")), "--installation=extra");
+        assert_eq!(flatpak_uninstall_scope(Some("system")), "--system");
+        assert_eq!(flatpak_uninstall_scope(Some("user")), "--user");
+        assert_eq!(flatpak_uninstall_scope(Some("")), "--system");
+        assert_eq!(flatpak_uninstall_scope(None), "--system");
     }
 }
 
