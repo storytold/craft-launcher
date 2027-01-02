@@ -1374,6 +1374,41 @@ fn staging_dir(dir: &Path) -> Result<tempfile::TempDir, String> {
         .map_err(|e| format!("couldn't create a staging folder in {} ({e})", dir.display()))
 }
 
+/// The name prefix of the backup folder a swap reserves beside `dest`; it carries the app's own
+/// name so a leftover folder can be matched to the app it came from.
+fn backup_prefix(dest: &Path) -> String {
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!(".artcraft-launcher-backup-{name}-")
+}
+
+/// A swap killed between moving the old copy aside and moving the new one in leaves `dest`
+/// missing and the old copy in a backup folder beside it. Puts that copy back: the newest one, as
+/// an update stopped before its cleanup can have left an older one too. Best effort: a failure
+/// here only leaves things as they were.
+fn restore_interrupted_swap(dest: &Path) {
+    if std::fs::symlink_metadata(dest).is_ok() {
+        return;
+    }
+    let Some(parent) = dest.parent() else { return };
+    let prefix = backup_prefix(dest);
+    let Ok(entries) = std::fs::read_dir(parent) else { return };
+    let mut backups: Vec<(Option<std::time::SystemTime>, PathBuf)> = entries
+        .flatten()
+        // `tempfile` appends a fixed-length random suffix; checking it keeps `app-2` apart from `app`.
+        .filter(|entry| entry.file_name().to_string_lossy().strip_prefix(&prefix).is_some_and(|rest| rest.len() == 6))
+        .filter(|entry| std::fs::symlink_metadata(entry.path().join("old")).is_ok())
+        // A backup folder changed last when the old copy was moved into it.
+        .map(|entry| (entry.metadata().and_then(|m| m.modified()).ok(), entry.path()))
+        .collect();
+    backups.sort();
+    for (_, backup) in backups.into_iter().rev() {
+        if std::fs::rename(backup.join("old"), dest).is_ok() {
+            let _ = std::fs::remove_dir(backup);
+            return;
+        }
+    }
+}
+
 /// Moves `staged` into place at `dest`, keeping the old copy until the new one is there.
 #[allow(dead_code)]
 fn swap_into_place(staged: &Path, dest: &Path) -> Result<(), String> {
@@ -1381,12 +1416,13 @@ fn swap_into_place(staged: &Path, dest: &Path) -> Result<(), String> {
 }
 
 fn swap_into_place_via(staged: &Path, dest: &Path, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    restore_interrupted_swap(dest);
     // Reserve a directory of our own beside the destination. A predictable sibling such as
     // `app.old` may be a user's backup, and must never be removed or overwritten.
     let backup = if dest.exists() {
         let parent = dest.parent().ok_or("the installed app has no parent folder")?;
         let backup = tempfile::Builder::new()
-            .prefix(".artcraft-launcher-backup-")
+            .prefix(&backup_prefix(dest))
             .tempdir_in(parent)
             .map_err(|e| format!("couldn't create a backup folder in {} ({e})", parent.display()))?;
         rename(dest, &backup.path().join("old")).map_err(|e| format!("couldn't move the old copy aside ({e})"))?;
@@ -3920,6 +3956,53 @@ mod tests {
         swap_into_place(&staged, &dest).unwrap();
         assert_eq!(std::fs::read_link(&unrelated).unwrap(), target);
         assert_eq!(std::fs::read(&dest).unwrap(), b"updated app");
+    }
+
+    #[test]
+    fn swap_restores_an_old_copy_left_behind_by_an_interrupted_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("app");
+        let staged = dir.path().join("app.new");
+        let other = dir.path().join("other");
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::write(staged.join("v"), "new").unwrap();
+        // The state a kill leaves between the two renames: no `dest`, the old copy in a backup folder.
+        let backup = dir.path().join(format!("{}abcdef", backup_prefix(&dest)));
+        std::fs::create_dir_all(backup.join("old")).unwrap();
+        std::fs::write(backup.join("old").join("v"), "old").unwrap();
+        // Another app's leftover must stay where it is.
+        let foreign = dir.path().join(format!("{}abcdef", backup_prefix(&other)));
+        std::fs::create_dir_all(foreign.join("old")).unwrap();
+        restore_interrupted_swap(&dest);
+        assert_eq!(std::fs::read_to_string(dest.join("v")).unwrap(), "old");
+        assert!(!backup.exists() && foreign.join("old").is_dir());
+        // With `dest` present nothing is moved.
+        std::fs::create_dir_all(backup.join("old")).unwrap();
+        restore_interrupted_swap(&dest);
+        assert_eq!(std::fs::read_to_string(dest.join("v")).unwrap(), "old");
+        assert!(backup.join("old").is_dir());
+        swap_into_place(&staged, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("v")).unwrap(), "new");
+    }
+
+    /// Of two backups the newest one is the copy the interrupted swap moved aside, whatever their names.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_swap_restores_the_newest_backup() {
+        for (older, newer) in [("aaaaaa", "bbbbbb"), ("bbbbbb", "aaaaaa")] {
+            let dir = tempfile::tempdir().unwrap();
+            let (dest, staged) = (dir.path().join("app"), dir.path().join("app.new"));
+            for (suffix, version, age) in [(older, "1", 60), (newer, "2", 0)] {
+                let backup = dir.path().join(format!("{}{suffix}", backup_prefix(&dest)));
+                std::fs::create_dir_all(backup.join("old")).unwrap();
+                std::fs::write(backup.join("old").join("v"), version).unwrap();
+                let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+                std::fs::File::open(&backup).unwrap().set_modified(time).unwrap();
+            }
+            // The new copy is missing, so the swap fails and rolls back to what it restored first.
+            assert!(swap_into_place(&staged, &dest).is_err());
+            assert_eq!(std::fs::read_to_string(dest.join("v")).unwrap(), "2");
+        }
     }
 
     #[test]
