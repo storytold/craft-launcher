@@ -826,7 +826,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	Vinil-, sablon- és lézervág�
 	No supported AI app was found on this computer.	No supported AI app was found on this computer.
 	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
 	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
-	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
+	Fonts you haven't installed, and very large ones, show previews from the font server. The characters you type are sent to it.	Fonts you haven't installed, and very large ones, show previews from the font server. The characters you type are sent to it.
 	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
 	Keep fonts in Craft apps only	Keep fonts in Craft apps only
 	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}

@@ -90,8 +90,8 @@ you when an update is out. It is a small native app that can sit in your menu ba
 The **Fonts** page is Craft Font Manager: browse the Google Fonts and Noto collections (and index
 URLs you add), preview families in their own faces, and install them into the font store every Craft
 app reads. Font files download only after you allow font downloads in Settings or confirm an
-install. Previews come from a font preview server; Settings can change the server or turn previews
-off.
+install. Previews come from a font preview server, which is sent the characters you type as preview
+text; Settings can change the server or turn previews off.
 
 The desktop Extensions page browses public projects on craft.ing. Open a listing to see the publisher’s project page.
 The browser build offers the app catalog, platform downloads and a link to craft.ing. The Fonts library runs on desktop.

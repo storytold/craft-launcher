@@ -12,7 +12,7 @@ use craft_font_manager::store::Installer;
 use egui::{Align, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 
 use super::list::{cell, specimen_line};
-use super::{FontGrid, scroll};
+use super::{FontGrid, scroll, specimen};
 use crate::settings::FontSettings;
 use crate::theme::Tokens;
 
@@ -74,7 +74,7 @@ impl FontGrid {
                     let Some(item) = self.families.get(*i).cloned() else {
                         continue;
                     };
-                    let family = self.typeface(ui, catalog, &item);
+                    let family = self.typeface(ui, catalog, &item, sample);
                     let rect = Rect::from_min_size(area.min + vec2((width + gap) * column as f32, 0.0), vec2(width, height));
                     let hover_id = ui.scope_id().with(("font-card-hit", &item.family, &item.source));
                     let _ = ui.interact(rect, hover_id, egui::Sense::hover());
@@ -85,10 +85,7 @@ impl FontGrid {
                     let rule = rect.bottom() - FOOT;
                     let preview = Rect::from_min_max(rect.min + vec2(18.0, 0.0), pos2(rect.right() - 54.0, rule));
                     cell(&mut card, preview, Layout::left_to_right(Align::Center), "specimen", |ui| {
-                        let mut specimen =
-                            egui::text::LayoutJob::simple_singleline(sample.to_owned(), egui::FontId::new(f32::from(settings.size), family), t.ink);
-                        specimen.wrap = egui::text::TextWrapping::truncate_at_width(preview.width());
-                        ui.add(crate::controls::Caption::new(specimen)).on_hover_text(sample);
+                        specimen::show(ui, sample, family, settings.size, t.ink);
                     });
                     let star = Rect::from_min_size(rect.right_top() + vec2(-45.0, 11.0), egui::Vec2::splat(32.0));
                     Self::favourite(&mut card, star, &item, settings, &t);

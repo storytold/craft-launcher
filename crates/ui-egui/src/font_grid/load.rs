@@ -35,6 +35,8 @@ struct InstalledRequest {
 /// One completed background load of an installed font's preview face.
 pub(super) struct InstalledPreview {
     pub(super) key: String,
+    pub(super) family: String,
+    /// `None` when the family has no readable file within [`MAX_INSTALLED_PREVIEW_BYTES`].
     pub(super) face: Option<(Vec<u8>, u32)>,
 }
 
@@ -71,7 +73,7 @@ impl InstalledLoader {
             .spawn(move || {
                 while let Ok(req) = req_rx.recv() {
                     let face = load_installed_preview(&req.catalog, &req.family);
-                    if res_tx.send(InstalledPreview { key: req.key, face }).is_err() {
+                    if res_tx.send(InstalledPreview { key: req.key, family: req.family, face }).is_err() {
                         break;
                     }
                     ctx.request_repaint();

@@ -1,13 +1,19 @@
 //! The preview typefaces the Fonts page registers with egui, held under one byte budget.
 //!
-//! Each card draws its family in that family's own font, registered as `library-preview/<name>`.
+//! Each card draws its family in that family's own font. The whole font is registered as
+//! `library-preview/<name>`, and a preview subset as `library-preview/<name>#<subset>`, so the
+//! subsets for different samples stay apart.
 //! egui keeps every registered font in memory, so the page holds at most [`BUDGET`] bytes of them.
 //! When a new font does not fit, the fonts not drawn for the longest time are dropped, all at once
 //! down to [`REFILL`], so egui rebuilds its fonts once rather than once per card. A dropped family
 //! is asked for again when its card comes back into view.
 //!
-//! A font that cannot fit (too little of the budget is free or idle) is not lost: its key waits
-//! with its size, still asked for, and is let go once that size would fit, so its card asks again.
+//! While a card's font loads, the one it was drawn in before stands in for it. When dropping the
+//! idle fonts is not enough, the new font also takes the bytes of its stand-in.
+//!
+//! A font that cannot fit (too little of the budget is free, idle or its stand-in's) is not lost:
+//! its key waits with its size, still asked for, and is let go once that size would fit, so its card
+//! asks again.
 //!
 //! Invariants: `bytes` is the sum of the held sizes. A key is held or asked for, never both. A held
 //! key is registered with the context, or queued to be from the pass it was added on.
@@ -24,6 +30,20 @@ struct Held {
     /// The pass the font was added on; until the next pass the context may not show it yet.
     added: u64,
     last_drawn: u64,
+    /// The key of the font this one was last drawn in place of; `None` when drawn for itself.
+    stands_in_for: Option<String>,
+}
+
+impl Held {
+    /// Not drawn on this pass or the one before. The page takes new fonts in before it draws its
+    /// cards, so a card on screen was last drawn on the previous pass.
+    fn is_idle(&self, pass: u64) -> bool {
+        self.last_drawn + 1 < pass
+    }
+
+    fn stands_in_for(&self, key: &str) -> bool {
+        self.stands_in_for.as_deref() == Some(key)
+    }
 }
 
 #[derive(Default)]
@@ -51,45 +71,65 @@ impl PreviewFonts {
         self.asked.insert("library-preview/Abel".into());
     }
 
-    /// Marks `key` drawn on `pass`. `in_context`: the context has the family. A held font the
-    /// context no longer has, after the pass it was added on, was removed with every other font (a
+    /// Marks `key` drawn for itself on `pass`. `in_context`: the context has the family. A held font
+    /// the context no longer has, after the pass it was added on, was removed with every other font (a
     /// theme change installs a new set): it is forgotten, so its card asks for it again.
     pub(super) fn drawn(&mut self, key: &str, pass: u64, in_context: bool) {
         let Some(held) = self.held.get_mut(key) else { return };
         if in_context || held.added >= pass {
             held.last_drawn = pass;
+            held.stands_in_for = None;
         } else {
             self.bytes -= held.bytes;
             self.held.remove(key);
         }
     }
 
+    /// Marks `old`, just drawn, as drawn in place of `key`.
+    pub(super) fn stand_in(&mut self, old: &str, key: &str) {
+        if let Some(held) = self.held.get_mut(old) {
+            held.stands_in_for = Some(key.to_owned());
+        }
+    }
+
+    /// The held fonts that stand in for `key`.
+    pub(super) fn stand_ins(&self, key: &str) -> Vec<String> {
+        self.held.iter().filter(|(_, h)| h.stands_in_for(key)).map(|(k, _)| k.clone()).collect()
+    }
+
+    pub(super) fn holds(&self, key: &str) -> bool {
+        self.held.contains_key(key)
+    }
+
     /// Whether `key` may be asked for on `pass`: it is neither held nor asked for, and a font of
     /// its size could fit, now or after a drop.
     pub(super) fn may_ask(&self, key: &str, pass: u64) -> bool {
-        !self.asked.contains(key) && !self.held.contains_key(key) && (self.bytes < BUDGET || self.any_idle(pass))
+        !self.asked.contains(key)
+            && !self.held.contains_key(key)
+            && (self.bytes < BUDGET || self.held.values().any(|h| h.is_idle(pass) || h.stands_in_for(key)))
     }
 
     pub(super) fn ask(&mut self, key: &str) {
         self.asked.insert(key.to_owned());
     }
 
-    /// A worker retired before this request finished. A visible card can ask again.
+    /// The request for `key` ended without a font: a visible card can ask again.
     pub(super) fn cancel(&mut self, key: &str) {
         self.asked.remove(key);
     }
 
-    /// Lets each waiting key be asked for again once its font would fit, in free bytes and those
-    /// of idle fonts. A key that still would not fit keeps waiting, so its font is not loaded
-    /// again only to be refused. Run once a pass.
+    /// Lets each waiting key be asked for again once [`Self::make_room`] would fit its font. A key that
+    /// still would not fit keeps waiting, so its font is not loaded again only to be refused. Run once
+    /// a pass.
     pub(super) fn tick(&mut self, pass: u64) {
         if self.waiting.is_empty() {
             return;
         }
-        let on_screen: usize = self.held.values().filter(|h| !is_idle(h, pass)).map(|h| h.bytes).sum();
+        let on_screen: Vec<&Held> = self.held.values().filter(|h| !h.is_idle(pass)).collect();
         let asked = &mut self.asked;
         self.waiting.retain(|key, len| {
-            let waits = on_screen + *len > BUDGET;
+            let stays: usize = on_screen.iter().filter(|h| !h.stands_in_for(key)).map(|h| h.bytes).sum();
+            let waits = stays + *len > BUDGET;
             if !waits {
                 asked.remove(key);
             }
@@ -108,12 +148,19 @@ impl PreviewFonts {
         if self.bytes + len <= BUDGET {
             return Some(Vec::new());
         }
-        let mut idle: Vec<_> = self.held.iter().filter(|(_, h)| is_idle(h, pass)).map(|(k, h)| (h.last_drawn, k.clone())).collect();
-        idle.sort_unstable();
+        // The idle fonts first, then the stand-ins on screen, which go only when the font does not
+        // fit without.
+        let mut droppable: Vec<_> = self
+            .held
+            .iter()
+            .filter(|(_, h)| h.is_idle(pass) || h.stands_in_for(key))
+            .map(|(k, h)| (!h.is_idle(pass), h.last_drawn, k.clone()))
+            .collect();
+        droppable.sort_unstable();
         let mut bytes = self.bytes;
         let mut dropped = Vec::new();
-        for (_, k) in idle {
-            if bytes + len <= REFILL {
+        for (on_screen, _, k) in droppable {
+            if bytes + len <= if on_screen { BUDGET } else { REFILL } {
                 break;
             }
             bytes -= self.held[&k].bytes;
@@ -135,20 +182,10 @@ impl PreviewFonts {
         self.asked.remove(key);
         self.waiting.remove(key);
         self.bytes += len;
-        if let Some(old) = self.held.insert(key.to_owned(), Held { bytes: len, added: pass, last_drawn: pass }) {
+        if let Some(old) = self.held.insert(key.to_owned(), Held { bytes: len, added: pass, last_drawn: pass, stands_in_for: None }) {
             self.bytes -= old.bytes;
         }
     }
-
-    fn any_idle(&self, pass: u64) -> bool {
-        self.held.values().any(|h| is_idle(h, pass))
-    }
-}
-
-/// Not drawn on this pass or the one before. The page takes new fonts in before it draws its
-/// cards, so a card on screen was last drawn on the previous pass.
-fn is_idle(held: &Held, pass: u64) -> bool {
-    held.last_drawn + 1 < pass
 }
 
 #[cfg(test)]

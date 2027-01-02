@@ -429,6 +429,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "epaint_default_fonts",
+ "icu_normalizer",
  "image",
  "jiff",
  "js-sys",
@@ -437,6 +438,7 @@ dependencies = [
  "serde_json",
  "skrifa 0.44.0",
  "sys-locale",
+ "unicode-segmentation",
  "wasm-bindgen",
 ]
 

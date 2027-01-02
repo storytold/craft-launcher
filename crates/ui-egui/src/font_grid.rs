@@ -1,8 +1,8 @@
 //! The desktop font library, as a grid of specimen cards (`cards`) or the framed list (`list`). Both views
 //! share the filters, the preview settings and the verified font store.
 use crate::controls::Controls as _;
-use craft_font_store::preview::{Instance, PreviewKey, Previews, Subset};
-use std::collections::{BTreeSet, HashMap};
+use craft_font_store::preview::{Codepoints, Instance, MAX_CODEPOINTS, PreviewError, PreviewKey, Previews, Subset};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use preview_fonts::PreviewFonts;
 use std::sync::{Arc, mpsc};
@@ -21,6 +21,7 @@ mod list;
 mod load;
 mod preview_fonts;
 mod scroll;
+mod specimen;
 use controls::font_preview_bar;
 
 #[derive(Clone, Deserialize)]
@@ -160,13 +161,27 @@ pub(crate) struct FontGrid {
     category: String,
     installed_generation: Option<u64>,
     preview_fonts: PreviewFonts,
-    /// Preview fonts to remove from the context once no new font set was installed this pass.
-    to_drop: Vec<String>,
+    /// Preview fonts to remove from the context once no new font set was installed this pass, each
+    /// with the font that takes its place on its card, if it made room for that one.
+    to_drop: Vec<(String, Option<String>)>,
     previews: Option<Previews>,
     pending_previews: HashMap<PreviewKey, String>,
+    /// The sample the cards show.
+    sample: Option<Sample>,
+    /// The keys the cards drawn since the last [`Self::cancel_unwanted`] still lack.
+    wanted: HashSet<String>,
+    /// When each preview last failed to load, by key, and for how long it is then left alone.
+    /// Forgotten when `preview_service` changes.
+    failed: HashMap<String, (f64, f64)>,
+    /// The key each family was last drawn in. It stays on screen until the wanted one is there.
+    last_drawn: HashMap<String, String>,
+    /// Installed families with no file small enough to draw whole: they are drawn in a preview.
+    no_full_face: BTreeSet<String>,
     installed_loader: Option<load::InstalledLoader>,
     pending_installed: BTreeSet<String>,
     preview_available: bool,
+    /// The service the store named at the last look (`check_preview_after`).
+    preview_service: Option<String>,
     check_preview_after: f64,
     /// The indexes being read on their thread ([`load`]); `None` once they are taken in.
     index_job: Option<load::IndexJob>,
@@ -204,6 +219,61 @@ pub(crate) struct FontGrid {
 
 /// Backoff before retrying a failed initial catalog scan (paced via `motion::tick`).
 const SCAN_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How long typing pauses before its characters are asked for.
+const TYPING_PAUSE: f64 = 0.25;
+/// How long a preview that failed to load is left alone before it is asked for again.
+const PREVIEW_RETRY: f64 = 30.0;
+/// The same for a preview the service does not have.
+const PREVIEW_MISSING_RETRY: f64 = 600.0;
+
+/// The seconds left of `length` since `start`. A clock that went back (a new window starts its
+/// own) leaves none.
+fn remaining(now: f64, start: f64, length: f64) -> Option<f64> {
+    let passed = now - start;
+    (0.0..length).contains(&passed).then_some(length - passed)
+}
+
+/// The text the cards show, and the subset it needs.
+struct Sample {
+    /// The part a card can show ([`specimen::reachable`]).
+    text: String,
+    subset: Subset,
+    /// [`subset_tag`] of `subset`.
+    tag: String,
+    /// When the text last changed; `None` for the first one, which nobody is typing.
+    edited: Option<f64>,
+}
+
+/// Chooses the preview subset for the part of `sample` a card can show ([`specimen::reachable`]):
+/// printable ASCII when it holds only ASCII text, otherwise the characters of `sample`, those a
+/// letter and its marks compose to (a font can have the one without the other) and the ellipsis a
+/// cut line ends in. The service takes at most [`MAX_CODEPOINTS`], so a longer sample is asked for
+/// by its first characters.
+fn sample_subset(sample: &str) -> Subset {
+    let sample = specimen::reachable(sample);
+    if sample.is_ascii() {
+        return Subset::Ascii;
+    }
+    let mut wanted = BTreeSet::from([specimen::ELLIPSIS]);
+    for cluster in unicode_segmentation::UnicodeSegmentation::graphemes(sample, true) {
+        for c in specimen::composed(cluster).chars().chain(cluster.chars()).filter(|c| !c.is_control()) {
+            if wanted.len() == MAX_CODEPOINTS {
+                break;
+            }
+            wanted.insert(c);
+        }
+    }
+    Subset::Codepoints(wanted.into_iter().collect::<Codepoints>())
+}
+
+/// The registration-key suffix that keeps different preview subsets of a family apart.
+fn subset_tag(subset: &Subset) -> String {
+    match subset {
+        Subset::Codepoints(codepoints) => format!("u/{}", codepoints.encode()),
+        _ => "ascii".to_owned(),
+    }
+}
 
 /// The grid keeps its own sentence, but the table's explicit alphabet and numeral presets
 /// apply here too whenever the user has not supplied a custom sample.
@@ -370,6 +440,7 @@ impl FontGrid {
         }
         // Discard queued faces from the previous catalog before accepting any more previews.
         self.retire_installed_loader();
+        self.no_full_face.clear();
         self.installed_generation = Some(generation);
         self.set_wake(None);
         let faces = crate::perf::span("fonts.faces", || catalog.faces());
@@ -461,9 +532,15 @@ impl FontGrid {
         self.to_drop.clear();
         self.previews = None;
         self.pending_previews.clear();
+        self.sample = None;
+        self.wanted.clear();
+        self.failed.clear();
+        self.last_drawn.clear();
+        self.no_full_face.clear();
         self.installed_loader = None;
         self.pending_installed.clear();
         self.preview_available = false;
+        self.preview_service = None;
         self.check_preview_after = 0.0;
     }
 
@@ -490,7 +567,7 @@ impl FontGrid {
     #[cfg(test)]
     pub(crate) fn seed_context_state_for_test(&mut self) {
         self.preview_fonts.seed_for_test();
-        self.to_drop.push("library-preview/Abel".into());
+        self.to_drop.push(("library-preview/Abel".into(), None));
         self.preview_available = true;
         self.check_preview_after = 42.0;
     }
@@ -501,9 +578,15 @@ impl FontGrid {
             || !self.to_drop.is_empty()
             || self.previews.is_some()
             || !self.pending_previews.is_empty()
+            || self.sample.is_some()
+            || !self.wanted.is_empty()
+            || !self.failed.is_empty()
+            || !self.last_drawn.is_empty()
+            || !self.no_full_face.is_empty()
             || self.installed_loader.is_some()
             || !self.pending_installed.is_empty()
             || self.preview_available
+            || self.preview_service.is_some()
             || self.check_preview_after > 0.0
     }
 
@@ -521,7 +604,6 @@ impl FontGrid {
         if let Some(loader) = &self.installed_loader {
             match loader.request(catalog, key.to_owned(), family.to_owned()) {
                 Ok(()) => {
-                    // Asked for even when the file is too large to show, so it is not read again.
                     self.preview_fonts.ask(key);
                     self.pending_installed.insert(key.to_owned());
                     return;
@@ -537,42 +619,136 @@ impl FontGrid {
         }
         // Fallback only when no worker thread could be started.
         self.preview_fonts.ask(key);
-        if let Some((bytes, index)) = load::load_installed_preview(catalog, family) {
+        let face = load::load_installed_preview(catalog, family);
+        self.take_installed(ui, key, family, face);
+    }
+
+    /// Registers an installed family's own face. A family without one to draw is noted, so its
+    /// card takes a preview instead and its files are not read again.
+    fn take_installed(&mut self, ui: &Ui, key: &str, family: &str, face: Option<(Vec<u8>, u32)>) {
+        if let Some((bytes, index)) = face {
             self.register(ui, key, bytes, index);
+        } else {
+            self.preview_fonts.cancel(key);
+            self.no_full_face.insert(family.to_owned());
+        }
+        // A queued font change may only take effect on the next pass.
+        ui.ctx().request_repaint();
+    }
+
+    /// Takes in the sample the cards show. Cheap while it stays the same.
+    fn set_sample(&mut self, sample: &str, now: f64) {
+        let sample = specimen::reachable(sample);
+        if self.sample.as_ref().is_some_and(|old| old.text == sample) {
+            return;
+        }
+        let edited = self.sample.is_some().then_some(now);
+        let subset = sample_subset(sample);
+        self.sample = Some(Sample { text: sample.to_owned(), tag: subset_tag(&subset), subset, edited });
+    }
+
+    /// The font `item`'s specimen is drawn in: its own once that is loaded, until then the one it
+    /// was last drawn in, else the UI font. The specimen draws what the font lacks in the UI font
+    /// ([`specimen`]). A font that is not here yet is asked for.
+    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily, sample: &str) -> FontFamily {
+        self.set_sample(sample, ui.input(|i| i.time));
+        let full_face = self.specimens.contains_key(&item.family) || (item.installed && !self.no_full_face.contains(&item.family));
+        let key = match &self.sample {
+            Some(sample) if !full_face => format!("library-preview/{}#{}", item.family, sample.tag),
+            _ => format!("library-preview/{}", item.family),
+        };
+        if let Some(family) = self.loaded(ui, &key) {
+            // A font no longer held leaves the context on a later pass: `last_drawn` keeps the one
+            // that took its place.
+            if self.last_drawn.get(&item.family) != Some(&key) && self.preview_fonts.holds(&key) {
+                self.last_drawn.insert(item.family.clone(), key);
+            }
+            return family;
+        }
+        let last = self.last_drawn.get(&item.family).filter(|last| **last != key).cloned();
+        let stand_in = last.and_then(|last| {
+            let family = self.loaded(ui, &last)?;
+            self.preview_fonts.stand_in(&last, &key);
+            Some(family)
+        });
+        if full_face {
+            self.ask_full_face(ui, catalog, item, &key);
+        } else {
+            self.ask_preview(ui, item, &key);
+        }
+        stand_in.unwrap_or(FontFamily::Proportional)
+    }
+
+    /// The family registered as `key`, marked as drawn, if the context has it.
+    fn loaded(&mut self, ui: &Ui, key: &str) -> Option<FontFamily> {
+        let family = FontFamily::Name(key.into());
+        let in_context = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
+        self.preview_fonts.drawn(key, ui.ctx().cumulative_pass_nr(), in_context);
+        in_context.then_some(family)
+    }
+
+    /// Asks for the whole font of `item`, bundled or installed, under `key`.
+    fn ask_full_face(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily, key: &str) {
+        if !self.preview_fonts.may_ask(key, ui.ctx().cumulative_pass_nr()) {
+            return;
+        }
+        if let Some(bytes) = self.specimens.get(&item.family).copied() {
+            self.preview_fonts.ask(key);
+            self.register(ui, key, bytes.to_vec(), 0);
+        } else {
+            self.request_installed_preview(ui, catalog, key, &item.family);
         }
     }
 
-    fn typeface(&mut self, ui: &Ui, catalog: &Arc<Catalog>, item: &LibraryFamily) -> FontFamily {
-        let key: Arc<str> = format!("library-preview/{}", item.family).into();
-        let family = FontFamily::Name(Arc::clone(&key));
-        let pass = ui.ctx().cumulative_pass_nr();
-        let in_context = ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family));
-        self.preview_fonts.drawn(&key, pass, in_context);
-        if in_context {
-            return family;
+    /// Asks the preview service for the sample's subset of `item` under `key`, unless typing has
+    /// not paused yet or a failed one is still left alone: then a later pass asks.
+    fn ask_preview(&mut self, ui: &Ui, item: &LibraryFamily, key: &str) {
+        if !self.preview_available {
+            return;
         }
-        if !self.preview_fonts.may_ask(&key, pass) {
-            return FontFamily::Proportional;
+        self.wanted.insert(key.to_owned());
+        if !self.preview_fonts.may_ask(key, ui.ctx().cumulative_pass_nr()) {
+            return;
         }
-        if let Some(bytes) = self.specimens.get(&item.family).copied() {
-            self.preview_fonts.ask(&key);
-            self.register(ui, &key, bytes.to_vec(), 0);
-            return FontFamily::Proportional;
+        let (Some(sample), Some(pool)) = (&self.sample, &self.previews) else { return };
+        let now = ui.input(|i| i.time);
+        let typing = sample.edited.filter(|_| matches!(sample.subset, Subset::Codepoints(_))).and_then(|at| remaining(now, at, TYPING_PAUSE));
+        // Woken at least this often, a page left open also notices that the service was changed.
+        let failed = self.failed.get(key).and_then(|(at, length)| remaining(now, *at, *length)).map(|wait| wait.min(PREVIEW_RETRY));
+        if let Some(wait) = typing.or(failed) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            return;
         }
-        if item.installed {
-            self.request_installed_preview(ui, catalog, &key, &item.family);
-        } else if self.preview_available
-            && let Some(pool) = &self.previews
-            && let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&item.source_id, &item.family))
+        if let Some(f) = self.index.as_ref().and_then(|i| i.family_from(&item.source_id, &item.family))
             && f.is_curated()
             && let Some(file) = f.files.iter().min_by_key(|file| file.weight.abs_diff(400))
-            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, Subset::Ascii)
+            && let Some(preview) = PreviewKey::new(&file.sha256, Instance::List, sample.subset.clone())
         {
-            self.preview_fonts.ask(&key);
-            self.pending_previews.insert(preview.clone(), key.to_string());
+            self.failed.remove(key);
+            self.preview_fonts.ask(key);
+            self.pending_previews.insert(preview.clone(), key.to_owned());
             pool.request(preview, 0);
         }
-        FontFamily::Proportional
+    }
+
+    /// Cancels the previews no card drawn this pass lacks: the sample changed or the card scrolled
+    /// away. Run after the cards.
+    fn cancel_unwanted(&mut self) {
+        let wanted = std::mem::take(&mut self.wanted);
+        let before = self.pending_previews.len();
+        let fonts = &mut self.preview_fonts;
+        self.pending_previews.retain(|_, key| {
+            let keep = wanted.contains(key);
+            if !keep {
+                fonts.cancel(key);
+            }
+            keep
+        });
+        if self.pending_previews.len() < before
+            && let Some(pool) = &self.previews
+        {
+            pool.retain(|preview| self.pending_previews.contains_key(preview));
+        }
     }
 
     /// Registers `key`'s font, dropping the previews drawn longest ago when the budget is full
@@ -581,11 +757,15 @@ impl FontGrid {
         use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
         let pass = ui.ctx().cumulative_pass_nr();
         let len = bytes.len();
+        let stand_ins = self.preview_fonts.stand_ins(key);
         let Some(dropped) = self.preview_fonts.make_room(key, len, pass) else { return };
         if !dropped.is_empty() {
             // The drop happens on a later pass (`drop_previews`): ask for one, so the dropped fonts
             // do not stay in memory until something else repaints.
-            self.to_drop.extend(dropped);
+            self.to_drop.extend(dropped.into_iter().map(|old| {
+                let replacement = stand_ins.contains(&old).then(|| key.to_owned());
+                (old, replacement)
+            }));
             ui.ctx().request_repaint();
         }
         self.preview_fonts.hold(key, len, pass);
@@ -612,9 +792,15 @@ impl FontGrid {
             return;
         }
         let mut definitions = ctx.fonts(|fonts| fonts.definitions().clone());
-        for key in self.to_drop.drain(..) {
+        for (key, replacement) in self.to_drop.drain(..) {
             definitions.families.remove(&FontFamily::Name(key.as_str().into()));
             definitions.font_data.remove(&key);
+            // The card may already want another font: until that is here, it is drawn in this one.
+            if let Some(replacement) = replacement {
+                for last in self.last_drawn.values_mut().filter(|last| **last == key) {
+                    last.clone_from(&replacement);
+                }
+            }
         }
         ctx.set_fonts(definitions);
         // The new set only applies at the start of the next pass.
@@ -638,11 +824,7 @@ impl FontGrid {
         }
         for loaded in ready {
             self.pending_installed.remove(&loaded.key);
-            if let Some((bytes, index)) = loaded.face {
-                self.register(ui, &loaded.key, bytes, index);
-                // A queued font change may only take effect on the next pass.
-                ui.ctx().request_repaint();
-            }
+            self.take_installed(ui, &loaded.key, &loaded.family, loaded.face);
         }
         if disconnected {
             self.retire_installed_loader();
@@ -660,14 +842,35 @@ impl FontGrid {
         });
         let now = ui.input(|i| i.time);
         if now >= self.check_preview_after {
-            self.preview_available = pool.available();
+            let service = store.preview_service();
+            self.preview_available = service.is_some() && store.previews_enabled();
             self.check_preview_after = now + 3.0;
+            if service != self.preview_service {
+                self.preview_service = service;
+                self.failed.clear();
+                // Every request may have gone to the old service. A cancelled one sends nothing more,
+                // so what `poll` returns here is the last of its answers.
+                pool.retain(|_| false);
+                drop(pool.poll());
+                for (_, key) in self.pending_previews.drain() {
+                    self.preview_fonts.cancel(&key);
+                }
+            }
         }
         for result in pool.poll() {
-            if let Some(name) = self.pending_previews.remove(&result.key)
-                && let Ok(bytes) = result.font
-            {
-                self.register(ui, &name, bytes, 0);
+            let Some(key) = self.pending_previews.remove(&result.key) else { continue };
+            match result.font {
+                Ok(bytes) => self.register(ui, &key, bytes, 0),
+                Err(error) => {
+                    self.preview_fonts.cancel(&key);
+                    if matches!(error, PreviewError::PreviewsOff | PreviewError::NoService) {
+                        // Turned off since the last look: nothing is asked for until the next one.
+                        self.preview_available = false;
+                    } else {
+                        let length = if matches!(error, PreviewError::NotFound) { PREVIEW_MISSING_RETRY } else { PREVIEW_RETRY };
+                        self.failed.insert(key, (now, length));
+                    }
+                }
             }
         }
     }
@@ -861,6 +1064,11 @@ impl FontGrid {
     /// The page under its toolbar: the preview bar, the filter chips, then the cards or the list.
     /// The page shell owns the scrolling.
     pub fn body(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
+        self.families_shown(ui, catalog, store, settings);
+        self.cancel_unwanted();
+    }
+
+    fn families_shown(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
         self.ensure_shown(settings);
         let shown = Arc::clone(&self.shown);
         font_preview_bar(ui, settings);

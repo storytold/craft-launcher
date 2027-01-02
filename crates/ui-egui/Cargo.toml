@@ -39,6 +39,10 @@ serde_json = { workspace = true }
 sys-locale = "0.3"
 # Finding the Simplified Chinese face in a system font collection; egui already uses it.
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
+# The Fonts page's specimens: a letter and its marks as one unit, and as one character where Unicode
+# has one. Both are already in the build, through egui and url.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+unicode-segmentation = "1"
 # The system time zone, so dates read as this computer's calendar; already in the desktop build.
 jiff = { workspace = true }
 
