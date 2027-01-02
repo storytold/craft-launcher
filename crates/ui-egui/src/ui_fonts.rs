@@ -3,8 +3,9 @@
 //! scripts.
 //!
 //! Every family's chain keeps the order the launcher always had: its own face, egui's
-//! `Ubuntu-Light` and `egui-icons` (Cyrillic, Greek, Vietnamese and symbols our faces lack),
-//! `NotoEmoji-Regular`, `emoji-icon-font`, then the CJK/Georgian face. A character no face has is
+//! `Ubuntu-Light` and `egui-icons` (Cyrillic, Greek and symbols our faces lack),
+//! `NotoEmoji-Regular`, `emoji-icon-font`, the bundled Inter Latin fallback (including Vietnamese),
+//! then the CJK/Georgian face. A character no face has is
 //! loaded from the system on demand.
 
 use std::sync::Arc;
@@ -60,7 +61,8 @@ pub(crate) fn ui_fonts(scale: f32, ui_language: &str) -> UiFonts<'static> {
 }
 
 /// The desktop font stack: `ui_fonts`, the text-size `scale` on egui's own faces, and then the
-/// `emoji-icon-font` and the CJK/Georgian face of `cjk` at the end of every chain.
+/// `emoji-icon-font`, Inter where it is not already present, and the CJK/Georgian face
+/// of `cjk` at the end of every chain.
 fn stack(scale: f32, cjk: Option<Lang>) -> Stack {
     let ui_lang = cjk.map_or("en", Lang::code);
     let mut stack = ui_fonts(scale, ui_lang).stack();
@@ -81,6 +83,14 @@ fn stack(scale: f32, cjk: Option<Lang>) -> Stack {
             for family in &all_families() {
                 stack.insert(family, usize::MAX, name, face.clone());
             }
+        }
+    }
+    // Keep every existing bundled fallback ahead of Inter. This also covers the language
+    // picker in English, before Vietnamese is selected, without a host font dependency.
+    let latin = crate::theme_faces::latin_fallback();
+    for family in &all_families() {
+        if !stack.chain(family).iter().any(|name| name == latin.name) {
+            stack.insert(family, usize::MAX, latin.name, latin.data(scale));
         }
     }
     if let Some(lang) = cjk
@@ -108,7 +118,7 @@ mod tests {
     use craft_ui::fonts::{FontCandidates, FontRef, SystemCandidates};
     use egui::{FontFamily, FontId};
 
-    use super::{app_families, stack};
+    use super::{all_families, app_families, stack};
     use crate::i18n::Lang;
     use crate::theme::CjkFontOverride;
 
@@ -117,7 +127,7 @@ mod tests {
     }
 
     /// Every family keeps the launcher's fallback order: egui's faces, then the monochrome emoji,
-    /// then `emoji-icon-font`, then the CJK face last.
+    /// then `emoji-icon-font`, Inter where it is not the lead face, and the CJK face last.
     #[test]
     fn fallback_order_puts_egui_faces_before_emoji_icons_and_cjk() {
         let _cjk = CjkFontOverride::available(Lang::JA);
@@ -128,6 +138,14 @@ mod tests {
                 let order = ["Ubuntu-Light", "egui-icons", "NotoEmoji-Regular", "emoji-icon-font", "CJK"].map(|name| position(chain, name));
                 assert!(order.windows(2).all(|w| w[0] < w[1]), "{family:?} at {scale}: {chain:?}");
                 assert!(position(chain, "Ubuntu-Light") > 0, "our face leads {family:?}: {chain:?}");
+            }
+            for family in all_families() {
+                let chain = stack.chain(&family);
+                assert_eq!(chain.iter().filter(|name| name.as_str() == "Inter").count(), 1, "{family:?}: {chain:?}");
+                if chain.first().map(String::as_str) != Some("Inter") {
+                    assert!(position(chain, "emoji-icon-font") < position(chain, "Inter"), "{family:?}: {chain:?}");
+                }
+                assert!(position(chain, "Inter") < position(chain, "CJK"), "{family:?}: {chain:?}");
             }
             let mono = stack.chain(&FontRef::monospace());
             assert!(position(mono, "Hack") < position(mono, "Ubuntu-Light"), "{mono:?}");

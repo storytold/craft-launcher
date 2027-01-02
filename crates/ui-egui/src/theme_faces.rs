@@ -66,12 +66,22 @@ impl Face {
     }
 }
 
+// Inter is already bundled for Classic cards and covers the Vietnamese catalog's Latin
+// characters that Figtree and egui's Ubuntu face lack. Reuse this same face behind
+// the ordinary fallbacks, rather than adding another font file.
+const INTER_FACE: Face = Face { name: "Inter", bytes: INTER, coords: &[(*b"wght", 400.0), (*b"opsz", 14.0)], families: &[CLASSIC_BODY] };
+
+/// A bundled Latin fallback for every family that does not already use Inter.
+pub(crate) fn latin_fallback() -> &'static Face {
+    &INTER_FACE
+}
+
 const FACES: [Face; 8] = [
     Face { name: "Figtree", bytes: FIGTREE, coords: &[(*b"wght", 400.0)], families: &[Fam::Proportional] },
     Face { name: "Figtree-Medium", bytes: FIGTREE, coords: &[(*b"wght", 500.0)], families: &[MEDIUM] },
     Face { name: "Figtree-SemiBold", bytes: FIGTREE, coords: &[(*b"wght", 600.0)], families: &[SEMIBOLD, MONO] },
     Face { name: "Figtree-Bold", bytes: FIGTREE, coords: &[(*b"wght", 700.0)], families: &[BOLD, DISPLAY, MONO_BOLD] },
-    Face { name: "Inter", bytes: INTER, coords: &[(*b"wght", 400.0), (*b"opsz", 14.0)], families: &[CLASSIC_BODY] },
+    INTER_FACE,
     Face { name: "Archivo-Display", bytes: ARCHIVO, coords: &[(*b"wght", 620.0), (*b"wdth", 118.0)], families: &[CLASSIC_DISPLAY] },
     Face { name: "GeistMono-Medium", bytes: GEIST_MONO, coords: &[(*b"wght", 500.0)], families: &[CLASSIC_MONO] },
     Face { name: "GeistMono-Bold", bytes: GEIST_MONO, coords: &[(*b"wght", 700.0)], families: &[CLASSIC_MONO_BOLD] },
