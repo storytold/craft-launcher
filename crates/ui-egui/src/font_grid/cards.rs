@@ -76,11 +76,13 @@ impl FontGrid {
                     };
                     let family = self.typeface(ui, catalog, &item);
                     let rect = Rect::from_min_size(area.min + vec2((width + gap) * column as f32, 0.0), vec2(width, height));
-                    let hover_id = ui.scope_id().with(("font-card-hit", &item.family, &item.source));
+                    let hover_id = ui.scope_id().with(("font-card-hit", &item.family, &item.source, &item.source_id));
                     let _ = ui.interact(rect, hover_id, egui::Sense::hover());
-                    let hover = crate::card_parts::hover(ui, rect, ("font-card-hover", &item.family, &item.source));
+                    let hover = crate::card_parts::hover(ui, rect, ("font-card-hover", &item.family, &item.source, &item.source_id));
                     crate::card_parts::surface(ui, rect, hover, false);
-                    let mut card = ui.new_child(UiBuilder::new().id_salt(("font-preview", &item.family, &item.source)).max_rect(rect.shrink(20.0)));
+                    let mut card = ui.new_child(
+                        UiBuilder::new().id_salt(("font-preview", &item.family, &item.source, &item.source_id)).max_rect(rect.shrink(20.0)),
+                    );
                     // The fixed parts hang from the card's bottom edge; the specimen has the rest.
                     let rule = rect.bottom() - FOOT;
                     let preview = Rect::from_min_max(rect.min + vec2(18.0, 0.0), pos2(rect.right() - 54.0, rule));
