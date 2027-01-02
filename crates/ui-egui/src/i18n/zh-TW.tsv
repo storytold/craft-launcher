@@ -327,7 +327,7 @@ boxcraft	Virtual machine manager	虛擬機器管理員
 	RPM package (.rpm)	RPM 套件（.rpm）
 	Arch package (.pkg.tar.zst)	Arch 套件（.pkg.tar.zst）
 	Flatpak bundle	Flatpak 組合包
-	FreeBSD package (.pkg)	FreeBSD package (.pkg)
+	FreeBSD package (.pkg)	FreeBSD 套件（.pkg）
 	Tarball (.tar.gz)	Tarball（.tar.gz）
 	App details	應用程式詳細資訊
 	More actions for {name}	{name} 的其他動作
@@ -462,42 +462,42 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Set by {name} in the environment.	由環境變數 {name} 設定。
 	Fonts you haven't installed show their previews from this server, and installs try it first. Empty uses the default server.	尚未安裝的字型會從這部伺服器顯示預覽，安裝時也會先試用這部伺服器。留空則使用預設伺服器。
 
-# New pre-release UI: explicit English fallback; translations are supplied through craft-i18n.
-	Enable developer builds	Enable developer builds
-	Enable developer builds?	Enable developer builds?
-	Install developer build	Install developer build
-	New builds as the apps evolve. Stable copies stay separate.	New builds as the apps evolve. Stable copies stay separate.
-	No developer build is available yet.	No developer build is available yet.
-	Only this developer build will be removed. Stable copies and user data are kept.	Only this developer build will be removed. Stable copies and user data are kept.
-	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.
-	Open stable	Open stable
-	Developer Builds	Developer Builds
-	Developer Build	Developer Build
-	Developer builds are off. Installed copies and their data are kept.	Developer builds are off. Installed copies and their data are kept.
-	Developer build installation is unavailable on this platform.	Developer build installation is unavailable on this platform.
-	Show installed copy	Show installed copy
-	Stable	Stable
-	These are developer builds. They will have issues and may lose work.	These are developer builds. They will have issues and may lose work.
-	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.
-	Try nightly builds	Try nightly builds
-	Turn off developer builds	Turn off developer builds
-	Uninstall developer build	Uninstall developer build
-	Uninstall developer build?	Uninstall developer build?
-	Uninstall developer build…	Uninstall developer build…
+# New pre-release UI (translated into Traditional Chinese).
+	Enable developer builds	啟用預先發佈版本
+	Enable developer builds?	要啟用預先發佈版本嗎？
+	Install developer build	安裝預先發佈版本
+	New builds as the apps evolve. Stable copies stay separate.	隨著應用程式演進提供新版本。穩定版會保持獨立。
+	No developer build is available yet.	目前尚無可用的預先發佈版本。
+	Only this developer build will be removed. Stable copies and user data are kept.	只會移除此預先發佈版本，穩定版和使用者資料都會保留。
+	Only verified, isolated builds are installable. Turning this off never deletes installed copies or their data.	只能安裝經過驗證且彼此隔離的版本。關閉此選項不會刪除已安裝的版本或其資料。
+	Open stable	開啟穩定版
+	Developer Builds	預先發佈版本
+	Developer Build	預先發佈版本
+	Developer builds are off. Installed copies and their data are kept.	預先發佈版本已關閉。已安裝的版本及其資料都會保留。
+	Developer build installation is unavailable on this platform.	此平台無法安裝預先發佈版本。
+	Show installed copy	顯示已安裝的版本
+	Stable	穩定版
+	These are developer builds. They will have issues and may lose work.	這些是預先發佈版本，會有問題，也可能導致工作內容遺失。
+	They install separately with separate settings. Keep backups: files saved by a newer build may not open in stable versions.	這些版本會分開安裝，並使用獨立的設定。請保留備份：以較新版本儲存的檔案可能無法在穩定版中開啟。
+	Try nightly builds	試用每夜組建
+	Turn off developer builds	關閉預先發佈版本
+	Uninstall developer build	解除安裝預先發佈版本
+	Uninstall developer build?	要解除安裝預先發佈版本嗎？
+	Uninstall developer build…	解除安裝預先發佈版本…
 
-# Nightly UI clarification (English fallback; translations are maintained in craft-i18n)
-	Developer builds are off.	Developer builds are off.
-	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.
-	Installed developer build	Installed developer build
-	Nightly builds use a separate install and settings. Stable updates stay unchanged.	Nightly builds use a separate install and settings. Stable updates stay unchanged.
+# Nightly UI clarification (translated into Traditional Chinese).
+	Developer builds are off.	預先發佈版本已關閉。
+	Installed copies and their data are kept. To discover new builds, enable developer builds in Settings.	已安裝的版本及其資料都會保留。若要尋找新版本，請在「設定」中啟用預先發佈版本。
+	Installed developer build	已安裝的預先發佈版本
+	Nightly builds use a separate install and settings. Stable updates stay unchanged.	每夜組建使用獨立的安裝位置和設定，不影響穩定版的更新。
 
-# Availability-only Developer Builds destination. English fallback, except the channel paragraph:
-# its translation predates the rename to Developer Builds and is kept until storytold/craft-i18n updates it.
-	Could not check for developer builds.	Could not check for developer builds.
-	No developer builds are available yet.	No developer builds are available yet.
+# Availability-only Developer Builds destination.
+# The channel paragraph keeps its earlier translation.
+	Could not check for developer builds.	無法檢查預先發佈版本。
+	No developer builds are available yet.	目前尚無任何可用的預先發佈版本。
 	The developer channel is updated automatically every night with the latest code. It may have bugs, performance and stability issues, and unfinished work. Please use the stable channel for important work.	預先發佈管道每晚會以最新程式碼自動更新，可能存在錯誤、效能與穩定性問題，以及尚未完成的功能。重要工作請使用穩定版管道。
-	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.
-	It may have bugs, performance and stability issues, and unfinished work.	It may have bugs, performance and stability issues, and unfinished work.
+	The developer channel is updated automatically every night with the latest code. {warning} Please use the stable channel for important work.	預先發佈管道每晚會自動更新為最新的程式碼。{warning} 重要工作請使用穩定版管道。
+	It may have bugs, performance and stability issues, and unfinished work.	其中可能有錯誤、效能與穩定性問題，以及尚未完成的功能。
 
 # Approved consent Copy A: translated paragraphs. The translations predate the rename to Developer Builds
 # and are kept unchanged until storytold/craft-i18n updates their wording.
@@ -512,57 +512,57 @@ anicraft	Classic tweens with eight easing presets and custom ease curves, plus s
 	Nightly builds	每夜組建
 	Discover nightly builds (Developer Builds page)	探索每夜組建（Developer Builds 頁面）
 	Separate installs, settings and data. Turning this off keeps installed copies and their data.	安裝、設定和資料皆獨立。關閉後仍會保留已安裝的副本及其資料。
-	Developer builds aren't available on this platform yet.	Developer builds aren't available on this platform yet.
+	Developer builds aren't available on this platform yet.	此平台尚不支援預先發佈版本。
 	Betas and release candidates can replace your stable installation.	測試版與候選發行版可能會取代您的穩定版安裝。
 
-# Nightly status (English fallback; localization is maintained upstream).
-	Previous verified result is stale. Check again before installing.	Previous verified result is stale. Check again before installing.
-	Last verified: {ago}	Last verified: {ago}
-	Last attempt: {ago}	Last attempt: {ago}
-	Retry available in {minutes} min	Retry available in {minutes} min
+# Nightly status (translated into Traditional Chinese).
+	Previous verified result is stale. Check again before installing.	先前的驗證結果已過時，請重新檢查後再安裝。
+	Last verified: {ago}	上次驗證：{ago}
+	Last attempt: {ago}	上次嘗試：{ago}
+	Retry available in {minutes} min	{minutes} 分鐘後可重試
 	Announcements	公告
 	No announcements	目前沒有公告
 @plural	Announcements, {n} unread|Announcements, {n} unread	公告，{n} 則未讀
-# Going back from a copy whose version has no release of its own (English fallback; translations are maintained in craft-i18n).
-	Go back to {version}?	Go back to {version}?
-	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.
-	Go back	Go back
-	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.
-	Going back to an older version of {app} isn't available for this kind of install yet.	Going back to an older version of {app} isn't available for this kind of install yet.
-@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.
+# Going back from a copy whose version has no release of its own (translated into Traditional Chinese).
+	Go back to {version}?	要回到 {version} 嗎？
+	{app} {installed} isn't published, so if going back to {chosen} fails, the launcher reinstalls {fallback} instead. That's most likely the version you have.	{app} {installed} 並未發布，因此如果回到 {chosen} 失敗，啟動器會重新安裝 {fallback}。這很可能就是你目前使用的版本。
+	Go back	回到舊版
+	{app} {installed} isn't published any more, so if going back to {chosen} fails, the launcher can't put it back and {app} won't be installed. You can then install it again from the launcher.	{app} {installed} 已不再發布，因此如果回到 {chosen} 失敗，啟動器無法將其還原，{app} 將處於未安裝狀態。之後你可以從啟動器重新安裝。
+	Going back to an older version of {app} isn't available for this kind of install yet.	這類安裝方式目前尚不支援回到 {app} 的舊版本。
+@msg	Verification of this Developer Build is waiting for the server’s retry deadline. Refreshing the catalog does not bypass that wait.	此預先發佈版本的驗證正在等待伺服器指定的重試時間。重新整理目錄不會略過這段等待時間。
 
 # Developer Builds card and operation feedback
-	Available · {date}	Available · {date}
-	Available: {version}	Available: {version}
-	Build details	Build details
-	Build info is outdated.	Build info is outdated.
-	Check for updates.	Check for updates.
-	Couldn’t check {app} for updates: {reason}	Couldn’t check {app} for updates: {reason}
-	Couldn’t finish installing the {app} developer build: {reason}	Couldn’t finish installing the {app} developer build: {reason}
-	Couldn’t finish uninstalling the {app} developer build: {reason}	Couldn’t finish uninstalling the {app} developer build: {reason}
-	Couldn’t open the {app} developer build: {reason}	Couldn’t open the {app} developer build: {reason}
-	Couldn’t show the {app} developer build: {reason}	Couldn’t show the {app} developer build: {reason}
-	Couldn’t verify the latest build.	Couldn’t verify the latest build.
-	Installed · {date}	Installed · {date}
-	Installed: {version}	Installed: {version}
-	Last seen	Last seen
-	Last seen · {date}	Last seen · {date}
-	Last seen: {version}	Last seen: {version}
-	No verified build information.	No verified build information.
-	Not checked yet.	Not checked yet.
-	This build can’t be installed.	This build can’t be installed.
-	Update available · {date}	Update available · {date}
-	Wait for the next check.	Wait for the next check.
-	{app} developer build: {reason}	{app} developer build: {reason}
-	Check for updates to install.	Check for updates to install.
-	Show in folder	Show in folder
-	Check details	Check details
-	Couldn’t check for developer builds.	Couldn’t check for developer builds.
-	Developer builds need attention.	Developer builds need attention.
-	No developer builds available · checked {ago}	No developer builds available · checked {ago}
-	Some apps couldn’t be checked.	Some apps couldn’t be checked.
-	Some apps still need to be checked.	Some apps still need to be checked.
-	Try checking again.	Try checking again.
+	Available · {date}	可用 · {date}
+	Available: {version}	可用：{version}
+	Build details	版本詳細資訊
+	Build info is outdated.	版本資訊已過時。
+	Check for updates.	請檢查更新。
+	Couldn’t check {app} for updates: {reason}	無法檢查 {app} 的更新：{reason}
+	Couldn’t finish installing the {app} developer build: {reason}	無法完成 {app} 預先發佈版本的安裝：{reason}
+	Couldn’t finish uninstalling the {app} developer build: {reason}	無法完成 {app} 預先發佈版本的解除安裝：{reason}
+	Couldn’t open the {app} developer build: {reason}	無法開啟 {app} 預先發佈版本：{reason}
+	Couldn’t show the {app} developer build: {reason}	無法顯示 {app} 預先發佈版本：{reason}
+	Couldn’t verify the latest build.	無法驗證最新版本。
+	Installed · {date}	已安裝 · {date}
+	Installed: {version}	已安裝：{version}
+	Last seen	上次出現
+	Last seen · {date}	上次出現 · {date}
+	Last seen: {version}	上次出現：{version}
+	No verified build information.	沒有經過驗證的版本資訊。
+	Not checked yet.	尚未檢查。
+	This build can’t be installed.	無法安裝此版本。
+	Update available · {date}	有可用更新 · {date}
+	Wait for the next check.	請等待下次檢查。
+	{app} developer build: {reason}	{app} 預先發佈版本：{reason}
+	Check for updates to install.	請檢查更新以進行安裝。
+	Show in folder	在資料夾中顯示
+	Check details	檢查詳細資訊
+	Couldn’t check for developer builds.	無法檢查是否有預先發佈版本。
+	Developer builds need attention.	預先發佈版本需要你的注意。
+	No developer builds available · checked {ago}	沒有可用的預先發佈版本 · {ago}檢查過
+	Some apps couldn’t be checked.	無法檢查部分應用程式。
+	Some apps still need to be checked.	部分應用程式仍需檢查。
+	Try checking again.	請再次檢查。
 	Nightly only	僅限 Nightly
 	Available in Developer Builds	可在 Developer Builds 中取得
 stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射切割工作室
@@ -583,7 +583,7 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	General	一般
 	Storage	儲存空間
 	Overview	總覽
-	Gallery	Gallery
+	Gallery	圖庫
 	Manage	管理
 	Discover	探索
 	View	檢視
@@ -624,498 +624,765 @@ stencilcraft	Vinyl, stencil and laser cut studio	卡典西德、模板與雷射�
 	{count} downloads · {size}	下載 {count} 次 · {size}
 	All categories	所有類別
 	Close matches for “{query}”	與「{query}」相近的結果
-	Works with	Works with
-	Mode	Mode
-	Themes and presets	Themes and presets
-	Show less	Show less
-	View all	View all
+	Works with	相容於
+	Mode	模式
+	Themes and presets	主題與預設組合
+	Show less	顯示較少
+	View all	檢視全部
 	Update all	全部更新
-	Sort available: {order}	Sort available: {order}
-	No stable release	No stable release
-	Featured	Featured
-	Match suite follows the theme chosen in ThemeCraft.	Match suite follows the theme chosen in ThemeCraft.
-	Logo	Logo
-	The ArtCraft logo in the header.	The ArtCraft logo in the header.
-	Wordmark	Wordmark
-	Wordmark, accent A	Wordmark, accent A
-	Accent wordmark	Accent wordmark
-	A mark	A mark
-	Accent A mark	Accent A mark
-	A mark on accent	A mark on accent
-	Comfortable gives controls more room.	Comfortable gives controls more room.
-	Scales interface text.	Scales interface text.
-	Sets the app icon size on catalog cards.	Sets the app icon size on catalog cards.
-	{count} styles	{count} styles
-	View details	View details
-	Catalog source	Catalog source
-	App access	App access
-	Reset filters	Reset filters
-	Script	Script
-	Any script	Any script
-	Any language	Any language
-	Source	Source
-	All sources	All sources
-	Catalog order	Catalog order
-	Styles	Styles
-	Category	Category
-	All types	All types
-	{count} extensions	{count} extensions
+	Sort available: {order}	排序可用項目：{order}
+	No stable release	沒有穩定發行版
+	Featured	精選
+	Match suite follows the theme chosen in ThemeCraft.	「跟隨系列」會使用在 ThemeCraft 中選擇的主題。
+	Logo	標誌
+	The ArtCraft logo in the header.	頁首的 ArtCraft 標誌。
+	Wordmark	文字標誌
+	Wordmark, accent A	文字標誌，強調色 A
+	Accent wordmark	強調色文字標誌
+	A mark	A 標誌
+	Accent A mark	強調色 A 標誌
+	A mark on accent	強調色背景上的 A 標誌
+	Comfortable gives controls more room.	「舒適」模式會讓控制項有更寬鬆的間距。
+	Scales interface text.	調整介面文字大小。
+	Sets the app icon size on catalog cards.	設定目錄卡片上的應用程式圖示大小。
+	{count} styles	{count} 種樣式
+	View details	檢視詳細資訊
+	Catalog source	目錄來源
+	App access	應用程式存取權
+	Reset filters	重設篩選條件
+	Script	文字系統
+	Any script	任何文字系統
+	Any language	任何語言
+	Source	來源
+	All sources	所有來源
+	Catalog order	目錄順序
+	Styles	樣式
+	Category	類別
+	All types	所有類型
+	{count} extensions	{count} 個擴充功能
 	By {name}	由 {name} 製作
 	Current Version	已安裝版本
-	Available Version	Available Version
-	Search apps, fonts	Search apps, fonts
-	AI connections	AI connections
-	AI provider connections are not configurable in this build yet.	AI provider connections are not configurable in this build yet.
-	Release	Release
-	App size	App size
-	Beta	Beta
-	Support	Support
-	Source code	Source code
-	App website	App website
-	Release history	Release history
-	What's new in {version}	What's new in {version}
-	Released {date} · {channel}	Released {date} · {channel}
-	Installing {version} keeps it pinned.	Installing {version} keeps it pinned.
-	Files saved by a newer version may not open in an older one.	Files saved by a newer version may not open in an older one.
-	Pause	Pause
-	Downloading {name} {version}	Downloading {name} {version}
+	Available Version	可用版本
+	Search apps, fonts	搜尋應用程式、字型
+	AI connections	AI 連線
+	AI provider connections are not configurable in this build yet.	此版本尚無法設定 AI 服務供應商的連線。
+	Release	發行版
+	App size	應用程式大小
+	Beta	測試版
+	Support	支援
+	Source code	原始碼
+	App website	應用程式網站
+	Release history	發行記錄
+	What's new in {version}	{version} 的新功能
+	Released {date} · {channel}	{date} 發行 · {channel}
+	Installing {version} keeps it pinned.	安裝 {version} 後會固定使用該版本。
+	Files saved by a newer version may not open in an older one.	以較新版本儲存的檔案可能無法在舊版本中開啟。
+	Pause	暫停
+	Downloading {name} {version}	正在下載 {name} {version}
 	Nightly settings	每夜組建設定
 	Build {id}	組建 {id}
-	Custom	Custom
-	Lock card order	Lock card order
-	Unlock card order	Unlock card order
-	Back to top	Back to top
-	Installed with	Installed with
-	Pinned to {version}	Pinned to {version}
-	Location	Location
-	Copy path	Copy path
-	Launch options	Launch options
-	Keep running in the tray	Keep running in the tray
-	When you close the window. Open or quit it from the tray icon.	When you close the window. Open or quit it from the tray icon.
-	Open on the current desktop	Open on the current desktop
-	Shows the window on the desktop you are using.	Shows the window on the desktop you are using.
-	Opens ArtCraft Launcher when you sign in.	Opens ArtCraft Launcher when you sign in.
-	Start with Windows	Start with Windows
-	Start at login	Start at login
-	Only show apps made by the Craft team.	Only show apps made by the Craft team.
-	Open Discord	Open Discord
-	The launcher follows your system language unless you pick one.	The launcher follows your system language unless you pick one.
-	Automatic	Automatic
-	Runtime & folders	Runtime & folders
-	Tray status	Tray status
-	Active	Active
-	On	On
-	Off	Off
-	Install scope	Install scope
-	Per user	Per user
-	All users	All users
-	Program folder	Program folder
-	Config & logs	Config & logs
-	Open config	Open config
-	Open logs	Open logs
-	Couldn't open the folder: {e}	Couldn't open the folder: {e}
-	How often the launcher looks for new versions.	How often the launcher looks for new versions.
-	Install updates automatically	Install updates automatically
-	Downloads and installs app updates in the background.	Downloads and installs app updates in the background.
-	Notify me when an update is ready	Notify me when an update is ready
-	Shows a notification when an installed app has an update.	Shows a notification when an installed app has an update.
-	Ask for permission once	Ask for permission once
-	One prompt covers every app when you update them all.	One prompt covers every app when you update them all.
-	Release channel	Release channel
-	Beta gets features early and can replace your stable installation. Each app can override this.	Beta gets features early and can replace your stable installation. Each app can override this.
-	Default channel	Default channel
-	Check now	Check now
-	Stay on the newest version, or keep one you choose.	Stay on the newest version, or keep one you choose.
-	Version {version} is available	Version {version} is available
-	Up to date · checked {ago}	Up to date · checked {ago}
-	Full release notes	Full release notes
-	Scales text only. Controls and icons stay the same size.	Scales text only. Controls and icons stay the same size.
-	Group apps not installed	Group apps not installed
-	Lists apps you have not installed in their own section at the bottom of Apps.	Lists apps you have not installed in their own section at the bottom of Apps.
-	Layout	Layout
-	App icons	App icons
-	ArtCraft apps only · Community apps keep their own icons	ArtCraft apps only · Community apps keep their own icons
-	Custom icon	Custom icon
-	Default icon	Default icon
-	Change	Change
-	Reset	Reset
-	Live preview	Live preview
-	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.
-	Update app shortcuts	Update app shortcuts
-	Also update desktop and Start menu shortcut icons when you set a custom app icon	Also update desktop and Start menu shortcut icons when you set a custom app icon
-	Also update the app's menu icon when you set a custom app icon	Also update the app's menu icon when you set a custom app icon
-	Shortcut updated	Shortcut updated
-	Shortcut is shared by all users	Shortcut is shared by all users
-	No shortcut to update	No shortcut to update
-	Shortcut not updated	Shortcut not updated
-	Measuring…	Measuring…
-	{size} of paused and unfinished downloads. They are removed after 30 days.	{size} of paused and unfinished downloads. They are removed after 30 days.
-	Downloads cache	Downloads cache
-	Clear cache	Clear cache
-	Finish or cancel downloads before clearing the cache	Finish or cancel downloads before clearing the cache
-	Couldn't clear the cache: {e}	Couldn't clear the cache: {e}
-	Storage locations	Storage locations
-	Installed apps	Installed apps
-	Installer cache	Installer cache
-	Downloads cache cleared	Downloads cache cleared
-	Space used by apps	Space used by apps
-	{size} in total	{size} in total
-	{count} installed	{count} installed
-	Disk & folders	Disk & folders
-	Disk	Disk
-	Drive {name}	Drive {name}
-	{size} free	{size} free
-	{used} used of {total}	{used} used of {total}
-	Open apps	Open apps
-	Open cache	Open cache
-	Couldn't move the downloads: {e}	Couldn't move the downloads: {e}
-	Moving downloads…	Moving downloads…
-	Change moves the downloads there, into a folder of the launcher's own.	Change moves the downloads there, into a folder of the launcher's own.
-	Moving…	Moving…
-	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.
-	The system's installer keeps this copy, so the launcher can't move it.	The system's installer keeps this copy, so the launcher can't move it.
-	Wait until this app's current job has finished.	Wait until this app's current job has finished.
-	Move {name}	Move {name}
-	Move	Move
-	Open {name}	Open {name}
-	Agent apps	Agent apps
-	MCP config preview	MCP config preview
-	Snippet copied by Copy JSON	Snippet copied by Copy JSON
-	No supported AI app was found on this computer.	No supported AI app was found on this computer.
-	The configuration shows here while the Craft gateway is installed.	The configuration shows here while the Craft gateway is installed.
-	Fonts download from their sources only when you install one. Every Craft app shares this setting.	Fonts download from their sources only when you install one. Every Craft app shares this setting.
-	Fonts you haven't installed show a preview from the font server.	Fonts you haven't installed show a preview from the font server.
-	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.
-	Keep fonts in Craft apps only	Keep fonts in Craft apps only
-	Couldn't change where new fonts go: {e}	Couldn't change where new fonts go: {e}
-	Empty uses the default server. Installs try it first.	Empty uses the default server. Installs try it first.
-	Default	Default
-	Shared fonts	Shared fonts
-	This computer has no shared font folder.	This computer has no shared font folder.
-	Shared folder	Shared folder
-	Every Craft app reads its fonts from this folder.	Every Craft app reads its fonts from this folder.
-	Open fonts folder	Open fonts folder
-	Font sources	Font sources
-	Built-in index	Built-in index
-	Remove {source}	Remove {source}
-	Not curated	Not curated
-	Changed since added	Changed since added
-	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	The index at this address isn't the one first downloaded from it. Check the source before installing from it.
-	Add a source	Add a source
-	Index address	Index address
-	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.
-	Downloading the sources…	Downloading the sources…
-	Update sources	Update sources
-	Allow downloads to update	Allow downloads to update
-	Added. It downloads once downloads are allowed.	Added. It downloads once downloads are allowed.
-	The source couldn't be added: {error}	The source couldn't be added: {error}
-	The source couldn't be removed: {error}	The source couldn't be removed: {error}
-	{families} across {sources}	{families} across {sources}
-	Update extensions automatically	Update extensions automatically
-	Coming later. The launcher does not install or update extensions yet.	Coming later. The launcher does not install or update extensions yet.
-	Extra plugin folder	Extra plugin folder
-	Coming later. The launcher does not load plugins from a folder yet.	Coming later. The launcher does not load plugins from a folder yet.
-	Safety	Safety
-	Extensions from other makers	Extensions from other makers
-	Coming later, once review and signing are in place.	Coming later, once review and signing are in place.
-	The launcher lists extensions from craft.ing. It does not install or track them yet.	The launcher lists extensions from craft.ing. It does not install or track them yet.
-	Network	Network
+	Custom	自訂
+	Lock card order	鎖定卡片順序
+	Unlock card order	解除鎖定卡片順序
+	Back to top	回到頂端
+	Installed with	安裝方式
+	Pinned to {version}	已固定為 {version}
+	Location	位置
+	Copy path	複製路徑
+	Launch options	啟動選項
+	Keep running in the tray	繼續在系統匣中執行
+	When you close the window. Open or quit it from the tray icon.	關閉視窗時會套用此設定。可從系統匣圖示開啟或結束啟動器。
+	Open on the current desktop	在目前的桌面開啟
+	Shows the window on the desktop you are using.	在你目前使用的桌面上顯示視窗。
+	Opens ArtCraft Launcher when you sign in.	登入時開啟 ArtCraft Launcher。
+	Start with Windows	隨 Windows 啟動
+	Start at login	登入時啟動
+	Only show apps made by the Craft team.	只顯示 Craft 團隊製作的應用程式。
+	Open Discord	開啟 Discord
+	The launcher follows your system language unless you pick one.	除非你自行選擇語言，否則啟動器會跟隨系統語言。
+	Automatic	自動
+	Runtime & folders	執行環境與資料夾
+	Tray status	系統匣狀態
+	Active	使用中
+	On	開啟
+	Off	關閉
+	Install scope	安裝範圍
+	Per user	個別使用者
+	All users	所有使用者
+	Program folder	程式資料夾
+	Config & logs	設定與記錄檔
+	Open config	開啟設定檔
+	Open logs	開啟記錄檔
+	Couldn't open the folder: {e}	無法開啟資料夾：{e}
+	How often the launcher looks for new versions.	啟動器檢查新版本的頻率。
+	Install updates automatically	自動安裝更新
+	Downloads and installs app updates in the background.	在背景下載並安裝應用程式更新。
+	Notify me when an update is ready	更新準備就緒時通知我
+	Shows a notification when an installed app has an update.	已安裝的應用程式有更新時顯示通知。
+	Ask for permission once	只要求一次授權
+	One prompt covers every app when you update them all.	更新全部應用程式時，只需確認一次授權即可。
+	Release channel	發行管道
+	Beta gets features early and can replace your stable installation. Each app can override this.	測試版可讓你提早使用新功能，並可能取代你安裝的穩定版。每個應用程式都可以個別覆寫此設定。
+	Default channel	預設管道
+	Check now	立即檢查
+	Stay on the newest version, or keep one you choose.	持續使用最新版本，或保留你選擇的版本。
+	Version {version} is available	版本 {version} 已推出
+	Up to date · checked {ago}	已是最新版本 · {ago}檢查過
+	Full release notes	完整發行說明
+	Scales text only. Controls and icons stay the same size.	只調整文字大小，控制項和圖示維持原尺寸。
+	Group apps not installed	將未安裝的應用程式分組
+	Lists apps you have not installed in their own section at the bottom of Apps.	將尚未安裝的應用程式列在「應用程式」底部的獨立區塊中。
+	Layout	版面配置
+	App icons	應用程式圖示
+	ArtCraft apps only · Community apps keep their own icons	僅限 ArtCraft 應用程式 · 社群應用程式保留各自的圖示
+	Custom icon	自訂圖示
+	Default icon	預設圖示
+	Change	變更
+	Reset	重設
+	Live preview	即時預覽
+	Mode, Density, Text size and Icon size change this preview as you choose them. Text size scales text only; Icon size scales app icons.	選擇模式、密度、文字大小和圖示大小時，此預覽會隨之改變。文字大小只會調整文字；圖示大小只會調整應用程式圖示。
+	Update app shortcuts	更新應用程式捷徑
+	Also update desktop and Start menu shortcut icons when you set a custom app icon	設定自訂應用程式圖示時，一併更新桌面和「開始」功能表的捷徑圖示
+	Also update the app's menu icon when you set a custom app icon	設定自訂應用程式圖示時，一併更新應用程式的選單圖示
+	Shortcut updated	捷徑已更新
+	Shortcut is shared by all users	此捷徑由所有使用者共用
+	No shortcut to update	沒有可更新的捷徑
+	Shortcut not updated	捷徑未更新
+	Measuring…	正在計算…
+	{size} of paused and unfinished downloads. They are removed after 30 days.	已暫停和未完成的下載共佔用 {size}，將在 30 天後移除。
+	Downloads cache	下載快取
+	Clear cache	清除快取
+	Finish or cancel downloads before clearing the cache	請先完成或取消下載，再清除快取
+	Couldn't clear the cache: {e}	無法清除快取：{e}
+	Storage locations	儲存位置
+	Installed apps	已安裝的應用程式
+	Installer cache	安裝程式快取
+	Downloads cache cleared	已清除下載快取
+	Space used by apps	應用程式使用的空間
+	{size} in total	共 {size}
+	{count} installed	已安裝 {count} 個
+	Disk & folders	磁碟與資料夾
+	Disk	磁碟
+	Drive {name}	磁碟機 {name}
+	{size} free	可用空間 {size}
+	{used} used of {total}	已使用 {used}，共 {total}
+	Open apps	開啟應用程式
+	Open cache	開啟快取
+	Couldn't move the downloads: {e}	無法移動下載內容：{e}
+	Moving downloads…	正在移動下載內容…
+	Change moves the downloads there, into a folder of the launcher's own.	變更後，下載內容會移至該位置中專屬於啟動器的資料夾。
+	Moving…	正在移動…
+	Installed for all users. Moving it needs the launcher's signed helper, which is not available yet.	此應用程式是為所有使用者安裝的。移動它需要啟動器的已簽署輔助程式，但目前尚無此程式。
+	The system's installer keeps this copy, so the launcher can't move it.	此副本由系統安裝程式管理，因此啟動器無法移動它。
+	Wait until this app's current job has finished.	請等待此應用程式目前的工作完成。
+	Move {name}	移動 {name}
+	Move	移動
+	Open {name}	開啟 {name}
+	Agent apps	代理應用程式
+	MCP config preview	MCP 設定預覽
+	Snippet copied by Copy JSON	這是點選「複製 JSON」時會複製的片段
+	No supported AI app was found on this computer.	在這台電腦上找不到支援的 AI 應用程式。
+	The configuration shows here while the Craft gateway is installed.	安裝 Craft 閘道後，設定會顯示在這裡。
+	Fonts download from their sources only when you install one. Every Craft app shares this setting.	只有在你安裝字型時，才會從來源下載該字型。所有 Craft 應用程式共用此設定。
+	Fonts you haven't installed show a preview from the font server.	尚未安裝的字型會顯示字型伺服器提供的預覽。
+	Off: installing also copies fonts to your system's fonts folder, for all apps. Fonts already installed keep their own setting.	關閉：安裝時也會將字型複製到系統字型資料夾，供所有應用程式使用。已安裝的字型會保留原有設定。
+	Keep fonts in Craft apps only	僅在 Craft 應用程式中保留字型
+	Couldn't change where new fonts go: {e}	無法變更新字型的安裝位置：{e}
+	Empty uses the default server. Installs try it first.	留空會使用預設伺服器。安裝時會優先嘗試這個伺服器。
+	Default	預設
+	Shared fonts	共用字型
+	This computer has no shared font folder.	這台電腦沒有共用字型資料夾。
+	Shared folder	共用資料夾
+	Every Craft app reads its fonts from this folder.	所有 Craft 應用程式都從此資料夾讀取字型。
+	Open fonts folder	開啟字型資料夾
+	Font sources	字型來源
+	Built-in index	內建索引
+	Remove {source}	移除 {source}
+	Not curated	未經精選
+	Changed since added	新增後已變更
+	The index at this address isn't the one first downloaded from it. Check the source before installing from it.	此位址的索引與最初從這裡下載的索引不同。從此來源安裝前，請先檢查來源。
+	Add a source	新增來源
+	Index address	索引位址
+	A source you add isn't reviewed: add only indexes you trust. Every font is still checked against its index before it is used.	你新增的來源未經審查，請只新增你信任的索引。每個字型在使用前仍會依其索引進行檢查。
+	Downloading the sources…	正在下載來源…
+	Update sources	更新來源
+	Allow downloads to update	允許下載以進行更新
+	Added. It downloads once downloads are allowed.	已新增。允許下載後就會開始下載。
+	The source couldn't be added: {error}	無法新增來源：{error}
+	The source couldn't be removed: {error}	無法移除來源：{error}
+	{families} across {sources}	{sources}，共 {families}
+	Update extensions automatically	自動更新擴充功能
+	Coming later. The launcher does not install or update extensions yet.	即將推出。啟動器目前尚無法安裝或更新擴充功能。
+	Extra plugin folder	額外的外掛程式資料夾
+	Coming later. The launcher does not load plugins from a folder yet.	即將推出。啟動器目前尚無法從資料夾載入外掛程式。
+	Safety	安全性
+	Extensions from other makers	其他開發者的擴充功能
+	Coming later, once review and signing are in place.	待審查與簽署機制就緒後推出。
+	The launcher lists extensions from craft.ing. It does not install or track them yet.	啟動器會列出來自 craft.ing 的擴充功能，目前尚不會安裝或追蹤這些擴充功能。
+	Network	網路
 	Proxy	Proxy
-	System	System
-	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.
-	Reset the launcher	Reset the launcher
-	Reset…	Reset…
-	This cannot be undone.	This cannot be undone.
-	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.
-	Settings were reset.	Settings were reset.
-	Settings were reset. The download cache was not cleared: {e}	Settings were reset. The download cache was not cleared: {e}
-	Diagnostics	Diagnostics
-	Platform	Platform
-	Unknown	Unknown
-	Before you reset, copy the settings file from the config folder.	Before you reset, copy the settings file from the config folder.
-	Copy diagnostics	Copy diagnostics
-	Diagnostics copied.	Diagnostics copied.
-	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.
-	On this computer	On this computer
-	Online	Online
-	Key saved	Key saved
-	Manage {name}	Manage {name}
-	No AI connection is saved yet.	No AI connection is saved yet.
-	Add connection	Add connection
-	Which app uses which	Which app uses which
-	No app has chosen a connection of its own.	No app has chosen a connection of its own.
-	Apps without a choice of their own use the default connection.	Apps without a choice of their own use the default connection.
-	Credentials & routing	Credentials & routing
-	Saved keys	Saved keys
-	Local connections	Local connections
-	Feature flag	Feature flag
-	Flag key	Flag key
-	Hidden (off)	Hidden (off)
-	This page shows only while the flag is on.	This page shows only while the flag is on.
-	Test all connections	Test all connections
-	All {count} installed apps. An app you install later is included.	All {count} installed apps. An app you install later is included.
-	{count} of {total} installed apps. New apps stay off until you turn them on.	{count} of {total} installed apps. New apps stay off until you turn them on.
-	Apps agents can use	Apps agents can use
-	Change app access	Change app access
-	Changing this comes later.	Changing this comes later.
-	Choose which Craft apps AI agents can use.	Choose which Craft apps AI agents can use.
-	All installed apps	All installed apps
-	Includes apps you install later.	Includes apps you install later.
-	Only apps I choose	Only apps I choose
-	New apps stay off until you turn them on.	New apps stay off until you turn them on.
-	Search installed apps	Search installed apps
-	No installed Craft app works with agents yet.	No installed Craft app works with agents yet.
-	No app matches the search.	No app matches the search.
-	{count} of {total} apps	{count} of {total} apps
-	MCP connections	MCP connections
-	Allow MCP connections to Craft apps	Allow MCP connections to Craft apps
-	MCP clients	MCP clients
-	Apps MCP clients can use	Apps MCP clients can use
-	Choose which Craft apps MCP clients can use.	Choose which Craft apps MCP clients can use.
-	No installed Craft app works with MCP yet.	No installed Craft app works with MCP yet.
-	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.
-	Nightly builds are on	Nightly builds are on
-	Nightly builds are off	Nightly builds are off
-	Experimental apps with separate installations, settings and data.	Experimental apps with separate installations, settings and data.
-	Turning this off keeps installed Nightly copies and their data.	Turning this off keeps installed Nightly copies and their data.
-	Turn off Nightly builds	Turn off Nightly builds
-	Enable Nightly builds…	Enable Nightly builds…
-	Nightly apps don't take MCP connections yet.	Nightly apps don't take MCP connections yet.
-	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.
-	Allow MCP connections for Nightly apps	Allow MCP connections for Nightly apps
-	Uses the Windows setting unless you set one.	Uses the Windows setting unless you set one.
-	Clears settings and caches. Installed apps and your files stay.	Clears settings and caches. Installed apps and your files stay.
-	Diagnostics & backup	Diagnostics & backup
-	UI engine	UI engine
-	Config file	Config file
-	Before resetting	Before resetting
-	Export a copy of app.ron or grab diagnostics before resetting launcher state.	Export a copy of app.ron or grab diagnostics before resetting launcher state.
-	Export settings…	Export settings…
-	Settings exported.	Settings exported.
-	Couldn't export the settings: {e}	Couldn't export the settings: {e}
-	Enable Nightly builds?	Enable Nightly builds?
-	Experimental builds may crash or lose unsaved work.	Experimental builds may crash or lose unsaved work.
-	Each Nightly installs alongside its Stable app, with separate settings and data.	Each Nightly installs alongside its Stable app, with separate settings and data.
-	Back up important files. Files saved in Nightly may not open in Stable.	Back up important files. Files saved in Nightly may not open in Stable.
-	Enabling discovery does not install any apps.	Enabling discovery does not install any apps.
-	Enable Nightly builds	Enable Nightly builds
-	API & Local Models	API & Local Models
-	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	A change applies the next time an AI app connects. One that is running keeps the apps it started with.
-	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows removes this app, then installs it again in the folder you pick. That needs a connection.
-	Works with app	Works with app
-	Publisher (craft.ing)	Publisher (craft.ing)
-	Official	Official
-	{count} matching on craft.ing	{count} matching on craft.ing
-	List	List
-	Font	Font
-	Styles & source	Styles & source
-	Clear all	Clear all
-	{matched} of {total} fonts	{matched} of {total} fonts
-	Shared AI models	Shared AI models
-	Model files the Craft apps share. Change the folder in an app's AI settings.	Model files the Craft apps share. Change the folder in an app's AI settings.
-	Open models	Open models
-	Browse by type	Browse by type
-	Type	Type
-	Not rated yet	Not rated yet
-	Rating	Rating
-	Sort by	Sort by
-	Listed	Listed
-	Tags	Tags
-	Links	Links
-	License	License
+	System	系統
+	Uses the proxy environment variables, then the system proxy. Automatic configuration is not supported.	先使用 Proxy 環境變數，再使用系統 Proxy。不支援自動設定。
+	Reset the launcher	重設啟動器
+	Reset…	重設…
+	This cannot be undone.	此動作無法復原。
+	Puts every setting back to its default and clears the download cache. Installed apps and your files stay.	將所有設定恢復為預設值並清除下載快取。已安裝的應用程式和你的檔案都會保留。
+	Settings were reset.	設定已重設。
+	Settings were reset. The download cache was not cleared: {e}	設定已重設，但未清除下載快取：{e}
+	Diagnostics	診斷
+	Platform	平台
+	Unknown	未知
+	Before you reset, copy the settings file from the config folder.	重設前，請從設定資料夾複製設定檔。
+	Copy diagnostics	複製診斷資訊
+	Diagnostics copied.	已複製診斷資訊。
+	Coming later. The launcher shows the connections saved for the Craft apps. It cannot add, change or test one yet.	即將推出。啟動器會顯示為 Craft 應用程式儲存的連線，目前尚無法新增、變更或測試連線。
+	On this computer	這台電腦
+	Online	線上
+	Key saved	已儲存金鑰
+	Manage {name}	管理 {name}
+	No AI connection is saved yet.	尚未儲存任何 AI 連線。
+	Add connection	新增連線
+	Which app uses which	各應用程式使用的連線
+	No app has chosen a connection of its own.	沒有任何應用程式選擇自己的連線。
+	Apps without a choice of their own use the default connection.	未自行選擇連線的應用程式會使用預設連線。
+	Credentials & routing	認證與路由
+	Saved keys	已儲存的金鑰
+	Local connections	本機連線
+	Feature flag	功能旗標
+	Flag key	旗標鍵
+	Hidden (off)	隱藏（關閉）
+	This page shows only while the flag is on.	只有在旗標開啟時才會顯示此頁面。
+	Test all connections	測試所有連線
+	All {count} installed apps. An app you install later is included.	全部 {count} 個已安裝的應用程式，之後安裝的應用程式也包含在內。
+	{count} of {total} installed apps. New apps stay off until you turn them on.	{total} 個已安裝的應用程式中有 {count} 個。新應用程式會保持關閉，直到你將其開啟。
+	Apps agents can use	代理程式可使用的應用程式
+	Change app access	變更應用程式存取權
+	Changing this comes later.	此項目之後才可變更。
+	Choose which Craft apps AI agents can use.	選擇 AI 代理程式可使用的 Craft 應用程式。
+	All installed apps	所有已安裝的應用程式
+	Includes apps you install later.	包含之後安裝的應用程式。
+	Only apps I choose	僅限我選擇的應用程式
+	New apps stay off until you turn them on.	新應用程式會保持關閉，直到你將其開啟。
+	Search installed apps	搜尋已安裝的應用程式
+	No installed Craft app works with agents yet.	目前沒有任何已安裝的 Craft 應用程式支援代理程式。
+	No app matches the search.	沒有符合搜尋條件的應用程式。
+	{count} of {total} apps	{count}／{total} 個應用程式
+	MCP connections	MCP 連線
+	Allow MCP connections to Craft apps	允許 MCP 連線至 Craft 應用程式
+	MCP clients	MCP 用戶端
+	Apps MCP clients can use	MCP 用戶端可使用的應用程式
+	Choose which Craft apps MCP clients can use.	選擇 MCP 用戶端可使用的 Craft 應用程式。
+	No installed Craft app works with MCP yet.	目前沒有任何已安裝的 Craft 應用程式支援 MCP。
+	While this is on, AI apps that use MCP, such as Claude, Cursor or LM Studio, can work with every installed Craft app through one entry. While it is off, no MCP client can reach them, and the entries added here are removed.	開啟時，使用 MCP 的 AI 應用程式（例如 Claude、Cursor 或 LM Studio）可透過單一項目使用所有已安裝的 Craft 應用程式。關閉時，所有 MCP 用戶端都無法存取這些應用程式，且在此新增的項目會被移除。
+	Nightly builds are on	每夜組建已開啟
+	Nightly builds are off	每夜組建已關閉
+	Experimental apps with separate installations, settings and data.	實驗性應用程式，使用獨立的安裝位置、設定和資料。
+	Turning this off keeps installed Nightly copies and their data.	關閉後仍會保留已安裝的 Nightly 版本及其資料。
+	Turn off Nightly builds	關閉每夜組建
+	Enable Nightly builds…	啟用每夜組建…
+	Nightly apps don't take MCP connections yet.	Nightly 應用程式尚不支援 MCP 連線。
+	Enable Nightly builds first. Stays off by default even when Nightly builds are enabled.	請先啟用每夜組建。即使已啟用每夜組建，此選項預設仍為關閉。
+	Allow MCP connections for Nightly apps	允許 Nightly 應用程式接受 MCP 連線
+	Uses the Windows setting unless you set one.	除非你自行設定，否則會使用 Windows 的設定。
+	Clears settings and caches. Installed apps and your files stay.	清除設定和快取。已安裝的應用程式和你的檔案都會保留。
+	Diagnostics & backup	診斷與備份
+	UI engine	UI 引擎
+	Config file	設定檔
+	Before resetting	重設前
+	Export a copy of app.ron or grab diagnostics before resetting launcher state.	重設啟動器狀態前，請匯出 app.ron 的副本或取得診斷資訊。
+	Export settings…	匯出設定…
+	Settings exported.	已匯出設定。
+	Couldn't export the settings: {e}	無法匯出設定：{e}
+	Enable Nightly builds?	要啟用每夜組建嗎？
+	Experimental builds may crash or lose unsaved work.	實驗性版本可能會當機，或導致尚未儲存的工作遺失。
+	Each Nightly installs alongside its Stable app, with separate settings and data.	每個 Nightly 版本都會與對應的穩定版應用程式並行安裝，並使用獨立的設定和資料。
+	Back up important files. Files saved in Nightly may not open in Stable.	請備份重要檔案。在 Nightly 中儲存的檔案可能無法在穩定版中開啟。
+	Enabling discovery does not install any apps.	啟用版本探索不會安裝任何應用程式。
+	Enable Nightly builds	啟用每夜組建
+	API & Local Models	API 與本機模型
+	A change applies the next time an AI app connects. One that is running keeps the apps it started with.	變更會在 AI 應用程式下次連線時生效。正在執行的 AI 應用程式會繼續使用啟動時的應用程式。
+	Windows removes this app, then installs it again in the folder you pick. That needs a connection.	Windows 會移除此應用程式，再重新安裝到你選擇的資料夾。此操作需要網路連線。
+	Works with app	適用的應用程式
+	Publisher (craft.ing)	發布者（craft.ing）
+	Official	官方
+	{count} matching on craft.ing	craft.ing 上有 {count} 個相符項目
+	List	清單
+	Font	字型
+	Styles & source	樣式與來源
+	Clear all	全部清除
+	{matched} of {total} fonts	{matched}／{total} 個字型
+	Shared AI models	共用 AI 模型
+	Model files the Craft apps share. Change the folder in an app's AI settings.	Craft 應用程式共用的模型檔案。可在應用程式的 AI 設定中變更資料夾。
+	Open models	開啟模型資料夾
+	Browse by type	依類型瀏覽
+	Type	類型
+	Not rated yet	尚無評分
+	Rating	評分
+	Sort by	排序方式
+	Listed	已上架
+	Tags	標籤
+	Links	連結
+	License	授權條款
 	Wiki	Wiki
-	Partner	Partner
-	Games	Games
-	Plugins	Plugins
-	Mods	Mods
-	Themes	Themes
-	Show	Show
-	Hide	Hide
-	Match suite	Match suite
-	{name} copy	{name} copy
-	The copy could not be given an id.	The copy could not be given an id.
-	That change would make the theme invalid: {error}	That change would make the theme invalid: {error}
-	The theme shown has no file to edit. Choose another theme above.	The theme shown has no file to edit. Choose another theme above.
-	Colors	Colors
-	Header	Header
-	Buttons	Buttons
-	Tabs and fields	Tabs and fields
-	Selected	Selected
-	Menus	Menus
-	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.
-	{color}, locked	{color}, locked
-	Corners	Corners
-	Buttons, fields, menus and cards follow them.	Buttons, fields, menus and cards follow them.
-	Edges	Edges
-	Flat, or a fine bevel on controls and cards.	Flat, or a fine bevel on controls and cards.
-	Unsaved changes	Unsaved changes
-	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.
-	Saved to your themes and shown in every Craft app.	Saved to your themes and shown in every Craft app.
-	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.
-	Saved to your themes, but not shown in every Craft app: {error}	Saved to your themes, but not shown in every Craft app: {error}
-	Discard	Discard
-	Saving…	Saving…
-	Accent	Accent
-	Base	Base
-	Success	Success
-	Warning	Warning
-	Error	Error
-	Info	Info
-	Square	Square
-	Rounded	Rounded
-	Flat	Flat
-	Bevel	Bevel
-	My theme	My theme
-	There is nothing to save.	There is nothing to save.
-	A save is still on its way.	A save is still on its way.
-	The theme was not saved: {error}	The theme was not saved: {error}
-	The suite folder did not answer the save. Try again.	The suite folder did not answer the save. Try again.
-	Exact colors	Exact colors
-	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.
-	Hard to read in dark mode, kept as picked: {colors}.	Hard to read in dark mode, kept as picked: {colors}.
-	Hard to read in light mode, kept as picked: {colors}.	Hard to read in light mode, kept as picked: {colors}.
-	Your themes	Your themes
-	Themes you save from the editor. Every Craft app lists them.	Themes you save from the editor. Every Craft app lists them.
-	None yet. Save as new makes a theme of your own here.	None yet. Save as new makes a theme of your own here.
-	Deleted from your themes in every Craft app.	Deleted from your themes in every Craft app.
-	Renamed in every Craft app.	Renamed in every Craft app.
-	New name for {name}	New name for {name}
-	Delete {name} from every Craft app? This cannot be undone.	Delete {name} from every Craft app? This cannot be undone.
-	Delete	Delete
-	Shown in every Craft app	Shown in every Craft app
-	Shown in the launcher	Shown in the launcher
-	Saved	Saved
-	Every Craft app shows this theme. Choose another in ThemeCraft first.	Every Craft app shows this theme. Choose another in ThemeCraft first.
-	Rename	Rename
-	A sample of this button style. It does nothing.	A sample of this button style. It does nothing.
-	Primary	Primary
-	Secondary	Secondary
-	Danger	Danger
-	Field	Field
-	Switch	Switch
-	A change is still on its way.	A change is still on its way.
-	A theme needs a name.	A theme needs a name.
-	That theme is no longer in your themes.	That theme is no longer in your themes.
-	The theme was not renamed: {error}	The theme was not renamed: {error}
-	The suite folder did not answer. Try again.	The suite folder did not answer. Try again.
-	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.
-	Headings	Headings
-	Body	Body
-	How round	How round
-	From slight rounding to pills. Every button, field, menu and card follows it.	From slight rounding to pills. Every button, field, menu and card follows it.
-	{size} pt	{size} pt
-	Outlined	Outlined
-	Solid	Solid
-	Update buttons	Update buttons
-	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.
-	Spacing	Spacing
-	Card style	Card style
-	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.
-	Modern	Modern
-	GitHub: {name}	GitHub: {name}
-	Card height	Card height
-	Cards have their original shape. Drag to make them taller in Apps and Nightly.	Cards have their original shape. Drag to make them taller in Apps and Nightly.
-	Square cards (1:1).	Square cards (1:1).
-	In a window one column wide, a card keeps its own height.	In a window one column wide, a card keeps its own height.
-	Cards are as tall for their width as the original is wide for its height.	Cards are as tall for their width as the original is wide for its height.
-	Between the original shape and square.	Between the original shape and square.
-	Taller than square.	Taller than square.
-	Card gap	Card gap
-	Room between cards in Apps and Nightly. At 0% the cards share their edges.	Room between cards in Apps and Nightly. At 0% the cards share their edges.
-	Color on hover	Color on hover
-	A card under the pointer takes its app's color in Apps and Nightly.	A card under the pointer takes its app's color in Apps and Nightly.
-	Compact cards	Compact cards
-	Cards in Apps and Nightly show only the icon, the name and the buttons.	Cards in Apps and Nightly show only the icon, the name and the buttons.
-	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.
-	Restore defaults	Restore defaults
-	Customize	Customize
-	Display	Display
-	Add a theme	Add a theme
-	Add theme from file	Add theme from file
-	Added to the themes of every Craft app.	Added to the themes of every Craft app.
-	Built-in	Built-in
-	Built-in. Customize it, then Save as new makes a theme of your own.	Built-in. Customize it, then Save as new makes a theme of your own.
-	Export	Export
-	Follow the system or choose a mode. The same for every theme.	Follow the system or choose a mode. The same for every theme.
-	In the whole launcher	In the whole launcher
-	Installed themes	Installed themes
-	It is checked, then added as a theme of its own in every Craft app.	It is checked, then added as a theme of its own in every Craft app.
-	None yet. Add a theme file someone shared with you.	None yet. Add a theme file someone shared with you.
-	Room between buttons, cells and sections.	Room between buttons, cells and sections.
-	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.
-	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.
-	That file is too large to be a theme.	That file is too large to be a theme.
-	The theme file was not saved: {error}	The theme file was not saved: {error}
-	Theme file saved.	Theme file saved.
-	Themes added from a file someone shared.	Themes added from a file someone shared.
-	The theme was not added: {error}	The theme was not added: {error}
-	The theme was not exported: {error}	The theme was not exported: {error}
-	This theme has unsaved changes. Save or discard them in Customize.	This theme has unsaved changes. Save or discard them in Customize.
-	In Apps and Nightly	In Apps and Nightly
-	Save as new	Save as new
-	Built-in themes cannot be changed. Save as new makes a theme of your own.	Built-in themes cannot be changed. Save as new makes a theme of your own.
-	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.
-	Save changes this theme of yours. Save as new makes another.	Save changes this theme of yours. Save as new makes another.
-	Themes saved here are not kept. They last until the launcher is closed or reloaded.	Themes saved here are not kept. They last until the launcher is closed or reloaded.
-	This theme was deleted in another Craft app. Save as new keeps your changes.	This theme was deleted in another Craft app. Save as new keeps your changes.
-	Saved to your themes and shown in the launcher.	Saved to your themes and shown in the launcher.
-	Save your theme changes?	Save your theme changes?
-	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} has changes that are not saved. Choosing another theme without saving drops them.
-	{name} has changes that are not saved. Leaving without saving drops them.	{name} has changes that are not saved. Leaving without saving drops them.
-	Cards	Cards
-	The theme was not deleted: {error}	The theme was not deleted: {error}
+	Partner	合作夥伴
+	Games	遊戲
+	Plugins	外掛程式
+	Mods	模組
+	Themes	主題
+	Show	顯示
+	Hide	隱藏
+	Match suite	跟隨系列
+	{name} copy	{name} 副本
+	The copy could not be given an id.	無法為副本指定 ID。
+	That change would make the theme invalid: {error}	此變更會使主題失效：{error}
+	The theme shown has no file to edit. Choose another theme above.	目前顯示的主題沒有可編輯的檔案。請從上方選擇其他主題。
+	Colors	顏色
+	Header	頁首
+	Buttons	按鈕
+	Tabs and fields	分頁與欄位
+	Selected	已選取
+	Menus	選單
+	Every part has its own color, so Base changes nothing. Let one follow the overall look to unlock it.	每個部分都有自己的顏色，因此變更「基礎色」不會有任何影響。讓其中一個部分跟隨整體外觀即可解除鎖定。
+	{color}, locked	{color}，已鎖定
+	Corners	邊角
+	Buttons, fields, menus and cards follow them.	按鈕、欄位、選單和卡片都會套用此設定。
+	Edges	邊緣
+	Flat, or a fine bevel on controls and cards.	使用平面邊緣，或為控制項和卡片加上細微的斜角。
+	Unsaved changes	未儲存的變更
+	Saved to your themes and shown in the launcher. Open it in ThemeCraft to edit the rest.	已儲存到你的主題並顯示於啟動器中。請在 ThemeCraft 中開啟，以編輯其餘部分。
+	Saved to your themes and shown in every Craft app.	已儲存到你的主題，並顯示於所有 Craft 應用程式中。
+	Saved to your themes. Another Craft app chose a theme at the same time, so every app still shows that one. Choose it in ThemeCraft to show it in every app.	已儲存到你的主題。另一個 Craft 應用程式同時選擇了主題，因此所有應用程式仍顯示該主題。請在 ThemeCraft 中選擇此主題，讓所有應用程式都顯示它。
+	Saved to your themes, but not shown in every Craft app: {error}	已儲存到你的主題，但未顯示於所有 Craft 應用程式中：{error}
+	Discard	捨棄
+	Saving…	正在儲存…
+	Accent	強調色
+	Base	基礎色
+	Success	成功
+	Warning	警告
+	Error	錯誤
+	Info	資訊
+	Square	直角
+	Rounded	圓角
+	Flat	平面
+	Bevel	斜角
+	My theme	我的主題
+	There is nothing to save.	沒有可儲存的內容。
+	A save is still on its way.	仍在儲存中。
+	The theme was not saved: {error}	主題未儲存：{error}
+	The suite folder did not answer the save. Try again.	系列資料夾未回應儲存要求。請再試一次。
+	Exact colors	精確顏色
+	Use each color exactly as picked, even text that is hard to read. Off, the theme tunes them into its pages and text.	完全依照所選顏色使用，即使文字難以閱讀也一樣。關閉時，主題會調整這些顏色，使其適合頁面和文字。
+	Hard to read in dark mode, kept as picked: {colors}.	在深色模式下難以閱讀，仍保留所選顏色：{colors}。
+	Hard to read in light mode, kept as picked: {colors}.	在淺色模式下難以閱讀，仍保留所選顏色：{colors}。
+	Your themes	你的主題
+	Themes you save from the editor. Every Craft app lists them.	你從編輯器儲存的主題，會列在所有 Craft 應用程式中。
+	None yet. Save as new makes a theme of your own here.	目前沒有主題。使用「另存為新主題」即可在這裡建立自己的主題。
+	Deleted from your themes in every Craft app.	已從所有 Craft 應用程式中的你的主題刪除。
+	Renamed in every Craft app.	已在所有 Craft 應用程式中重新命名。
+	New name for {name}	{name} 的新名稱
+	Delete {name} from every Craft app? This cannot be undone.	要從所有 Craft 應用程式中刪除 {name} 嗎？此動作無法復原。
+	Delete	刪除
+	Shown in every Craft app	顯示於所有 Craft 應用程式
+	Shown in the launcher	顯示於啟動器
+	Saved	已儲存
+	Every Craft app shows this theme. Choose another in ThemeCraft first.	所有 Craft 應用程式都在顯示此主題。請先在 ThemeCraft 中選擇其他主題。
+	Rename	重新命名
+	A sample of this button style. It does nothing.	這是此按鈕樣式的範例，點選後不會執行任何動作。
+	Primary	主要
+	Secondary	次要
+	Danger	危險
+	Field	欄位
+	Switch	開關
+	A change is still on its way.	變更仍在處理中。
+	A theme needs a name.	主題必須有名稱。
+	That theme is no longer in your themes.	該主題已不在你的主題中。
+	The theme was not renamed: {error}	未重新命名主題：{error}
+	The suite folder did not answer. Try again.	系列資料夾沒有回應。請再試一次。
+	The suite folder did not answer. The theme may be in your themes already: look before adding the file again.	系列資料夾沒有回應。此主題可能已經存在於你的主題中，請先查看再重新新增檔案。
+	Headings	標題
+	Body	內文
+	How round	圓角程度
+	From slight rounding to pills. Every button, field, menu and card follows it.	從微圓角到膠囊形。所有按鈕、欄位、選單和卡片都會套用此設定。
+	{size} pt	{size} 點（pt）
+	Outlined	外框
+	Solid	實心
+	Update buttons	更新按鈕
+	Solid fills the buttons that install an update with the Update color. Their label turns black or white where it would be hard to read.	選擇「實心」會以「更新」顏色填滿安裝更新的按鈕。若文字難以閱讀，會自動改為黑色或白色。
+	Spacing	間距
+	Card style	卡片樣式
+	Classic puts the version and the GitHub link along the top of each card in Apps and Nightly.	「經典」樣式會在「應用程式」和 Nightly 中，將版本和 GitHub 連結放在每張卡片的頂端。
+	Modern	現代
+	GitHub: {name}	GitHub：{name}
+	Card height	卡片高度
+	Cards have their original shape. Drag to make them taller in Apps and Nightly.	卡片維持原本的形狀。拖曳即可在「應用程式」和 Nightly 中增加卡片高度。
+	Square cards (1:1).	正方形卡片（1:1）。
+	In a window one column wide, a card keeps its own height.	視窗只有一欄寬時，卡片會維持原有高度。
+	Cards are as tall for their width as the original is wide for its height.	將原本卡片的寬高比例對調，使卡片直立顯示。
+	Between the original shape and square.	介於原本形狀和正方形之間。
+	Taller than square.	比正方形更高。
+	Card gap	卡片間距
+	Room between cards in Apps and Nightly. At 0% the cards share their edges.	「應用程式」和 Nightly 中卡片之間的距離。設為 0% 時，卡片會共用邊緣。
+	Color on hover	游標停留時顯示顏色
+	A card under the pointer takes its app's color in Apps and Nightly.	在「應用程式」和 Nightly 中，將游標移到卡片上時，卡片會呈現該應用程式的顏色。
+	Compact cards	精簡卡片
+	Cards in Apps and Nightly show only the icon, the name and the buttons.	「應用程式」和 Nightly 中的卡片只顯示圖示、名稱和按鈕。
+	Cards in Apps and Nightly show only the top strip, the icon, the name and the buttons.	「應用程式」和 Nightly 中的卡片只顯示頂端列、圖示、名稱和按鈕。
+	Restore defaults	恢復預設值
+	Customize	自訂
+	Display	顯示方式
+	Add a theme	新增主題
+	Add theme from file	從檔案新增主題
+	Added to the themes of every Craft app.	已新增至所有 Craft 應用程式的主題。
+	Built-in	內建
+	Built-in. Customize it, then Save as new makes a theme of your own.	這是內建主題。自訂後，使用「另存為新主題」即可建立自己的主題。
+	Export	匯出
+	Follow the system or choose a mode. The same for every theme.	跟隨系統或選擇一種模式。所有主題都使用相同設定。
+	In the whole launcher	整個啟動器
+	Installed themes	已安裝的主題
+	It is checked, then added as a theme of its own in every Craft app.	系統會先檢查檔案，再將其作為獨立主題新增至所有 Craft 應用程式。
+	None yet. Add a theme file someone shared with you.	目前沒有主題。請新增別人分享給你的主題檔案。
+	Room between buttons, cells and sections.	按鈕、儲存格和區塊之間的距離。
+	Saves this theme as a file to share. Its cards, spacing and logo stay in the launcher.	將此主題儲存為檔案以供分享。卡片、間距和標誌的設定只會保留在啟動器中。
+	Sets app icon size on cards in Apps and Nightly. The View button in Apps sets it too.	設定「應用程式」和 Nightly 中卡片上的應用程式圖示大小。「應用程式」中的「檢視」按鈕也能設定此項目。
+	That file is too large to be a theme.	此檔案太大，無法用作主題。
+	The theme file was not saved: {error}	主題檔案未儲存：{error}
+	Theme file saved.	已儲存主題檔案。
+	Themes added from a file someone shared.	從別人分享的檔案新增的主題。
+	The theme was not added: {error}	主題未新增：{error}
+	The theme was not exported: {error}	主題未匯出：{error}
+	This theme has unsaved changes. Save or discard them in Customize.	此主題有未儲存的變更。請在「自訂」中儲存或捨棄變更。
+	In Apps and Nightly	「應用程式」和 Nightly
+	Save as new	另存為新主題
+	Built-in themes cannot be changed. Save as new makes a theme of your own.	無法變更內建主題。使用「另存為新主題」即可建立自己的主題。
+	Card, spacing or logo changes saved earlier still show. Restore defaults removes them.	先前儲存的卡片、間距或標誌變更仍會顯示。選擇「恢復預設值」即可移除這些變更。
+	Save changes this theme of yours. Save as new makes another.	「儲存」會變更你的這個主題。「另存為新主題」會建立另一個主題。
+	Themes saved here are not kept. They last until the launcher is closed or reloaded.	在這裡儲存的主題不會永久保留，只會維持到啟動器關閉或重新載入為止。
+	This theme was deleted in another Craft app. Save as new keeps your changes.	此主題已在另一個 Craft 應用程式中刪除。使用「另存為新主題」可保留你的變更。
+	Saved to your themes and shown in the launcher.	已儲存到你的主題，並顯示於啟動器中。
+	Save your theme changes?	要儲存主題的變更嗎？
+	{name} has changes that are not saved. Choosing another theme without saving drops them.	{name} 有尚未儲存的變更。若未儲存就選擇其他主題，這些變更將會遺失。
+	{name} has changes that are not saved. Leaving without saving drops them.	{name} 有尚未儲存的變更。若未儲存就離開，這些變更將會遺失。
+	Cards	卡片
+	The theme was not deleted: {error}	主題未刪除：{error}
 
-# Empty Nightly page (English fallback until translated in craft-i18n).
-	Check again	Check again
-	Check for updates to find developer builds.	Check for updates to find developer builds.
-	Couldn’t load developer builds. Check your connection and try again.	Couldn’t load developer builds. Check your connection and try again.
-	Looking for developer builds…	Looking for developer builds…
-	No developer builds are available right now.	No developer builds are available right now.
+# Empty Nightly page (translated into Traditional Chinese).
+	Check again	再次檢查
+	Check for updates to find developer builds.	請檢查更新以尋找預先發佈版本。
+	Couldn’t load developer builds. Check your connection and try again.	無法載入預先發佈版本。請檢查網路連線後再試一次。
+	Looking for developer builds…	正在尋找預先發佈版本…
+	No developer builds are available right now.	目前沒有可用的預先發佈版本。
 
-# Switching an installed app to another format (English fallback until translated in craft-i18n).
-	Switch to Flatpak…	Switch to Flatpak…
-	Switch to AppImage…	Switch to AppImage…
-	Switch {name} to a Flatpak?	Switch {name} to a Flatpak?
-	Switch {name} to an AppImage?	Switch {name} to an AppImage?
-	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.
-	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.
-	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.
-	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.
-	Switch to Flatpak	Switch to Flatpak
-	Switch to AppImage	Switch to AppImage
-	Pick a color from the window	Pick a color from the window
-	Copy {hex}	Copy {hex}
-	Copied	Copied
-	Hue	Hue
-	Saturation and brightness	Saturation and brightness
-	The window's colors could not be read.	The window's colors could not be read.
-	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}. Click or press Enter to pick it, Escape to cancel.
-	Borders	Borders
-	Parts	Parts
-	Messages	Messages
-	Hex value	Hex value
-	This theme has only a dark mode.	This theme has only a dark mode.
-	This theme has only a light mode.	This theme has only a light mode.
-	Light and dark have their own colors.	Light and dark have their own colors.
-	Overall look	Overall look
-	Two colors shape the whole theme.	Two colors shape the whole theme.
-	Fine-tune	Fine-tune
-	Marked colors are your picks. They stay when the overall look changes.	Marked colors are your picks. They stay when the overall look changes.
-	Background	Background
-	Follow overall look	Follow overall look
-	{color}, picked	{color}, picked
-	Lightened so text stays readable: {colors}.	Lightened so text stays readable: {colors}.
-	Darkened so text stays readable: {colors}.	Darkened so text stays readable: {colors}.
-	Name your theme	Name your theme
-	Theme name	Theme name
-	Red	Red
-	Green	Green
-	Blue	Blue
-	Saturation {saturation}%, brightness {brightness}%	Saturation {saturation}%, brightness {brightness}%
-	Agent workspace	Agent workspace
-	Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same.	Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same.
-	Workspace folder	Workspace folder
-	Change workspace folder	Change workspace folder
-	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.
-	Subfolder for each app	Subfolder for each app
-	Some apps are left out: {reason}	Some apps are left out: {reason}
+# Switching an installed app to another format (translated into Traditional Chinese).
+	Switch to Flatpak…	切換為 Flatpak…
+	Switch to AppImage…	切換為 AppImage…
+	Switch {name} to a Flatpak?	要將 {name} 切換為 Flatpak 嗎？
+	Switch {name} to an AppImage?	要將 {name} 切換為 AppImage 嗎？
+	The launcher installs the Flatpak of {name} {version} and checks that it is there. Only then does it remove the AppImage and its menu entry. If the Flatpak can't be installed, the AppImage stays as it is.	啟動器會安裝 {name} {version} 的 Flatpak，並確認安裝成功後，才移除 AppImage 及其選單項目。如果無法安裝 Flatpak，AppImage 會維持不變。
+	As a Flatpak, {name} keeps its settings in ~/.var/app/{id}. Settings the AppImage saved are not moved there, so {name} may open with its default settings.	切換為 Flatpak 後，{name} 會將設定保存在 ~/.var/app/{id}。AppImage 儲存的設定不會移至該處，因此 {name} 可能會以預設設定開啟。
+	The launcher installs the AppImage of {name} {version} and checks that it is there. Only then does it remove the Flatpak. If the AppImage can't be installed, the Flatpak stays as it is.	啟動器會安裝 {name} {version} 的 AppImage，並確認安裝成功後，才移除 Flatpak。如果無法安裝 AppImage，Flatpak 會維持不變。
+	Settings the Flatpak saved stay in ~/.var/app/{id} and are not moved, so {name} may open with its default settings.	Flatpak 儲存的設定會留在 ~/.var/app/{id}，不會移動，因此 {name} 可能會以預設設定開啟。
+	Switch to Flatpak	切換為 Flatpak
+	Switch to AppImage	切換為 AppImage
+	Pick a color from the window	從視窗中擷取顏色
+	Copy {hex}	複製 {hex}
+	Copied	已複製
+	Hue	色相
+	Saturation and brightness	飽和度與亮度
+	The window's colors could not be read.	無法讀取視窗的顏色。
+	{hex}. Click or press Enter to pick it, Escape to cancel.	{hex}。按一下滑鼠或按下 Enter 鍵擷取，按下 Escape 鍵取消。
+	Borders	邊框
+	Parts	各個部分
+	Messages	訊息
+	Hex value	十六進位值
+	This theme has only a dark mode.	此主題只有深色模式。
+	This theme has only a light mode.	此主題只有淺色模式。
+	Light and dark have their own colors.	淺色和深色模式各有自己的顏色。
+	Overall look	整體外觀
+	Two colors shape the whole theme.	兩種顏色決定整個主題的樣貌。
+	Fine-tune	微調
+	Marked colors are your picks. They stay when the overall look changes.	標記的顏色是你選擇的顏色，變更整體外觀時會保留。
+	Background	背景
+	Follow overall look	跟隨整體外觀
+	{color}, picked	{color}，已選取
+	Lightened so text stays readable: {colors}.	已調亮以維持文字可讀性：{colors}。
+	Darkened so text stays readable: {colors}.	已調暗以維持文字可讀性：{colors}。
+	Name your theme	為主題命名
+	Theme name	主題名稱
+	Red	紅色
+	Green	綠色
+	Blue	藍色
+	Saturation {saturation}%, brightness {brightness}%	飽和度 {saturation}%，亮度 {brightness}%
+	Agent workspace	代理程式工作區
+	Craft apps open and save files for MCP clients only in this folder. Restart the client after a change. An app may use its open window only while the agent folder in its own preferences is the same.	Craft 應用程式只會在此資料夾中為 MCP 用戶端開啟和儲存檔案。變更後請重新啟動用戶端。只有當應用程式本身偏好設定中的代理程式資料夾與此處相同時，該應用程式才可能使用已開啟的視窗。
+	Workspace folder	工作區資料夾
+	Change workspace folder	變更工作區資料夾
+	Each app works in its own folder inside the workspace. While this is off, all apps share one folder.	每個應用程式都在工作區內自己的資料夾中作業。關閉此選項時，所有應用程式共用一個資料夾。
+	Subfolder for each app	為每個應用程式建立子資料夾
+	Some apps are left out: {reason}	部分應用程式未包含在內：{reason}
+# Font grid, installation sources and install-folder messages.
+	Size	大小
+	Variable	可變字型
+	Variable fonts only	僅顯示可變字型
+	Continuous weight and optical axes	連續的字重與視覺尺寸軸
+@plural	{n} font|{n} fonts	{n} 個字型
+@plural	{n} matching font|{n} matching fonts	{n} 個相符的字型
+@plural	{n} family|{n} families	{n} 個字型系列
+@plural	{n} source|{n} sources	{n} 個來源
+@msg	couldn't use install folder {path}: the path contains invalid characters	無法使用安裝資料夾 {path}：路徑包含無效字元
+@msg	couldn't use install folder {path}: choose an absolute path	無法使用安裝資料夾 {path}：請選擇絕對路徑
+@msg	couldn't use install folder {path}: the folder is unavailable. Create it or reconnect its drive first	無法使用安裝資料夾 {path}：此資料夾無法使用。請先建立資料夾或重新連接其所在的磁碟機
+	Applications folder	「應用程式」資料夾
+	Debian package	Debian 套件
+	RPM package	RPM 套件
+	Arch package	Arch 套件
+	System binary	系統執行檔
+# App detail pages from the launcher catalog.
+photocraft	The image editor you already know how to use.	你已經會用的影像編輯器。
+photocraft	Layers, masks, adjustment layers, layer styles, type, vectors and brushes in a native app. Open source, offline, and yours.	原生應用程式，提供圖層、遮色片、調整圖層、圖層樣式、文字、向量和筆刷。開放原始碼、可離線使用，完全由你掌控。
+photocraft	PhotoCraft keeps the menus, shortcuts and panels your hands already know, so there is nothing to relearn.	PhotoCraft 保留你熟悉的選單、快速鍵和面板，不需要重新學習。
+photocraft	Native GPU canvas	原生 GPU 畫布
+photocraft	No Electron and no web view: a fast native compositor.	不使用 Electron 或網頁檢視，採用快速的原生合成引擎。
+photocraft	Real layered files	真正的多圖層檔案
+photocraft	Opens and saves layered PSD and PSB documents.	開啟及儲存含有圖層的 PSD 和 PSB 文件。
+photocraft	Non-destructive editing	非破壞性編輯
+photocraft	Adjustment layers, live-preview filters, smart objects and layer styles.	提供調整圖層、即時預覽濾鏡、智慧型物件和圖層樣式。
+photocraft	On-device selection	裝置端選取
+photocraft	Subject and object selection and mask refinement run locally.	主體與物件選取，以及遮色片修飾，都在本機執行。
+photocraft	Serious color	專業色彩處理
+photocraft	8-, 16- and 32-bit RGB, CMYK, Lab and Grayscale, with ICC color management and soft proofing.	支援 8、16 和 32 位元的 RGB、CMYK、Lab 及灰階，並提供 ICC 色彩管理和螢幕校樣。
+vectorcraft	Vector illustration, with familiar tools and editable effects.	使用熟悉的工具和可編輯的效果，創作向量插畫。
+vectorcraft	A native vector illustration app with the pen, panels and shortcuts illustrators expect. Open source, and it also runs in a browser.	提供插畫家熟悉的鋼筆、面板和快速鍵的原生向量插畫應用程式。開放原始碼，也能在瀏覽器中執行。
+vectorcraft	The workflow you know	熟悉的工作流程
+vectorcraft	Pen, direct selection, shape booleans, snapping guides and an appearance panel, laid out the way you expect.	鋼筆、直接選取、形狀布林運算、貼齊參考線和外觀面板，都以你熟悉的方式排列。
+vectorcraft	Genuinely fast	真正快速
+vectorcraft	Drawings with thousands of shapes stay responsive on a retina display.	即使圖面包含數以千計的形狀，在 Retina 顯示器上依然反應流暢。
+vectorcraft	Booleans that don't fail	不會失敗的布林運算
+vectorcraft	Shape booleans work on the exact curves, so there is no "cannot perform operation", and undo is unlimited.	形狀布林運算直接處理精確曲線，因此不會出現「無法執行操作」的錯誤，而且可以無限次復原。
+vectorcraft	Live, editable effects	可隨時編輯的即時效果
+vectorcraft	Blends, envelope distort, gradient mesh, repeats, glows and drop shadows all stay editable.	漸變、封套扭曲、漸層網格、重複物件、發光和陰影都能持續編輯。
+vectorcraft	Image tracing	影像描圖
+vectorcraft	Turn raster images into clean vector paths, with presets for the common cases.	將點陣影像轉換為乾淨的向量路徑，並為常見情況提供預設組合。
+vectorcraft	Open formats	開放格式
+vectorcraft	Native JSON documents, SVG and PDF import and export, and PNG, JPEG and WebP output.	使用原生 JSON 文件，可匯入及匯出 SVG 和 PDF，並輸出 PNG、JPEG 和 WebP。
+filmcraft	Professional video editing, rebuilt from scratch.	從頭打造的專業影片剪輯工具。
+filmcraft	A native video editor with source and program monitors, a real timeline and every trim mode.	原生影片編輯器，提供來源監視器和節目監視器、完整的時間軸及各種修剪模式。
+filmcraft	A timeline you already know	你熟悉的時間軸
+filmcraft	Source and program monitors, three-point editing, every trim mode and J/K/L trimming.	提供來源監視器和節目監視器、三點編輯、各種修剪模式，以及 J/K/L 修剪。
+filmcraft	Frame-exact time	精確到影格的時間
+filmcraft	An integer timebase keeps 23.976 and 29.97 drop-frame footage exact, with no drift.	整數時間基準讓 23.976 和 29.97 丟格影片維持精確，不會產生偏移。
+filmcraft	Its own codecs	自行開發的轉碼器
+filmcraft	No FFmpeg inside: native support for H.264, HEVC, ProRes, VP9, AAC and Opus.	未內含 FFmpeg，原生支援 H.264、HEVC、ProRes、VP9、AAC 和 Opus。
+filmcraft	Color grading	調色
+filmcraft	Curves, color wheels, HSL secondaries, LUTs and HDR and log workflows, with scopes to check the result.	提供曲線、色輪、HSL 二次調色、LUT，以及 HDR 和 Log 工作流程，並可用示波器檢查結果。
+filmcraft	Effects and keyframes	效果與關鍵影格
+filmcraft	Video effects and transitions, keyframes with value and velocity graphs, and a linear-light GPU compositor.	提供影片效果和轉場、具有數值圖與速度圖的關鍵影格，以及線性光線 GPU 合成引擎。
+filmcraft	Broadcast-ready audio	可直接用於廣播的音訊
+filmcraft	EBU R128 loudness meters, a mixer with automation and native audio effects.	提供 EBU R128 響度表、支援自動化的混音器，以及原生音訊效果。
+lightcraft	Your photos. Your pixels. Your machine.	你的照片、你的像素、你的電腦。
+lightcraft	A fast photo library and non-destructive raw developer. No account, no cloud, no telemetry and no subscription.	快速的相片管理程式與非破壞性 RAW 顯影工具。不需要帳號、不上傳雲端、沒有遙測，也沒有訂閱制。
+lightcraft	Non-destructive by design	從根本實現非破壞性編輯
+lightcraft	A wide-gamut, 32-bit float pipeline that never touches your originals.	使用廣色域、32 位元浮點處理流程，絕不會更動原始檔案。
+lightcraft	Every control you reach for	常用的調整一應俱全
+lightcraft	Light, color, effects, tone curve, a color mixer, color grading wheels and built-in presets.	提供光線、色彩、效果、色調曲線、色彩混合器、調色色輪和內建預設組合。
+lightcraft	Precise masking	精準遮色片
+lightcraft	Brush, gradient and range masks, plus sky, subject and background masks.	提供筆刷、漸層和範圍遮色片，以及天空、主體和背景遮色片。
+lightcraft	Native raw decoding	原生 RAW 解碼
+lightcraft	Support for the main camera raw formats: DNG, CR2, ARW, NEF, RAF, RW2, PEF and ORF.	支援主要的相機 RAW 格式：DNG、CR2、ARW、NEF、RAF、RW2、PEF 和 ORF。
+lightcraft	A library that keeps up	大量相片也應付自如
+lightcraft	Albums, ratings, flags and search, with grids that stay smooth on large catalogs.	提供相簿、評分、旗標和搜尋功能，大型目錄中的格狀檢視依然流暢。
+lightcraft	Instant feedback	即時回饋
+lightcraft	The GPU pipeline updates the preview as you move a slider, even on large raw files.	即使是大型 RAW 檔案，拖動滑桿時 GPU 處理流程也會立即更新預覽。
+pdfcraft	The open-source PDF workbench.	開放原始碼的 PDF 工作平台。
+pdfcraft	Read, organize, combine, split and secure PDFs in a fast, native app. No account, no telemetry and no cloud.	在快速的原生應用程式中閱讀、整理、合併、分割 PDF，並保護其內容。不需要帳號、沒有遙測，也不使用雲端。
+pdfcraft	Faithful rendering	忠實呈現
+pdfcraft	World scripts, vertical Japanese, color emoji and transparency.	支援世界各地的文字系統、直排日文、彩色表情符號和透明度。
+pdfcraft	Search as you type	邊打字邊搜尋
+pdfcraft	Instant find, and text selection that follows the document's real reading order.	即時搜尋，文字選取會遵循文件的實際閱讀順序。
+pdfcraft	Organize like cards	像整理卡片一樣管理頁面
+pdfcraft	Rotate, delete, insert and reorder pages, with deep undo behind every change.	可旋轉、刪除、插入頁面並調整順序，每次變更都能復原，且保留大量復原記錄。
+pdfcraft	Combine, extract, split	合併、擷取、分割
+pdfcraft	Assemble and break apart documents while keeping links, form fields, layers and bookmarks intact.	組合或拆分文件時，保留原有的連結、表單欄位、圖層和書籤。
+pdfcraft	Fearless saves	安心儲存
+pdfcraft	Incremental, atomic saves with autosave and crash recovery.	採用增量式、不可分割的儲存方式，並提供自動儲存和當機復原功能。
+pdfcraft	Built-in security	內建安全性功能
+pdfcraft	Opens files from RC4 to AES-256 encryption and honors the author's permissions.	可開啟使用 RC4 至 AES-256 等各種加密方式的檔案，並遵循作者設定的權限。
+effectcraft	Motion graphics and visual effects.	動態圖像與視覺效果。
+effectcraft	A native compositor with compositions, layers, keyframes, effects, expressions, 3D cameras and lights, and a render queue. Young, moving fast, and already usable.	原生合成軟體，提供合成、圖層、關鍵影格、效果、運算式、3D 攝影機和燈光，以及演算佇列。雖然仍在快速發展，但已經可以實際使用。
+effectcraft	Animate the way you know	用熟悉的方式製作動畫
+effectcraft	Familiar panels and keyframes (linear, bezier, hold and eased), with a graph editor for value and speed curves.	熟悉的面板和關鍵影格（線性、貝茲、保持和緩動），並提供編輯數值和速度曲線的圖表編輯器。
+effectcraft	Layers of every kind	各種圖層
+effectcraft	Solids, shapes, text, footage, nested compositions, nulls and adjustment layers, with parenting, track mattes and blend modes.	提供純色、形狀、文字、素材、巢狀合成、空物件和調整圖層，並支援父子連結、軌道遮罩和混合模式。
+effectcraft	A large effects library	豐富的效果庫
+effectcraft	Blur, color correction, distortion, generators, keying, particles and simulation, stylize and time effects.	提供模糊、色彩校正、扭曲、產生器、去背、粒子與模擬、風格化和時間效果。
+effectcraft	Real 3D	真正的 3D
+effectcraft	3D layers with cameras, depth of field, and lights that cast soft ray-traced shadows.	3D 圖層搭配攝影機、景深，以及能投射柔和光線追蹤陰影的燈光。
+effectcraft	Expressions	運算式
+effectcraft	JavaScript expressions with wiggle, loops and layer references, edited inline.	可直接編輯 JavaScript 運算式，支援抖動、迴圈和圖層參照。
+effectcraft	Export anywhere	匯出至各處使用
+effectcraft	H.264 and ProRes with alpha, PNG, TIFF and EXR sequences, GIF, and Lottie import and export.	支援含 Alpha 色版的 H.264 和 ProRes、PNG、TIFF 和 EXR 序列、GIF，以及 Lottie 的匯入和匯出。
+anicraft	Symbols and scenes	元件與場景
+anicraft	Graphic symbols and movie clips with nested timelines and loop modes, mask and guide layers, filters, blend modes and scenes.	提供具有巢狀時間軸和循環模式的圖形元件與影片片段，以及遮色片圖層、引導圖層、濾鏡、混合模式和場景。
+anicraft	Real vector tools	完整的向量工具
+anicraft	Pen, Pencil with curve fitting, shapes, text, Paint Bucket and Ink Bottle, with Bézier anchors and handles you edit point by point.	提供鋼筆、支援曲線擬合的鉛筆、形狀、文字、顏料桶和墨水瓶，可逐點編輯貝茲曲線的錨點和控制把手。
+anicraft	Open formats	開放格式
+anicraft	Opens .fla and .xfl documents and imports SVG. Exports PNG sequences, GIF, SVG frames, sprite sheets, Lottie, and WebM or MP4 through your own FFmpeg.	可開啟 .fla 和 .xfl 文件並匯入 SVG。可匯出 PNG 序列、GIF、SVG 影格、精靈圖和 Lottie，並透過你自行安裝的 FFmpeg 匯出 WebM 或 MP4。
+anicraft	Agent-ready	支援代理程式
+anicraft	Every action is an engine command, so the CLI, a JSON-lines channel and an MCP server can draw, animate and export the way a person does.	每個動作都是引擎指令，因此 CLI、JSON Lines 通道和 MCP 伺服器都能像人一樣繪圖、製作動畫和匯出。
+designcraft	Page layout and publishing.	頁面編排與出版。
+designcraft	A native layout app with spreads, parent pages, threaded stories, styles, swatches, text wrap and a paragraph composer. No subscription, no license server and no telemetry.	原生編排應用程式，提供跨頁、主版頁面、串接文章、樣式、色票、文字繞排和段落排版功能。沒有訂閱制、不需要授權伺服器，也沒有遙測。
+designcraft	The layout tools you know	你熟悉的編排工具
+designcraft	Spreads and parent pages, frames and threaded stories, with paragraph and character styles.	提供跨頁和主版頁面、文字框架和串接文章，以及段落樣式和字元樣式。
+designcraft	Beautiful type	優美的文字排版
+designcraft	A Knuth–Plass paragraph composer, dictionary hyphenation, optical margin alignment and baseline grids, with line breaks that match on screen and in PDF.	提供 Knuth–Plass 段落排版、字典斷字、視覺邊距對齊和基線格線，螢幕與 PDF 中的換行位置一致。
+designcraft	Print-ready PDF	可直接印刷的 PDF
+designcraft	Real selectable text with embedded fonts, CMYK and spot colors, bleed, crop marks and PDF/A output.	輸出含嵌入字型、可選取文字的 PDF，支援 CMYK、特別色、出血、裁切標記和 PDF/A。
+designcraft	Fast	快速
+designcraft	Multithreaded rendering, instant undo and cached text composition.	多執行緒演算、即時復原，以及快取文字排版結果。
+designcraft	Open formats	開放格式
+designcraft	A documented native format, PNG export and layout interchange import and export.	提供有完整文件說明的原生格式、PNG 匯出，以及編排交換格式的匯入和匯出。
+designcraft	Built for automation	為自動化而打造
+designcraft	Every menu item, tool, panel and dialog can be driven over a JSON control channel and an MCP server.	每個選單項目、工具、面板和對話方塊，都能透過 JSON 控制通道和 MCP 伺服器操控。
+figcraft	Interface design and prototyping.	介面設計與原型製作。
+figcraft	Design screens, components and prototypes in a native app that opens instantly and works offline, with no account and no telemetry. Early alpha.	在即開即用、可離線運作的原生應用程式中設計畫面、元件和原型，不需要帳號，也沒有遙測。目前為早期 Alpha 版本。
+figcraft	Auto layout	自動版面配置
+figcraft	Rows, columns, wrap and grids with padding, gaps and Hug, Fill or Fixed sizing, plus constraints and layout grids.	支援列、欄、換行和格線，可設定內距、間距，以及「貼合內容」、「填滿」或「固定」尺寸，並提供限制條件和版面格線。
+figcraft	Components	元件
+figcraft	Instances with overrides, variants and properties, styles, and variables with modes bound to fills, strokes and effects.	提供可覆寫內容的實例、變體、屬性和樣式，以及可繫結至填色、筆畫和效果、具有多種模式的變數。
+figcraft	Vectors	向量
+figcraft	Real vector networks, the pen and pencil, the shape builder, editable booleans and variable width strokes.	提供真正的向量網路、鋼筆和鉛筆、形狀建立工具、可編輯的布林運算，以及可變寬度的筆畫。
+figcraft	Prototypes	原型
+figcraft	Connections, triggers and animated transitions, variables with conditionals, flows and a presentation view with device frames.	提供連接、觸發條件、動畫轉場、條件變數和流程，以及可套用裝置外框的展示檢視。
+figcraft	Hand off	交接
+figcraft	Inspect mode with measurements, annotations, ready-for-dev status, and code for CSS, HTML, React, SwiftUI and Compose.	檢查模式提供尺寸測量、註解和可交付開發的狀態，並產生 CSS、HTML、React、SwiftUI 和 Compose 程式碼。
+figcraft	Your files	你的檔案
+figcraft	Plain .figcraft files on your own disk. SVG, PNG, JPEG, WebP and PDF in and out, and .fig files open, best effort.	以單純的 .figcraft 檔案儲存在你自己的磁碟上。支援 SVG、PNG、JPEG、WebP 和 PDF 的匯入及匯出，也能盡可能開啟 .fig 檔案。
+wordcraft	The familiar word processor, native and offline.	熟悉的文書處理軟體，原生且可離線使用。
+wordcraft	A word processor with the ribbon, shortcuts and behavior you already know. Open source, and built from public specifications.	提供你熟悉的功能區、快速鍵和操作方式的文書處理軟體。開放原始碼，依據公開規格打造。
+wordcraft	Familiar	熟悉易用
+wordcraft	Ribbon tabs and groups, a live Styles gallery and the editing behavior you expect, from list continuation to Format Painter.	提供功能區分頁和群組、即時樣式庫，以及從自動延續清單到複製格式等你熟悉的編輯功能。
+wordcraft	Your files	你的檔案
+wordcraft	Opens and saves .docx, and also .odt, .rtf, .html, .md, .tex and .txt. Opens older .doc files and exports PDF with real, selectable text.	可開啟及儲存 .docx，以及 .odt、.rtf、.html、.md、.tex 和 .txt。可開啟舊版 .doc 檔案，並匯出含有可選取文字的 PDF。
+wordcraft	Fast	快速
+wordcraft	Paragraph layout is cached, so typing stays responsive even in long documents.	段落版面會快取，因此即使是長文件，輸入時依然流暢。
+wordcraft	Private	保護隱私
+wordcraft	Spelling, grammar and everything else work offline.	拼字、文法檢查及其他所有功能都能離線使用。
+wordcraft	Everywhere	隨處可用
+wordcraft	Work on macOS, Windows, Linux, BSD and the web.	可在 macOS、Windows、Linux、BSD 和網頁上工作。
+wordcraft	Built for agents	為代理程式而打造
+wordcraft	Every action is a command, driven from the ribbon, shortcuts, a command-line tool, a JSON control channel or an MCP server.	每個動作都是指令，可透過功能區、快速鍵、命令列工具、JSON 控制通道或 MCP 伺服器執行。
+soundcraft	Record, edit and mix your audio.	錄製、編輯及混音你的音訊。
+soundcraft	A digital audio workstation that follows the workflow audio engineers already know: an Edit window for arranging and editing, and a Mix window for balancing. Pre-alpha.	遵循音訊工程師熟悉的工作流程的數位音訊工作站：在「編輯」視窗中編排和編輯，在「混音」視窗中調整平衡。目前為 Pre-alpha 版本。
+soundcraft	Editing	編輯
+soundcraft	Shuffle, Slip, Spot and Grid modes, Smart, Grabber, Trim and other tools, fades and crossfades, playlists with comping lanes and clip gain.	提供接續、滑動、定位和格線模式，以及智慧工具、抓取工具、修剪工具等其他工具、淡入淡出和交叉淡化、具有合成音軌的播放清單，以及片段增益。
+soundcraft	Mixing	混音
+soundcraft	Faders and pans with automation, sends, busses, aux inputs, VCA masters, routing folders and automatic plugin delay compensation.	提供支援自動化的音量推桿和聲像控制、傳送、匯流排、輔助輸入、VCA 主控、路由資料夾，以及自動外掛程式延遲補償。
+soundcraft	Automation	自動化
+soundcraft	Volume, pan, mute, send and every plugin parameter, with Write, Touch, Latch and Trim passes recorded live from the faders.	可即時透過推桿，以寫入、觸碰、鎖定和微調模式錄製音量、聲像、靜音、傳送及所有外掛程式參數的自動化。
+soundcraft	EQ, dynamics, reverbs, modulation effects, a subtractive synth and a drum synth, all original, and CLAP plugins load too.	內建原創的等化器、動態效果、殘響、調變效果、減法合成器和鼓組合成器，也能載入 CLAP 外掛程式。
+deckcraft	Create slides, tell stories and present.	製作投影片、講述故事並進行簡報。
+deckcraft	A presentation app with slide masters, shapes, animations and a presenter view. In alpha, heading for beta.	提供投影片母片、形狀、動畫和簡報者檢視的簡報應用程式。目前為 Alpha 版本，正朝 Beta 版本發展。
+deckcraft	Make decks	製作簡報
+deckcraft	Slide masters and layouts with placeholders that inherit formatting, themes, sections, notes and comments.	提供投影片母片，以及含有可繼承格式之預留位置的版面配置、佈景主題、節、備忘稿和註解。
+deckcraft	Draw	繪圖
+deckcraft	Preset shapes with adjust handles, connectors that stay glued to shapes, freeform tools, merged shapes, gradients, shadows and glow.	提供可調整控制點的預設形狀、會附著於形狀的連接線、手繪工具、合併形狀、漸層、陰影和發光。
+deckcraft	Write	撰寫
+deckcraft	In-place text editing with full font and paragraph formatting, bullets and numbering, columns and autofit.	可直接編輯文字，完整設定字型和段落格式，並支援項目符號、編號、欄和自動調整。
+deckcraft	Add content	新增內容
+deckcraft	Pictures with crop and corrections, styled tables, charts, audio and video.	提供可裁切及校正的圖片、套用樣式的表格、圖表、音訊和影片。
+deckcraft	Present	簡報
+deckcraft	Transitions including Morph, animations and motion paths, a full-screen slide show, presenter view and rehearsed timings.	提供包括轉化在內的投影片轉場、動畫和移動路徑、全螢幕投影片放映、簡報者檢視和預演計時。
+deckcraft	Exchange files	交換檔案
+deckcraft	Opens and saves .pptx presentation files and exports PDF (slides, notes pages and handouts), PNG and JPEG.	可開啟及儲存 .pptx 簡報檔案，並匯出 PDF（投影片、備忘稿頁和講義）、PNG 和 JPEG。
+cadcraft	Computer-aided drafting, with a familiar workflow.	以熟悉的工作流程進行電腦輔助繪圖。
+cadcraft	A drafting app with the command line, object snaps and workflow that drafters already know. Free, with no account and no subscription. In early, fast development.	提供繪圖人員熟悉的命令列、物件鎖點和工作流程的繪圖應用程式。免費使用，不需要帳號或訂閱。目前處於早期快速開發階段。
+cadcraft	The workflow you know	你熟悉的工作流程
+cadcraft	Type L, click two points, type @5<45 and press Enter. Prompts with clickable keywords, polar tracking, direct distance entry and grips work the way drafting habit expects.	輸入 L、按一下兩點、輸入 @5<45，再按下 Enter。可點選關鍵字的提示、極座標追蹤、直接距離輸入和控制點，都符合繪圖人員的操作習慣。
+cadcraft	Open files	開啟檔案
+cadcraft	Reads and writes DXF natively (R12 through 2018) and opens and saves DWG (R13 through 2018). Exports SVG and PNG.	原生讀寫 DXF（R12 至 2018），可開啟及儲存 DWG（R13 至 2018），並匯出 SVG 和 PNG。
+cadcraft	Fast and native	快速且原生
+cadcraft	A responsive, native drafting workspace.	反應迅速的原生繪圖工作區。
+cadcraft	A full drafting toolset	完整的繪圖工具
+cadcraft	Draw, modify, dimension, hatch and block commands, layers with a properties manager, paper-space layouts and PDF plotting.	提供繪製、修改、標註、剖面線和圖塊指令、具有內容管理員的圖層、圖紙空間配置和 PDF 出圖。
+cadcraft	Built for agents	為代理程式而打造
+cadcraft	Every menu item, tool and prompt is a command, available over MCP, a JSON control channel or the CLI.	每個選單項目、工具和提示都是指令，可透過 MCP、JSON 控制通道或 CLI 使用。
+gridcraft	Spreadsheets you already know how to use.	你已經會用的試算表。
+gridcraft	A spreadsheet with the ribbon, formula bar, sheet tabs and shortcuts you know. No subscription, no license server and no telemetry.	提供你熟悉的功能區、資料編輯列、工作表標籤和快速鍵的試算表。沒有訂閱制、不需要授權伺服器，也沒有遙測。
+gridcraft	Familiar	熟悉易用
+gridcraft	The ribbon, formula bar, Name Box, fill handle, point-mode formulas, Format Cells, Paste Special, conditional formatting, tables and charts.	提供功能區、資料編輯列、名稱方塊、填滿控點、點選模式公式、儲存格格式、選擇性貼上、條件式格式設定、表格和圖表。
+gridcraft	Compatible	相容性高
+gridcraft	XLSX is the native format, with formulas, tables, conditional formats, charts, pivot tables and print settings round-tripping. CSV and TSV too.	以 XLSX 為原生格式，開啟後再儲存仍會保留公式、表格、條件式格式設定、圖表、樞紐分析表和列印設定。也支援 CSV 和 TSV。
+gridcraft	Capable	功能強大
+gridcraft	A dependency-graph calculation engine with dynamic arrays, LET and LAMBDA, structured table references, sort, AutoFilter and Flash Fill.	採用相依性圖計算引擎，支援動態陣列、LET 和 LAMBDA、結構化表格參照、排序、自動篩選和快速填入。
+gridcraft	Fast	快速
+gridcraft	Copy-on-write workbooks, incremental recalculation and a grid that only lays out what is on screen.	活頁簿採用寫入時複製、增量重新計算，格線只會配置螢幕上顯示的內容。
+gridcraft	Agent-native	原生支援代理程式
+gridcraft	Every ribbon button, menu item, dialog and keystroke is a command, available over a JSON control channel, an MCP server or the CLI.	每個功能區按鈕、選單項目、對話方塊和按鍵都是指令，可透過 JSON 控制通道、MCP 伺服器或 CLI 使用。
+gridcraft	Everywhere	隨處可用
+gridcraft	Work on the desktop and the web.	可在桌面和網頁上工作。
+craft-anything	See how any website, app or game works, then build your own.	了解任何網站、應用程式或遊戲的運作方式，再打造你自己的作品。
+craft-anything	Point it at a target and say what you want. It studies the original with real inspection tools, has a coding agent build a new project in the stack you ask for, checks the result against the original and refines it. Open source and clean-room.	指定目標並說明你想要什麼。它會使用實際的檢查工具研究原作，讓程式編寫代理程式以你指定的技術堆疊建立新專案，再將結果與原作比對並加以改善。開放原始碼，採用淨室開發方式。
+craft-anything	Study anything	研究任何作品
+craft-anything	Websites, desktop apps, phone apps, games and files: find out how they're built, with the evidence behind every answer.	探索網站、桌面應用程式、手機應用程式、遊戲和檔案的建構方式，每個答案都附有佐證。
+craft-anything	Build your own	打造你自己的作品
+craft-anything	Say what you want and a coding agent builds a new project in the language or engine you name.	說明你想要什麼，程式編寫代理程式就會以你指定的語言或引擎建立新專案。
+craft-anything	Checked, not guessed	實際檢查，而非猜測
+craft-anything	Every build is compared with the original, at three screen widths for a page, and refined until it's close.	每次建置都會與原作比對，網頁會以三種螢幕寬度進行比較，並持續改善到足夠接近為止。
+craft-anything	Agent-ready	支援代理程式
+craft-anything	Every tool is a CLI command and an MCP tool, and no AI is needed just to inspect.	每個工具都同時是 CLI 指令和 MCP 工具，單純檢查時不需要使用 AI。
+stencilcraft	Prepare vector paths, kerf offsets, tiling, and machine jobs for vinyl cutters and lasers.	為貼紙切割機和雷射切割機準備向量路徑、割縫偏移、分割排版和機器工作。
+stencilcraft	Design and prepare cut jobs for vinyl cutters, stencils, and lasers in a fast, native app. Open source, offline, and yours.	在快速的原生應用程式中設計並準備貼紙切割機、模板和雷射的切割工作。開放原始碼、可離線使用，完全由你掌控。
+stencilcraft	Cut-ready paths	可直接切割的路徑
+stencilcraft	SVG, DXF, and native vector editing with bridged stencils and kerf compensation.	支援 SVG、DXF 和原生向量編輯，可建立帶連接橋的模板並補償割縫。
+stencilcraft	Tiling and layout	分割與排版
+stencilcraft	Nesting, mat layout, and multi-tile splitting for large vinyl and laser jobs.	為大型貼紙和雷射工作提供自動排版、切割墊配置和多分塊分割。
+stencilcraft	Machine output	機器輸出
+stencilcraft	Direct job preparation for hobby and studio cutters and laser engravers.	可直接為個人和工作室用的切割機及雷射雕刻機準備工作。
+loopcraft	Sequence beats, piano roll melodies, synths, and effects in a fast native workstation.	在快速的原生工作站中編排節拍、鋼琴捲軸旋律、合成器和效果。
+loopcraft	Build beats, patterns, and full songs with built-in synths, samplers, effects, mixer routing, and CLAP/VST3 plugin hosting. Open source, offline, and yours.	使用內建合成器、取樣器、效果、混音器路由，以及 CLAP/VST3 外掛程式支援，製作節拍、樂段和完整歌曲。開放原始碼、可離線使用，完全由你掌控。
+loopcraft	Patterns and beats	樂段與節拍
+loopcraft	Step sequencer, piano roll, and playlist arrangement built around fast pattern workflows.	步進音序器、鋼琴捲軸和播放清單編排，專為快速的樂段工作流程而設計。
+loopcraft	Instruments and plugins	樂器與外掛程式
+loopcraft	Built-in synthesizers, drum pads, sampler, and effects plus native CLAP and VST3 hosting.	內建合成器、鼓墊、取樣器和效果，並原生支援 CLAP 和 VST3 外掛程式。
+loopcraft	Mix and export	混音與匯出
+loopcraft	Multi-track mixer with automation, audio recording, MIDI input, and WAV/FLAC/MP3 export.	提供支援自動化、錄音、MIDI 輸入和 WAV/FLAC/MP3 匯出的多軌混音器。
+boxcraft	Create, install, run, and snapshot virtual machines on the hypervisor your computer already has.	在電腦既有的虛擬機器監控程式上建立、安裝、執行虛擬機器，並建立快照。
+boxcraft	Build and run virtual machine labs from a native desktop app, a scriptable CLI, and a local MCP server, all on one engine. No account and no cloud service. Open source and yours.	透過原生桌面應用程式、可撰寫指令碼的 CLI 和本機 MCP 伺服器，使用同一個引擎建立及執行虛擬機器實驗環境。不需要帳號或雲端服務。開放原始碼，完全由你掌控。
+boxcraft	From ISO to desktop	從 ISO 到桌面
+boxcraft	Verified installer downloads, guided unattended setup for Ubuntu, Debian, Fedora, FreeBSD, and more, or boot any ISO.	提供經過驗證的安裝程式下載，以及 Ubuntu、Debian、Fedora、FreeBSD 等系統的引導式無人值守安裝，也能從任何 ISO 開機。
+boxcraft	Bring your machines	匯入你的虛擬機器
+boxcraft	Import single-disk VirtualBox and VMware machines, OVA appliances, and VDI, VHD, or VMDK disks, and export them back.	可匯入單磁碟的 VirtualBox 和 VMware 虛擬機器、OVA 設備，以及 VDI、VHD 或 VMDK 磁碟，也能再匯出回去。
+boxcraft	Snapshots and automation	快照與自動化
+boxcraft	Snapshots, clones, NAT and host-only networking, plus JSON CLI and MCP automation for agents and scripts.	提供快照、複製、NAT 和僅限主機網路，以及供代理程式和指令碼使用的 JSON CLI 和 MCP 自動化功能。
+solidcraft	Parametric 3D CAD, with editable sketches and solids.	可編輯草圖和實體的參數式 3D CAD。
+solidcraft	A parametric solid modeller by Tangency Labs. Sketch, constrain and build solids on an editable feature timeline: change a dimension and the model rebuilds. Early, but usable for simple parts. Open source, and it can be driven by AI agents through its MCP server.	由 Tangency Labs 開發的參數式實體建模軟體。可繪製草圖、加入限制條件，並在可編輯的特徵時間軸上建立實體：變更尺寸後，模型就會重新建置。雖然處於早期階段，但已可用於簡單零件。開放原始碼，AI 代理程式可透過其 MCP 伺服器操控。
+solidcraft	Sketches and constraints	草圖與限制條件
+solidcraft	Lines, arcs, splines and text, solved by SolidCraft's own constraint solver, with parameter-driven dimensions.	提供由 SolidCraft 自身限制求解器處理的直線、圓弧、雲形線和文字，以及由參數控制的尺寸。
+solidcraft	Extrude, revolve, sweep, loft, fillet, chamfer, shell, holes, threads and patterns on a parametric timeline.	可在參數式時間軸上使用擠出、旋轉、掃掠、疊層拉伸、圓角、倒角、薄殼、孔、螺紋和陣列。
+solidcraft	Files	檔案
+solidcraft	STEP, IGES, 3MF, STL, OBJ and glTF in and out where supported, and .sc designs.	在支援的範圍內匯入及匯出 STEP、IGES、3MF、STL、OBJ 和 glTF，並支援 .sc 設計檔。
+solidcraft	Desktop, web and agents	桌面、網頁與代理程式
+solidcraft	A desktop app, a browser app, a headless CLI and an MCP server, all running the same commands.	提供桌面應用程式、瀏覽器應用程式、無介面 CLI 和 MCP 伺服器，全部執行相同的指令。
+mailcraft	Mail, calendar, contacts and tasks, in one native app.	在同一個原生應用程式中管理郵件、行事曆、聯絡人和工作。
+mailcraft	An open-source mail program by UCS Labs, written from scratch in Rust: the folder pane, message list and reading pane people already know, with a calendar, people and to-dos. Works with Microsoft 365, Outlook.com and IMAP. In public beta, and it can be driven by AI agents through its MCP server.	由 UCS Labs 以 Rust 從頭撰寫的開放原始碼郵件程式，提供大家熟悉的資料夾窗格、郵件清單和閱讀窗格，以及行事曆、聯絡人和待辦事項。支援 Microsoft 365、Outlook.com 和 IMAP。目前為公開測試版，AI 代理程式可透過其 MCP 伺服器操控。
+mailcraft	Mail	郵件
+mailcraft	Conversations, flags, categories, rules, search with a query language, and HTML mail shown without running anything in it.	提供會話群組、旗標、類別、規則、使用查詢語言的搜尋，並可顯示 HTML 郵件而不執行其中的任何內容。
+mailcraft	Calendar	行事曆
+mailcraft	Day, week and month views, recurring meetings, invitations and reminders, kept in step with Microsoft 365.	提供日、週和月檢視、週期性會議、邀請和提醒，並與 Microsoft 365 保持同步。
+mailcraft	Files	檔案
+mailcraft	.eml, .mbox, .ics and .vcf in and out, and the mail and contacts of an Outlook .pst file in.	可匯入及匯出 .eml、.mbox、.ics 和 .vcf，並匯入 Outlook .pst 檔案中的郵件和聯絡人。
+mailcraft	Desktop, web and agents	桌面、網頁與代理程式
+mailcraft	A desktop app, a browser app, a CLI and an MCP server, all running the same commands.	提供桌面應用程式、瀏覽器應用程式、CLI 和 MCP 伺服器，全部執行相同的指令。
+notecraft	Local-first notes and canvas pages as plain files.	以一般檔案儲存的本機優先筆記和畫布頁面。
+notecraft	A local-first note-taking app written in pure Rust: notebooks, sections and pages are plain folders on your disk. Sync them with any tool you already use, with no server, no account and no database. Write on a page in its finished look, with free-form canvas layouts, import your .one notebooks, and keep everything yours.	以純 Rust 撰寫的本機優先筆記應用程式：筆記本、節和頁面都是磁碟上的一般資料夾。可用任何現有工具同步，不需要伺服器、帳號或資料庫。書寫時即可看到頁面的最終樣貌，支援自由版面的畫布，也能匯入 .one 筆記本，所有內容都由你掌控。
+notecraft	Your files, your folders	你的檔案、你的資料夾
+notecraft	Notebooks and pages are plain folders and files on your disk, synced by any tool you choose.	筆記本和頁面都是磁碟上的一般資料夾和檔案，可使用你選擇的任何工具同步。
+notecraft	Two page formats	兩種頁面格式
+notecraft	HTML for rich layouts and canvas pages, or CommonMark for simple Markdown text, per page or per notebook.	可依頁面或筆記本選擇：使用 HTML 製作豐富版面和畫布頁面，或使用 CommonMark 撰寫簡單的 Markdown 文字。
+notecraft	Import .one notebooks	匯入 .one 筆記本
+notecraft	Read and import .one section files: import from your old notebook into NoteCraft's open format.	讀取及匯入 .one 節檔案，將舊筆記本的內容匯入為 NoteCraft 的開放格式。
+notecraft	Free-form pages	自由版面頁面
+notecraft	Positioned text boxes, images and tables on a canvas, with move and resize by mouse.	在畫布上放置文字方塊、圖片和表格，並用滑鼠移動及調整大小。
+notecraft	Write in its look	看見最終樣貌再書寫
+notecraft	Headings, bold, italic, links, lists, tables, equations, diagrams and tags: see them as you write.	書寫時即可看到標題、粗體、斜體、連結、清單、表格、方程式、圖表和標籤的樣貌。
+notecraft	Drivable by agents	可由代理程式操控
+notecraft	A command line and an MCP server let you and your AI read and write notes without the window.	透過命令列和 MCP 伺服器，你和你的 AI 不必開啟視窗就能讀寫筆記。

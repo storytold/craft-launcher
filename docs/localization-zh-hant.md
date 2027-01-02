@@ -1,6 +1,6 @@
 # 繁體中文（台灣）介面 / Traditional Chinese (Taiwan) interface
 
-更新日期 / Updated: 2026-11-03
+更新日期 / Updated: 2027-01-02
 
 ## 繁體中文
 
@@ -9,8 +9,8 @@
 明確指定的 `Hans` 或 `Hant` 文字系統優先於地區，因此 `zh-Hant-CN` 仍使用繁體中文，
 `zh-Hans-TW` 仍使用簡體中文。原有的 `zh`、`zh-CN`、`zh-SG` 與 `zh-Hans` 設定維持簡體中文。
 
-翻譯檔位於 `crates/ui-egui/src/i18n/zh-TW.tsv`，沿用現有的英文查表機制，涵蓋 368 個介面
-項目，包含按鈕、選單、狀態、錯誤訊息、月份、表格欄位與各應用程式標語。譯文由英文原始字串
+翻譯檔位於 `crates/ui-egui/src/i18n/zh-TW.tsv`，沿用現有的英文查表機制，涵蓋 1,352 個介面
+項目，包含按鈕、選單、狀態、錯誤訊息、月份、表格欄位與各應用程式的標語及詳細說明。譯文由英文原始字串
 重新撰寫，採用「應用程式、資料夾、設定、解除安裝、下載、更新、系統匣、捷徑、儲存庫、檢查碼」
 等台灣用語，並經台灣用語審核；沒有複製其他語系的翻譯。未翻譯的文字仍顯示英文。產品名稱
 （ArtCraft Launcher、Launcher、Craft App Suite、PhotoCraft 等）與指令 ID 維持原文。
@@ -51,8 +51,8 @@ still selects Simplified Chinese. Existing `zh`, `zh-CN`, `zh-SG` and `zh-Hans` 
 Simplified Chinese.
 
 The catalog is `crates/ui-egui/src/i18n/zh-TW.tsv`. It uses the existing English-keyed lookup
-mechanism and covers 368 interface entries: buttons, menus, status and error messages, months,
-table columns and app taglines. Translations were written from the English source strings with
+mechanism and covers 1,352 interface entries: buttons, menus, status and error messages, months,
+table columns, app taglines and app descriptions. Translations were written from the English source strings with
 Taiwan software terminology (應用程式, 資料夾, 設定, 解除安裝, 下載, 更新, 系統匣, 捷徑, 儲存庫,
 檢查碼) and reviewed for Taiwan usage; no other catalog's translations were copied. Untranslated
 strings fall back to English. Product names (ArtCraft Launcher, Launcher, Craft App Suite,
