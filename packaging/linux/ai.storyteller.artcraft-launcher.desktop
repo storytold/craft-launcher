@@ -9,5 +9,5 @@ Icon=ai.storyteller.artcraft-launcher
 Terminal=false
 StartupNotify=true
 StartupWMClass=ai.storyteller.artcraft-launcher
-Categories=Utility;PackageManager;
+Categories=Utility;Settings;PackageManager;
 Keywords=artcraft;craft;launcher;installer;updater;photocraft;filmcraft;apps;

@@ -105,9 +105,12 @@ own_entry() {
   [ "$existing_exec" = "$generated_exec" ] || return 1
   expected_body="$(sed -e '/^Exec=/d' -e '/^TryExec=/d' "$src_desktop")" || return 1
   existing_body="$(sed -e '/^Exec=/d' -e '/^X-ArtCraft-Launcher-Generated-Exec=/d' "$1")" || return 1
-  # Entries written before the StartupWMClass fix differ only in that line.
+  # Entries written before the StartupWMClass fix differ only in that line, and entries
+  # written before the Categories hierarchy fix (#1466) only in the Categories line.
   old_body="$(printf '%s\n' "$expected_body" | sed 's/^StartupWMClass=.*/StartupWMClass=artcraft-launcher/')"
-  [ "$expected_body" = "$existing_body" ] || [ "$old_body" = "$existing_body" ]
+  old_categories_body="$(printf '%s\n' "$expected_body" | sed 's/^Categories=.*/Categories=Utility;PackageManager;/')"
+  oldest_body="$(printf '%s\n' "$old_body" | sed 's/^Categories=.*/Categories=Utility;PackageManager;/')"
+  [ "$expected_body" = "$existing_body" ] || [ "$old_body" = "$existing_body" ] || [ "$old_categories_body" = "$existing_body" ] || [ "$oldest_body" = "$existing_body" ]
 }
 
 # True when a visible entry in $1 other than ours runs the AppImage $2 and has our window class.
