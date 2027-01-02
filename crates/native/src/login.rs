@@ -608,8 +608,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (here, gone) = (dir.path().join("here"), dir.path().join("gone"));
         std::fs::write(&here, b"").unwrap();
-        let entry = |main: &Path, action: &str| format!("[Desktop Entry]\nExec = \"{}\" --hidden\n{action}", main.display());
-        let action = |program: &Path| format!("\n[Desktop Action new]\nExec={}\n", program.display());
+        let quoted = |program: &Path| crate::desktop_entry::exec_quote(program).unwrap();
+        let entry = |main: &Path, action: &str| format!("[Desktop Entry]\nExec = {} --hidden\n{action}", quoted(main));
+        let action = |program: &Path| format!("\n[Desktop Action new]\nExec={}\n", quoted(program));
         assert!(!is_stale(&entry(&here, &action(&gone))));
         assert!(is_stale(&entry(&gone, &action(&here))));
         assert!(is_stale(&entry(&gone, "")));
