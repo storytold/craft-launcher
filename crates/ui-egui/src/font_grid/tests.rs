@@ -178,6 +178,31 @@ fn the_page_takes_in_the_installed_fonts_only_once_their_first_scan_has_ended() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The indexes are often read before the first scan of the installed fonts has ended, and until
+/// then no family says that it is installed.
+#[test]
+fn no_font_is_listed_as_not_installed_before_the_installed_fonts_are_known() {
+    let families = vec![LibraryFamily {
+        family: "Abel".to_owned(),
+        source_id: String::new(),
+        script: String::new(),
+        category: String::new(),
+        styles_count: 1,
+        variable: false,
+        source: String::new(),
+        installed: false,
+        favourite: false,
+    }];
+    let mut grid = FontGrid { initialized: true, families, section: Section::NotInstalled, ..FontGrid::default() };
+    let listed = |grid: &mut FontGrid| {
+        grid.ensure_shown(&FontSettings::default());
+        !grid.shown.is_empty()
+    };
+    assert!(!listed(&mut grid), "it may be installed");
+    grid.installed_generation = Some(1);
+    assert!(listed(&mut grid));
+}
+
 /// Reading the indexes takes long enough to freeze a frame, so the page leaves it to a thread:
 /// a frame drawn while the read runs shows no fonts yet, and the frame after it ends takes them in.
 /// That holds when the scan of the installed fonts ends first: the installed fonts alone would
@@ -236,6 +261,7 @@ fn fresh_shown(grid: &FontGrid, settings: &FontSettings) -> Vec<usize> {
         .enumerate()
         .filter(|(_, item)| {
             (grid.section != Section::Installed || item.installed)
+                && (grid.section != Section::NotInstalled || !item.installed)
                 && (grid.section != Section::Favourites || settings.favourites.contains(&item.family))
                 && (grid.category.is_empty() || item.category == grid.category)
                 && (grid.source.is_empty() || grid.source == item.source)
@@ -317,6 +343,9 @@ fn cached_shown_and_facets_match_fresh_computation_and_skip_unchanged_recomputes
     assert_facets_and_shown(&mut grid, &settings, false);
 
     grid.section = Section::Installed;
+    assert_facets_and_shown(&mut grid, &settings, true);
+
+    grid.section = Section::NotInstalled;
     assert_facets_and_shown(&mut grid, &settings, true);
 
     grid.section = Section::Favourites;
@@ -487,4 +516,46 @@ fn waiting_for_font_indexes_does_not_schedule_polling_repaints() {
     let delay = frame();
     assert!(delay > std::time::Duration::from_secs(1), "waiting on font index read polled for repaints: {delay:?}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The chosen tab's label is bold, so the row of tabs is not as wide for every choice. In a window
+/// where the controls only just fit beside it, they stay in their row all the same.
+#[test]
+fn choosing_a_tab_leaves_the_controls_in_their_row() {
+    use craft_font_manager::store::NoStore;
+    let env = craft_font_manager::FontEnv { root: std::env::temp_dir().join("font-grid-no-fonts"), ..Default::default() };
+    let catalog = Arc::new(Catalog::new(env).with_font_service(false));
+    let store: Arc<dyn Installer> = Arc::new(NoStore);
+    let (_tx, job) = mpsc::channel();
+    let mut grid = FontGrid { initialized: true, index_job: Some(job), ..FontGrid::default() };
+    let mut settings = FontSettings::default();
+    let ctx = egui::Context::default();
+    crate::framework::install_headless(&ctx);
+    crate::theme::install_fonts(&ctx, None);
+    let mut height = |section: Section, width: f32| {
+        grid.section = section;
+        let mut height = 0.0;
+        for _ in 0..2 {
+            let input =
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                grid.toolbar(ui, &catalog, &store, &mut settings);
+                height = ui.min_rect().height();
+            });
+            output.textures_delta.clear();
+        }
+        height
+    };
+    let (mut two_rows, mut one_row) = (300.0, 2000.0);
+    let (tall, low) = (height(Section::All, two_rows), height(Section::All, one_row));
+    assert!(tall > low, "{tall} in a narrow window, {low} in a wide one");
+    while one_row - two_rows > 0.5 {
+        let middle = (two_rows + one_row) / 2.0;
+        if height(Section::All, middle) > low { two_rows = middle } else { one_row = middle }
+    }
+    for step in -12..=12 {
+        let width = one_row + step as f32 * 0.5;
+        let heights = [Section::All, Section::Installed, Section::NotInstalled, Section::Favourites].map(|section| height(section, width));
+        assert!(heights.iter().all(|height| *height == heights[0]), "the toolbar's height for each tab at {width}: {heights:?}");
+    }
 }

@@ -84,6 +84,7 @@ enum Section {
     #[default]
     All,
     Installed,
+    NotInstalled,
     Favourites,
 }
 
@@ -119,6 +120,8 @@ struct ShownKey {
     query: String,
     /// Captured only when `section == Section::Favourites`, the only section that reads favourites.
     favourites: Option<BTreeSet<String>>,
+    /// [`FontGrid::warm`], which `Section::NotInstalled` waits for.
+    warm: bool,
 }
 
 impl ShownKey {
@@ -132,6 +135,7 @@ impl ShownKey {
             && self.language == grid.language
             && self.query == grid.query
             && (self.section != Section::Favourites || self.favourites.as_ref() == Some(&settings.favourites))
+            && self.warm == grid.warm()
     }
 
     fn capture(grid: &FontGrid, settings: &FontSettings) -> Self {
@@ -145,6 +149,7 @@ impl ShownKey {
             language: grid.language.clone(),
             query: grid.query.clone(),
             favourites: (grid.section == Section::Favourites).then(|| settings.favourites.clone()),
+            warm: grid.warm(),
         }
     }
 }
@@ -728,6 +733,8 @@ impl FontGrid {
 
     fn matches(&self, index: usize, item: &LibraryFamily, settings: &FontSettings, needle: &str) -> bool {
         (self.section != Section::Installed || item.installed)
+            // No family says it is installed before the installed fonts are marked.
+            && (self.section != Section::NotInstalled || (!item.installed && self.warm()))
             && (self.section != Section::Favourites || settings.favourites.contains(&item.family))
             && (self.category.is_empty() || item.category == self.category)
             && (self.source.is_empty() || self.source == item.source)
@@ -771,6 +778,19 @@ impl FontGrid {
         }
     }
 
+    /// The room the toolbar's controls need beside the tabs; with less, they take a row of their
+    /// own. The count is measured at its longest, as the tabs are ([`crate::bar::tabs_width`]), so
+    /// choosing a tab or a filter moves nothing.
+    fn controls_width(&self, ui: &Ui) -> f32 {
+        let total = self.families.len().to_string();
+        let count = crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &total), ("total", &total)]);
+        crate::bar::h(ui)
+            + crate::widgets::button_width(ui, tl!("Filters"), 90.0)
+            + crate::bar::dropdown_width(ui, [tl!("All categories")])
+            + crate::bar::count_width(ui, &count)
+            + 3.0 * ui.spacing().item_spacing.x
+    }
+
     /// The page's toolbar. It runs first in a frame: it also takes in the catalog, the previews
     /// and a finished install, and works out which families the body shows.
     pub fn toolbar(&mut self, ui: &mut Ui, catalog: &Arc<Catalog>, store: &Arc<dyn Installer>, settings: &mut FontSettings) {
@@ -801,46 +821,57 @@ impl FontGrid {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
+        let mut narrow = false;
         ui.horizontal_wrapped(|ui| {
             let count = self.facets.installed_count;
-            crate::bar::tabs(
-                ui,
-                &mut self.section,
-                &[
-                    (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
-                    // No count until the installed fonts are marked: zero would be wrong.
-                    (
-                        Section::Installed,
-                        crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
-                    ),
-                    (Section::Favourites, crate::widgets::Cell { label: tl!("Favorites"), count: None, tip: tl!("Favorites") }),
-                ],
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.view_switch(ui);
-                let active = usize::from(self.variable_only)
-                    + [&self.source, &self.script, &self.language, &self.query].iter().filter(|v| !v.is_empty()).count();
-                crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
-                self.ensure_shown(settings);
-                let all = tl!("All categories");
-                let shown_len = self.shown.len();
-                let count = if shown_len == self.families.len() {
-                    crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
-                } else {
-                    let (matched, total) = (shown_len.to_string(), self.families.len().to_string());
-                    crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
-                };
-                // No count until the installed fonts are marked: the list is not whole before that.
-                // The dropdown leaves the count its room, so the count stays clear of the tabs.
-                let after = if pending { 0.0 } else { crate::bar::count_width(ui, &count) };
-                crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, self.facets.categories.iter().map(String::as_str), after);
-                if self.ensure_shown(settings) {
-                    ui.ctx().request_discard("font category changed the count and its width");
-                }
-                if !pending {
-                    crate::bar::count(ui, &count);
-                }
-            });
+            let tabs = [
+                (Section::All, crate::widgets::Cell { label: tl!("All fonts"), count: None, tip: tl!("All fonts") }),
+                // No count until the installed fonts are marked: zero would be wrong.
+                (
+                    Section::Installed,
+                    crate::widgets::Cell { label: tl!("Installed"), count: (!pending).then_some((count, None)), tip: tl!("Installed") },
+                ),
+                (Section::NotInstalled, crate::widgets::Cell { label: tl!("Not installed"), count: None, tip: tl!("Not installed") }),
+                (Section::Favourites, crate::widgets::Cell { label: tl!("Favorites"), count: None, tip: tl!("Favorites") }),
+            ];
+            narrow = ui.available_width() < crate::bar::tabs_width(ui, &tabs) + ui.spacing().item_spacing.x + self.controls_width(ui);
+            crate::bar::tabs(ui, &mut self.section, &tabs);
+            if !narrow {
+                self.controls(ui, settings, pending);
+            }
+        });
+        if narrow {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| self.controls(ui, settings, pending));
+        }
+    }
+
+    /// The toolbar's controls, from the right: the view, the filters, the category and the count.
+    fn controls(&mut self, ui: &mut Ui, settings: &mut FontSettings, pending: bool) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            self.view_switch(ui);
+            let active =
+                usize::from(self.variable_only) + [&self.source, &self.script, &self.language, &self.query].iter().filter(|v| !v.is_empty()).count();
+            crate::filter_panel::button(ui, active, |ui| self.filter_panel(ui, settings));
+            self.ensure_shown(settings);
+            let all = tl!("All categories");
+            let shown_len = self.shown.len();
+            let count = if shown_len == self.families.len() {
+                crate::i18n::tn(self.families.len() as u64, "{n} font", "{n} fonts")
+            } else {
+                let (matched, total) = (shown_len.to_string(), self.families.len().to_string());
+                crate::i18n::fmt(tl!("{matched} of {total} fonts"), &[("matched", &matched), ("total", &total)])
+            };
+            // No count until the installed fonts are marked: the list is not whole before that.
+            // The dropdown leaves the count its room, so the count stays clear of the tabs.
+            let after = if pending { 0.0 } else { crate::bar::count_width(ui, &count) };
+            crate::bar::dropdown(ui, "font-category", all, all, &mut self.category, self.facets.categories.iter().map(String::as_str), after);
+            if self.ensure_shown(settings) {
+                ui.ctx().request_discard("font category changed the count and its width");
+            }
+            if !pending {
+                crate::bar::count(ui, &count);
+            }
         });
     }
 
