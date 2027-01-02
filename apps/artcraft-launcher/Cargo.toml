@@ -17,7 +17,7 @@ workspace = true
 local-mirror = ["artcraft-launcher-native/local-mirror"]
 
 [dependencies]
-jiff.workspace = true
+chrono.workspace = true
 artcraft-launcher-core = { workspace = true }
 artcraft-launcher-ui-egui = { workspace = true }
 artcraft-launcher-native = { workspace = true }
