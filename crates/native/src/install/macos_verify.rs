@@ -6,14 +6,25 @@
 //! OCSP response for every certificate.
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use artcraft_launcher_core::CraftApp;
 
 const CODESIGN: &str = "/usr/bin/codesign";
 const SPCTL: &str = "/usr/sbin/spctl";
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// Only stops a helper that hangs. `codesign --deep` reads every file of the bundle: on a 2014
+/// MacBook Pro, PdfCraft's checks took over three minutes with nothing else running, so a tighter
+/// bound refuses good apps on older Macs.
+const TIMEOUT: Duration = Duration::from_secs(600);
 
+/// One app's checks at a time. Downloads that finish together would otherwise run their deep
+/// signature checks at once; they share the disk and `CodeSigningHelper`, so all of them slow
+/// down and can run past the timeout together.
+static CHECKING: Mutex<()> = Mutex::new(());
+
+/// Runs the checks below on `bundle` in order and stops at the first that fails. `run` starts each
+/// helper with its timeout: the installer passes [`crate::process::run_with_output`], tests pass a stand-in.
 pub(crate) fn verify_with(
     app: &CraftApp,
     bundle: &Path,
@@ -45,6 +56,8 @@ where
 {
     let path = bundle.to_str().ok_or("couldn't check the app's unusual path, so it wasn't installed")?;
     let requirement = identity_requirement_for(bundle_ids, team)?;
+    // The guard holds no data, so a panic elsewhere can't leave anything half-updated.
+    let _one_app_at_a_time = CHECKING.lock().unwrap_or_else(PoisonError::into_inner);
     for (check, program, args) in [
         // Do not apply the outer app's team or identifier requirement to its nested code.
         ("signature integrity", CODESIGN, vec!["--verify", "--all-architectures", "--deep", "--strict", path]),
@@ -211,7 +224,8 @@ mod tests {
         let app = solidcraft();
         let mut calls = Vec::new();
         verify_with(app, Path::new("/private/owned/SolidCraft.app"), app.mac_team.unwrap(), |program, args, timeout| {
-            assert_eq!(timeout, Duration::from_secs(60));
+            assert_eq!(timeout, TIMEOUT);
+            assert!(timeout >= Duration::from_secs(300), "deep checks of large apps take minutes on older Macs");
             calls.push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
             Ok(success(if program == SPCTL && args == ["--status"] {
                 "assessments enabled".into()
@@ -237,6 +251,34 @@ mod tests {
         for flag in ["--ignore-cache", "--no-cache", "--raw"] {
             assert!(calls[4].1.iter().any(|a| a == flag));
         }
+    }
+
+    #[test]
+    fn mac_install_checks_run_one_app_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Several downloads can finish together. Their deep signature checks must not overlap,
+        // or on a slow Mac they all slow down and run past the timeout together.
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    verify_with(solidcraft(), Path::new("/private/owned/SolidCraft.app"), "G5QA5U5X2S", |program, args, _| {
+                        most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(25));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        Ok(success(if program == SPCTL && args == ["--status"] {
+                            "assessments enabled".into()
+                        } else if program == SPCTL {
+                            accepted()
+                        } else {
+                            String::new()
+                        }))
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -447,6 +489,108 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(std::fs::read(&old).unwrap(), b"old fixture bytes");
             assert_eq!(std::fs::read(&staged).unwrap(), b"new fixture bytes");
+        }
+    }
+
+    #[test]
+    fn mac_install_does_not_swap_an_app_that_was_opened_while_its_checks_waited() {
+        use crate::install::macos::{Expect, check_and_swap};
+        use artcraft_launcher_core::{InstallSource, Installed};
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let app = solidcraft();
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("new.app");
+        let old = dir.path().join("SolidCraft.app");
+        std::fs::write(&staged, b"new fixture bytes").unwrap();
+        std::fs::write(&old, b"old fixture bytes").unwrap();
+        let found = Installed {
+            version: None,
+            source: InstallSource::MacApp,
+            location: staged.display().to_string(),
+            package: None,
+            externally_managed: false,
+            origin: None,
+            installation: None,
+        };
+        let expect = Expect { team: app.mac_team, version: None };
+        // `install_at` found the app closed before the download; the user opened it while this
+        // install waited for its turn to be checked.
+        let program = old.join("Contents/MacOS/SolidCraft");
+        let mut opened = Command::new("/bin/sh")
+            .args(["-c", "printf 'ready\\n'; read line", program.to_str().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(opened.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+        let result = check_and_swap(app, &staged, &old, &found, &expect, |program, args, _| {
+            Ok(success(if program == SPCTL && args == ["--status"] {
+                "assessments enabled".into()
+            } else if program == SPCTL {
+                accepted()
+            } else {
+                String::new()
+            }))
+        });
+        let _ = opened.kill();
+        let _ = opened.wait();
+        assert_eq!(result.unwrap_err(), format!("{} is running. Quit it, then try again.", app.name));
+        assert_eq!(std::fs::read(&old).unwrap(), b"old fixture bytes");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new fixture bytes");
+    }
+
+    #[test]
+    fn mac_install_ignores_a_running_sibling_of_the_destination() {
+        use crate::install::macos::{Expect, check_and_swap};
+        use artcraft_launcher_core::{InstallSource, Installed};
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let app = solidcraft();
+        // A process runs from a sibling whose path starts with the destination's, both with
+        // nothing installed yet and with a closed copy at the destination.
+        for installed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let staged = dir.path().join("new.app");
+            let destination = dir.path().join("SolidCraft.app");
+            let sibling = dir.path().join("SolidCraft.app.backup").join("Contents/MacOS/SolidCraft");
+            std::fs::write(&staged, b"new fixture bytes").unwrap();
+            if installed {
+                std::fs::write(&destination, b"old fixture bytes").unwrap();
+            }
+            let found = Installed {
+                version: None,
+                source: InstallSource::MacApp,
+                location: staged.display().to_string(),
+                package: None,
+                externally_managed: false,
+                origin: None,
+                installation: None,
+            };
+            let expect = Expect { team: app.mac_team, version: None };
+            let mut sibling_process = Command::new("/bin/sh")
+                .args(["-c", "printf 'ready\\n'; read line", sibling.to_str().unwrap()])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut ready = String::new();
+            BufReader::new(sibling_process.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+            let result = check_and_swap(app, &staged, &destination, &found, &expect, |program, args, _| {
+                Ok(success(if program == SPCTL && args == ["--status"] {
+                    "assessments enabled".into()
+                } else if program == SPCTL {
+                    accepted()
+                } else {
+                    String::new()
+                }))
+            });
+            let _ = sibling_process.kill();
+            let _ = sibling_process.wait();
+            result.unwrap();
+            assert_eq!(std::fs::read(&destination).unwrap(), b"new fixture bytes", "installed: {installed}");
+            assert!(!staged.exists());
         }
     }
 
