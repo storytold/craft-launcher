@@ -557,6 +557,12 @@ pub(crate) struct PagePlace {
     pub(crate) header_has_search: bool,
 }
 
+pub(crate) enum PageToolbar {
+    Scrolling(fn(&mut LauncherUi, &mut egui::Ui)),
+    #[cfg(not(target_arch = "wasm32"))]
+    Fixed(fn(&mut LauncherUi, &mut egui::Ui)),
+}
+
 impl LauncherUi {
     /// Builds the UI state around `backend` without installing fonts or image loaders on a
     /// context yet. Use this before a window exists (the desktop shell's startup and tray-only
@@ -1808,21 +1814,21 @@ impl LauncherUi {
             ViewMode::Table => egui::ScrollArea::both(),
         };
         let place = PagePlace { room, rail, header_has_search };
-        self.scrolling_page(ui, place, scroll, "apps-page", Self::toolbar, |this, ui| this.apps_page_body(ui, &ids));
+        self.scrolling_page(ui, place, scroll, "apps-page", PageToolbar::Scrolling(Self::toolbar), |this, ui| this.apps_page_body(ui, &ids));
     }
 
     /// The Nightly channel's page, in the same shell as the Apps page.
     fn nightly_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
         let place = PagePlace { room, rail, header_has_search };
-        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.nightly_toolbar(ui);
-        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", toolbar, |this, ui| this.nightly_page_body(ui));
+        let toolbar = PageToolbar::Scrolling(Self::nightly_toolbar);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "pre-release-apps", toolbar, Self::nightly_page_body);
     }
 
     /// The Extensions page, in the same shell as the Apps page.
     fn extensions_shell(&mut self, ui: &mut egui::Ui, room: egui::Rect, rail: egui::Rect, header_has_search: bool) {
         let place = PagePlace { room, rail, header_has_search };
-        let toolbar: fn(&mut Self, &mut egui::Ui) = |this, ui| this.extensions_toolbar(ui);
-        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "extensions-page", toolbar, |this, ui| this.extensions_body(ui));
+        let toolbar = PageToolbar::Scrolling(Self::extensions_toolbar);
+        self.scrolling_page(ui, place, egui::ScrollArea::vertical(), "extensions-page", toolbar, Self::extensions_body);
     }
 
     pub(crate) fn extensions_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -1840,46 +1846,52 @@ impl LauncherUi {
     /// (Jeremy, 05/12): one place owns scrolling, the search, the toolbar's place and Back to top.
     /// A new page-level behaviour goes here, not into one page.
     ///
-    /// The scroll area spans the whole panel (`room`), so its bar runs down the window's right
-    /// edge from just under the header (Jeremy, 03/12), while the content keeps to the centred
-    /// `rail`. The search (when the header has no room for it) and the toolbar are the first
-    /// things in that area and scroll away with the content: pinned over it they cut each row off
-    /// mid-card. Once the toolbar has scrolled out of sight, a Back to top icon appears at the
-    /// bottom right of the rail to bring it back. `key` names the scroll area.
+    /// The scroll area spans the width of the panel (`room`), with its bar at the window's right
+    /// edge and its content in the centred `rail`. The toolbar and the search (when the header
+    /// has no room for it) can scroll with the content or reserve space above it. Back to top
+    /// appears at the bottom right of the rail after scrolling past a toolbar's height.
     pub(crate) fn scrolling_page(
         &mut self,
         ui: &mut egui::Ui,
         place: PagePlace,
         scroll: egui::ScrollArea,
         key: &'static str,
-        toolbar: fn(&mut Self, &mut egui::Ui),
+        toolbar: PageToolbar,
         body: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let PagePlace { room, rail, header_has_search } = place;
         let scroll = crate::back_to_top::scroll(ui.ctx(), key, scroll);
-        let toolbar_gone = ui
+        let (toolbar, fixed) = match toolbar {
+            PageToolbar::Scrolling(toolbar) => (toolbar, false),
+            #[cfg(not(target_arch = "wasm32"))]
+            PageToolbar::Fixed(toolbar) => (toolbar, true),
+        };
+        let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
+        let draw_toolbar = |this: &mut Self, ui: &mut egui::Ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(column(rail.left(), ui.cursor().top())), |ui| {
+                if !header_has_search {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 })
+                        .show(ui, |ui| this.apps_search(ui, ui.available_width()));
+                }
+                let margin = egui::Margin { left: 0, right: 0, top: if header_has_search { 24 } else { 12 }, bottom: 0 };
+                let band = egui::Frame::new().inner_margin(margin).show(ui, |ui| toolbar(this, ui));
+                if !fixed {
+                    ui.add_space(18.0);
+                }
+                band.response.rect.bottom()
+            })
+            .inner
+        };
+        let show_back_to_top = ui
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
-                scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
+                let fixed_height = fixed.then(|| draw_toolbar(self, ui) - room.top());
+                let scrolled = scroll.id_salt(key).auto_shrink(false).show(ui, |ui| {
                     // The page's last space is `sheet::end_space`, which needs the page's start.
                     crate::sheet::page_start(ui);
                     let view_top = ui.clip_rect().top();
-                    let column = |left: f32, top: f32| egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(rail.width(), f32::INFINITY));
-                    // The search and the toolbar keep the rail's place in the window: they scroll
-                    // up with the content, but a table too wide for the window scrolls sideways
-                    // under them, so its controls stay in reach.
-                    let toolbar_bottom = ui
-                        .scope_builder(egui::UiBuilder::new().max_rect(column(rail.left(), ui.cursor().top())), |ui| {
-                            if !header_has_search {
-                                egui::Frame::new()
-                                    .inner_margin(egui::Margin { left: 0, right: 0, top: 16, bottom: 0 })
-                                    .show(ui, |ui| self.apps_search(ui, ui.available_width()));
-                            }
-                            let margin = egui::Margin { left: 0, right: 0, top: if header_has_search { 24 } else { 12 }, bottom: 0 };
-                            let band = egui::Frame::new().inner_margin(margin).show(ui, |ui| toolbar(self, ui));
-                            ui.add_space(18.0);
-                            band.response.rect.bottom()
-                        })
-                        .inner;
+                    // Scrolling toolbars move vertically but keep the rail's horizontal position.
+                    let toolbar_bottom = (!fixed).then(|| draw_toolbar(self, ui));
                     // The content's rail is placed relative to the scroll content, not the window:
                     // its x origin moves with horizontal scrolling (the narrow table can overflow).
                     let left = ui.max_rect().left() + rail.left() - room.left();
@@ -1889,13 +1901,12 @@ impl LauncherUi {
                         body(self, ui);
                         self.order_drag_release(ui);
                     });
-                    // The toolbar has scrolled out of sight above the visible part of the page.
-                    toolbar_bottom <= view_top
-                })
+                    toolbar_bottom.is_some_and(|bottom| bottom <= view_top)
+                });
+                fixed_height.map_or(scrolled.inner, |height| scrolled.state.clamped_offset().y >= height)
             })
-            .inner
             .inner;
-        if toolbar_gone {
+        if show_back_to_top {
             crate::back_to_top::button(ui, key, egui::pos2(rail.right(), room.bottom()));
         }
     }
