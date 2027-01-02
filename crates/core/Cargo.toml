@@ -10,6 +10,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The developer's own builds as an install source (`InstallSource::Checkout`), for the native
+# crate's `local-checkouts` feature. Release builds never enable it.
+local-checkouts = []
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -19,6 +19,10 @@ local-mirror = ["craft-update/local-mirror"]
 # another crate's tests (the UI's) can drive a real Developer Builds backend with Native-produced
 # events. Only the UI's non-wasm dev-dependency enables it; production, desktop and wasm builds never do.
 test-support = []
+# Opens apps built in the developer's own source checkouts (`ARTCRAFT_LAUNCHER_CHECKOUTS`) instead of
+# installed copies. Development only, like `local-mirror`: those builds are not verified, so
+# release builds never enable it and contain none of its code.
+local-checkouts = ["artcraft-launcher-core/local-checkouts"]
 
 [dependencies]
 artcraft-launcher-core = { workspace = true }

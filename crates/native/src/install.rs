@@ -902,6 +902,9 @@ pub(crate) fn choose_kinds_with(
             InstallSource::Flatpak => Some(PackageKind::Flatpak),
             InstallSource::AppImage => Some(PackageKind::AppImage),
             InstallSource::Binary => Some(PackageKind::TarGz),
+            // The developer's own build: nothing downloaded replaces it.
+            #[cfg(feature = "local-checkouts")]
+            InstallSource::Checkout => return Vec::new(),
         };
         if let Some(k) = kind.filter(|k| available.contains(k) || (*k == PackageKind::ArchPkg && can_pacman)) {
             return vec![k];
@@ -1112,6 +1115,12 @@ fn managed_elsewhere_with(app: &CraftApp, installed: &Installed, uninstall: bool
             Some(format!("{} was installed from a Flatpak repository. Update it with flatpak update {scope} {pkg}", app.name))
         }
         InstallSource::Binary => Some(format!("{} was installed outside the launcher. Update or remove it the way it was installed.", app.name)),
+        #[cfg(feature = "local-checkouts")]
+        InstallSource::Checkout => Some(format!(
+            "{} is your local build in {}. The launcher doesn't verify, update or remove it: rebuild it there.",
+            app.name,
+            installed.origin.as_deref().unwrap_or(&installed.location)
+        )),
         _ => None,
     }
 }
@@ -1278,6 +1287,21 @@ pub(crate) fn launch_with_notice(app: &CraftApp, installed: &Installed, paths: &
         // it finds the file at its default path. Only SYSTEM_VERSION_COMPAT is handed over, as
         // `open --env` (#2319); the version-choice environment is not.
         InstallSource::MacApp => process::open_app(path, args),
+        // The developer's own build, run from its checkout so relative paths it reads resolve
+        // there, as with `cargo run`.
+        #[cfg(feature = "local-checkouts")]
+        InstallSource::Checkout => match crate::checkout::not_built(app, installed) {
+            Some(why) => return Err(why),
+            None => {
+                let mut cmd = process::command(path);
+                cmd.args(args);
+                cmd.envs(env.iter().copied());
+                if let Some(dir) = installed.origin.as_deref() {
+                    cmd.current_dir(dir);
+                }
+                process::spawn_app(cmd, None)
+            }
+        },
         // A tarball the launcher unpacked into its own folder: run it here, against its own
         // home, rather than on the host through `flatpak-spawn` (which is what `launch_binary`
         // would do inside the sandbox). Its settings then land beside it instead of in the

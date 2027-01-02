@@ -1034,9 +1034,14 @@ impl NativeBackend {
                 .collect();
             let snapshot = shared.host.snapshot();
             let manifest = shared.manifest.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            #[cfg(feature = "local-checkouts")]
+            let checkouts = crate::checkout::root();
             let mut detected = HashMap::with_capacity(apps.len());
             for (app, revision) in apps {
                 let found = shared.host.detect(app, &manifest, &snapshot);
+                // A developer's own build goes before any installed copy: they named the folder.
+                #[cfg(feature = "local-checkouts")]
+                let found = checkouts.as_deref().and_then(|root| crate::checkout::detect(app, root)).or(found);
                 // Asked while the report is held, so no job's report can come between the
                 // question and this answer: one that ends later reports after it.
                 publish_unless(app, found.clone(), &shared, platform, || overtaken(&shared, app.id, revision, manifest.apps.get(app.id)));
